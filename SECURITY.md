@@ -4,9 +4,9 @@ Run the server only in a trusted local environment with a restricted account, a 
 
 Report vulnerabilities privately to the repository maintainer through GitHub's private vulnerability reporting if enabled, otherwise arrange a private contact before sharing exploit details.
 
-Known limitations: filesystem check/use races, hard links, no parser sandbox, no protection from a malicious configured executable or compromised dependency, limited Windows path handling, and no process-tree sandbox. Table data may include prompt-injection content; clients must treat it as data. No security audit or Windows runtime test has been completed in the authoring environment.
+Known limitations: filesystem check/use races, hard links, no parser sandbox, no protection from a malicious configured executable or compromised dependency, limited Windows path handling, and no process-tree sandbox. Table data may include prompt-injection content; clients must treat it as data. No security audit has been completed; refer to per-revision cross-platform CI for automated runtime results.
 
-Native VPin parsing has no enforceable runtime or memory deadline. The server limits returned script data and native concurrent tasks, not the parser's underlying memory allocation. A running blocking parser cannot be cancelled. Use trusted tables and OS-level resource limits; consider subprocess isolation before exposing native parsing to untrusted tables.
+Native VPin operations now run in separate one-shot worker processes rather than blocking tasks in the MCP server. Two workers may run concurrently, each with a 120-second deadline, 64 KiB request limit, 4 MiB stdout capture limit and 16 KiB stderr capture limit. Both server and worker validate paths. Parent attempts termination and reaping after a timeout or pipe failure, with kill-on-drop on cancellation. This is crash containment, not a sandbox: there is no OS-enforced memory ceiling, process-tree isolation or privilege reduction. Workers inherit environment and filesystem privileges. Use trusted tables and OS resource limits.
 
 Object and collection catalogs bound returned rows and text, but VPin reads complete relevant streams before paging (including primitive mesh data). Indexes and pages are only valid for an unchanged file; no snapshot is taken. Reference matches are stored-name matches, not verified dependency links.
 

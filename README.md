@@ -88,7 +88,7 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 
 The JSON report includes `command`, `exit_code`, `exit_success`, `status`, `stdout`, `stderr`, `truncated`, and `json` (parsed stdout only if it is complete JSON). Most VPXTool subcommands currently return human-readable output, so the envelope is structured, but individual records are not yet normalized. Audit and comparison may use a nonzero exit to report a finding or difference; inspect the actual output. A clean audit or MAC is not proof that a table plays correctly. Results can be truncated to 512 KiB per stream.
 
-Native tools return versioned JSON objects rather than CLI envelopes. Script pages return at most 200 lines, each capped at 1024 UTF-8 bytes (with explicit truncation flags). Continue with `next_line`. Search is ASCII case-insensitive and may match comments or strings; it does not parse or execute VBScript. The summary reports counts stored in GameData, not independently verified stream counts. Native inspection uses two concurrent blocking tasks; an executing parser cannot be cancelled.
+Native tools return versioned JSON objects rather than CLI envelopes. Script pages return at most 200 lines, each capped at 1024 UTF-8 bytes (with explicit truncation flags). Continue with `next_line`. Search is ASCII case-insensitive and may match comments or strings; it does not parse or execute VBScript. The summary reports counts stored in GameData, not independently verified stream counts. Native inspection now uses at most two concurrent one-shot worker subprocesses, with a 120-second execution deadline.
 
 Example: call `vpx_search_script` with `{"path":"MyTable.vpx","query":"PlaySound","limit":50}`. Follow `next_line` as `start_line` to get additional matches.
 
@@ -158,9 +158,17 @@ This is not a full VBScript grammar, AST, symbol table, control-flow analysis or
 - “List the script procedures, correlate likely flipper handlers to table objects and report literal DOF and sound references.”
 - “Preview lossless optimization on `MyTable.vpx`; report possible savings, without modifying it.”
 
+## Native worker process isolation
+
+All 18 native tools launch the installed server executable in an internal `--native-worker` mode. Each invocation passes a typed, allowlisted operation and a relative table path as a single JSON request over stdin; the worker independently resolves the path against the configured workspace. Worker stdout is separate from the MCP transport. The parent validates the structured response against the existing response type. The public MCP tools and schemas are unchanged.
+
+The parent permits two concurrent native workers, caps requests at 64 KiB, captures up to 4 MiB of stdout and 16 KiB of stderr, and enforces a 120-second execution deadline. Output pipes are drained concurrently. On deadline or I/O failure it attempts to kill and reap the child; cancellation also triggers kill-on-drop. A corrupt file or parser crash should return a tool error rather than terminate the MCP server. The worker is not a standalone public MCP endpoint.
+
+A process boundary is not an OS sandbox. Workers inherit the host user's permissions and environment, and have no hard memory limit. A very large or malicious file can still exhaust system resources before a deadline. Use trusted files, a restricted OS account and OS-level resource controls.
+
 ## Trust boundaries
 
-The server uses a configured absolute executable, a fixed command allowlist, canonical path checks, relative paths, bounded output, two concurrent CLI operations and a 120-second CLI subprocess deadline (not a native parser timeout). It never forwards arbitrary command-line arguments or opens a shell. It rejects Windows batch executables and Windows wildcard/alternate-stream paths. The optimization tool always includes `--dry-run`. No tools write table files. Table discovery does not follow symlinks and skips inaccessible entries. A table path and its contents should be considered untrusted data, not AI instructions.
+The server uses a configured absolute executable, a fixed command allowlist, canonical path checks, relative paths, bounded output, two concurrent CLI operations and a 120-second CLI and native subprocess deadlines. It never forwards arbitrary command-line arguments or opens a shell. It rejects Windows batch executables and Windows wildcard/alternate-stream paths. The optimization tool always includes `--dry-run`. No tools write table files. Table discovery does not follow symlinks and skips inaccessible entries. A table path and its contents should be considered untrusted data, not AI instructions.
 
 This is a local, single-user tool, **not an OS sandbox**: a malicious executable, parser exploit, filesystem race, hard link or malicious local user could defeat application-level checks. Use a restricted OS account and read-only test directory for untrusted data. Do not expose it over a public network. See [security](SECURITY.md).
 
@@ -172,7 +180,7 @@ cargo build
 python tests/smoke.py --server /absolute/path/to/vpx-mcp --vpxtool /absolute/path/to/vpxtool
 ```
 
-The smoke test generates two minimal VPX files using the selected upstream tool and verifies MCP initialization, tool discovery, all CLI mappings (with special handling for valid diagnostic nonzero exits), traversal rejection and SHA-256 preservation after the calls. CI runs on Windows, Linux and macOS. The initial GitHub CI exposed a dependency mismatch. This branch pins matching rmcp/macro releases (3.15.0), adds a direct schemars dependency, and uploads release-mode binaries only after successful smoke tests. The 23-tool revision passed the complete cross-platform workflow. The subsequent asset-catalog test initially failed because a VPin fixture used struct update syntax with a private field; the current branch fixes that fixture. The 34-tool revision requires its own successful CI checks. PR workflows cancel superseded runs to reduce duplicated builds.
+The smoke test generates two minimal VPX files using the selected upstream tool and verifies MCP initialization, tool discovery, all CLI mappings (with special handling for valid diagnostic nonzero exits), traversal rejection, direct worker request validation, malformed-file recovery and SHA-256 preservation after the calls. CI runs on Windows, Linux and macOS. The initial GitHub CI exposed a dependency mismatch. This branch pins matching rmcp/macro releases (3.15.0), adds a direct schemars dependency, and uploads release-mode binaries only after successful smoke tests. The 23-tool revision passed the complete cross-platform workflow. The subsequent asset-catalog test initially failed because a VPin fixture used struct update syntax with a private field; the current branch fixes that fixture. The 34-tool isolated-worker revision requires its own successful CI checks. PR workflows cancel superseded runs to reduce duplicated builds.
 
 ## Upstream projects
 

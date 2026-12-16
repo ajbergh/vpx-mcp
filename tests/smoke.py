@@ -95,7 +95,22 @@ def main():
         subprocess.run([vpxtool, 'new', str(original)], check=True, timeout=120)
         shutil.copyfile(original, modified)
         hashes = {p: digest(p) for p in (original, modified)}
-        client = Client(server, {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPXTOOL_PATH': vpxtool})
+        env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPXTOOL_PATH': vpxtool}
+        # The worker is an internal one-shot JSON protocol, never an MCP endpoint.
+        def worker(request):
+            return subprocess.run([server, '--native-worker'], input=request, capture_output=True,
+                                  env=env, timeout=140)
+        valid = worker(json.dumps({'path': original.name, 'op': {'operation': 'summary'}}).encode())
+        assert valid.returncode == 0, valid.stderr
+        assert json.loads(valid.stdout)['schema_version'] == 1
+        for path in ('../outside.vpx', str(original)):
+            invalid = worker(json.dumps({'path': path, 'op': {'operation': 'summary'}}).encode())
+            assert invalid.returncode != 0 and not invalid.stdout, invalid
+        invalid = worker(b'{"path":"Test Table.vpx","op":{"operation":"write"}}')
+        assert invalid.returncode != 0 and not invalid.stdout, invalid
+        invalid = worker(b' ' * (64 * 1024 + 1))
+        assert invalid.returncode != 0 and not invalid.stdout, invalid
+        client = Client(server, env)
         try:
             init = client.request('initialize', {'protocolVersion': '2025-11-25', 'capabilities': {},
                                                 'clientInfo': {'name': 'smoke', 'version': '0.1'}})
@@ -164,11 +179,20 @@ def main():
             client.call('vpx_get_script', {'path': '../outside.vpx'}, expect_error=True)
             client.call('vpx_get_script', {'path': str(original)}, expect_error=True)
             client.call('vpx_get_script', {'path': 'missing.vpx'}, expect_error=True)
+            # A parser failure in a child must not terminate the MCP server.
+            broken = root / 'Malformed.vpx'
+            broken.write_bytes(b'not a compound VPX file')
+            try:
+                client.call('vpx_table_summary', {'path': broken.name}, expect_error=True)
+                assert client.call('vpx_table_summary', {'path': original.name})['schema_version'] == 1
+                assert broken.read_bytes() == b'not a compound VPX file'
+            finally:
+                broken.unlink()
             assert all(digest(p) == before for p, before in hashes.items()), 'Table changed during read-only smoke test'
             assert set(root.iterdir()) == set(hashes), 'Unexpected sidecar files'
         finally:
             client.close()
-    print('PASS: MCP handshake, 34 tools, path checks, and unchanged fixture hashes')
+    print('PASS: MCP handshake, 34 tools, path checks, worker failure recovery, and unchanged fixture hashes')
 
 
 if __name__ == '__main__':
