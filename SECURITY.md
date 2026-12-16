@@ -9,3 +9,5 @@ Known limitations: filesystem check/use races, hard links, no parser sandbox, no
 Native VPin parsing has no enforceable runtime or memory deadline. The server limits returned script data and native concurrent tasks, not the parser's underlying memory allocation. A running blocking parser cannot be cancelled. Use trusted tables and OS-level resource limits; consider subprocess isolation before exposing native parsing to untrusted tables.
 
 Object and collection catalogs bound returned rows and text, but VPin reads complete relevant streams before paging (including primitive mesh data). Indexes and pages are only valid for an unchanged file; no snapshot is taken. Reference matches are stored-name matches, not verified dependency links.
+
+Image and sound catalogs read entire selected asset streams into memory even when only one metadata row is requested. They never send the embedded media or original import paths, but bounded responses do not bound memory usage. Linked images, declared dimensions, extensions and stored physics values are not validated runtime data.

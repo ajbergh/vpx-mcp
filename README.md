@@ -4,7 +4,7 @@ Local Model Context Protocol server for AI-assisted Visual Pinball table inspect
 
 ## Status
 
-This starter source implements 23 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The initial source was prepared without a Rust compiler in the authoring environment; compile and run the included tests before use. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+This starter source implements 28 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The initial source was prepared without a Rust compiler in the authoring environment; compile and run the included tests before use. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -58,6 +58,11 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_get_game_item` | Native VPin: object metadata and references by file index |
 | `vpx_collection_catalog` | Native VPin: collection metadata and event flags |
 | `vpx_get_collection_members` | Native VPin: ordered member names by collection index |
+| `vpx_image_catalog` | Native VPin: image metadata and inline payload sizes |
+| `vpx_sound_catalog` | Native VPin: sound metadata, routing and WAV headers |
+| `vpx_material_catalog` | Native VPin: rendering material metadata |
+| `vpx_physics_material_catalog` | Native VPin: friction, elasticity, falloff and scatter |
+| `vpx_get_table_settings` | Native VPin: stored playfield geometry and global physics |
 | `vpx_version` | `vpxtool --version` |
 | `vpx_list_tables` | Bounded filesystem discovery |
 | `vpx_get_table_info` | `info show` |
@@ -91,11 +96,29 @@ Search by object name, exact type or exact referenced image, material, physics m
 
 The filters are combined with AND and match ASCII case-insensitively. Results include zero-based file indexes, visibility, lock state, editor layer, part group and asset references. Use the same filters and `next_index` as `query.start_index` for the next page. `vpx_get_game_item` accepts `path` and `index` to retrieve the same structured row. Indexes are not persistent identities; do not reuse them after the file changes. The item page limit is 25; collection and member pages allow 100. Strings are capped at 256 UTF-8 bytes and each item reference list at 16 entries, with explicit truncation indicators. The catalogs expose stored references, not proof of their validity or all type-specific properties. Collection members preserve file order and event-handling flags; they are not resolved against game items. All pages reparse the relevant streams and may allocate meshes or other object data internally, even though binary media are never returned.
 
+### Native asset and settings catalogs
+
+All four asset catalogs accept the same optional `query` with `name_contains`, `start_index`, and `limit` (1–100, default 50). For example, call `vpx_image_catalog` with:
+
+```json
+{"path":"MyTable.vpx","query":{"name_contains":"playfield","limit":25}}
+```
+
+Use `next_index` with the same filter for subsequent pages. `total_entries` is the unfiltered count from the selected representation. Names and import extensions are bounded at 256 UTF-8 bytes. Image dimensions are stored values, not decoded dimensions; import extensions are hints, not verified file formats. Inline encoded and LZW payload lengths exclude container overhead; linked images may have neither. Sound payload sizes exclude the WAV header, routing codes are preserved (0 = table, 1 = backglass), and volume, balance and fade are raw stored offsets. WAV metadata follows VPin's interpretation of the stored path.
+
+Rendering and physics material catalogs prefer modern combined records when present and otherwise expose the respective legacy records separately. `source` identifies the representation; absent legacy physics records are reported explicitly rather than synthesized. Non-finite numeric values are returned as null.
+
+Call `vpx_get_table_settings` with just the table path. Dimensions are in Visual Pinball units (VPU), slopes and scatter in degrees, and gravity is the stored internal value. A nonzero physics override or an external configuration may change effective settings at runtime. These tools do not resolve INI overrides, decode media, or validate gameplay.
+
+Asset catalogs load the selected streams into memory before paging. They return metadata only, but large or malformed tables can still consume substantial resources. See the security policy.
+
 ## Example prompts
 
 - “List the VPX files and inspect the newest table's script and game elements.”
 - “Audit `MyTable.vpx`; identify script references to missing assets and recommend a fix without editing anything.”
 - “Compare `Original.vpx` and `Modified.vpx`; summarize the changes and verify their integrity.”
+- “Find large embedded textures and compare their dimensions, formats and references to table objects.”
+- “Inspect flipper materials and global physics settings; identify any stored physics overrides.”
 - “Preview lossless optimization on `MyTable.vpx`; report possible savings, without modifying it.”
 
 ## Trust boundaries
@@ -112,7 +135,7 @@ cargo build
 python tests/smoke.py --server /absolute/path/to/vpx-mcp --vpxtool /absolute/path/to/vpxtool
 ```
 
-The smoke test generates two minimal VPX files using the selected upstream tool and verifies MCP initialization, tool discovery, all CLI mappings (with special handling for valid diagnostic nonzero exits), traversal rejection and SHA-256 preservation after the calls. CI runs on Windows, Linux and macOS. The initial GitHub CI exposed a dependency mismatch. This branch pins matching rmcp/macro releases (3.15.0), adds a direct schemars dependency, and uploads release-mode binaries only after successful smoke tests. The new CI result remains to be verified.
+The smoke test generates two minimal VPX files using the selected upstream tool and verifies MCP initialization, tool discovery, all CLI mappings (with special handling for valid diagnostic nonzero exits), traversal rejection and SHA-256 preservation after the calls. CI runs on Windows, Linux and macOS. The initial GitHub CI exposed a dependency mismatch. This branch pins matching rmcp/macro releases (3.15.0), adds a direct schemars dependency, and uploads release-mode binaries only after successful smoke tests. The earlier 19-tool revision passed full Linux and macOS integration tests and compiled on Windows. The latest revision requires its own successful CI checks.
 
 ## Upstream projects
 
