@@ -15,7 +15,8 @@ EXPECTED = {
     'vpx_get_game_data', 'vpx_list_game_items', 'vpx_list_images', 'vpx_list_sounds',
     'vpx_list_materials', 'vpx_list_collections', 'vpx_get_rom_name',
     'vpx_list_contents', 'vpx_verify_table', 'vpx_audit_table',
-    'vpx_compare_tables', 'vpx_optimize_preview',
+    'vpx_compare_tables', 'vpx_optimize_preview', 'vpx_table_summary',
+    'vpx_read_script_page', 'vpx_search_script',
 }
 
 
@@ -102,7 +103,7 @@ def main():
             assert client.call('vpx_version', {})['exit_success']
             tables = client.call('vpx_list_tables', {'limit': 10})['tables']
             assert {t['path'] for t in tables} == {original.name, modified.name}, tables
-            for tool in sorted(EXPECTED - {'vpx_version', 'vpx_list_tables', 'vpx_compare_tables'}):
+            for tool in sorted(EXPECTED - {'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary', 'vpx_read_script_page', 'vpx_search_script'}):
                 report = client.call(tool, {'path': original.name})
                 assert not report['truncated'], report
                 # A fresh minimal table may lack a ROM and may contain audit findings.
@@ -112,6 +113,15 @@ def main():
                     assert 'unexpected argument' not in report['stderr'].lower(), report
                 else:
                     assert report['exit_success'], report
+            summary = client.call('vpx_table_summary', {'path': original.name})
+            assert summary['schema_version'] == 1 and 'stored_game_items' in summary, summary
+            page = client.call('vpx_read_script_page', {'path': original.name, 'limit': 1})
+            assert page['total_lines'] == summary['script_lines'], page
+            search = client.call('vpx_search_script', {'path': original.name, 'query': 'unlikely_very_unique_token'})
+            assert search['lines'] == [] and search['next_line'] is None, search
+            client.call('vpx_table_summary', {'path': '../outside.vpx'}, expect_error=True)
+            client.call('vpx_read_script_page', {'path': original.name, 'start_line': 0}, expect_error=True)
+            client.call('vpx_search_script', {'path': original.name, 'query': ''}, expect_error=True)
             comparison = client.call('vpx_compare_tables', {'original': original.name, 'modified': modified.name})
             assert comparison['exit_success'], comparison
             client.call('vpx_get_script', {'path': '../outside.vpx'}, expect_error=True)
@@ -121,7 +131,7 @@ def main():
             assert set(root.iterdir()) == set(hashes), 'Unexpected sidecar files'
         finally:
             client.close()
-    print('PASS: MCP handshake, 16 tools, path checks, and unchanged fixture hashes')
+    print('PASS: MCP handshake, 19 tools, path checks, and unchanged fixture hashes')
 
 
 if __name__ == '__main__':

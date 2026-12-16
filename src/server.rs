@@ -1,8 +1,9 @@
-use crate::{backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{native::{self, ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::Deserialize;
-use std::{env, path::PathBuf};
+use std::{env, path::PathBuf, sync::Arc};
+use tokio::sync::Semaphore;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -29,17 +30,48 @@ struct CompareRequest {
     modified: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ScriptRequest {
+    path: String,
+    /// First source line (1-based; default 1).
+    start_line: Option<usize>,
+    /// Maximum returned lines (1–200; default 50).
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SearchRequest {
+    path: String,
+    /// ASCII case-insensitive literal search, not a regex.
+    query: String,
+    start_line: Option<usize>,
+    limit: Option<usize>,
+}
+
 #[derive(Clone)]
 pub struct VpxServer {
     workspace: Workspace,
     backend: Backend,
+    native_slots: Arc<Semaphore>,
 }
 
 impl VpxServer {
     pub fn from_env() -> Result<Self> {
         let root = PathBuf::from(env::var_os("VPX_TABLES_ROOT").context("Set VPX_TABLES_ROOT")?);
         let exe = PathBuf::from(env::var_os("VPXTOOL_PATH").context("Set VPXTOOL_PATH")?);
-        Ok(Self { workspace: Workspace::new(&root)?, backend: Backend::new(&exe)? })
+        Ok(Self { workspace: Workspace::new(&root)?, backend: Backend::new(&exe)?, native_slots: Arc::new(Semaphore::new(2)) })
+    }
+
+    async fn native_read<T: Send + 'static>(&self, path: String, read: impl FnOnce(PathBuf) -> Result<T> + Send + 'static) -> Result<Json<T>, ErrorData> {
+        let path = self.workspace.resolve(&path).map_err(invalid)?;
+        let permit = self.native_slots.clone().try_acquire_owned()
+            .map_err(|_| ErrorData::internal_error("Native inspection busy; retry later", None))?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            read(path)
+        }).await.map_err(|e| internal(e.into()))?.map(Json).map_err(internal)
     }
 
     async fn inspect(&self, operation: Operation, path: String) -> Result<Json<CommandReport>, ErrorData> {
@@ -63,6 +95,21 @@ impl VpxServer {
         let workspace = self.workspace.clone();
         tokio::task::spawn_blocking(move || workspace.list(req.max_depth.unwrap_or(5), req.limit.unwrap_or(200)))
             .await.map_err(|e| internal(e.into()))?.map(Json).map_err(invalid)
+    }
+
+    #[tool(description = "Structured native table summary: metadata, stored counts, lock state and script size. No media decoding.", annotations(read_only_hint = true))]
+    async fn vpx_table_summary(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<Summary>, ErrorData> {
+        self.native_read(req.path, |path| native::summary(&path)).await
+    }
+
+    #[tool(description = "Read embedded VBScript by numbered page; continue with next_line. Does not execute scripts.", annotations(read_only_hint = true))]
+    async fn vpx_read_script_page(&self, Parameters(req): Parameters<ScriptRequest>) -> Result<Json<ScriptPage>, ErrorData> {
+        self.native_read(req.path, move |path| native::script(&path, req.start_line.unwrap_or(1), req.limit.unwrap_or(50), None)).await
+    }
+
+    #[tool(description = "Search script text using ASCII case-insensitive literal matching. May match comments and strings; follow next_line.", annotations(read_only_hint = true))]
+    async fn vpx_search_script(&self, Parameters(req): Parameters<SearchRequest>) -> Result<Json<ScriptPage>, ErrorData> {
+        self.native_read(req.path, move |path| native::script(&path, req.start_line.unwrap_or(1), req.limit.unwrap_or(50), Some(&req.query))).await
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]
