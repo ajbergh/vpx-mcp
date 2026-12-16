@@ -1,4 +1,4 @@
-use crate::{native::{self, ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{catalog::{self, ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{self, ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::Deserialize;
@@ -47,6 +47,41 @@ struct SearchRequest {
     /// ASCII case-insensitive literal search, not a regex.
     query: String,
     start_line: Option<usize>,
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FindItemsRequest {
+    path: String,
+    /// Optional filters and file-order pagination.
+    query: Option<ItemQuery>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ItemIndexRequest {
+    path: String,
+    /// Zero-based index from vpx_find_game_items; only valid for the same table revision.
+    index: usize,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CollectionRequest {
+    path: String,
+    start_index: Option<usize>,
+    /// Maximum rows, 1–100 (default 50).
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct MembersRequest {
+    path: String,
+    /// Zero-based index from vpx_collection_catalog.
+    collection_index: usize,
+    start_index: Option<usize>,
     limit: Option<usize>,
 }
 
@@ -110,6 +145,26 @@ impl VpxServer {
     #[tool(description = "Search script text using ASCII case-insensitive literal matching. May match comments and strings; follow next_line.", annotations(read_only_hint = true))]
     async fn vpx_search_script(&self, Parameters(req): Parameters<SearchRequest>) -> Result<Json<ScriptPage>, ErrorData> {
         self.native_read(req.path, move |path| native::script(&path, req.start_line.unwrap_or(1), req.limit.unwrap_or(50), Some(&req.query))).await
+    }
+
+    #[tool(description = "Find game items by name, type or exact asset reference, with structured metadata and file-order pagination. No media payloads returned.", annotations(read_only_hint = true))]
+    async fn vpx_find_game_items(&self, Parameters(req): Parameters<FindItemsRequest>) -> Result<Json<ItemPage>, ErrorData> {
+        self.native_read(req.path, move |path| catalog::find_items(&path, &req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Read one game item's structured metadata and image/material/group references by zero-based file index.", annotations(read_only_hint = true))]
+    async fn vpx_get_game_item(&self, Parameters(req): Parameters<ItemIndexRequest>) -> Result<Json<ItemDetail>, ErrorData> {
+        self.native_read(req.path, move |path| catalog::get_item(&path, req.index)).await
+    }
+
+    #[tool(description = "List collections with member counts and event/group flags; follow next_index for more rows.", annotations(read_only_hint = true))]
+    async fn vpx_collection_catalog(&self, Parameters(req): Parameters<CollectionRequest>) -> Result<Json<CollectionPage>, ErrorData> {
+        self.native_read(req.path, move |path| catalog::collections(&path, req.start_index.unwrap_or(0), req.limit.unwrap_or(50))).await
+    }
+
+    #[tool(description = "Read ordered collection members by collection index, with pagination. Member names are stored references, not validated objects.", annotations(read_only_hint = true))]
+    async fn vpx_get_collection_members(&self, Parameters(req): Parameters<MembersRequest>) -> Result<Json<MemberPage>, ErrorData> {
+        self.native_read(req.path, move |path| catalog::members(&path, req.collection_index, req.start_index.unwrap_or(0), req.limit.unwrap_or(50))).await
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]

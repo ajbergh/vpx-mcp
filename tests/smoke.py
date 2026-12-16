@@ -16,7 +16,8 @@ EXPECTED = {
     'vpx_list_materials', 'vpx_list_collections', 'vpx_get_rom_name',
     'vpx_list_contents', 'vpx_verify_table', 'vpx_audit_table',
     'vpx_compare_tables', 'vpx_optimize_preview', 'vpx_table_summary',
-    'vpx_read_script_page', 'vpx_search_script',
+    'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items',
+    'vpx_get_game_item', 'vpx_collection_catalog', 'vpx_get_collection_members',
 }
 
 
@@ -103,7 +104,7 @@ def main():
             assert client.call('vpx_version', {})['exit_success']
             tables = client.call('vpx_list_tables', {'limit': 10})['tables']
             assert {t['path'] for t in tables} == {original.name, modified.name}, tables
-            for tool in sorted(EXPECTED - {'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary', 'vpx_read_script_page', 'vpx_search_script'}):
+            for tool in sorted(EXPECTED - {'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary', 'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items', 'vpx_get_game_item', 'vpx_collection_catalog', 'vpx_get_collection_members'}):
                 report = client.call(tool, {'path': original.name})
                 assert not report['truncated'], report
                 # A fresh minimal table may lack a ROM and may contain audit findings.
@@ -122,6 +123,14 @@ def main():
             client.call('vpx_table_summary', {'path': '../outside.vpx'}, expect_error=True)
             client.call('vpx_read_script_page', {'path': original.name, 'start_line': 0}, expect_error=True)
             client.call('vpx_search_script', {'path': original.name, 'query': ''}, expect_error=True)
+            items = client.call('vpx_find_game_items', {'path': original.name})
+            assert items['schema_version'] == 1 and items['total_items'] == summary['stored_game_items'], items
+            collections = client.call('vpx_collection_catalog', {'path': original.name})
+            assert collections['total_collections'] == summary['stored_collections'], collections
+            client.call('vpx_get_game_item', {'path': original.name, 'index': items['total_items']}, expect_error=True)
+            client.call('vpx_get_collection_members', {'path': original.name, 'collection_index': collections['total_collections']}, expect_error=True)
+            client.call('vpx_find_game_items', {'path': original.name, 'query': {'limit': 26}}, expect_error=True)
+            client.call('vpx_collection_catalog', {'path': '../outside.vpx'}, expect_error=True)
             comparison = client.call('vpx_compare_tables', {'original': original.name, 'modified': modified.name})
             assert comparison['exit_success'], comparison
             client.call('vpx_get_script', {'path': '../outside.vpx'}, expect_error=True)
@@ -131,7 +140,7 @@ def main():
             assert set(root.iterdir()) == set(hashes), 'Unexpected sidecar files'
         finally:
             client.close()
-    print('PASS: MCP handshake, 19 tools, path checks, and unchanged fixture hashes')
+    print('PASS: MCP handshake, 23 tools, path checks, and unchanged fixture hashes')
 
 
 if __name__ == '__main__':
