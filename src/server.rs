@@ -1,4 +1,4 @@
-use crate::{references::{self, ReferenceQuery, ReferencePage}, assets::{self, AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{self, ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{self, ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{script_analysis::{self, ScanQuery, Page, Procedure, Event, Dependency}, references::{self, ReferenceQuery, ReferencePage}, assets::{self, AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{self, ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{self, ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::Deserialize;
@@ -99,6 +99,14 @@ struct ReferenceRequest {
     path: String,
     /// Filter the static stored-reference graph by kind, names or resolution.
     query: Option<ReferenceQuery>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AnalysisRequest {
+    path: String,
+    /// Optional source-line and same-line offset pagination.
+    query: Option<ScanQuery>,
 }
 
 #[derive(Clone)]
@@ -221,6 +229,21 @@ impl VpxServer {
     #[tool(description = "Find explicit stored references with no match in the selected catalog. Candidates for review, not proof of runtime failures; excludes unavailable catalogs.", annotations(read_only_hint = true))]
     async fn vpx_find_missing_references(&self, Parameters(req): Parameters<ReferenceRequest>) -> Result<Json<ReferencePage>, ErrorData> {
         self.native_read(req.path, move |path| references::missing(&path, req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Inventory lexical VBScript Sub, Function and Property declarations with source lines. Not a semantic parser.", annotations(read_only_hint = true))]
+    async fn vpx_list_script_functions(&self, Parameters(req): Parameters<AnalysisRequest>) -> Result<Json<Page<Procedure>>, ErrorData> {
+        self.native_read(req.path, move |path| script_analysis::list_procedures(&path, &req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Identify lexical VBScript event-handler candidates and correlate owner prefixes with stored table, object and collection names. No runtime binding validation.", annotations(read_only_hint = true))]
+    async fn vpx_analyze_event_handlers(&self, Parameters(req): Parameters<AnalysisRequest>) -> Result<Json<Page<Event>>, ErrorData> {
+        self.native_read(req.path, move |path| script_analysis::analyze_events(&path, &req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Find lexical dependency hints in VBScript: COM activation, sound/music, DOF, LoadVPM, external scripts and dynamic code. Reports only simple literal arguments when recognized; not a semantic analysis.", annotations(read_only_hint = true))]
+    async fn vpx_analyze_script_dependencies(&self, Parameters(req): Parameters<AnalysisRequest>) -> Result<Json<Page<Dependency>>, ErrorData> {
+        self.native_read(req.path, move |path| script_analysis::analyze_dependencies(&path, &req.query.unwrap_or_default())).await
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]

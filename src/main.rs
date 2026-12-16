@@ -3,6 +3,7 @@ mod native;
 mod catalog;
 mod assets;
 mod references;
+mod script_analysis;
 mod server;
 mod workspace;
 
