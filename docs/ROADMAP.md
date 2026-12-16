@@ -2,21 +2,22 @@
 
 ## Milestone 0 — Initial read-only prototype (CI remediation in progress)
 
-- Initial CI exposed missing direct schemars dependency and mismatched rmcp/macro versions. The feature branch addresses both, tests release binaries, and uploads artifacts on successful smoke tests. The 19-tool revision passed complete Linux and macOS CI and compiled on Windows. A subsequent 23-tool revision (b0e0496) passed the complete CI workflow on all three operating systems. The 28-tool asset revision exposed a private-field test fixture compile error, addressed in 34c0dcf; the latest revision still needs CI. All three platforms and a committed lockfile remain acceptance gates.
+- Initial CI exposed missing direct schemars dependency and mismatched rmcp/macro versions. The feature branch addresses both, tests release binaries, and uploads artifacts on successful smoke tests. The 19-tool revision passed complete Linux, Windows and macOS CI. A subsequent 23-tool revision (b0e0496) passed the complete CI workflow on all three operating systems. The 28-tool asset revision exposed a private-field test fixture compile error, addressed in 34c0dcf; the latest revision still needs CI. The corrected asset and graph revisions passed cargo test and release compilation on Linux and Windows when checked; remaining checks and the new 34-tool revision are pending. CI now restricts automatic push runs to main and cancels superseded PR runs to reduce duplication. All three platforms and a committed lockfile remain acceptance gates.
 
 - Native Rust stdio server, strongly typed tools, configurable trusted CLI backend.
 - Table discovery, metadata, script, game items, assets, verification, audit, semantic comparison, optimization preview.
 - Path validation, allowlisted operations, time/output limits, no arbitrary shell, no mutation.
 - Acceptance: all platforms build, all protocol smoke tests pass against pinned upstream, generated `Cargo.lock` committed, version/feature matrix documented, manual verification with at least three licensed or user-owned real tables. Never include commercial table assets in fixtures.
 
-## Milestone 1 — Native structured inspection (native catalogs and static reference graph implemented; latest CI pending)
+## Milestone 1 — Native structured inspection (native catalogs, static graph and lexical script analysis implemented; latest CI pending)
 
 - First slice: selective VPin summary, script paging and literal search, with versioned structured results and unit/protocol tests. No table writes.
 
 - Implemented paginated native object search (name/type/reference), object lookup by file-order index, collection catalog and ordered member lookup with event flags. Added in-memory and generated VPX fixture tests, including byte-for-byte preservation. Native indexes are revision-local.
 - Implemented native paginated image, sound, rendering-material and physics-material catalogs and structured stored playfield/global physics settings. Explicitly distinguish modern/legacy material records, absent fields, payload lengths versus file size, and stored versus runtime settings. Added unit and protocol smoke coverage.
 - Implemented partial typed static reference graph, reverse lookup and missing catalog-match candidates. Distinguish duplicate names, absent legacy catalogs and unresolved references; page and filter edges by source and target. Added generated-fixture and resolution tests. No claims of runtime validity or unused-asset detection.
-- Next: native VBScript dependency/event analysis, richer per-object properties and isolated parser execution before exposing large or untrusted input workflows. Then extend the graph with script evidence and conservative reference diagnostics.
+- Implemented lexical VBScript procedure inventory, event-handler candidates matched against stored owner names, and dependency hints with simple literal arguments (COM, sound/music, DOF, external scripts, dynamic code). Added continuation/comment/string handling, same-line pagination and generated-fixture tests. Not a semantic parser or complete runtime analysis.
+- Next: isolate native parser operations in a bounded worker process before larger or untrusted input workflows; add real-table fixture testing, richer per-object properties, upstream AST-based semantic analysis and conservative script-to-graph evidence links. No unused-asset or runtime binding claims.
 - Return versioned domain schemas; preserve original unknown fields where relevant. Implement pagination and field projections; avoid embedding binary assets in JSON.
 - Use native audit/diff APIs where practical; distinguish findings from parser failures. Maintain CLI fallback for commands with no stable library API.
 - Add a capability/version handshake with tested VPXTool versions and per-operation availability; add fixture-based format tests and output snapshots.

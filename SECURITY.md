@@ -13,3 +13,5 @@ Object and collection catalogs bound returned rows and text, but VPin reads comp
 Image and sound catalogs read entire selected asset streams into memory even when only one metadata row is requested. They never send the embedded media or original import paths, but bounded responses do not bound memory usage. Linked images, declared dimensions, extensions and stored physics values are not validated runtime data.
 
 Static reference graph calls load complete image and game-item streams and use in-memory name indexes. The graph is a partial stored-name model, not a runtime resolver; do not automatically delete assets or repair unmatched names based on it. External scripts, runtime defaults and dynamic references are not covered.
+
+Script analysis is lexical only and never executes VBScript or activates COM objects. Decoded scripts are limited to 8 MiB after VPin parsing, with a per-statement token cap and bounded pages. Owner and API matches are hypotheses, not authorization to execute or edit a table. Input allocations before the script-size check remain unbounded.

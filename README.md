@@ -4,7 +4,7 @@ Local Model Context Protocol server for AI-assisted Visual Pinball table inspect
 
 ## Status
 
-This starter source implements 31 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The initial source was prepared without a Rust compiler in the authoring environment; compile and run the included tests before use. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+This starter source implements 34 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The initial source was prepared without a Rust compiler in the authoring environment; compile and run the included tests before use. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -66,6 +66,9 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_get_dependency_graph` | Native VPin: static stored-name reference edges |
 | `vpx_find_asset_references` | Native VPin: reverse lookup by exact target name |
 | `vpx_find_missing_references` | Native VPin: references with no matching catalog entry |
+| `vpx_list_script_functions` | Native VPin: lexical procedure declarations |
+| `vpx_analyze_event_handlers` | Native VPin: event-name candidates and stored owner matches |
+| `vpx_analyze_script_dependencies` | Native VPin: lexical API and literal dependency hints |
 | `vpx_version` | `vpxtool --version` |
 | `vpx_list_tables` | Bounded filesystem discovery |
 | `vpx_get_table_info` | `info show` |
@@ -127,6 +130,24 @@ The graph covers explicit playfield and ball image/material settings, game-item 
 
 This is a partial static graph, not proof of runtime validity. It excludes VBScript, dynamically loaded assets, external components, engine defaults and other references not exposed by these selected fields. A missing catalog match can represent a default or engine-specific convention; investigate before changing it. It cannot prove an asset is unused. Graph calls parse complete image and object streams before paging, so use trusted tables and OS resource controls.
 
+### VBScript analysis (lexical evidence)
+
+Three read-only tools examine embedded VBScript without executing it:
+
+- `vpx_list_script_functions`: lists Sub, Function, Property Get/Let/Set declaration candidates and source lines.
+- `vpx_analyze_event_handlers`: recognizes Sub names with an owner/event suffix and correlates owner prefixes with stored table, game-item and collection names. Duplicate owner names remain ambiguous. Unmatched common event suffixes are candidates for review, not confirmed errors.
+- `vpx_analyze_script_dependencies`: recognizes selected API tokens such as CreateObject, GetObject, PlaySound, StopSound, PlayMusic, DOF, LoadVPM, GetTextFile, Execute and ExecuteGlobal. Simple first string or decimal integer arguments are reported when recognized. Known CreateObject ProgID prefixes give PinMAME, B2S, FlexDMD, UltraDMD or DirectOutput hints.
+
+Example:
+
+```json
+{"path":"MyTable.vpx","query":{"start_line":1,"limit":25}}
+```
+
+Each response identifies its mode as `lexical_candidates`, reports a total match count and a bounded page. Continue using both `next_line` and `next_offset` as `query.start_line` and `query.start_offset`. Explicit continuation lines use the first physical line of the logical statement. The scanner recognizes apostrophe and statement-position Rem comments, quoted strings with doubled quotes, colon separators and whitespace-underscore continuations. The input limit is 8 MiB of decoded script and 4096 tokens per statement; results are limited to 100 rows with 256-byte bounded display fields.
+
+This is not a full VBScript grammar, AST, symbol table, control-flow analysis or runtime resolver. It can miss complex syntax, non-ASCII identifiers, aliases, external files and dynamic expressions. A matching API token may refer to a user-defined name rather than the engine API. No component availability, event binding, script validity, asset usage or DOF device mapping is established. Never execute detected code or COM objects as part of inspection.
+
 ## Example prompts
 
 - “List the VPX files and inspect the newest table's script and game elements.”
@@ -134,6 +155,7 @@ This is a partial static graph, not proof of runtime validity. It excludes VBScr
 - “Compare `Original.vpx` and `Modified.vpx`; summarize the changes and verify their integrity.”
 - “Find large embedded textures and compare their dimensions, formats and references to table objects.”
 - “Inspect flipper materials and global physics settings; identify any stored physics overrides.”
+- “List the script procedures, correlate likely flipper handlers to table objects and report literal DOF and sound references.”
 - “Preview lossless optimization on `MyTable.vpx`; report possible savings, without modifying it.”
 
 ## Trust boundaries
@@ -150,7 +172,7 @@ cargo build
 python tests/smoke.py --server /absolute/path/to/vpx-mcp --vpxtool /absolute/path/to/vpxtool
 ```
 
-The smoke test generates two minimal VPX files using the selected upstream tool and verifies MCP initialization, tool discovery, all CLI mappings (with special handling for valid diagnostic nonzero exits), traversal rejection and SHA-256 preservation after the calls. CI runs on Windows, Linux and macOS. The initial GitHub CI exposed a dependency mismatch. This branch pins matching rmcp/macro releases (3.15.0), adds a direct schemars dependency, and uploads release-mode binaries only after successful smoke tests. The 23-tool revision passed the complete cross-platform workflow. The subsequent asset-catalog test initially failed because a VPin fixture used struct update syntax with a private field; the current branch fixes that fixture. The latest graph revision requires its own successful CI checks.
+The smoke test generates two minimal VPX files using the selected upstream tool and verifies MCP initialization, tool discovery, all CLI mappings (with special handling for valid diagnostic nonzero exits), traversal rejection and SHA-256 preservation after the calls. CI runs on Windows, Linux and macOS. The initial GitHub CI exposed a dependency mismatch. This branch pins matching rmcp/macro releases (3.15.0), adds a direct schemars dependency, and uploads release-mode binaries only after successful smoke tests. The 23-tool revision passed the complete cross-platform workflow. The subsequent asset-catalog test initially failed because a VPin fixture used struct update syntax with a private field; the current branch fixes that fixture. The 34-tool revision requires its own successful CI checks. PR workflows cancel superseded runs to reduce duplicated builds.
 
 ## Upstream projects
 
