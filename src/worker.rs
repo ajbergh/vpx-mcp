@@ -1,5 +1,5 @@
 //! One-shot native parser subprocess. A process boundary is not an OS sandbox.
-use crate::{assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
+use crate::{object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
     references::{self, ReferenceQuery}, script_analysis::{self, ScanQuery}, workspace::Workspace};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -20,6 +20,7 @@ pub enum NativeOp {
     Script { start: usize, limit: usize, query: Option<String> },
     FindItems(ItemQuery),
     GetItem { index: usize },
+    ObjectProperties { index: usize },
     Collections { start: usize, limit: usize },
     Members { index: usize, start: usize, limit: usize },
     Images(AssetQuery),
@@ -126,6 +127,7 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::Script { start, limit, query } => serde_json::to_value(native::script(&path, start, limit, query.as_deref())?)?,
         NativeOp::FindItems(q) => serde_json::to_value(catalog::find_items(&path, &q)?)?,
         NativeOp::GetItem { index } => serde_json::to_value(catalog::get_item(&path, index)?)?,
+        NativeOp::ObjectProperties { index } => serde_json::to_value(object_properties::get(&path, index)?)?,
         NativeOp::Collections { start, limit } => serde_json::to_value(catalog::collections(&path, start, limit)?)?,
         NativeOp::Members { index, start, limit } => serde_json::to_value(catalog::members(&path, index, start, limit)?)?,
         NativeOp::Images(q) => serde_json::to_value(assets::images(&path, &q)?)?,

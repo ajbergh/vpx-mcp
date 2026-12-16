@@ -17,7 +17,7 @@ EXPECTED = {
     'vpx_list_contents', 'vpx_verify_table', 'vpx_audit_table',
     'vpx_compare_tables', 'vpx_optimize_preview', 'vpx_table_summary',
     'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items',
-    'vpx_get_game_item', 'vpx_collection_catalog', 'vpx_get_collection_members',
+    'vpx_get_game_item', 'vpx_get_object_properties', 'vpx_collection_catalog', 'vpx_get_collection_members',
     'vpx_image_catalog', 'vpx_sound_catalog', 'vpx_material_catalog', 'vpx_physics_material_catalog', 'vpx_get_table_settings',
     'vpx_get_dependency_graph', 'vpx_find_asset_references', 'vpx_find_missing_references',
     'vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies',
@@ -122,7 +122,7 @@ def main():
             assert client.call('vpx_version', {})['exit_success']
             tables = client.call('vpx_list_tables', {'limit': 10})['tables']
             assert {t['path'] for t in tables} == {original.name, modified.name}, tables
-            for tool in sorted(EXPECTED - {'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary', 'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items', 'vpx_get_game_item', 'vpx_collection_catalog', 'vpx_get_collection_members', 'vpx_image_catalog', 'vpx_sound_catalog', 'vpx_material_catalog', 'vpx_physics_material_catalog', 'vpx_get_table_settings', 'vpx_get_dependency_graph', 'vpx_find_asset_references', 'vpx_find_missing_references', 'vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies'}):
+            for tool in sorted(EXPECTED - {'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary', 'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items', 'vpx_get_game_item', 'vpx_get_object_properties', 'vpx_collection_catalog', 'vpx_get_collection_members', 'vpx_image_catalog', 'vpx_sound_catalog', 'vpx_material_catalog', 'vpx_physics_material_catalog', 'vpx_get_table_settings', 'vpx_get_dependency_graph', 'vpx_find_asset_references', 'vpx_find_missing_references', 'vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies'}):
                 report = client.call(tool, {'path': original.name})
                 assert not report['truncated'], report
                 # A fresh minimal table may lack a ROM and may contain audit findings.
@@ -146,6 +146,11 @@ def main():
             collections = client.call('vpx_collection_catalog', {'path': original.name})
             assert collections['total_collections'] == summary['stored_collections'], collections
             client.call('vpx_get_game_item', {'path': original.name, 'index': items['total_items']}, expect_error=True)
+            client.call('vpx_get_object_properties', {'path': original.name, 'index': items['total_items']}, expect_error=True)
+            if items['total_items']:
+                props = client.call('vpx_get_object_properties', {'path': original.name, 'index': 0})
+                assert props['schema_version'] == 1 and props['index'] == 0, props
+            client.call('vpx_get_object_properties', {'path': '../outside.vpx', 'index': 0}, expect_error=True)
             client.call('vpx_get_collection_members', {'path': original.name, 'collection_index': collections['total_collections']}, expect_error=True)
             client.call('vpx_find_game_items', {'path': original.name, 'query': {'limit': 26}}, expect_error=True)
             client.call('vpx_collection_catalog', {'path': '../outside.vpx'}, expect_error=True)
@@ -192,7 +197,7 @@ def main():
             assert set(root.iterdir()) == set(hashes), 'Unexpected sidecar files'
         finally:
             client.close()
-    print('PASS: MCP handshake, 34 tools, path checks, worker failure recovery, and unchanged fixture hashes')
+    print('PASS: MCP handshake, 35 tools, path checks, worker failure recovery, and unchanged fixture hashes')
 
 
 if __name__ == '__main__':

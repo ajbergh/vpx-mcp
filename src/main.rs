@@ -7,6 +7,7 @@ mod script_analysis;
 mod server;
 mod workspace;
 mod worker;
+mod object_properties;
 
 use anyhow::Result;
 use rmcp::{ServiceExt, transport::stdio};
