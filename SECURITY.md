@@ -11,3 +11,5 @@ Native VPin parsing has no enforceable runtime or memory deadline. The server li
 Object and collection catalogs bound returned rows and text, but VPin reads complete relevant streams before paging (including primitive mesh data). Indexes and pages are only valid for an unchanged file; no snapshot is taken. Reference matches are stored-name matches, not verified dependency links.
 
 Image and sound catalogs read entire selected asset streams into memory even when only one metadata row is requested. They never send the embedded media or original import paths, but bounded responses do not bound memory usage. Linked images, declared dimensions, extensions and stored physics values are not validated runtime data.
+
+Static reference graph calls load complete image and game-item streams and use in-memory name indexes. The graph is a partial stored-name model, not a runtime resolver; do not automatically delete assets or repair unmatched names based on it. External scripts, runtime defaults and dynamic references are not covered.
