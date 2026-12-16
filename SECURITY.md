@@ -1,0 +1,7 @@
+# Security policy (pre-release)
+
+Run the server only in a trusted local environment with a restricted account, a dedicated table directory and a trusted VPXTool executable. No remote network transport is implemented. Do not rely on MCP read-only hints for enforcement; the actual allowlist and read-only filesystem permissions are the relevant controls. Do not put secrets in the configured directory.
+
+Report vulnerabilities privately to the repository maintainer through GitHub's private vulnerability reporting if enabled, otherwise arrange a private contact before sharing exploit details.
+
+Known limitations: filesystem check/use races, hard links, no parser sandbox, no protection from a malicious configured executable or compromised dependency, limited Windows path handling, and no process-tree sandbox. Table data may include prompt-injection content; clients must treat it as data. No security audit or Windows runtime test has been completed in the authoring environment.

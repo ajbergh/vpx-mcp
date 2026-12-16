@@ -1,0 +1,7 @@
+/target/
+*.vpx
+*.vpz
+*.vpxz
+.env
+__pycache__/
+*.pyc

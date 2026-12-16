@@ -1,0 +1,128 @@
+"""Protocol smoke test; requires a built server and real VPXTool executable."""
+import argparse
+import hashlib
+import json
+import os
+import pathlib
+import queue
+import shutil
+import subprocess
+import tempfile
+import threading
+
+EXPECTED = {
+    'vpx_version', 'vpx_list_tables', 'vpx_get_table_info', 'vpx_get_script',
+    'vpx_get_game_data', 'vpx_list_game_items', 'vpx_list_images', 'vpx_list_sounds',
+    'vpx_list_materials', 'vpx_list_collections', 'vpx_get_rom_name',
+    'vpx_list_contents', 'vpx_verify_table', 'vpx_audit_table',
+    'vpx_compare_tables', 'vpx_optimize_preview',
+}
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class Client:
+    def __init__(self, server, env):
+        self.process = subprocess.Popen([server], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        text=True, encoding='utf-8', env=env, bufsize=1)
+        self.incoming = queue.Queue()
+        self.request_id = 0
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        for line in self.process.stdout:
+            self.incoming.put(line)
+        self.incoming.put(None)
+
+    def send(self, message):
+        self.process.stdin.write(json.dumps({'jsonrpc': '2.0', **message}) + '\n')
+        self.process.stdin.flush()
+
+    def request(self, method, params):
+        self.request_id += 1
+        self.send({'id': self.request_id, 'method': method, 'params': params})
+        while True:
+            line = self.incoming.get(timeout=140)
+            if line is None:
+                raise RuntimeError('MCP server exited before replying')
+            message = json.loads(line)
+            if message.get('id') == self.request_id:
+                return message
+
+    def call(self, name, arguments, expect_error=False):
+        reply = self.request('tools/call', {'name': name, 'arguments': arguments})
+        if expect_error:
+            assert 'error' in reply or reply.get('result', {}).get('isError'), reply
+            return
+        assert 'error' not in reply, reply
+        result = reply['result']
+        assert not result.get('isError'), result
+        if 'structuredContent' in result:
+            return result['structuredContent']
+        return json.loads(result['content'][0]['text'])
+
+    def close(self):
+        self.process.stdin.close()
+        try:
+            self.process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+        self.process.stdout.close()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    binary = 'vpx-mcp.exe' if os.name == 'nt' else 'vpx-mcp'
+    parser.add_argument('--server', default=str(pathlib.Path('target/debug') / binary))
+    parser.add_argument('--vpxtool', default=shutil.which('vpxtool'))
+    args = parser.parse_args()
+    if not args.vpxtool:
+        parser.error('vpxtool not found; supply --vpxtool')
+    server = str(pathlib.Path(args.server).resolve(strict=True))
+    vpxtool = str(pathlib.Path(args.vpxtool).resolve(strict=True))
+    with tempfile.TemporaryDirectory() as directory:
+        root = pathlib.Path(directory)
+        original = root / 'Test Table.vpx'
+        modified = root / 'Copy.vpx'
+        subprocess.run([vpxtool, 'new', str(original)], check=True, timeout=120)
+        shutil.copyfile(original, modified)
+        hashes = {p: digest(p) for p in (original, modified)}
+        client = Client(server, {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPXTOOL_PATH': vpxtool})
+        try:
+            init = client.request('initialize', {'protocolVersion': '2025-11-25', 'capabilities': {},
+                                                'clientInfo': {'name': 'smoke', 'version': '0.1'}})
+            assert 'result' in init, init
+            client.send({'method': 'notifications/initialized'})
+            listed = client.request('tools/list', {})['result']['tools']
+            assert {tool['name'] for tool in listed} == EXPECTED, listed
+            assert all(tool['inputSchema']['type'] == 'object' for tool in listed), listed
+            assert client.call('vpx_version', {})['exit_success']
+            tables = client.call('vpx_list_tables', {'limit': 10})['tables']
+            assert {t['path'] for t in tables} == {original.name, modified.name}, tables
+            for tool in sorted(EXPECTED - {'vpx_version', 'vpx_list_tables', 'vpx_compare_tables'}):
+                report = client.call(tool, {'path': original.name})
+                assert not report['truncated'], report
+                # A fresh minimal table may lack a ROM and may contain audit findings.
+                if tool in {'vpx_audit_table', 'vpx_verify_table', 'vpx_get_rom_name'}:
+                    assert report['exit_code'] in {0, 1}, report
+                    assert 'unrecognized subcommand' not in report['stderr'].lower(), report
+                    assert 'unexpected argument' not in report['stderr'].lower(), report
+                else:
+                    assert report['exit_success'], report
+            comparison = client.call('vpx_compare_tables', {'original': original.name, 'modified': modified.name})
+            assert comparison['exit_success'], comparison
+            client.call('vpx_get_script', {'path': '../outside.vpx'}, expect_error=True)
+            client.call('vpx_get_script', {'path': str(original)}, expect_error=True)
+            client.call('vpx_get_script', {'path': 'missing.vpx'}, expect_error=True)
+            assert all(digest(p) == before for p, before in hashes.items()), 'Table changed during read-only smoke test'
+            assert set(root.iterdir()) == set(hashes), 'Unexpected sidecar files'
+        finally:
+            client.close()
+    print('PASS: MCP handshake, 16 tools, path checks, and unchanged fixture hashes')
+
+
+if __name__ == '__main__':
+    main()

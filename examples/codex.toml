@@ -1,0 +1,5 @@
+[mcp_servers.vpx]
+command = 'C:\Tools\vpx-mcp\target\release\vpx-mcp.exe'
+[mcp_servers.vpx.env]
+VPX_TABLES_ROOT = 'D:\VPX-Development\Tables'
+VPXTOOL_PATH = 'C:\Tools\vpxtool.exe'

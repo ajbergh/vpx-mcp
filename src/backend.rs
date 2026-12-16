@@ -1,0 +1,163 @@
+use anyhow::{Context, Result, bail};
+use rmcp::schemars::JsonSchema;
+use serde::Serialize;
+use serde_json::Value;
+use std::{path::{Path, PathBuf}, process::Stdio, sync::Arc, time::Duration};
+use tokio::{io::{AsyncRead, AsyncReadExt}, process::Command, sync::Semaphore, time::timeout};
+
+const OUTPUT_LIMIT: usize = 512 * 1024;
+const TIMEOUT_SECS: u64 = 120;
+
+#[derive(Debug, Clone, Copy)]
+pub enum Operation {
+    Version,
+    Info,
+    Script,
+    GameData,
+    GameItems,
+    Images,
+    Sounds,
+    Materials,
+    Collections,
+    RomName,
+    Contents,
+    Verify,
+    Audit,
+    Compare,
+    OptimizePreview,
+}
+
+impl Operation {
+    fn args(self) -> &'static [&'static str] {
+        match self {
+            Self::Version => &["--version"],
+            Self::Info => &["info", "show"],
+            Self::Script => &["script", "show"],
+            Self::GameData => &["gamedata", "show"],
+            Self::GameItems => &["gameitems", "list"],
+            Self::Images => &["images", "list"],
+            Self::Sounds => &["sounds", "list"],
+            Self::Materials => &["materials", "list"],
+            Self::Collections => &["collections", "list"],
+            Self::RomName => &["romname"],
+            Self::Contents => &["ls"],
+            Self::Verify => &["verify", "--json"],
+            Self::Audit => &["audit"],
+            Self::Compare => &["table", "diff"],
+            Self::OptimizePreview => &["optimize", "--dry-run"],
+        }
+    }
+
+    fn expected_paths(self) -> usize {
+        match self {
+            Self::Version => 0,
+            Self::Compare => 2,
+            _ => 1,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CommandReport {
+    pub command: String,
+    pub exit_code: Option<i32>,
+    /// True only when the subprocess exited with code 0; not a gameplay guarantee.
+    pub exit_success: bool,
+    /// Interprets expected diagnostic exits without claiming that every code 1 is a finding.
+    pub status: String,
+    pub stdout: String,
+    pub stderr: String,
+    pub truncated: bool,
+    /// Parsed JSON when stdout is a complete valid JSON document; otherwise null.
+    pub json: Option<Value>,
+}
+
+#[derive(Clone)]
+pub struct Backend {
+    exe: PathBuf,
+    slots: Arc<Semaphore>,
+}
+
+impl Backend {
+    pub fn new(exe: &Path) -> Result<Self> {
+        if !exe.is_absolute() {
+            bail!("VPXTOOL_PATH must be an absolute path to the trusted executable");
+        }
+        let exe = dunce::canonicalize(exe).context("Cannot resolve VPXTOOL_PATH")?;
+        if !exe.is_file() {
+            bail!("VPXTOOL_PATH must point to a file");
+        }
+        #[cfg(windows)]
+        if !exe.extension().and_then(|x| x.to_str()).is_some_and(|x| x.eq_ignore_ascii_case("exe")) {
+            bail!("VPXTOOL_PATH must point to a native .exe, not a batch file");
+        }
+        Ok(Self { exe, slots: Arc::new(Semaphore::new(2)) })
+    }
+
+    pub async fn run(&self, operation: Operation, paths: &[PathBuf]) -> Result<CommandReport> {
+        if paths.len() != operation.expected_paths() {
+            bail!("Internal operation argument mismatch");
+        }
+        let _permit = self.slots.try_acquire().context("Server busy; retry after an active operation completes")?;
+        let mut cmd = Command::new(&self.exe);
+        cmd.args(operation.args()).args(paths)
+            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
+            .env("NO_COLOR", "1").env("CLICOLOR", "0").env("RUST_LOG", "warn")
+            .kill_on_drop(true);
+        let mut child = cmd.spawn().context("Failed to start vpxtool")?;
+        let stdout = child.stdout.take().context("Missing stdout pipe")?;
+        let stderr = child.stderr.take().context("Missing stderr pipe")?;
+        let (exit, (out, out_cut), (err, err_cut)) = timeout(Duration::from_secs(TIMEOUT_SECS), async move {
+            tokio::try_join!(child.wait(), read_bounded(stdout), read_bounded(stderr))
+        }).await.context("vpxtool timed out")??;
+        let exit_code = exit.code();
+        let truncated = out_cut || err_cut;
+        let json = if !out_cut { serde_json::from_slice(&out).ok() } else { None };
+        let status = if exit.success() {
+            "completed"
+        } else if exit_code == Some(1) && matches!(operation, Operation::Audit | Operation::Compare | Operation::Verify) {
+            "diagnostic_nonzero_review_output"
+        } else {
+            "command_failed"
+        };
+        Ok(CommandReport {
+            command: operation.args().join(" "), exit_code, exit_success: exit.success(), status: status.into(),
+            stdout: String::from_utf8_lossy(&out).into_owned(), stderr: String::from_utf8_lossy(&err).into_owned(),
+            truncated, json,
+        })
+    }
+}
+
+async fn read_bounded(mut input: impl AsyncRead + Unpin) -> std::io::Result<(Vec<u8>, bool)> {
+    let mut result = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let mut truncated = false;
+    loop {
+        let n = input.read(&mut chunk).await?;
+        if n == 0 { break; }
+        let retain = n.min(OUTPUT_LIMIT.saturating_sub(result.len()));
+        result.extend_from_slice(&chunk[..retain]);
+        truncated |= retain < n;
+    }
+    Ok((result, truncated))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_always_passes_dry_run() {
+        assert_eq!(Operation::OptimizePreview.args(), &["optimize", "--dry-run"]);
+        assert_eq!(Operation::Compare.expected_paths(), 2);
+    }
+
+    #[tokio::test]
+    async fn bounds_output() -> Result<()> {
+        let bytes = vec![b'x'; OUTPUT_LIMIT + 99];
+        let (captured, truncated) = read_bounded(bytes.as_slice()).await?;
+        assert_eq!(captured.len(), OUTPUT_LIMIT);
+        assert!(truncated);
+        Ok(())
+    }
+}

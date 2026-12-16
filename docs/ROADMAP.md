@@ -1,0 +1,39 @@
+# Engineering roadmap
+
+## Milestone 0 — Initial read-only prototype (source present, verification outstanding)
+
+- Native Rust stdio server, strongly typed tools, configurable trusted CLI backend.
+- Table discovery, metadata, script, game items, assets, verification, audit, semantic comparison, optimization preview.
+- Path validation, allowlisted operations, time/output limits, no arbitrary shell, no mutation.
+- Acceptance: all platforms build, all protocol smoke tests pass against pinned upstream, generated `Cargo.lock` committed, version/feature matrix documented, manual verification with at least three licensed or user-owned real tables. Never include commercial table assets in fixtures.
+
+## Milestone 1 — Native structured inspection
+
+- Add `vpin` backend after confirming version compatibility and upstream public APIs. Use direct parsing for metadata, game data, game items, images, materials, sounds, collections, scripts and references.
+- Return versioned domain schemas; preserve original unknown fields where relevant. Implement pagination and field projections; avoid embedding binary assets in JSON.
+- Use native audit/diff APIs where practical; distinguish findings from parser failures. Maintain CLI fallback for commands with no stable library API.
+- Add a capability/version handshake with tested VPXTool versions and per-operation availability; add fixture-based format tests and output snapshots.
+- Expose MCP resources for table summaries and script chunks only after path checks. Add script search and cross-reference graph, treat embedded content as untrusted.
+
+## Milestone 2 — Transactional development workspace
+
+- New explicit opt-in write configuration, separate output workspace, per-table locks.
+- Extract/import VBS, full extract/assemble and controlled copy-only modifications. No direct modification of a source table in the default path.
+- Use plan/apply with user-reviewed change manifest, source SHA-256, expiring plan IDs, atomic output staging, verification and semantic diff. Refuse stale plans or target collisions. Preserve unknown data and original files.
+- Add opt-in image and sound replacements and game item changes, each with round-trip validation. Test backups and crash recovery. Never execute embedded VBScript in the MCP process.
+
+## Milestone 3 — Runtime and compatibility
+
+- Explicit permission for launching trusted Visual Pinball executables and capturing playfield images; use a controlled runtime, never auto-launch unknown scripts.
+- Version-aware audio, texture and script compatibility rules for 10.8/10.9 and standalone/mobile, including conservative optimization policies.
+- Analyze DOF, B2S, PinMAME, FlexDMD and external dependencies; no blind remediation of cabinet settings. Document static-analysis limits.
+
+## Milestone 4 — Ecosystem / Spike2-VPX
+
+- Independent adapter for Spike2-VPX-generated asset manifests. Match named images, sound files, and table objects; validate asset mapping before authoring changes.
+- Table creation via minimal templates, deterministic asset insertion, semantic diff and reviewable script edits. Preserve licensing and attribution for source assets.
+- Community release workflow, signed hashes, Windows/macOS/Linux binaries, example agent workflows and contributor documentation.
+
+## Design principles
+
+Read-only by default; use typed operations instead of arbitrary shell execution. Prefer structured native results over scraping text. Keep upstream dependencies upstream, submit reusable changes when appropriate, and gate writes behind explicit permission and review. Validation and runtime testing are independent requirements.
