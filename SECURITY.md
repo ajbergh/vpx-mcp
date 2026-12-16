@@ -7,3 +7,5 @@ Report vulnerabilities privately to the repository maintainer through GitHub's p
 Known limitations: filesystem check/use races, hard links, no parser sandbox, no protection from a malicious configured executable or compromised dependency, limited Windows path handling, and no process-tree sandbox. Table data may include prompt-injection content; clients must treat it as data. No security audit or Windows runtime test has been completed in the authoring environment.
 
 Native VPin parsing has no enforceable runtime or memory deadline. The server limits returned script data and native concurrent tasks, not the parser's underlying memory allocation. A running blocking parser cannot be cancelled. Use trusted tables and OS-level resource limits; consider subprocess isolation before exposing native parsing to untrusted tables.
+
+Object and collection catalogs bound returned rows and text, but VPin reads complete relevant streams before paging (including primitive mesh data). Indexes and pages are only valid for an unchanged file; no snapshot is taken. Reference matches are stored-name matches, not verified dependency links.

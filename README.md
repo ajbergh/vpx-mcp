@@ -4,7 +4,7 @@ Local Model Context Protocol server for AI-assisted Visual Pinball table inspect
 
 ## Status
 
-This starter source implements 19 MCP tools using the official Rust SDK (`rmcp`) a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The initial source was prepared without a Rust compiler in the authoring environment; compile and run the included tests before use. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+This starter source implements 23 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The initial source was prepared without a Rust compiler in the authoring environment; compile and run the included tests before use. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -54,6 +54,10 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_table_summary` | Native VPin: metadata, stored counts and script size |
 | `vpx_read_script_page` | Native VPin: numbered script pages |
 | `vpx_search_script` | Native VPin: literal script search |
+| `vpx_find_game_items` | Native VPin: paginated object search with name, type and reference filters |
+| `vpx_get_game_item` | Native VPin: object metadata and references by file index |
+| `vpx_collection_catalog` | Native VPin: collection metadata and event flags |
+| `vpx_get_collection_members` | Native VPin: ordered member names by collection index |
 | `vpx_version` | `vpxtool --version` |
 | `vpx_list_tables` | Bounded filesystem discovery |
 | `vpx_get_table_info` | `info show` |
@@ -76,6 +80,16 @@ The JSON report includes `command`, `exit_code`, `exit_success`, `status`, `stdo
 Native tools return versioned JSON objects rather than CLI envelopes. Script pages return at most 200 lines, each capped at 1024 UTF-8 bytes (with explicit truncation flags). Continue with `next_line`. Search is ASCII case-insensitive and may match comments or strings; it does not parse or execute VBScript. The summary reports counts stored in GameData, not independently verified stream counts. Native inspection uses two concurrent blocking tasks; an executing parser cannot be cancelled.
 
 Example: call `vpx_search_script` with `{"path":"MyTable.vpx","query":"PlaySound","limit":50}`. Follow `next_line` as `start_line` to get additional matches.
+
+### Native object and collection catalogs
+
+Search by object name, exact type or exact referenced image, material, physics material or part group:
+
+```json
+{"path":"MyTable.vpx","query":{"item_type":"Flipper","reference":"Rubber","limit":10}}
+```
+
+The filters are combined with AND and match ASCII case-insensitively. Results include zero-based file indexes, visibility, lock state, editor layer, part group and asset references. Use the same filters and `next_index` as `query.start_index` for the next page. `vpx_get_game_item` accepts `path` and `index` to retrieve the same structured row. Indexes are not persistent identities; do not reuse them after the file changes. The item page limit is 25; collection and member pages allow 100. Strings are capped at 256 UTF-8 bytes and each item reference list at 16 entries, with explicit truncation indicators. The catalogs expose stored references, not proof of their validity or all type-specific properties. Collection members preserve file order and event-handling flags; they are not resolved against game items. All pages reparse the relevant streams and may allocate meshes or other object data internally, even though binary media are never returned.
 
 ## Example prompts
 

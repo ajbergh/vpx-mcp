@@ -2,18 +2,19 @@
 
 ## Milestone 0 — Initial read-only prototype (CI remediation in progress)
 
-- Initial CI exposed missing direct schemars dependency and mismatched rmcp/macro versions. The feature branch addresses both, tests release binaries, and uploads artifacts on successful smoke tests. All three platforms and a committed lockfile remain acceptance gates.
+- Initial CI exposed missing direct schemars dependency and mismatched rmcp/macro versions. The feature branch addresses both, tests release binaries, and uploads artifacts on successful smoke tests. The previous feature head passed cargo test on Linux and macOS and release compilation on Linux; full smoke results and Windows validation remained pending when checked. All three platforms and a committed lockfile remain acceptance gates.
 
 - Native Rust stdio server, strongly typed tools, configurable trusted CLI backend.
 - Table discovery, metadata, script, game items, assets, verification, audit, semantic comparison, optimization preview.
 - Path validation, allowlisted operations, time/output limits, no arbitrary shell, no mutation.
 - Acceptance: all platforms build, all protocol smoke tests pass against pinned upstream, generated `Cargo.lock` committed, version/feature matrix documented, manual verification with at least three licensed or user-owned real tables. Never include commercial table assets in fixtures.
 
-## Milestone 1 — Native structured inspection (first slice implemented; CI pending)
+## Milestone 1 — Native structured inspection (summary, script and object/collection catalogs implemented; full CI pending)
 
 - First slice: selective VPin summary, script paging and literal search, with versioned structured results and unit/protocol tests. No table writes.
 
-- Extend the pinned `vpin` backend to typed game data, game items, images, materials, sounds, collections and references. Evaluate isolated parser execution for untrusted inputs.
+- Implemented paginated native object search (name/type/reference), object lookup by file-order index, collection catalog and ordered member lookup with event flags. Added in-memory and generated VPX fixture tests, including byte-for-byte preservation. Native indexes are revision-local.
+- Next: typed game settings, image/sound/material catalogs, richer per-object properties, reference resolution and dependency graph. Evaluate isolated parser execution for untrusted inputs before adding media-heavy operations.
 - Return versioned domain schemas; preserve original unknown fields where relevant. Implement pagination and field projections; avoid embedding binary assets in JSON.
 - Use native audit/diff APIs where practical; distinguish findings from parser failures. Maintain CLI fallback for commands with no stable library API.
 - Add a capability/version handshake with tested VPXTool versions and per-operation availability; add fixture-based format tests and output snapshots.
