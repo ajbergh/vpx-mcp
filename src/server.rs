@@ -1,4 +1,4 @@
-use crate::{catalog::{self, ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{self, ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{assets::{self, AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{self, ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{self, ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::Deserialize;
@@ -85,6 +85,14 @@ struct MembersRequest {
     limit: Option<usize>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AssetRequest {
+    path: String,
+    /// Optional name filter and source-index pagination.
+    query: Option<AssetQuery>,
+}
+
 #[derive(Clone)]
 pub struct VpxServer {
     workspace: Workspace,
@@ -165,6 +173,31 @@ impl VpxServer {
     #[tool(description = "Read ordered collection members by collection index, with pagination. Member names are stored references, not validated objects.", annotations(read_only_hint = true))]
     async fn vpx_get_collection_members(&self, Parameters(req): Parameters<MembersRequest>) -> Result<Json<MemberPage>, ErrorData> {
         self.native_read(req.path, move |path| catalog::members(&path, req.collection_index, req.start_index.unwrap_or(0), req.limit.unwrap_or(50))).await
+    }
+
+    #[tool(description = "Structured embedded image metadata: stored dimensions, import extension, linked state and inline payload sizes. No image bytes returned.", annotations(read_only_hint = true))]
+    async fn vpx_image_catalog(&self, Parameters(req): Parameters<AssetRequest>) -> Result<Json<AssetPage<ImageRow>>, ErrorData> {
+        self.native_read(req.path, move |path| assets::images(&path, &req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Structured sound metadata: payload sizes, stored routing, offsets and WAV headers when applicable. No audio bytes returned.", annotations(read_only_hint = true))]
+    async fn vpx_sound_catalog(&self, Parameters(req): Parameters<AssetRequest>) -> Result<Json<AssetPage<SoundRow>>, ErrorData> {
+        self.native_read(req.path, move |path| assets::sounds(&path, &req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Paginated native rendering material catalog. Reports modern or legacy storage, not runtime rendering behavior.", annotations(read_only_hint = true))]
+    async fn vpx_material_catalog(&self, Parameters(req): Parameters<AssetRequest>) -> Result<Json<AssetPage<MaterialRow>>, ErrorData> {
+        self.native_read(req.path, move |path| assets::materials(&path, &req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Paginated physics material catalog: stored elasticity, falloff, friction and scatter. Reports modern or legacy storage.", annotations(read_only_hint = true))]
+    async fn vpx_physics_material_catalog(&self, Parameters(req): Parameters<AssetRequest>) -> Result<Json<AssetPage<PhysicsRow>>, ErrorData> {
+        self.native_read(req.path, move |path| assets::physics_materials(&path, &req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Structured stored playfield dimensions, physics profile and global settings. Does not resolve runtime INI overrides.", annotations(read_only_hint = true))]
+    async fn vpx_get_table_settings(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<TableSettings>, ErrorData> {
+        self.native_read(req.path, |path| assets::settings(&path)).await
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]

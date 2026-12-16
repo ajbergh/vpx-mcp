@@ -18,6 +18,7 @@ EXPECTED = {
     'vpx_compare_tables', 'vpx_optimize_preview', 'vpx_table_summary',
     'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items',
     'vpx_get_game_item', 'vpx_collection_catalog', 'vpx_get_collection_members',
+    'vpx_image_catalog', 'vpx_sound_catalog', 'vpx_material_catalog', 'vpx_physics_material_catalog', 'vpx_get_table_settings',
 }
 
 
@@ -104,7 +105,7 @@ def main():
             assert client.call('vpx_version', {})['exit_success']
             tables = client.call('vpx_list_tables', {'limit': 10})['tables']
             assert {t['path'] for t in tables} == {original.name, modified.name}, tables
-            for tool in sorted(EXPECTED - {'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary', 'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items', 'vpx_get_game_item', 'vpx_collection_catalog', 'vpx_get_collection_members'}):
+            for tool in sorted(EXPECTED - {'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary', 'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items', 'vpx_get_game_item', 'vpx_collection_catalog', 'vpx_get_collection_members', 'vpx_image_catalog', 'vpx_sound_catalog', 'vpx_material_catalog', 'vpx_physics_material_catalog', 'vpx_get_table_settings'}):
                 report = client.call(tool, {'path': original.name})
                 assert not report['truncated'], report
                 # A fresh minimal table may lack a ROM and may contain audit findings.
@@ -131,6 +132,17 @@ def main():
             client.call('vpx_get_collection_members', {'path': original.name, 'collection_index': collections['total_collections']}, expect_error=True)
             client.call('vpx_find_game_items', {'path': original.name, 'query': {'limit': 26}}, expect_error=True)
             client.call('vpx_collection_catalog', {'path': '../outside.vpx'}, expect_error=True)
+            for tool, expected_count in [('vpx_image_catalog', summary['stored_images']),
+                                         ('vpx_sound_catalog', summary['stored_sounds'])]:
+                result = client.call(tool, {'path': original.name})
+                assert result['schema_version'] == 1 and result['total_entries'] == expected_count, result
+            for tool in ('vpx_material_catalog', 'vpx_physics_material_catalog'):
+                result = client.call(tool, {'path': original.name})
+                assert result['schema_version'] == 1 and 'source' in result, result
+            settings = client.call('vpx_get_table_settings', {'path': original.name})
+            assert settings['schema_version'] == 1 and 'override_physics' in settings, settings
+            client.call('vpx_image_catalog', {'path': original.name, 'query': {'limit': 101}}, expect_error=True)
+            client.call('vpx_sound_catalog', {'path': '../outside.vpx'}, expect_error=True)
             comparison = client.call('vpx_compare_tables', {'original': original.name, 'modified': modified.name})
             assert comparison['exit_success'], comparison
             client.call('vpx_get_script', {'path': '../outside.vpx'}, expect_error=True)
@@ -140,7 +152,7 @@ def main():
             assert set(root.iterdir()) == set(hashes), 'Unexpected sidecar files'
         finally:
             client.close()
-    print('PASS: MCP handshake, 23 tools, path checks, and unchanged fixture hashes')
+    print('PASS: MCP handshake, 28 tools, path checks, and unchanged fixture hashes')
 
 
 if __name__ == '__main__':

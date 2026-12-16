@@ -1,6 +1,7 @@
 mod backend;
 mod native;
 mod catalog;
+mod assets;
 mod server;
 mod workspace;
 
