@@ -1,10 +1,10 @@
 //! Selective read-only parsing. No asset decoding or script execution.
 use anyhow::{Context, Result, bail};
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Summary {
     pub schema_version: u32,
     pub format_version: String,
@@ -22,14 +22,14 @@ pub struct Summary {
     pub script_lines: usize,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ScriptLine {
     pub line: usize,
     pub text: String,
     pub truncated: bool,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ScriptPage {
     pub schema_version: u32,
     pub total_lines: usize,

@@ -24,7 +24,7 @@ pub enum Resolution {
     CatalogUnavailable,
 }
 
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReferenceQuery {
     pub target_kind: Option<Kind>,
@@ -39,7 +39,7 @@ pub struct ReferenceQuery {
     pub limit: Option<usize>,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Edge {
     pub index: usize,
     pub source_kind: String,
@@ -56,7 +56,7 @@ pub struct Edge {
     pub truncated: bool,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ReferencePage {
     pub schema_version: u32,
     pub total_edges: usize,

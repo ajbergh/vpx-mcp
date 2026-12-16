@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use vpin::vpx::{self, collection::Collection, gameitem::GameItemEnum};
 
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ItemQuery {
     /// ASCII case-insensitive substring of the object name.
@@ -20,7 +20,7 @@ pub struct ItemQuery {
     pub limit: Option<usize>,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Item {
     pub index: usize,
     pub name: String,
@@ -37,7 +37,7 @@ pub struct Item {
     pub truncated: bool,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ItemPage {
     pub schema_version: u32,
     pub total_items: usize,
@@ -45,13 +45,13 @@ pub struct ItemPage {
     pub next_index: Option<usize>,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ItemDetail {
     pub schema_version: u32,
     pub item: Item,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct CollectionInfo {
     pub index: usize,
     pub name: String,
@@ -62,7 +62,7 @@ pub struct CollectionInfo {
     pub group_elements: bool,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct CollectionPage {
     pub schema_version: u32,
     pub total_collections: usize,
@@ -70,14 +70,14 @@ pub struct CollectionPage {
     pub next_index: Option<usize>,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Member {
     pub index: usize,
     pub name: String,
     pub truncated: bool,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct MemberPage {
     pub schema_version: u32,
     pub collection: CollectionInfo,

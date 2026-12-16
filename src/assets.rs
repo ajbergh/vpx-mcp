@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use vpin::vpx::{self, gamedata::GameData, image::ImageData, sound::SoundData};
 
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AssetQuery {
     /// ASCII case-insensitive literal substring of the asset name.
@@ -16,7 +16,7 @@ pub struct AssetQuery {
     pub limit: Option<usize>,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct AssetPage<T> {
     pub schema_version: u32,
     /// Storage representation, e.g. modern combined or legacy split materials.
@@ -26,7 +26,7 @@ pub struct AssetPage<T> {
     pub next_index: Option<usize>,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ImageRow {
     pub index: usize,
     pub name: String,
@@ -44,7 +44,7 @@ pub struct ImageRow {
     pub truncated: bool,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct WavHeader {
     pub format_tag: u16,
     pub channels: u16,
@@ -52,7 +52,7 @@ pub struct WavHeader {
     pub bits_per_sample: u16,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct SoundRow {
     pub index: usize,
     pub name: String,
@@ -68,7 +68,7 @@ pub struct SoundRow {
     pub truncated: bool,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct MaterialRow {
     pub index: usize,
     pub name: String,
@@ -80,7 +80,7 @@ pub struct MaterialRow {
     pub truncated: bool,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct PhysicsRow {
     pub index: usize,
     pub name: String,
@@ -91,7 +91,7 @@ pub struct PhysicsRow {
     pub truncated: bool,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct TableSettings {
     pub schema_version: u32,
     pub left_vpu: Option<f32>,

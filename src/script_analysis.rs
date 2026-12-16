@@ -8,7 +8,7 @@ use vpin::vpx;
 const MAX_SCRIPT: usize = 8 * 1024 * 1024;
 const MAX_STATEMENT_TOKENS: usize = 4096;
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Page<T> {
     pub schema_version: u32,
     pub analysis_mode: String,
@@ -21,7 +21,7 @@ pub struct Page<T> {
     pub next_offset: Option<usize>,
 }
 
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ScanQuery {
     pub start_line: Option<usize>,
@@ -38,7 +38,7 @@ impl ScanQuery {
     }
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Procedure {
     pub line: usize,
     pub name: String,
@@ -46,7 +46,7 @@ pub struct Procedure {
     pub truncated: bool,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Event {
     pub line: usize,
     pub procedure: String,
@@ -58,7 +58,7 @@ pub struct Event {
     pub truncated: bool,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Dependency {
     pub line: usize,
     pub api: String,

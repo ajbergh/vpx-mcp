@@ -1,0 +1,198 @@
+//! One-shot native parser subprocess. A process boundary is not an OS sandbox.
+use crate::{assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
+    references::{self, ReferenceQuery}, script_analysis::{self, ScanQuery}, workspace::Workspace};
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use std::{env, io::{Read, Write}, path::PathBuf, process::Stdio, sync::Arc, time::Duration};
+use tokio::{io::{AsyncRead, AsyncReadExt, AsyncWriteExt}, process::Command,
+    sync::Semaphore, time::timeout};
+
+const MAX_REQUEST: usize = 64 * 1024;
+const MAX_RESPONSE: usize = 4 * 1024 * 1024;
+const MAX_STDERR: usize = 16 * 1024;
+const DEADLINE: Duration = Duration::from_secs(120);
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "operation", content = "arguments", rename_all = "snake_case")]
+pub enum NativeOp {
+    Summary,
+    Script { start: usize, limit: usize, query: Option<String> },
+    FindItems(ItemQuery),
+    GetItem { index: usize },
+    Collections { start: usize, limit: usize },
+    Members { index: usize, start: usize, limit: usize },
+    Images(AssetQuery),
+    Sounds(AssetQuery),
+    Materials(AssetQuery),
+    PhysicsMaterials(AssetQuery),
+    Settings,
+    Graph(ReferenceQuery),
+    Reverse(ReferenceQuery),
+    Missing(ReferenceQuery),
+    Procedures(ScanQuery),
+    Events(ScanQuery),
+    Dependencies(ScanQuery),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    path: String,
+    op: NativeOp,
+}
+
+#[derive(Clone)]
+pub struct Worker {
+    exe: PathBuf,
+    slots: Arc<Semaphore>,
+}
+
+impl Worker {
+    pub fn new() -> Result<Self> {
+        let exe = dunce::canonicalize(env::current_exe()?)?;
+        Ok(Self { exe, slots: Arc::new(Semaphore::new(2)) })
+    }
+
+    pub async fn run<T: DeserializeOwned>(&self, path: String, op: NativeOp) -> Result<T> {
+        let request = serde_json::to_vec(&Request { path, op })?;
+        if request.len() > MAX_REQUEST { bail!("Native worker request exceeds limit"); }
+        let _permit = self.slots.try_acquire().context("Native inspection busy; retry later")?;
+        let mut command = Command::new(&self.exe);
+        command.arg("--native-worker");
+        let output = run_child(command, request, DEADLINE).await?;
+        serde_json::from_slice(&output).context("Invalid native worker response")
+    }
+}
+
+async fn run_child(mut command: Command, request: Vec<u8>, deadline: Duration) -> Result<Vec<u8>> {
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = command.spawn().context("Cannot start native worker")?;
+    let mut input = child.stdin.take().context("Missing worker stdin")?;
+    let stdout = child.stdout.take().context("Missing worker stdout")?;
+    let stderr = child.stderr.take().context("Missing worker stderr")?;
+    // Drain pipes concurrently, including after reaching the capture limit, to avoid deadlock.
+    let exchange = timeout(deadline, async {
+        tokio::try_join!(
+            async move { input.write_all(&request).await?; input.shutdown().await },
+            child.wait(),
+            read_bounded(stdout, MAX_RESPONSE),
+            read_bounded(stderr, MAX_STDERR)
+        )
+    }).await;
+    let (_, status, (out, out_cut), (err, err_cut)) = match exchange {
+        Ok(Ok(result)) => result,
+        other => {
+            // Also kill on pipe errors, not just deadline expiry.
+            let _ = child.start_kill();
+            let _ = timeout(Duration::from_secs(2), child.wait()).await;
+            match other {
+                Err(_) => bail!("Native worker timed out"),
+                Ok(Err(e)) => return Err(e).context("Native worker I/O failed"),
+                Ok(Ok(_)) => unreachable!(),
+            }
+        }
+    };
+    if !status.success() {
+        let diagnostic = String::from_utf8_lossy(&err);
+        bail!("Native worker failed ({status}): {diagnostic}{}", if err_cut { " [truncated]" } else { "" });
+    }
+    if out_cut { bail!("Native worker response exceeds limit"); }
+    Ok(out)
+}
+
+async fn read_bounded(mut reader: impl AsyncRead + Unpin, limit: usize) -> std::io::Result<(Vec<u8>, bool)> {
+    let mut output = Vec::new();
+    let mut buffer = [0u8; 8192];
+    let mut cut = false;
+    loop {
+        let n = reader.read(&mut buffer).await?;
+        if n == 0 { break; }
+        let keep = n.min(limit.saturating_sub(output.len()));
+        output.extend_from_slice(&buffer[..keep]);
+        cut |= keep < n;
+    }
+    Ok((output, cut))
+}
+
+fn execute(request: Request) -> Result<Value> {
+    // Revalidate in the worker; never trust a caller-supplied absolute path.
+    let root = PathBuf::from(env::var_os("VPX_TABLES_ROOT").context("Set VPX_TABLES_ROOT")?);
+    let workspace = Workspace::new(&root)?;
+    let path = workspace.resolve(&request.path)?;
+    let value = match request.op {
+        NativeOp::Summary => serde_json::to_value(native::summary(&path)?)?,
+        NativeOp::Script { start, limit, query } => serde_json::to_value(native::script(&path, start, limit, query.as_deref())?)?,
+        NativeOp::FindItems(q) => serde_json::to_value(catalog::find_items(&path, &q)?)?,
+        NativeOp::GetItem { index } => serde_json::to_value(catalog::get_item(&path, index)?)?,
+        NativeOp::Collections { start, limit } => serde_json::to_value(catalog::collections(&path, start, limit)?)?,
+        NativeOp::Members { index, start, limit } => serde_json::to_value(catalog::members(&path, index, start, limit)?)?,
+        NativeOp::Images(q) => serde_json::to_value(assets::images(&path, &q)?)?,
+        NativeOp::Sounds(q) => serde_json::to_value(assets::sounds(&path, &q)?)?,
+        NativeOp::Materials(q) => serde_json::to_value(assets::materials(&path, &q)?)?,
+        NativeOp::PhysicsMaterials(q) => serde_json::to_value(assets::physics_materials(&path, &q)?)?,
+        NativeOp::Settings => serde_json::to_value(assets::settings(&path)?)?,
+        NativeOp::Graph(q) => serde_json::to_value(references::graph(&path, &q)?)?,
+        NativeOp::Reverse(q) => serde_json::to_value(references::reverse(&path, &q)?)?,
+        NativeOp::Missing(q) => serde_json::to_value(references::missing(&path, q)?)?,
+        NativeOp::Procedures(q) => serde_json::to_value(script_analysis::list_procedures(&path, &q)?)?,
+        NativeOp::Events(q) => serde_json::to_value(script_analysis::analyze_events(&path, &q)?)?,
+        NativeOp::Dependencies(q) => serde_json::to_value(script_analysis::analyze_dependencies(&path, &q)?)?,
+    };
+    Ok(value)
+}
+
+pub fn entry() -> Result<()> {
+    let mut input = Vec::new();
+    std::io::stdin().lock().take((MAX_REQUEST + 1) as u64).read_to_end(&mut input)?;
+    if input.len() > MAX_REQUEST { bail!("Native worker request exceeds limit"); }
+    let request: Request = serde_json::from_slice(&input).context("Invalid native worker request")?;
+    let value = execute(request)?;
+    let output = serde_json::to_vec(&value)?;
+    if output.len() > MAX_RESPONSE { bail!("Native worker response exceeds limit"); }
+    let mut stdout = std::io::stdout().lock();
+    stdout.write_all(&output)?;
+    stdout.flush()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roundtrip_and_reject_unknown_operations() -> Result<()> {
+        let r = Request { path: "Table.vpx".into(), op: NativeOp::Script { start: 1, limit: 25, query: Some("DOF".into()) } };
+        let decoded: Request = serde_json::from_slice(&serde_json::to_vec(&r)?)?;
+        assert!(matches!(decoded.op, NativeOp::Script { start: 1, limit: 25, .. }));
+        assert!(serde_json::from_str::<Request>(r#"{"path":"Table.vpx","op":{"operation":"write"}}"#).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn bounded_capture_drains_excess() -> Result<()> {
+        let input = vec![7u8; 4097];
+        let (out, cut) = read_bounded(input.as_slice(), 4096).await?;
+        assert_eq!(out.len(), 4096);
+        assert!(cut);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "child-only timeout fixture"]
+    fn slow_child() {
+        std::thread::sleep(Duration::from_secs(30));
+    }
+
+    #[tokio::test]
+    async fn worker_deadline_terminates_slow_child() -> Result<()> {
+        let mut cmd = Command::new(env::current_exe()?);
+        cmd.args(["--ignored", "--exact", "worker::tests::slow_child", "--nocapture"]);
+        let start = std::time::Instant::now();
+        let error = run_child(cmd, Vec::new(), Duration::from_millis(500)).await.unwrap_err();
+        assert!(error.to_string().contains("timed out"), "{error}");
+        assert!(start.elapsed() < Duration::from_secs(10));
+        Ok(())
+    }
+}

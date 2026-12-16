@@ -1,9 +1,8 @@
-use crate::{script_analysis::{self, ScanQuery, Page, Procedure, Event, Dependency}, references::{self, ReferenceQuery, ReferencePage}, assets::{self, AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{self, ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{self, ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
-use serde::Deserialize;
-use std::{env, path::PathBuf, sync::Arc};
-use tokio::sync::Semaphore;
+use serde::{Deserialize, de::DeserializeOwned};
+use std::{env, path::PathBuf};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -113,24 +112,19 @@ struct AnalysisRequest {
 pub struct VpxServer {
     workspace: Workspace,
     backend: Backend,
-    native_slots: Arc<Semaphore>,
+    worker: Worker,
 }
 
 impl VpxServer {
     pub fn from_env() -> Result<Self> {
         let root = PathBuf::from(env::var_os("VPX_TABLES_ROOT").context("Set VPX_TABLES_ROOT")?);
         let exe = PathBuf::from(env::var_os("VPXTOOL_PATH").context("Set VPXTOOL_PATH")?);
-        Ok(Self { workspace: Workspace::new(&root)?, backend: Backend::new(&exe)?, native_slots: Arc::new(Semaphore::new(2)) })
+        Ok(Self { workspace: Workspace::new(&root)?, backend: Backend::new(&exe)?, worker: Worker::new()? })
     }
 
-    async fn native_read<T: Send + 'static>(&self, path: String, read: impl FnOnce(PathBuf) -> Result<T> + Send + 'static) -> Result<Json<T>, ErrorData> {
-        let path = self.workspace.resolve(&path).map_err(invalid)?;
-        let permit = self.native_slots.clone().try_acquire_owned()
-            .map_err(|_| ErrorData::internal_error("Native inspection busy; retry later", None))?;
-        tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            read(path)
-        }).await.map_err(|e| internal(e.into()))?.map(Json).map_err(internal)
+    async fn native_read<T: DeserializeOwned>(&self, path: String, op: NativeOp) -> Result<Json<T>, ErrorData> {
+        self.workspace.resolve(&path).map_err(invalid)?;
+        self.worker.run(path, op).await.map(Json).map_err(internal)
     }
 
     async fn inspect(&self, operation: Operation, path: String) -> Result<Json<CommandReport>, ErrorData> {
@@ -158,92 +152,92 @@ impl VpxServer {
 
     #[tool(description = "Structured native table summary: metadata, stored counts, lock state and script size. No media decoding.", annotations(read_only_hint = true))]
     async fn vpx_table_summary(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<Summary>, ErrorData> {
-        self.native_read(req.path, |path| native::summary(&path)).await
+        self.native_read(req.path, NativeOp::Summary).await
     }
 
     #[tool(description = "Read embedded VBScript by numbered page; continue with next_line. Does not execute scripts.", annotations(read_only_hint = true))]
     async fn vpx_read_script_page(&self, Parameters(req): Parameters<ScriptRequest>) -> Result<Json<ScriptPage>, ErrorData> {
-        self.native_read(req.path, move |path| native::script(&path, req.start_line.unwrap_or(1), req.limit.unwrap_or(50), None)).await
+        self.native_read(req.path, NativeOp::Script { start: req.start_line.unwrap_or(1), limit: req.limit.unwrap_or(50), query: None }).await
     }
 
     #[tool(description = "Search script text using ASCII case-insensitive literal matching. May match comments and strings; follow next_line.", annotations(read_only_hint = true))]
     async fn vpx_search_script(&self, Parameters(req): Parameters<SearchRequest>) -> Result<Json<ScriptPage>, ErrorData> {
-        self.native_read(req.path, move |path| native::script(&path, req.start_line.unwrap_or(1), req.limit.unwrap_or(50), Some(&req.query))).await
+        self.native_read(req.path, NativeOp::Script { start: req.start_line.unwrap_or(1), limit: req.limit.unwrap_or(50), query: Some(req.query) }).await
     }
 
     #[tool(description = "Find game items by name, type or exact asset reference, with structured metadata and file-order pagination. No media payloads returned.", annotations(read_only_hint = true))]
     async fn vpx_find_game_items(&self, Parameters(req): Parameters<FindItemsRequest>) -> Result<Json<ItemPage>, ErrorData> {
-        self.native_read(req.path, move |path| catalog::find_items(&path, &req.query.unwrap_or_default())).await
+        self.native_read(req.path, NativeOp::FindItems(req.query.unwrap_or_default())).await
     }
 
     #[tool(description = "Read one game item's structured metadata and image/material/group references by zero-based file index.", annotations(read_only_hint = true))]
     async fn vpx_get_game_item(&self, Parameters(req): Parameters<ItemIndexRequest>) -> Result<Json<ItemDetail>, ErrorData> {
-        self.native_read(req.path, move |path| catalog::get_item(&path, req.index)).await
+        self.native_read(req.path, NativeOp::GetItem { index: req.index }).await
     }
 
     #[tool(description = "List collections with member counts and event/group flags; follow next_index for more rows.", annotations(read_only_hint = true))]
     async fn vpx_collection_catalog(&self, Parameters(req): Parameters<CollectionRequest>) -> Result<Json<CollectionPage>, ErrorData> {
-        self.native_read(req.path, move |path| catalog::collections(&path, req.start_index.unwrap_or(0), req.limit.unwrap_or(50))).await
+        self.native_read(req.path, NativeOp::Collections { start: req.start_index.unwrap_or(0), limit: req.limit.unwrap_or(50) }).await
     }
 
     #[tool(description = "Read ordered collection members by collection index, with pagination. Member names are stored references, not validated objects.", annotations(read_only_hint = true))]
     async fn vpx_get_collection_members(&self, Parameters(req): Parameters<MembersRequest>) -> Result<Json<MemberPage>, ErrorData> {
-        self.native_read(req.path, move |path| catalog::members(&path, req.collection_index, req.start_index.unwrap_or(0), req.limit.unwrap_or(50))).await
+        self.native_read(req.path, NativeOp::Members { index: req.collection_index, start: req.start_index.unwrap_or(0), limit: req.limit.unwrap_or(50) }).await
     }
 
     #[tool(description = "Structured embedded image metadata: stored dimensions, import extension, linked state and inline payload sizes. No image bytes returned.", annotations(read_only_hint = true))]
     async fn vpx_image_catalog(&self, Parameters(req): Parameters<AssetRequest>) -> Result<Json<AssetPage<ImageRow>>, ErrorData> {
-        self.native_read(req.path, move |path| assets::images(&path, &req.query.unwrap_or_default())).await
+        self.native_read(req.path, NativeOp::Images(req.query.unwrap_or_default())).await
     }
 
     #[tool(description = "Structured sound metadata: payload sizes, stored routing, offsets and WAV headers when applicable. No audio bytes returned.", annotations(read_only_hint = true))]
     async fn vpx_sound_catalog(&self, Parameters(req): Parameters<AssetRequest>) -> Result<Json<AssetPage<SoundRow>>, ErrorData> {
-        self.native_read(req.path, move |path| assets::sounds(&path, &req.query.unwrap_or_default())).await
+        self.native_read(req.path, NativeOp::Sounds(req.query.unwrap_or_default())).await
     }
 
     #[tool(description = "Paginated native rendering material catalog. Reports modern or legacy storage, not runtime rendering behavior.", annotations(read_only_hint = true))]
     async fn vpx_material_catalog(&self, Parameters(req): Parameters<AssetRequest>) -> Result<Json<AssetPage<MaterialRow>>, ErrorData> {
-        self.native_read(req.path, move |path| assets::materials(&path, &req.query.unwrap_or_default())).await
+        self.native_read(req.path, NativeOp::Materials(req.query.unwrap_or_default())).await
     }
 
     #[tool(description = "Paginated physics material catalog: stored elasticity, falloff, friction and scatter. Reports modern or legacy storage.", annotations(read_only_hint = true))]
     async fn vpx_physics_material_catalog(&self, Parameters(req): Parameters<AssetRequest>) -> Result<Json<AssetPage<PhysicsRow>>, ErrorData> {
-        self.native_read(req.path, move |path| assets::physics_materials(&path, &req.query.unwrap_or_default())).await
+        self.native_read(req.path, NativeOp::PhysicsMaterials(req.query.unwrap_or_default())).await
     }
 
     #[tool(description = "Structured stored playfield dimensions, physics profile and global settings. Does not resolve runtime INI overrides.", annotations(read_only_hint = true))]
     async fn vpx_get_table_settings(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<TableSettings>, ErrorData> {
-        self.native_read(req.path, |path| assets::settings(&path)).await
+        self.native_read(req.path, NativeOp::Settings).await
     }
 
     #[tool(description = "Paginated static graph of selected table, object and collection stored-name references. Not a complete script or runtime dependency graph.", annotations(read_only_hint = true))]
     async fn vpx_get_dependency_graph(&self, Parameters(req): Parameters<ReferenceRequest>) -> Result<Json<ReferencePage>, ErrorData> {
-        self.native_read(req.path, move |path| references::graph(&path, &req.query.unwrap_or_default())).await
+        self.native_read(req.path, NativeOp::Graph(req.query.unwrap_or_default())).await
     }
 
     #[tool(description = "Reverse lookup of stored references by exact target_name in query; optionally filter target_kind. ASCII case-insensitive.", annotations(read_only_hint = true))]
     async fn vpx_find_asset_references(&self, Parameters(req): Parameters<ReferenceRequest>) -> Result<Json<ReferencePage>, ErrorData> {
-        self.native_read(req.path, move |path| references::reverse(&path, &req.query.unwrap_or_default())).await
+        self.native_read(req.path, NativeOp::Reverse(req.query.unwrap_or_default())).await
     }
 
     #[tool(description = "Find explicit stored references with no match in the selected catalog. Candidates for review, not proof of runtime failures; excludes unavailable catalogs.", annotations(read_only_hint = true))]
     async fn vpx_find_missing_references(&self, Parameters(req): Parameters<ReferenceRequest>) -> Result<Json<ReferencePage>, ErrorData> {
-        self.native_read(req.path, move |path| references::missing(&path, req.query.unwrap_or_default())).await
+        self.native_read(req.path, NativeOp::Missing(req.query.unwrap_or_default())).await
     }
 
     #[tool(description = "Inventory lexical VBScript Sub, Function and Property declarations with source lines. Not a semantic parser.", annotations(read_only_hint = true))]
     async fn vpx_list_script_functions(&self, Parameters(req): Parameters<AnalysisRequest>) -> Result<Json<Page<Procedure>>, ErrorData> {
-        self.native_read(req.path, move |path| script_analysis::list_procedures(&path, &req.query.unwrap_or_default())).await
+        self.native_read(req.path, NativeOp::Procedures(req.query.unwrap_or_default())).await
     }
 
     #[tool(description = "Identify lexical VBScript event-handler candidates and correlate owner prefixes with stored table, object and collection names. No runtime binding validation.", annotations(read_only_hint = true))]
     async fn vpx_analyze_event_handlers(&self, Parameters(req): Parameters<AnalysisRequest>) -> Result<Json<Page<Event>>, ErrorData> {
-        self.native_read(req.path, move |path| script_analysis::analyze_events(&path, &req.query.unwrap_or_default())).await
+        self.native_read(req.path, NativeOp::Events(req.query.unwrap_or_default())).await
     }
 
     #[tool(description = "Find lexical dependency hints in VBScript: COM activation, sound/music, DOF, LoadVPM, external scripts and dynamic code. Reports only simple literal arguments when recognized; not a semantic analysis.", annotations(read_only_hint = true))]
     async fn vpx_analyze_script_dependencies(&self, Parameters(req): Parameters<AnalysisRequest>) -> Result<Json<Page<Dependency>>, ErrorData> {
-        self.native_read(req.path, move |path| script_analysis::analyze_dependencies(&path, &req.query.unwrap_or_default())).await
+        self.native_read(req.path, NativeOp::Dependencies(req.query.unwrap_or_default())).await
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]

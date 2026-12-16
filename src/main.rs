@@ -6,6 +6,7 @@ mod references;
 mod script_analysis;
 mod server;
 mod workspace;
+mod worker;
 
 use anyhow::Result;
 use rmcp::{ServiceExt, transport::stdio};
@@ -13,6 +14,13 @@ use server::VpxServer;
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    if let Some(arg) = args.next() {
+        if arg == "--native-worker" && args.next().is_none() {
+            return worker::entry();
+        }
+        anyhow::bail!("Unexpected command-line argument");
+    }
     // stdout is exclusively MCP transport. Never inherit CLI stdout or stderr.
     let server = VpxServer::from_env()?;
     let service = server.serve(stdio()).await?;
