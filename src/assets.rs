@@ -333,7 +333,10 @@ mod tests {
         assert_eq!(physics_page(&d, &q)?.source, "legacy_physics_absent");
         d.materials_physics_old = Some(vec![SavePhysicsMaterial { name: "Legacy".into(), friction: 0.2, ..Default::default() }]);
         assert_eq!(physics_page(&d, &q)?.entries[0].friction, Some(0.2));
-        d.materials = Some(vec![Material { name: "Modern".into(), friction: 0.4, ..Default::default() }]);
+        let mut modern = Material::default();
+        modern.name = "Modern".into();
+        modern.friction = 0.4;
+        d.materials = Some(vec![modern]);
         assert_eq!(material_page(&d, &q)?.entries[0].name, "Modern");
         assert_eq!(physics_page(&d, &q)?.entries[0].friction, Some(0.4));
         assert_eq!(material_page(&d, &q)?.total_entries, 1);
