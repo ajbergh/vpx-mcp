@@ -341,7 +341,7 @@ mod tests {
         let mut p = Primitive::default();
         p.compressed_vertices_data = Some(vec![7; 4096]);
         p.num_vertices = Some(24);
-        let result = properties(0, &GameItemEnum::Primitive(p));
+        let result = properties(0, &GameItemEnum::Primitive(Box::new(p)));
         assert_eq!(result.properties["mesh"]["num_vertices"], json!(24));
         assert_eq!(result.properties["mesh"]["compressed_vertex_payload_bytes"], json!(4096));
         assert!(result.properties["mesh"].get("compressed_vertices_data").is_none());

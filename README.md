@@ -4,7 +4,7 @@ Local Model Context Protocol server for AI-assisted Visual Pinball table inspect
 
 ## Status
 
-This starter source implements 35 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The initial source was prepared without a Rust compiler in the authoring environment; compile and run the included tests before use. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+This starter source implements 36 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The initial source was prepared without a Rust compiler in the authoring environment; compile and run the included tests before use. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -70,6 +70,7 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_list_script_functions` | Native VPin: lexical procedure declarations |
 | `vpx_analyze_event_handlers` | Native VPin: event-name candidates and stored owner matches |
 | `vpx_analyze_script_dependencies` | Native VPin: lexical API and literal dependency hints |
+| `vpx_audit_structured` | Native VPin: typed consistency and AST script diagnostics |
 | `vpx_version` | `vpxtool --version` |
 | `vpx_list_tables` | Bounded filesystem discovery |
 | `vpx_get_table_info` | `info show` |
@@ -155,6 +156,18 @@ Call `vpx_get_object_properties` with `{"path":"MyTable.vpx","index":12}` after 
 
 These are stored VPin values, not effective simulation settings. Positions marked VPU are VP units; angles, raw legacy values and other property names follow the pinned VPin API. Missing optional and non-finite numeric values return null. Colors are RGB triplets, strings are limited to 256 UTF-8 bytes and the response indicates truncation. Primitive mesh bytes and full drag-point arrays are never serialized; only stored counts and payload sizes are returned. Full object streams may still be read by the isolated worker.
 
+### Structured upstream audit and AST diagnostics
+
+The native `vpx_audit_structured` tool exposes the pinned VPin 0.42.0 public audit API with its `script-audit` feature enabled. Unlike the lexical tools, this upstream feature parses the VBScript AST for selected checks, including syntax errors, missing Option Explicit, duplicate procedures, unused variables, name shadowing, timer/handler mismatches and certain PinMAME initialization hints. Other upstream audit checks cover references, asset storage and game-item consistency.
+
+```json
+{"path":"MyTable.vpx","query":{"scope":"ast_script","severity":"warning","limit":25}}
+```
+
+The optional filters are `scope` (all or ast_script), `severity`, exact kebab-case `code`, `start_index` and `limit` (1–100). Results include upstream diagnostic codes, severity, bounded messages, optional item names and script locations, total/matching counts by severity, and `script_parse_status`. Continue with `next_index` and identical filters on an unchanged table. The AST-only scope selects the known script-audit codes from this pinned version; it does not disable other upstream checks. A parse error is returned as a finding rather than a clean audit, and subsequent AST checks may not have run.
+
+The full table is parsed and audited in a worker even for script-only filters. The 8 MiB decoded-script cap applies after reading the table. No script is executed. Upstream unused-asset suggestions and other diagnostic findings are review candidates, not authority to remove assets or edit a table. An absent parser error is not proof of valid runtime bindings or gameplay.
+
 ## Example prompts
 
 - “List the VPX files and inspect the newest table's script and game elements.”
@@ -167,7 +180,7 @@ These are stored VPin values, not effective simulation settings. Positions marke
 
 ## Native worker process isolation
 
-All 19 native tools launch the installed server executable in an internal `--native-worker` mode. Each invocation passes a typed, allowlisted operation and a relative table path as a single JSON request over stdin; the worker independently resolves the path against the configured workspace. Worker stdout is separate from the MCP transport. The parent validates the structured response against the existing response type. The public MCP tools and schemas are unchanged.
+All 20 native tools launch the installed server executable in an internal `--native-worker` mode. Each invocation passes a typed, allowlisted operation and a relative table path as a single JSON request over stdin; the worker independently resolves the path against the configured workspace. Worker stdout is separate from the MCP transport. The parent validates the structured response against the existing response type. The public MCP tools and schemas are unchanged.
 
 The parent permits two concurrent native workers, caps requests at 64 KiB, captures up to 4 MiB of stdout and 16 KiB of stderr, and enforces a 120-second execution deadline. Output pipes are drained concurrently. On deadline or I/O failure it attempts to kill and reap the child; cancellation also triggers kill-on-drop. A corrupt file or parser crash should return a tool error rather than terminate the MCP server. The worker is not a standalone public MCP endpoint.
 
@@ -187,7 +200,7 @@ cargo build
 python tests/smoke.py --server /absolute/path/to/vpx-mcp --vpxtool /absolute/path/to/vpxtool
 ```
 
-The smoke test generates two minimal VPX files using the selected upstream tool and verifies MCP initialization, tool discovery, all CLI mappings (with special handling for valid diagnostic nonzero exits), traversal rejection, direct worker request validation, malformed-file recovery and SHA-256 preservation after the calls. CI runs on Windows, Linux and macOS. The initial GitHub CI exposed a dependency mismatch. This branch pins matching rmcp/macro releases (3.15.0), adds a direct schemars dependency, and uploads release-mode binaries only after successful smoke tests. The 23-tool revision passed the complete cross-platform workflow. The subsequent asset-catalog test initially failed because a VPin fixture used struct update syntax with a private field; the current branch fixes that fixture. The 35-tool isolated-worker revision requires its own successful CI checks. PR workflows cancel superseded runs to reduce duplicated builds.
+The smoke test generates two minimal VPX files using the selected upstream tool and verifies MCP initialization, tool discovery, all CLI mappings (with special handling for valid diagnostic nonzero exits), traversal rejection, direct worker request validation, malformed-file recovery and SHA-256 preservation after the calls. CI runs on Windows, Linux and macOS. The initial GitHub CI exposed a dependency mismatch. This branch pins matching rmcp/macro releases (3.15.0), adds a direct schemars dependency, and uploads release-mode binaries only after successful smoke tests. The 23-tool revision passed the complete cross-platform workflow. The subsequent asset-catalog test initially failed because a VPin fixture used struct update syntax with a private field; the current branch fixes that fixture. The 36-tool isolated-worker revision requires its own successful CI checks. PR workflows cancel superseded runs to reduce duplicated builds.
 
 ## Upstream projects
 

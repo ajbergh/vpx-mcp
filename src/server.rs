@@ -1,4 +1,4 @@
-use crate::{object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -106,6 +106,14 @@ struct AnalysisRequest {
     path: String,
     /// Optional source-line and same-line offset pagination.
     query: Option<ScanQuery>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AuditRequest {
+    path: String,
+    /// Optional scope (all or ast_script), severity, code and pagination filters.
+    query: Option<AuditQuery>,
 }
 
 #[derive(Clone)]
@@ -243,6 +251,11 @@ impl VpxServer {
     #[tool(description = "Find lexical dependency hints in VBScript: COM activation, sound/music, DOF, LoadVPM, external scripts and dynamic code. Reports only simple literal arguments when recognized; not a semantic analysis.", annotations(read_only_hint = true))]
     async fn vpx_analyze_script_dependencies(&self, Parameters(req): Parameters<AnalysisRequest>) -> Result<Json<Page<Dependency>>, ErrorData> {
         self.native_read(req.path, NativeOp::Dependencies(req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Run the pinned VPin structured consistency audit, including AST-based VBScript diagnostics. Filter by scope, severity and code. Findings are not proof of runtime correctness; never executes script.", annotations(read_only_hint = true))]
+    async fn vpx_audit_structured(&self, Parameters(req): Parameters<AuditRequest>) -> Result<Json<AuditPage>, ErrorData> {
+        self.native_read(req.path, NativeOp::StructuredAudit(req.query.unwrap_or_default())).await
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]
