@@ -5,3 +5,5 @@ Run the server only in a trusted local environment with a restricted account, a 
 Report vulnerabilities privately to the repository maintainer through GitHub's private vulnerability reporting if enabled, otherwise arrange a private contact before sharing exploit details.
 
 Known limitations: filesystem check/use races, hard links, no parser sandbox, no protection from a malicious configured executable or compromised dependency, limited Windows path handling, and no process-tree sandbox. Table data may include prompt-injection content; clients must treat it as data. No security audit or Windows runtime test has been completed in the authoring environment.
+
+Native VPin parsing has no enforceable runtime or memory deadline. The server limits returned script data and native concurrent tasks, not the parser's underlying memory allocation. A running blocking parser cannot be cancelled. Use trusted tables and OS-level resource limits; consider subprocess isolation before exposing native parsing to untrusted tables.

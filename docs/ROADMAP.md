@@ -1,15 +1,19 @@
 # Engineering roadmap
 
-## Milestone 0 — Initial read-only prototype (source present, verification outstanding)
+## Milestone 0 — Initial read-only prototype (CI remediation in progress)
+
+- Initial CI exposed missing direct schemars dependency and mismatched rmcp/macro versions. The feature branch addresses both, tests release binaries, and uploads artifacts on successful smoke tests. All three platforms and a committed lockfile remain acceptance gates.
 
 - Native Rust stdio server, strongly typed tools, configurable trusted CLI backend.
 - Table discovery, metadata, script, game items, assets, verification, audit, semantic comparison, optimization preview.
 - Path validation, allowlisted operations, time/output limits, no arbitrary shell, no mutation.
 - Acceptance: all platforms build, all protocol smoke tests pass against pinned upstream, generated `Cargo.lock` committed, version/feature matrix documented, manual verification with at least three licensed or user-owned real tables. Never include commercial table assets in fixtures.
 
-## Milestone 1 — Native structured inspection
+## Milestone 1 — Native structured inspection (first slice implemented; CI pending)
 
-- Add `vpin` backend after confirming version compatibility and upstream public APIs. Use direct parsing for metadata, game data, game items, images, materials, sounds, collections, scripts and references.
+- First slice: selective VPin summary, script paging and literal search, with versioned structured results and unit/protocol tests. No table writes.
+
+- Extend the pinned `vpin` backend to typed game data, game items, images, materials, sounds, collections and references. Evaluate isolated parser execution for untrusted inputs.
 - Return versioned domain schemas; preserve original unknown fields where relevant. Implement pagination and field projections; avoid embedding binary assets in JSON.
 - Use native audit/diff APIs where practical; distinguish findings from parser failures. Maintain CLI fallback for commands with no stable library API.
 - Add a capability/version handshake with tested VPXTool versions and per-operation availability; add fixture-based format tests and output snapshots.

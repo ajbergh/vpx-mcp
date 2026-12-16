@@ -107,7 +107,7 @@ fn page(script: &str, start: usize, limit: usize, query: Option<&str>) -> Result
     let mut next_line = None;
     for (index, line) in script.lines().enumerate().skip(start - 1) {
         if let Some(q) = &query {
-            if !line.to_ascii_lowercase().contains(q) {
+            if !line.to_ascii_lowercase().contains(q.as_str()) {
                 continue;
             }
         }
