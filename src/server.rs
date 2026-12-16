@@ -1,4 +1,4 @@
-use crate::{assets::{self, AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{self, ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{self, ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{references::{self, ReferenceQuery, ReferencePage}, assets::{self, AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{self, ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{self, ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::Deserialize;
@@ -91,6 +91,14 @@ struct AssetRequest {
     path: String,
     /// Optional name filter and source-index pagination.
     query: Option<AssetQuery>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ReferenceRequest {
+    path: String,
+    /// Filter the static stored-reference graph by kind, names or resolution.
+    query: Option<ReferenceQuery>,
 }
 
 #[derive(Clone)]
@@ -198,6 +206,21 @@ impl VpxServer {
     #[tool(description = "Structured stored playfield dimensions, physics profile and global settings. Does not resolve runtime INI overrides.", annotations(read_only_hint = true))]
     async fn vpx_get_table_settings(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<TableSettings>, ErrorData> {
         self.native_read(req.path, |path| assets::settings(&path)).await
+    }
+
+    #[tool(description = "Paginated static graph of selected table, object and collection stored-name references. Not a complete script or runtime dependency graph.", annotations(read_only_hint = true))]
+    async fn vpx_get_dependency_graph(&self, Parameters(req): Parameters<ReferenceRequest>) -> Result<Json<ReferencePage>, ErrorData> {
+        self.native_read(req.path, move |path| references::graph(&path, &req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Reverse lookup of stored references by exact target_name in query; optionally filter target_kind. ASCII case-insensitive.", annotations(read_only_hint = true))]
+    async fn vpx_find_asset_references(&self, Parameters(req): Parameters<ReferenceRequest>) -> Result<Json<ReferencePage>, ErrorData> {
+        self.native_read(req.path, move |path| references::reverse(&path, &req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Find explicit stored references with no match in the selected catalog. Candidates for review, not proof of runtime failures; excludes unavailable catalogs.", annotations(read_only_hint = true))]
+    async fn vpx_find_missing_references(&self, Parameters(req): Parameters<ReferenceRequest>) -> Result<Json<ReferencePage>, ErrorData> {
+        self.native_read(req.path, move |path| references::missing(&path, req.query.unwrap_or_default())).await
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]

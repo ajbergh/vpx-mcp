@@ -2,6 +2,7 @@ mod backend;
 mod native;
 mod catalog;
 mod assets;
+mod references;
 mod server;
 mod workspace;
 
