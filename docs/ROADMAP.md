@@ -49,6 +49,8 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 - Use plan/apply with user-reviewed change manifest, source SHA-256, expiring plan IDs, atomic output staging, verification and semantic diff. Refuse stale plans or target collisions. Preserve unknown data and original files.
 - Add opt-in image and sound replacements and game item changes, each with round-trip validation. Test backups and crash recovery. Never execute embedded VBScript in the MCP process.
 
+- PR #2 implements conservative raw image/PCM payload replacement, staged publication, dual-input hash verification, canonical asset-root binding, existing expiring local approval, typed readback and recovery evidence. Refuses hashed images, linked/bitmap images, malformed layouts, and mismatched metadata. Generated fixture tests exercise both asset transactions and stale/root mismatch rejection; MCP smoke covers positive media inspection and invalid files. No MCP write endpoint. Latest CI and licensed-table testing pending.
+
 ## Milestone 3 — Runtime and compatibility
 
 - Explicit permission for launching trusted Visual Pinball executables and capturing playfield images; use a controlled runtime, never auto-launch unknown scripts.
@@ -63,7 +65,7 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 ## Next development priorities
 
-1. Selective image and sound stream replacement through the existing local approval workflow, with exact metadata preservation, input fingerprints, typed readback and no-clobber publication.
+1. Validate the implemented selective image and sound stream replacement through the existing local approval workflow, with exact metadata preservation, input fingerprints, typed readback and no-clobber publication. Complete current cross-platform CI.
 2. Licensed real-table inspection and copy-edit regression; expand compatibility only when validated.
 3. Global table property editing and reviewed multi-operation transactions.
 4. Native table creation, asset insertion, and standalone distribution.

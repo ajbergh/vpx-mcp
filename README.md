@@ -1,6 +1,6 @@
 # VPX MCP
 
-Independent, general-purpose Model Context Protocol server for AI-assisted Visual Pinball table inspection, diagnostics and development. All MCP tools are read-only; experimental script and numeric object-property editing is available separately through explicit local operator transactions. No dependency on any particular table generator or asset extraction project.
+Independent, general-purpose Model Context Protocol server for AI-assisted Visual Pinball table inspection, diagnostics and development. All MCP tools are read-only; experimental script, numeric object-property and supported asset editing is available separately through explicit local operator transactions. No dependency on any particular table generator or asset extraction project.
 
 ## Status
 
@@ -304,7 +304,7 @@ Use `vpx_plan_property_edit` after obtaining the source hash and the stored item
 The initial allowlist contains 13 numeric properties: flipper strength, mass, elasticity, friction; bumper force, radius, threshold; light intensity, fade_speed_up, fade_speed_down; kicker radius, orientation, scatter. Enum names use the type prefix and snake_case (e.g. flipper_mass). All are stored f32 values; expected and proposed inputs are converted to f32. The tool validates exact source hash, revision-local index, exact object name, type/property match, table/object editor lock, expected value, finiteness, no-op and conservative policy bounds. These bounds are not authoritative VP engine limits or gameplay recommendations. A manifest contains the original/proposed value, policy range, source hash and deterministic content ID; `vpx_validate_property_plan` recomputes it. The MCP tools remain preview-only. The separate local operator transaction CLI now accepts the reviewed property manifest as well as a script manifest. All 13 properties use an exact, unique, existing four-byte BIFF field in the selected game-item stream; absent/defaulted, duplicated or unsupported raw layouts fail closed. No new record is inserted. The source is copied, the selected field is changed, the upstream MAC is recomputed, and the full expected target stream, unchanged GameData and all unrelated stream hashes are verified. Typed VPin readback, AST parser gate, expiry, candidate fingerprint and no-clobber publication are retained. The receipt records the property, values and tag. Transaction inspection reports property_matches_plan rather than script_matches_plan for property operations. This is experimental and not gameplay validation; legacy/noncanonical layouts or a preexisting script parser error may block editing.
 
 
-### Asset replacement previews (no asset writes)
+### Asset replacement previews and local copy publication
 
 Set `VPX_ASSETS_ROOT` explicitly to an existing trusted directory containing replacement media (for example, your own textures and sound files). Relative paths use forward slashes; traversal, absolute paths and escapes from the canonical root are refused. This optional configuration is not needed for existing tools. Use `vpx_inspect_replacement_asset` to obtain the candidate's file SHA-256, payload SHA-256 and format metadata. Then call the image or sound planner with the current table fingerprint, index and exact asset name, replacement relative path and expected replacement fingerprint.
 
@@ -312,6 +312,24 @@ Set `VPX_ASSETS_ROOT` explicitly to an existing trusted directory containing rep
 {"path":"MyTable.vpx","edit":{"expected_source_sha256":"<table SHA-256>","index":12,"expected_name":"PlayfieldTexture","replacement_path":"textures/playfield.png","expected_replacement_sha256":"<replacement SHA-256>"}}
 ```
 
-The first-generation image policy permits only existing inline PNG/JPEG, with matching actual format, stored/decoded dimensions, decoded 8-bit color type and transparency class. Images must be at most 4096x4096 and 32 MiB encoded; animated PNG, linked and LZW assets, inconsistent stored opacity/dimensions, and ambiguous names are rejected. The decoder uses bounded dimensions and allocation limits where supported. The WAV policy requires canonical 44-byte-header PCM WAV input, mono/stereo, 8/16-bit, 8–192 kHz and consistent lengths/alignment; no extra chunks or odd-byte payload. Match existing sample rate/channels/bit depth and record the existing cabinet routing and offsets. Duration may differ. These are deliberately restrictive preview policies, not a Visual Pinball engine compatibility guarantee.
+The first-generation image policy permits only existing inline PNG/JPEG, with matching actual format, stored/decoded dimensions, decoded 8-bit color type and transparency class. Images must be at most 4096x4096 and 32 MiB encoded; animated PNG, hashed (MD5H), linked and LZW assets, inconsistent stored opacity/dimensions, and ambiguous names are rejected. The decoder uses bounded dimensions and allocation limits where supported. The WAV policy requires canonical 44-byte-header PCM WAV input, mono/stereo, 8/16-bit, 8–192 kHz and consistent lengths/alignment; no extra chunks or odd-byte payload. Match existing sample rate/channels/bit depth and record the existing cabinet routing and offsets. Duration may differ. These are deliberately restrictive preview policies, not a Visual Pinball engine compatibility guarantee.
 
-The deterministic manifest binds both exact input fingerprints and payload hashes. `vpx_validate_asset_plan` recomputes the preview and rejects stale or altered inputs. Neither the operator transaction CLI nor MCP applies asset manifests yet. No binary payload is exposed; nothing is written. All parsing runs in the existing bounded worker process, which is not an OS memory or privilege sandbox. Media can be large and existing full asset catalogs are parsed in memory. Use trusted files and private roots.
+The deterministic manifest binds both exact input fingerprints and payload hashes. `vpx_validate_asset_plan` recomputes the preview and rejects stale or altered inputs. MCP never applies asset manifests or exposes binary payloads. The separate operator transaction CLI can approve and apply supported asset manifests to a new VPX copy. MCP parsing runs in the existing bounded worker process, which is not an OS memory or privilege sandbox. Media can be large and existing full asset catalogs are parsed in memory. Use trusted files and private roots.
+
+
+#### Publish a reviewed asset replacement
+
+Keep the existing source and output roots disjoint, and set an existing asset root disjoint from the output root. Generate and review a manifest using the MCP asset planner, save the exact manifest JSON, then run the same local approval commands as for scripts and properties:
+
+```powershell
+$env:VPX_ASSETS_ROOT = 'D:/ReplacementMedia'
+$env:VPX_ENABLE_WRITES = '1'
+$approval = .\target\release\vpx-mcp.exe --approve-reviewed-plan .\reviewed-asset.json Table-edited.vpx ACTUAL_REVIEWED_PLAN_ID 600 | ConvertFrom-Json
+.\target\release\vpx-mcp.exe --apply-transaction $approval.transaction_id
+Remove-Item Env:VPX_ENABLE_WRITES
+.\target\release\vpx-mcp.exe --inspect-transaction $approval.transaction_id
+```
+
+Approval binds the canonical asset root as well as source/output roots, destination, plan and expiration. Apply revalidates both input files, reads the exact fingerprinted replacement payload, and patches only the selected ImageN or SoundN stream in a private copy. For supported inline images the nested PinBinary SIZE and DATA records are adjusted; for PCM WAV the raw sample length and sample bytes are adjusted. Existing asset names, import paths, image flags, WAV header and all routing/offset bytes are retained. Hashed images (MD5H), unsupported layouts, inconsistent record lengths or ambiguous payloads are rejected rather than normalized. A future revision may support hash recomputation. The engine compares the complete expected target stream, unchanged GameData and all unrelated stream hashes, verifies the recalculated MAC, typed asset readback and script parser status, then publishes without overwrite. Both source and replacement fingerprints are rechecked before publication.
+
+The receipt records source/replacement/output fingerprints, asset identity, old/new payload hashes and lengths, unchanged-stream count and audit status. Recovery inspection exposes asset_matches_plan. Existing script/property approvals remain compatible. Local asset publication is experimental, has no hard process deadline and cannot guarantee runtime/gameplay compatibility, crash-atomic state logging or security against hostile local filesystem changes. All MCP tools remain read-only. Latest asset-write CI must pass before relying on the new workflow; licensed table testing remains outstanding.
