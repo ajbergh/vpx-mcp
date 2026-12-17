@@ -4,7 +4,7 @@ Local Model Context Protocol server for AI-assisted Visual Pinball table inspect
 
 ## Status
 
-This starter source implements 38 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The initial source was prepared without a Rust compiler in the authoring environment; compile and run the included tests before use. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+This starter source implements 41 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The initial source was prepared without a Rust compiler in the authoring environment; compile and run the included tests before use. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -73,6 +73,9 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_audit_structured` | Native VPin: typed consistency and AST script diagnostics |
 | `vpx_get_unified_dependency_graph` | Native VPin: stored edges and lexical script evidence |
 | `vpx_find_script_references` | Native VPin: lexical references to an exact target name |
+| `vpx_get_table_fingerprint` | Native worker: streaming source SHA-256 and byte count |
+| `vpx_plan_script_edit` | Read-only exact script edit preview bound to source hash |
+| `vpx_validate_change_plan` | Recompute and check a stateless preview manifest |
 | `vpx_version` | `vpxtool --version` |
 | `vpx_list_tables` | Bounded filesystem discovery |
 | `vpx_get_table_info` | `info show` |
@@ -196,7 +199,7 @@ Lexical matching is ASCII case-insensitive; a unique catalog match is not proof 
 
 ## Native worker process isolation
 
-All 22 native tools launch the installed server executable in an internal `--native-worker` mode. Each invocation passes a typed, allowlisted operation and a relative table path as a single JSON request over stdin; the worker independently resolves the path against the configured workspace. Worker stdout is separate from the MCP transport. The parent validates the structured response against the existing response type. The public MCP tools and schemas are unchanged.
+All 25 native tools launch the installed server executable in an internal `--native-worker` mode. Each invocation passes a typed, allowlisted operation and a relative table path as a single JSON request over stdin; the worker independently resolves the path against the configured workspace. Worker stdout is separate from the MCP transport. The parent validates the structured response against the existing response type. The public MCP tools and schemas are unchanged.
 
 The parent permits two concurrent native workers, caps requests at 64 KiB, captures up to 4 MiB of stdout and 16 KiB of stderr, and enforces a 120-second execution deadline. Output pipes are drained concurrently. On deadline or I/O failure it attempts to kill and reap the child; cancellation also triggers kill-on-drop. A corrupt file or parser crash should return a tool error rather than terminate the MCP server. The worker is not a standalone public MCP endpoint.
 
@@ -216,7 +219,7 @@ cargo build
 python tests/smoke.py --server /absolute/path/to/vpx-mcp --vpxtool /absolute/path/to/vpxtool
 ```
 
-The smoke test generates two minimal VPX files using the selected upstream tool and verifies MCP initialization, tool discovery, all CLI mappings (with special handling for valid diagnostic nonzero exits), traversal rejection, direct worker request validation, malformed-file recovery and SHA-256 preservation after the calls. CI runs on Windows, Linux and macOS. The initial GitHub CI exposed a dependency mismatch. This branch pins matching rmcp/macro releases (3.15.0), adds a direct schemars dependency, and uploads release-mode binaries only after successful smoke tests. The 23-tool revision passed the complete cross-platform workflow. The subsequent asset-catalog test initially failed because a VPin fixture used struct update syntax with a private field; the current branch fixes that fixture. The 38-tool isolated-worker revision requires its own successful CI checks. PR workflows cancel superseded runs to reduce duplicated builds.
+The smoke test generates two minimal VPX files using the selected upstream tool and verifies MCP initialization, tool discovery, all CLI mappings (with special handling for valid diagnostic nonzero exits), traversal rejection, direct worker request validation, malformed-file recovery and SHA-256 preservation after the calls. CI runs on Windows, Linux and macOS. The initial GitHub CI exposed a dependency mismatch. This branch pins matching rmcp/macro releases (3.15.0), adds a direct schemars dependency, and uploads release-mode binaries only after successful smoke tests. The 23-tool revision passed the complete cross-platform workflow. The subsequent asset-catalog test initially failed because a VPin fixture used struct update syntax with a private field; the current branch fixes that fixture. The 41-tool isolated-worker revision requires its own successful CI checks. PR workflows cancel superseded runs to reduce duplicated builds.
 
 ## Upstream projects
 
@@ -240,3 +243,16 @@ python tests/regression.py --server target/release/vpx-mcp.exe --vpxtool C:/Tool
 ```
 
 Select a legacy-format table, a modern table with assets and complex geometry, and a script-heavy cabinet table. Confirm that you have permission to use the files. A completed run is an inspection regression, not a gameplay, security, or compatibility certification. Audit findings are reported as counts, not silently treated as successful runtime validation. Catalog scans that hit the page cap are partial and return nonzero. Increase the cap or investigate failures locally. Never commit commercial tables or reports containing private data. The CI workflow tests the harness using mocks and continues using synthetic VPX fixtures; licensed tables are never required in public CI.
+
+
+## Read-only change planning (Milestone 2 foundation)
+
+No write operation is exposed. First call `vpx_get_table_fingerprint` for the source, then `vpx_plan_script_edit` with the exact expected SHA-256 and one uniquely occurring decoded VBScript fragment. For example:
+
+```json
+{"path":"MyTable.vpx","edit":{"expected_source_sha256":"<lowercase SHA-256 from fingerprint tool>","old_text":"Const Value = 1","new_text":"Const Value = 2"}}
+```
+
+This generates a deterministic versioned manifest with the source path, full-file SHA-256, original and proposed decoded script hashes and lengths, byte offset, line, and exact before/after fragments. Both fragments are capped at 4096 UTF-8 bytes. It rejects ambiguous or overlapping matches, missing fragments, no-op changes, stale hashes, editor-locked tables, NUL bytes and oversized scripts. Source bytes are hashed again after preview generation to detect ordinary concurrent edits.
+
+Pass the unchanged manifest back as `{"path":"MyTable.vpx","plan":<manifest>}` to `vpx_validate_change_plan`. The worker regenerates it and requires equality. Plan IDs are deterministic content fingerprints, not signed approval tokens, persistent server-side transactions or authorization to modify a table. Every response has `apply_enabled: false`. This stage does not verify syntax, encoding round trips, MACs, runtime behavior, or transitive dependencies of proposed code. There is no apply endpoint, output workspace, expiry or approval state yet; those will be designed before writes are introduced.

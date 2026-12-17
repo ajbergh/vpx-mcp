@@ -29,7 +29,9 @@
 - Add a capability/version handshake with tested VPXTool versions and per-operation availability; add fixture-based format tests and output snapshots.
 - Expose MCP resources for table summaries and script chunks only after path checks. Add script search and cross-reference graph, treat embedded content as untrusted.
 
-## Milestone 2 — Transactional development workspace
+## Milestone 2 — Transactional development workspace (read-only planning started)
+
+- Implemented streaming source SHA-256, deterministic stateless exact script edit preview, and manifest recomputation/validation with full-file hash binding, unique literal matching, editor-lock checks and bounded fragments. No mutation, persistent transaction, approval or apply endpoint. Added unit and MCP error-path coverage. The 38-tool baseline fd48e0f passed full cross-platform CI (49938138150), including regression harness unit tests and release smoke tests. Current lockfile artifact predates the new direct sha2 dependency; regenerate and review before committing. Real-table runs remain outstanding.
 
 - New explicit opt-in write configuration, separate output workspace, per-table locks.
 - Extract/import VBS, full extract/assemble and controlled copy-only modifications. No direct modification of a source table in the default path.

@@ -23,6 +23,7 @@ EXPECTED = {
     'vpx_get_dependency_graph', 'vpx_find_asset_references', 'vpx_find_missing_references',
     'vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies', 'vpx_audit_structured',
     'vpx_get_unified_dependency_graph', 'vpx_find_script_references',
+    'vpx_get_table_fingerprint', 'vpx_plan_script_edit', 'vpx_validate_change_plan',
 }
 
 
@@ -126,7 +127,7 @@ def main():
             assert client.call('vpx_version', {})['exit_success']
             tables = client.call('vpx_list_tables', {'limit': 10})['tables']
             assert {t['path'] for t in tables} == {original.name, modified.name}, tables
-            for tool in sorted(EXPECTED - {'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary', 'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items', 'vpx_get_game_item', 'vpx_get_object_properties', 'vpx_collection_catalog', 'vpx_get_collection_members', 'vpx_image_catalog', 'vpx_sound_catalog', 'vpx_material_catalog', 'vpx_physics_material_catalog', 'vpx_get_table_settings', 'vpx_get_dependency_graph', 'vpx_find_asset_references', 'vpx_find_missing_references', 'vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies', 'vpx_audit_structured', 'vpx_get_unified_dependency_graph', 'vpx_find_script_references'}):
+            for tool in sorted(EXPECTED - {'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary', 'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items', 'vpx_get_game_item', 'vpx_get_object_properties', 'vpx_collection_catalog', 'vpx_get_collection_members', 'vpx_image_catalog', 'vpx_sound_catalog', 'vpx_material_catalog', 'vpx_physics_material_catalog', 'vpx_get_table_settings', 'vpx_get_dependency_graph', 'vpx_find_asset_references', 'vpx_find_missing_references', 'vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies', 'vpx_audit_structured', 'vpx_get_unified_dependency_graph', 'vpx_find_script_references', 'vpx_get_table_fingerprint', 'vpx_plan_script_edit', 'vpx_validate_change_plan'}):
                 report = client.call(tool, {'path': original.name})
                 assert not report['truncated'], report
                 # A fresh minimal table may lack a ROM and may contain audit findings.
@@ -198,6 +199,12 @@ def main():
             assert script_refs['matching_edges'] == 0, script_refs
             client.call('vpx_find_script_references', {'path': original.name}, expect_error=True)
             client.call('vpx_get_unified_dependency_graph', {'path': '../outside.vpx'}, expect_error=True)
+            fingerprint = client.call('vpx_get_table_fingerprint', {'path': original.name})
+            assert fingerprint['sha256'] == hashes[original] and fingerprint['bytes'] == original.stat().st_size, fingerprint
+            client.call('vpx_plan_script_edit', {'path': original.name, 'edit': {'expected_source_sha256': '0' * 64, 'old_text': 'a', 'new_text': 'b'}}, expect_error=True)
+            client.call('vpx_plan_script_edit', {'path': original.name, 'edit': {'expected_source_sha256': fingerprint['sha256'], 'old_text': 'unlikely_very_unique_token', 'new_text': 'b'}}, expect_error=True)
+            client.call('vpx_validate_change_plan', {'path': original.name, 'plan': {}}, expect_error=True)
+            client.call('vpx_get_table_fingerprint', {'path': '../outside.vpx'}, expect_error=True)
             comparison = client.call('vpx_compare_tables', {'original': original.name, 'modified': modified.name})
             assert comparison['exit_success'], comparison
             client.call('vpx_get_script', {'path': '../outside.vpx'}, expect_error=True)
@@ -216,7 +223,7 @@ def main():
             assert set(root.iterdir()) == set(hashes), 'Unexpected sidecar files'
         finally:
             client.close()
-    print('PASS: MCP handshake, 38 tools, path checks, worker failure recovery, and unchanged fixture hashes')
+    print('PASS: MCP handshake, 41 tools, path checks, worker failure recovery, and unchanged fixture hashes')
 
 
 if __name__ == '__main__':

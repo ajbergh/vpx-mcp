@@ -9,6 +9,7 @@ mod workspace;
 mod worker;
 mod object_properties;
 mod structured_audit;
+mod change_plan;
 
 use anyhow::Result;
 use rmcp::{ServiceExt, transport::stdio};

@@ -1,4 +1,4 @@
-use crate::{structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -122,6 +122,20 @@ struct UnifiedRequest {
     path: String,
     /// Optional evidence, source/target name, target kind, resolution and pagination filters.
     query: Option<UnifiedQuery>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PlanScriptRequest {
+    path: String,
+    edit: Edit,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidatePlanRequest {
+    path: String,
+    plan: Plan,
 }
 
 #[derive(Clone)]
@@ -274,6 +288,21 @@ impl VpxServer {
     #[tool(description = "Find lexical script reference candidates for an exact target_name; includes event-owner, receiver and selected literal API evidence. Not exhaustive semantic references.", annotations(read_only_hint = true))]
     async fn vpx_find_script_references(&self, Parameters(req): Parameters<UnifiedRequest>) -> Result<Json<UnifiedPage>, ErrorData> {
         self.native_read(req.path, NativeOp::ScriptReferences(req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Compute streaming SHA-256 and size of a source VPX for read-only change planning. Does not verify VPX integrity.", annotations(read_only_hint = true))]
+    async fn vpx_get_table_fingerprint(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<Fingerprint>, ErrorData> {
+        self.native_read(req.path, NativeOp::Fingerprint).await
+    }
+
+    #[tool(description = "Preview one exact unique VBScript fragment replacement, bound to an expected source SHA-256. Returns a stateless manifest; no files modified, no apply authorization or runtime validation.", annotations(read_only_hint = true))]
+    async fn vpx_plan_script_edit(&self, Parameters(req): Parameters<PlanScriptRequest>) -> Result<Json<Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanScriptEdit(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a read-only script change manifest against the current source; reject stale or modified previews. Does not apply changes or approve execution.", annotations(read_only_hint = true))]
+    async fn vpx_validate_change_plan(&self, Parameters(req): Parameters<ValidatePlanRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateChangePlan(req.plan)).await
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]

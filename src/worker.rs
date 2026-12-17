@@ -1,5 +1,5 @@
 //! One-shot native parser subprocess. A process boundary is not an OS sandbox.
-use crate::{structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
+use crate::{change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
     references::{self, ReferenceQuery, UnifiedQuery}, script_analysis::{self, ScanQuery}, workspace::Workspace};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -17,6 +17,9 @@ const DEADLINE: Duration = Duration::from_secs(120);
 #[serde(tag = "operation", content = "arguments", rename_all = "snake_case")]
 pub enum NativeOp {
     Summary,
+    Fingerprint,
+    PlanScriptEdit(Edit),
+    ValidateChangePlan(Plan),
     Script { start: usize, limit: usize, query: Option<String> },
     FindItems(ItemQuery),
     GetItem { index: usize },
@@ -127,6 +130,9 @@ fn execute(request: Request) -> Result<Value> {
     let path = workspace.resolve(&request.path)?;
     let value = match request.op {
         NativeOp::Summary => serde_json::to_value(native::summary(&path)?)?,
+        NativeOp::Fingerprint => serde_json::to_value(change_plan::fingerprint(&path)?)?,
+        NativeOp::PlanScriptEdit(edit) => serde_json::to_value(change_plan::plan(&path, &request.path, &edit)?)?,
+        NativeOp::ValidateChangePlan(plan) => serde_json::to_value(change_plan::validate_plan(&path, &request.path, &plan)?)?,
         NativeOp::Script { start, limit, query } => serde_json::to_value(native::script(&path, start, limit, query.as_deref())?)?,
         NativeOp::FindItems(q) => serde_json::to_value(catalog::find_items(&path, &q)?)?,
         NativeOp::GetItem { index } => serde_json::to_value(catalog::get_item(&path, index)?)?,
