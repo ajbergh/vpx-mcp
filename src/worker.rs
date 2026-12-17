@@ -1,5 +1,5 @@
 //! One-shot native parser subprocess. A process boundary is not an OS sandbox.
-use crate::{item_remove, item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
+use crate::{table_create, item_remove, item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
     references::{self, ReferenceQuery, UnifiedQuery}, script_analysis::{self, ScanQuery}, workspace::Workspace};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -40,6 +40,7 @@ pub enum NativeOp {
     ValidateItemAppend(item_create::Plan),
     PlanItemRemove(item_remove::Edit),
     ValidateItemRemove(item_remove::Plan),
+    CreateTable(table_create::Request),
     Script { start: usize, limit: usize, query: Option<String> },
     FindItems(ItemQuery),
     GetItem { index: usize },
@@ -83,7 +84,7 @@ impl Worker {
     }
 
     pub async fn run<T: DeserializeOwned>(&self, path: String, op: NativeOp) -> Result<T> {
-        let writing = matches!(&op, NativeOp::ApplySource(_) | NativeOp::RestoreBackup(_));
+        let writing = matches!(&op, NativeOp::ApplySource(_) | NativeOp::RestoreBackup(_) | NativeOp::CreateTable(_));
         let request = serde_json::to_vec(&Request { path, op })?;
         if request.len() > MAX_REQUEST { bail!("Native worker request exceeds limit"); }
         let _permit = self.slots.try_acquire().context("Native inspection busy; retry later")?;
@@ -154,6 +155,9 @@ fn execute(request: Request) -> Result<Value> {
     }
     // Revalidate in the worker; never trust a caller-supplied absolute path.
     let root = PathBuf::from(env::var_os("VPX_TABLES_ROOT").context("Set VPX_TABLES_ROOT")?);
+    if let NativeOp::CreateTable(ref req) = request.op {
+        return Ok(serde_json::to_value(table_create::create(&root,&request.path,req)?)?);
+    }
     let workspace = Workspace::new(&root)?;
     let path = workspace.resolve(&request.path)?;
     let value = match request.op {
@@ -163,7 +167,7 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::ValidateChangePlan(plan) => serde_json::to_value(change_plan::validate_plan(&path, &request.path, &plan)?)?,
         NativeOp::PlanPropertyEdit(edit) => serde_json::to_value(property_plan::plan(&path, &request.path, &edit)?)?,
         NativeOp::ValidatePropertyPlan(plan) => serde_json::to_value(property_plan::validate_plan(&path, &request.path, &plan)?)?,
-        NativeOp::InspectReplacement => unreachable!(),
+        NativeOp::InspectReplacement | NativeOp::CreateTable(_) => unreachable!(),
         NativeOp::PlanAsset { kind, edit } => serde_json::to_value(asset_plan::plan(&path, &request.path, kind, &edit)?)?,
         NativeOp::ValidateAssetPlan(plan) => serde_json::to_value(asset_plan::validate_plan(&path, &request.path, &plan)?)?,
         NativeOp::PlanTableProperty(edit) => serde_json::to_value(table_plan::plan(&path, &request.path, &edit)?)?,

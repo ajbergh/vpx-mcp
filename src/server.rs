@@ -1,4 +1,4 @@
-use crate::{item_remove, item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{table_create, item_remove, item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -271,6 +271,10 @@ struct ItemRemoveRequest { path: String, edit: item_remove::Edit }
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ValidateItemRemoveRequest { path: String, plan: item_remove::Plan }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CreateTableRequest { path: String, request: table_create::Request }
 
 #[derive(Clone)]
 pub struct VpxServer {
@@ -570,6 +574,15 @@ impl VpxServer {
     #[tool(description = "Recompute a conservative tail-item removal manifest against the current source. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_validate_remove_game_item_plan(&self, Parameters(req): Parameters<ValidateItemRemoveRequest>) -> Result<Json<PlanValidation>, ErrorData> {
         self.native_read(req.path, NativeOp::ValidateItemRemove(req.plan)).await
+    }
+
+    #[tool(description = "Create a new empty native VPX in the table root, using the pinned VPin default template. Requires both write flags, valid backup root and confirm_create=true. Single safe filename only, never overwrites any file; no existing source to back up. No runtime execution.", annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
+    async fn vpx_create_table(&self, Parameters(req): Parameters<CreateTableRequest>) -> Result<Json<table_create::Receipt>, ErrorData> {
+        if !source_write::capabilities(&self.root).source_writes_enabled {
+            return Err(invalid(anyhow::anyhow!("MCP source writes disabled or backup root invalid")));
+        }
+        crate::apply_plan::validate_output_name(&req.path).map_err(invalid)?;
+        self.worker.run(req.path, NativeOp::CreateTable(req.request)).await.map(Json).map_err(internal)
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]
