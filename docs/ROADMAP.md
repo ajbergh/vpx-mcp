@@ -51,6 +51,9 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #2 implements conservative raw image/PCM payload replacement, staged publication, dual-input hash verification, canonical asset-root binding, existing expiring local approval, typed readback and recovery evidence. Refuses hashed images, linked/bitmap images, malformed layouts, and mismatched metadata. Generated fixture tests exercise both asset transactions and stale/root mismatch rejection; MCP smoke covers positive media inspection and invalid files. No MCP write endpoint. Latest CI and licensed-table testing pending.
 
+- Added typed global table-property planning and validation (seven stored physics fields, exact expected f32 bits, finite policy bounds, slope ordering and explicit raw record check). Two new read-only MCP tools (49 total). Local single-use transaction can patch the exact four-byte GameData field, preserving script and all other bytes/streams, verify MAC and typed readback and expose global property recovery evidence. Generated unit tests and executable protocol tests; CI pending.
+- Added opt-in local copy-edit regression runner using temporary copies of three or more licensed/user-owned fixtures. Tests stored friction preview, approval, apply, candidate/receipt/MAC/readback and replay protection without runtime execution or original modifications; sanitized local report. Synthetic release smoke uses the same runner. Real-table execution outstanding.
+
 ## Milestone 3 — Runtime and compatibility
 
 - Explicit permission for launching trusted Visual Pinball executables and capturing playfield images; use a controlled runtime, never auto-launch unknown scripts.
@@ -67,7 +70,7 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 1. Validate the implemented selective image and sound stream replacement through the existing local approval workflow, with exact metadata preservation, input fingerprints, typed readback and no-clobber publication. Complete current cross-platform CI.
 2. Licensed real-table inspection and copy-edit regression; expand compatibility only when validated.
-3. Global table property editing and reviewed multi-operation transactions.
+3. Validate the implemented seven global table physics fields and local copy-edit regression. Next, design reviewed multi-operation transactions with a single staging copy and explicit conflict detection.
 4. Native table creation, asset insertion, and standalone distribution.
 
 ## Design principles

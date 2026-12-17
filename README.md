@@ -1,10 +1,10 @@
 # VPX MCP
 
-Independent, general-purpose Model Context Protocol server for AI-assisted Visual Pinball table inspection, diagnostics and development. All MCP tools are read-only; experimental script, numeric object-property and supported asset editing is available separately through explicit local operator transactions. No dependency on any particular table generator or asset extraction project.
+Independent, general-purpose Model Context Protocol server for AI-assisted Visual Pinball table inspection, diagnostics and development. All MCP tools are read-only; experimental script, numeric object-property, global table-property and supported asset editing is available separately through explicit local operator transactions. No dependency on any particular table generator or asset extraction project.
 
 ## Status
 
-The project implements 47 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+The project implements 49 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -82,6 +82,8 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_plan_image_replacement` | Read-only compatible inline image replacement preview |
 | `vpx_plan_sound_replacement` | Read-only compatible PCM sound replacement preview |
 | `vpx_validate_asset_plan` | Recompute preview against both source and replacement |
+| `vpx_plan_table_property_edit` | Preview a source-bound global numeric table property edit |
+| `vpx_validate_table_property_plan` | Recompute the global property preview |
 | `vpx_version` | `vpxtool --version` |
 | `vpx_list_tables` | Bounded filesystem discovery |
 | `vpx_get_table_info` | `info show` |
@@ -333,3 +335,24 @@ Remove-Item Env:VPX_ENABLE_WRITES
 Approval binds the canonical asset root as well as source/output roots, destination, plan and expiration. Apply revalidates both input files, reads the exact fingerprinted replacement payload, and patches only the selected ImageN or SoundN stream in a private copy. For supported inline images the nested PinBinary SIZE and DATA records are adjusted; for PCM WAV the raw sample length and sample bytes are adjusted. Existing asset names, import paths, image flags, WAV header and all routing/offset bytes are retained. Hashed images (MD5H), unsupported layouts, inconsistent record lengths or ambiguous payloads are rejected rather than normalized. A future revision may support hash recomputation. The engine compares the complete expected target stream, unchanged GameData and all unrelated stream hashes, verifies the recalculated MAC, typed asset readback and script parser status, then publishes without overwrite. Both source and replacement fingerprints are rechecked before publication.
 
 The receipt records source/replacement/output fingerprints, asset identity, old/new payload hashes and lengths, unchanged-stream count and audit status. Recovery inspection exposes asset_matches_plan. Existing script/property approvals remain compatible. Local asset publication is experimental, has no hard process deadline and cannot guarantee runtime/gameplay compatibility, crash-atomic state logging or security against hostile local filesystem changes. All MCP tools remain read-only. Latest asset-write CI must pass before relying on the new workflow; licensed table testing remains outstanding.
+
+
+### Global table physics editing
+
+Two read-only tools prepare and validate a single global stored property change. Obtain the current file fingerprint and `vpx_get_table_settings` first. For example:
+
+```json
+{"path":"MyTable.vpx","edit":{"expected_source_sha256":"<table SHA-256>","property":"friction","expected_value":0.3,"new_value":0.5}}
+```
+
+Supported properties: gravity_internal, friction, elasticity, elastic_falloff, slope_min_deg, slope_max_deg and global_difficulty. The expected value must match the stored f32 bits; the proposed value must be finite, different and within policy bounds. Slope proposals must preserve the stored min/max ordering. These values are illustrative, not recommended physics settings. Runtime overrides are not evaluated. Planning rejects locked tables, absent/duplicate records and unsupported GameData layouts. The operator CLI accepts the reviewed manifest via the same expiring local transaction workflow. The implementation patches only one explicit four-byte GameData field (plus recalculated MAC), preserves all other GameData bytes including CODE and unrelated stream hashes, and verifies typed readback, parser status and no-clobber publication. Recovery reports table_property_matches_plan. No MCP writes or script execution.
+
+### Local copy-edit regression
+
+A new opt-in runner checks global friction changes against trusted, licensed/user-owned real tables. It works exclusively on private temporary copies, uses the actual MCP preview and local transaction commands, validates receipt/candidate hashes, MAC, script preservation, independent readback and replay refusal, and deletes temporary copies at the end. Reports contain only fixture ordinals and pass/fail summaries, not table names or scripts. Unsupported inputs are nonpassing; there is no automatic fallback. This complements the existing read-only catalog regression, not a full gameplay or multi-edit test.
+
+```powershell
+python tests/copy_regression.py --allow-copy-edits --server target/release/vpx-mcp.exe --vpxtool C:/Tools/vpxtool.exe --tables-root D:/Tables --table "Table A.vpx" --table "Table B.vpx" --table "Table C.vpx" --report copy-regression.json
+```
+
+CI also exercises the runner against a synthetic minimal VPX through the release executable. Licensed fixtures are never uploaded or required by CI. PR #2's new asset and global physics editing paths require a fresh full CI pass and real-table compatibility validation.
