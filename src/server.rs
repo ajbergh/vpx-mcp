@@ -1,4 +1,4 @@
-use crate::{table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -185,6 +185,20 @@ struct TablePropertyRequest {
 struct ValidateTablePropertyRequest {
     path: String,
     plan: table_plan::Plan,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct BatchRequest {
+    path: String,
+    operations: Vec<batch_plan::Operation>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateBatchRequest {
+    path: String,
+    plan: batch_plan::Plan,
 }
 
 #[derive(Clone)]
@@ -392,6 +406,16 @@ impl VpxServer {
     #[tool(description = "Recompute a global table property preview against the current source. Reject stale or changed manifests. No write or approval authorization.", annotations(read_only_hint = true))]
     async fn vpx_validate_table_property_plan(&self, Parameters(req): Parameters<ValidateTablePropertyRequest>) -> Result<Json<PlanValidation>, ErrorData> {
         self.native_read(req.path, NativeOp::ValidateTableProperty(req.plan)).await
+    }
+
+    #[tool(description = "Compose 2–8 already validated single-operation previews targeting the same exact source into an ordered batch. Reject duplicate targets and conflicting slope values. Each operation has kind and plan. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_batch(&self, Parameters(req): Parameters<BatchRequest>) -> Result<Json<batch_plan::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanBatch(req.operations)).await
+    }
+
+    #[tool(description = "Recompute an ordered batch preview against its current source and replacement assets. No writes or approval authorization.", annotations(read_only_hint = true))]
+    async fn vpx_validate_batch_plan(&self, Parameters(req): Parameters<ValidateBatchRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateBatch(req.plan)).await
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]
