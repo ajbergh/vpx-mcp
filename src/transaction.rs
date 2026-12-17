@@ -1,7 +1,7 @@
 //! Persistent, local-only operator approvals. Not authentication, not MCP IPC.
 //! Claim markers are intentionally never reused; interrupted work fails closed.
 use anyhow::{Context, Result, bail};
-use crate::{apply_plan, apply_property, property_plan, change_plan::{self, Fingerprint, Plan}, workspace::Workspace};
+use crate::{apply_plan, apply_property, apply_asset, asset_plan, property_plan, change_plan::{self, Fingerprint, Plan}, workspace::Workspace};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{env, ffi::{OsStr, OsString}, fs::{self, File, OpenOptions}, io::{Read, Write},
     path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
@@ -18,22 +18,24 @@ const MAX_TTL: u64 = 3600;
 enum ReviewedPlan {
     Script(Plan),
     Property(property_plan::Plan),
+    Asset(asset_plan::Plan),
 }
 
 impl ReviewedPlan {
     fn id(&self) -> &str {
-        match self { Self::Script(p) => &p.plan_id, Self::Property(p) => &p.plan_id }
+        match self { Self::Script(p) => &p.plan_id, Self::Property(p) => &p.plan_id, Self::Asset(p) => &p.plan_id }
     }
     fn path(&self) -> &str {
-        match self { Self::Script(p) => &p.source_path, Self::Property(p) => &p.source_path }
+        match self { Self::Script(p) => &p.source_path, Self::Property(p) => &p.source_path, Self::Asset(p) => &p.source_path }
     }
     fn source(&self) -> &Fingerprint {
-        match self { Self::Script(p) => &p.source, Self::Property(p) => &p.source }
+        match self { Self::Script(p) => &p.source, Self::Property(p) => &p.source, Self::Asset(p) => &p.source }
     }
-    fn validate(&self, source: &Path) -> Result<()> {
+    fn validate(&self, source: &Path, assets: Option<&Path>) -> Result<()> {
         match self {
             Self::Script(p) => { change_plan::validate_plan(source, self.path(), p)?; }
             Self::Property(p) => { property_plan::validate_plan(source, self.path(), p)?; }
+            Self::Asset(p) => { asset_plan::validate_at(source, self.path(), assets.context("Asset root required")?, p)?; }
         }
         Ok(())
     }
@@ -50,6 +52,8 @@ struct Approval {
     approved_at: u64,
     expires_at: u64,
     plan: ReviewedPlan,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    assets_root: Option<PathBuf>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -90,6 +94,7 @@ struct Inspection {
     mac_verified: Option<bool>,
     script_matches_plan: Option<bool>,
     property_matches_plan: Option<bool>,
+    asset_matches_plan: Option<bool>,
     advisory: String,
 }
 
@@ -166,18 +171,29 @@ fn check_time(a: &Approval, time: u64) -> Result<()> {
 }
 
 fn approve(source_root: &Path, output_root: &Path, name: &str, plan: ReviewedPlan, ttl: u64) -> Result<Status> {
+    let configured = if matches!(&plan, ReviewedPlan::Asset(_)) {
+        Some(asset_plan::configured_root()?)
+    } else { None };
+    approve_with_assets(source_root, output_root, name, plan, ttl, configured.as_deref())
+}
+
+fn approve_with_assets(source_root: &Path, output_root: &Path, name: &str, plan: ReviewedPlan,
+    ttl: u64, configured: Option<&Path>) -> Result<Status> {
     if !(1..=MAX_TTL).contains(&ttl) { bail!("Approval lifetime must be 1–3600 seconds"); }
     let source_root = dunce::canonicalize(source_root)?;
     let output_root = apply_plan::output_directory(&source_root, output_root)?;
     apply_plan::output_path(&output_root, name)?;
     let source = Workspace::new(&source_root)?.resolve(plan.path())?;
-    plan.validate(&source)?;
+    let assets_root = if matches!(&plan, ReviewedPlan::Asset(_)) {
+        Some(apply_asset::asset_root(&source_root, &output_root, configured.context("Asset root required")?)?)
+    } else { None };
+    plan.validate(&source, assets_root.as_deref())?;
     let state = state_directory(&output_root, true)?;
     let temp = tempfile::Builder::new().prefix("txn-").rand_bytes(16).tempdir_in(&state)?;
     let id = temp.path().file_name().and_then(OsStr::to_str).context("Invalid transaction ID")?.to_owned();
     let approved_at = now()?;
     let approval = Approval { schema_version: 1, transaction_id: id, source_root,
-        output_root, output_name: name.into(), approved_at, expires_at: approved_at + ttl, plan };
+        output_root, output_name: name.into(), approved_at, expires_at: approved_at + ttl, plan, assets_root };
     persist_json(temp.path(), "approval.json", &approval)?;
     let _ = temp.keep();
     Ok(status_value(&approval, "approved", None))
@@ -195,6 +211,9 @@ fn load(source_root: &Path, output_root: &Path, id: &str) -> Result<(PathBuf, Ap
     if a.schema_version != 1 || a.transaction_id != id || a.source_root != source_root
         || a.output_root != output_root {
         bail!("Transaction does not match configured roots or schema");
+    }
+    if matches!(&a.plan, ReviewedPlan::Asset(_)) != a.assets_root.is_some() {
+        bail!("Approval asset root does not match plan kind");
     }
     Ok((dir, a))
 }
@@ -230,6 +249,17 @@ fn claim(dir: &Path, action: &str) -> Result<()> {
 }
 
 fn apply_transaction(dir: &Path, a: &Approval) -> Result<Status> {
+    let configured = if matches!(&a.plan, ReviewedPlan::Asset(_)) {
+        Some(asset_plan::configured_root()?)
+    } else { None };
+    apply_with_assets(dir, a, configured.as_deref())
+}
+
+fn apply_with_assets(dir: &Path, a: &Approval, configured: Option<&Path>) -> Result<Status> {
+    if let Some(approved) = &a.assets_root {
+        let actual = apply_asset::asset_root(&a.source_root, &a.output_root, configured.context("Asset root required")?)?;
+        if &actual != approved { bail!("Configured asset root differs from approval"); }
+    }
     check_time(a, now()?)?;
     claim(dir, "apply")?;
     let before_publish = |output: &Fingerprint| {
@@ -242,6 +272,8 @@ fn apply_transaction(dir: &Path, a: &Approval) -> Result<Status> {
         ReviewedPlan::Script(p) => apply_plan::apply(&a.source_root, &a.output_root, &a.output_name, p, before_publish)
             .and_then(|r| Ok(serde_json::to_value(r)?)),
         ReviewedPlan::Property(p) => apply_property::apply(&a.source_root, &a.output_root, &a.output_name, p, before_publish)
+            .and_then(|r| Ok(serde_json::to_value(r)?)),
+        ReviewedPlan::Asset(p) => apply_asset::apply(&a.source_root, &a.output_root, a.assets_root.as_deref().context("Approved asset root missing")?, &a.output_name, p, before_publish)
             .and_then(|r| Ok(serde_json::to_value(r)?)),
     };
     match result {
@@ -287,7 +319,7 @@ fn inspect(dir: &Path, a: &Approval) -> Result<Inspection> {
         recorded_status: recorded.status, source_matches_approved: source_matches,
         output_status: "missing".into(), output: None,
         matches_prepublication_candidate: None, matches_recorded_receipt: None,
-        mac_verified: None, script_matches_plan: None, property_matches_plan: None,
+        mac_verified: None, script_matches_plan: None, property_matches_plan: None, asset_matches_plan: None,
         advisory: "Inspection only; never replay a consumed transaction. Retain state records.".into() };
     match fs::symlink_metadata(&target) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(report),
@@ -317,6 +349,7 @@ fn inspect(dir: &Path, a: &Approval) -> Result<Inspection> {
                     && d.code.string.len() == p.proposed_script_bytes);
         }
         ReviewedPlan::Property(p) => { report.property_matches_plan = apply_property::matches_plan(&resolved, p).ok(); }
+        ReviewedPlan::Asset(p) => { report.asset_matches_plan = apply_asset::matches_plan(&resolved, p).ok(); }
     }
     if change_plan::fingerprint(&resolved).ok().as_ref() != Some(&fp) {
         report.output_status = "changed_during_inspection".into();
@@ -325,12 +358,13 @@ fn inspect(dir: &Path, a: &Approval) -> Result<Inspection> {
         report.mac_verified = None;
         report.script_matches_plan = None;
         report.property_matches_plan = None;
+        report.asset_matches_plan = None;
         return Ok(report);
     }
     report.output_status = "present".into();
     report.output = Some(fp);
     if report.matches_prepublication_candidate == Some(true) && report.mac_verified == Some(true)
-        && (report.script_matches_plan == Some(true) || report.property_matches_plan == Some(true)) {
+        && (report.script_matches_plan == Some(true) || report.property_matches_plan == Some(true) || report.asset_matches_plan == Some(true)) {
         report.advisory = "Destination matches prepublication candidate; this is evidence, not a recovered receipt or proof of publication by this transaction.".into();
     }
     Ok(report)

@@ -355,12 +355,12 @@ impl VpxServer {
         self.worker.run(req.path, NativeOp::InspectReplacement).await.map(Json).map_err(internal)
     }
 
-    #[tool(description = "Preview replacement of an existing uniquely named inline PNG/JPEG image by catalog index, with exact source and replacement SHA-256, matching format/dimensions/color/transparency. Read-only; cannot be applied yet.", annotations(read_only_hint = true))]
+    #[tool(description = "Preview replacement of an existing uniquely named inline PNG/JPEG image by catalog index, with exact source and replacement SHA-256, matching format/dimensions/color/transparency. Read-only MCP preview; a separate reviewed local transaction can apply supported assets.", annotations(read_only_hint = true))]
     async fn vpx_plan_image_replacement(&self, Parameters(req): Parameters<AssetPlanRequest>) -> Result<Json<asset_plan::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanAsset { kind: asset_plan::Kind::Image, edit: req.edit }).await
     }
 
-    #[tool(description = "Preview replacement of an existing uniquely named PCM WAV sound by catalog index and source/replacement hashes. Requires matching audio format parameters, records routing; duration may differ. Read-only; cannot be applied yet.", annotations(read_only_hint = true))]
+    #[tool(description = "Preview replacement of an existing uniquely named PCM WAV sound by catalog index and source/replacement hashes. Requires matching audio format parameters, records routing; duration may differ. Read-only MCP preview; a separate reviewed local transaction can apply supported assets.", annotations(read_only_hint = true))]
     async fn vpx_plan_sound_replacement(&self, Parameters(req): Parameters<AssetPlanRequest>) -> Result<Json<asset_plan::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanAsset { kind: asset_plan::Kind::Sound, edit: req.edit }).await
     }
