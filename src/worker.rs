@@ -1,5 +1,5 @@
 //! One-shot native parser subprocess. A process boundary is not an OS sandbox.
-use crate::{property_plan, change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
+use crate::{asset_plan, property_plan, change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
     references::{self, ReferenceQuery, UnifiedQuery}, script_analysis::{self, ScanQuery}, workspace::Workspace};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -22,6 +22,9 @@ pub enum NativeOp {
     ValidateChangePlan(Plan),
     PlanPropertyEdit(property_plan::Edit),
     ValidatePropertyPlan(property_plan::Plan),
+    InspectReplacement,
+    PlanAsset { kind: asset_plan::Kind, edit: asset_plan::Edit },
+    ValidateAssetPlan(asset_plan::Plan),
     Script { start: usize, limit: usize, query: Option<String> },
     FindItems(ItemQuery),
     GetItem { index: usize },
@@ -126,6 +129,9 @@ async fn read_bounded(mut reader: impl AsyncRead + Unpin, limit: usize) -> std::
 }
 
 fn execute(request: Request) -> Result<Value> {
+    if matches!(&request.op, NativeOp::InspectReplacement) {
+        return Ok(serde_json::to_value(asset_plan::inspect(&request.path)?)?);
+    }
     // Revalidate in the worker; never trust a caller-supplied absolute path.
     let root = PathBuf::from(env::var_os("VPX_TABLES_ROOT").context("Set VPX_TABLES_ROOT")?);
     let workspace = Workspace::new(&root)?;
@@ -137,6 +143,9 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::ValidateChangePlan(plan) => serde_json::to_value(change_plan::validate_plan(&path, &request.path, &plan)?)?,
         NativeOp::PlanPropertyEdit(edit) => serde_json::to_value(property_plan::plan(&path, &request.path, &edit)?)?,
         NativeOp::ValidatePropertyPlan(plan) => serde_json::to_value(property_plan::validate_plan(&path, &request.path, &plan)?)?,
+        NativeOp::InspectReplacement => unreachable!(),
+        NativeOp::PlanAsset { kind, edit } => serde_json::to_value(asset_plan::plan(&path, &request.path, kind, &edit)?)?,
+        NativeOp::ValidateAssetPlan(plan) => serde_json::to_value(asset_plan::validate_plan(&path, &request.path, &plan)?)?,
         NativeOp::Script { start, limit, query } => serde_json::to_value(native::script(&path, start, limit, query.as_deref())?)?,
         NativeOp::FindItems(q) => serde_json::to_value(catalog::find_items(&path, &q)?)?,
         NativeOp::GetItem { index } => serde_json::to_value(catalog::get_item(&path, index)?)?,

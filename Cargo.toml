@@ -11,6 +11,7 @@ publish = false
 anyhow = "1"
 cfb = "=0.16.0"
 dunce = "1"
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
 rmcp = { version = "=3.15.0", default-features = false, features = ["server", "macros", "schemars", "transport-io"] }
 rmcp-macros = "=3.15.0"
 schemars = "1"

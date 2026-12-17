@@ -4,7 +4,7 @@ Local Model Context Protocol server for AI-assisted Visual Pinball table inspect
 
 ## Status
 
-This starter source implements 43 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The initial source was prepared without a Rust compiler in the authoring environment; compile and run the included tests before use. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+This starter source implements 47 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The initial source was prepared without a Rust compiler in the authoring environment; compile and run the included tests before use. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -78,6 +78,10 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_validate_change_plan` | Recompute and check a stateless preview manifest |
 | `vpx_plan_property_edit` | Read-only allowlisted numeric object property preview |
 | `vpx_validate_property_plan` | Recompute property preview against source |
+| `vpx_inspect_replacement_asset` | Inspect configured external PNG/JPEG/PCM WAV and fingerprint |
+| `vpx_plan_image_replacement` | Read-only compatible inline image replacement preview |
+| `vpx_plan_sound_replacement` | Read-only compatible PCM sound replacement preview |
+| `vpx_validate_asset_plan` | Recompute preview against both source and replacement |
 | `vpx_version` | `vpxtool --version` |
 | `vpx_list_tables` | Bounded filesystem discovery |
 | `vpx_get_table_info` | `info show` |
@@ -201,7 +205,7 @@ Lexical matching is ASCII case-insensitive; a unique catalog match is not proof 
 
 ## Native worker process isolation
 
-All 27 native tools launch the installed server executable in an internal `--native-worker` mode. Each invocation passes a typed, allowlisted operation and a relative table path as a single JSON request over stdin; the worker independently resolves the path against the configured workspace. Worker stdout is separate from the MCP transport. The parent validates the structured response against the existing response type. The public MCP tools and schemas are unchanged.
+All 31 native tools launch the installed server executable in an internal `--native-worker` mode. Each invocation passes a typed, allowlisted operation and a relative table path as a single JSON request over stdin; the worker independently resolves the path against the configured workspace. Worker stdout is separate from the MCP transport. The parent validates the structured response against the existing response type. The public MCP tools and schemas are unchanged.
 
 The parent permits two concurrent native workers, caps requests at 64 KiB, captures up to 4 MiB of stdout and 16 KiB of stderr, and enforces a 120-second execution deadline. Output pipes are drained concurrently. On deadline or I/O failure it attempts to kill and reap the child; cancellation also triggers kill-on-drop. A corrupt file or parser crash should return a tool error rather than terminate the MCP server. The worker is not a standalone public MCP endpoint.
 
@@ -298,3 +302,16 @@ Use `vpx_plan_property_edit` after obtaining the source hash and the stored item
 ```
 
 The initial allowlist contains 13 numeric properties: flipper strength, mass, elasticity, friction; bumper force, radius, threshold; light intensity, fade_speed_up, fade_speed_down; kicker radius, orientation, scatter. Enum names use the type prefix and snake_case (e.g. flipper_mass). All are stored f32 values; expected and proposed inputs are converted to f32. The tool validates exact source hash, revision-local index, exact object name, type/property match, table/object editor lock, expected value, finiteness, no-op and conservative policy bounds. These bounds are not authoritative VP engine limits or gameplay recommendations. A manifest contains the original/proposed value, policy range, source hash and deterministic content ID; `vpx_validate_property_plan` recomputes it. The MCP tools remain preview-only. The separate local operator transaction CLI now accepts the reviewed property manifest as well as a script manifest. All 13 properties use an exact, unique, existing four-byte BIFF field in the selected game-item stream; absent/defaulted, duplicated or unsupported raw layouts fail closed. No new record is inserted. The source is copied, the selected field is changed, the upstream MAC is recomputed, and the full expected target stream, unchanged GameData and all unrelated stream hashes are verified. Typed VPin readback, AST parser gate, expiry, candidate fingerprint and no-clobber publication are retained. The receipt records the property, values and tag. Transaction inspection reports property_matches_plan rather than script_matches_plan for property operations. This is experimental and not gameplay validation; legacy/noncanonical layouts or a preexisting script parser error may block editing.
+
+
+### Asset replacement previews (no asset writes)
+
+Set `VPX_ASSETS_ROOT` explicitly to an existing trusted directory containing replacement media (for example, exported Spike2-VPX assets). Relative paths use forward slashes; traversal, absolute paths and escapes from the canonical root are refused. This optional configuration is not needed for existing tools. Use `vpx_inspect_replacement_asset` to obtain the candidate's file SHA-256, payload SHA-256 and format metadata. Then call the image or sound planner with the current table fingerprint, index and exact asset name, replacement relative path and expected replacement fingerprint.
+
+```json
+{"path":"MyTable.vpx","edit":{"expected_source_sha256":"<table SHA-256>","index":12,"expected_name":"PlayfieldTexture","replacement_path":"textures/playfield.png","expected_replacement_sha256":"<replacement SHA-256>"}}
+```
+
+The first-generation image policy permits only existing inline PNG/JPEG, with matching actual format, stored/decoded dimensions, decoded 8-bit color type and transparency class. Images must be at most 4096x4096 and 32 MiB encoded; animated PNG, linked and LZW assets, inconsistent stored opacity/dimensions, and ambiguous names are rejected. The decoder uses bounded dimensions and allocation limits where supported. The WAV policy requires canonical 44-byte-header PCM WAV input, mono/stereo, 8/16-bit, 8–192 kHz and consistent lengths/alignment; no extra chunks or odd-byte payload. Match existing sample rate/channels/bit depth and record the existing cabinet routing and offsets. Duration may differ. These are deliberately restrictive preview policies, not a Visual Pinball engine compatibility guarantee.
+
+The deterministic manifest binds both exact input fingerprints and payload hashes. `vpx_validate_asset_plan` recomputes the preview and rejects stale or altered inputs. Neither the operator transaction CLI nor MCP applies asset manifests yet. No binary payload is exposed; nothing is written. All parsing runs in the existing bounded worker process, which is not an OS memory or privilege sandbox. Media can be large and existing full asset catalogs are parsed in memory. Use trusted files and private roots.

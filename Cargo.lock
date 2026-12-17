@@ -1922,6 +1922,7 @@ dependencies = [
  "anyhow",
  "cfb",
  "dunce",
+ "image",
  "rmcp",
  "rmcp-macros",
  "schemars",
