@@ -25,6 +25,8 @@ pub enum Step{
     ItemDuplicate(item_create::DuplicateEdit),
     ItemRemove(item_remove::Edit),
     AssetAppend(asset_create::Edit),
+    ImageReplacement(asset_plan::Edit),
+    SoundReplacement(asset_plan::Edit),
     AssetRemove(asset_remove::Edit),
     MaterialAppend(material_create::Edit),
     ModernMaterial(modern_material::Edit),
@@ -37,9 +39,10 @@ pub enum Step{
     ControlPoints(geometry_edit::Edit),
     PointTopology(geometry_edit::TopologyEdit),
     FullScript(change_plan::FullEdit),
+    ScriptFragment(change_plan::Edit),
 }
 impl Step{
-    fn needs_assets(&self)->bool{matches!(self,Self::AssetAppend(_))}
+    fn needs_assets(&self)->bool{matches!(self,Self::AssetAppend(_)|Self::ImageReplacement(_)|Self::SoundReplacement(_))}
     fn prepare(&self,path:&Path,original:&str,hash:&str,assets:Option<&Path>)->Result<ReviewedPlan>{
         // All requests identify the one original revision, not an unpublished
         // temporary file. Only the internal planner receives the actual
@@ -62,6 +65,12 @@ impl Step{
                 e.expected_source_sha256=hash.into();
                 ReviewedPlan::AssetAppend(asset_create::plan_at(path,STAGE,assets.context("Asset root required")?,&e)?)
             }
+            Self::ImageReplacement(e)|Self::SoundReplacement(e)=>{
+                let mut e=e.clone();if e.expected_source_sha256!=original{bail!("Asset replacement source mismatch");}
+                e.expected_source_sha256=hash.into();
+                let kind=if matches!(self,Self::ImageReplacement(_)){asset_plan::Kind::Image}else{asset_plan::Kind::Sound};
+                ReviewedPlan::Asset(asset_plan::plan_at(path,STAGE,assets.context("Asset root required")?,kind,&e)?)
+            }
             Self::AssetRemove(e)=>prepare!(e,AssetRemove,asset_remove::plan),
             Self::MaterialAppend(e)=>prepare!(e,MaterialAppend,material_create::plan),
             Self::ModernMaterial(e)=>prepare!(e,ModernMaterial,modern_material::plan),
@@ -74,6 +83,7 @@ impl Step{
             Self::ControlPoints(e)=>prepare!(e,GeometryEdit,geometry_edit::plan),
             Self::PointTopology(e)=>prepare!(e,GeometryEdit,geometry_edit::plan_topology),
             Self::FullScript(e)=>prepare!(e,Script,change_plan::plan_full),
+            Self::ScriptFragment(e)=>prepare!(e,Script,change_plan::plan),
         })
     }
 }
@@ -143,8 +153,11 @@ fn check_media(root:&Path,relative:&str,expected:&str)->Result<()>{
 }
 fn check_inputs(edit:&Edit,assets:Option<&Path>)->Result<()>{
     for step in &edit.steps{
-        if let Step::AssetAppend(e)=step{
-            check_media(assets.context("Asset root required")?,&e.asset_path,&e.expected_asset_sha256)?;
+        match step{
+            Step::AssetAppend(e)=>check_media(assets.context("Asset root required")?,&e.asset_path,&e.expected_asset_sha256)?,
+            Step::ImageReplacement(e)|Step::SoundReplacement(e)=>check_media(assets.context("Asset root required")?,
+                &e.replacement_path,&e.expected_replacement_sha256)?,
+            _=>{}
         }
     }
     Ok(())
@@ -193,8 +206,8 @@ fn simulate(source:&Path,relative:&str,edit:&Edit,assets:Option<&Path>,scratch:t
     if serde_json::to_vec(edit)?.len()>MAX_MANIFEST{bail!("Sequence exceeds manifest policy");}
     // Script is deliberately last: structural steps retain their existing
     // script/dependency gates, and no runtime execution is performed.
-    if edit.steps.iter().enumerate().any(|(i,s)|matches!(s,Step::FullScript(_))&&i+1!=edit.steps.len()){
-        bail!("Full script replacement must be the last step");
+    if edit.steps.iter().enumerate().any(|(i,s)|matches!(s,Step::FullScript(_)|Step::ScriptFragment(_))&&i+1!=edit.steps.len()){
+        bail!("Script edits must be the last step");
     }
     let source_fp=table_fingerprint(source)?;
     if source_fp.sha256!=edit.expected_source_sha256{bail!("Source revision or size outside sequence policy");}
@@ -292,6 +305,38 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,nam
 mod tests{
     use super::*;
     use vpin::vpx;
+    #[test]
+    fn sequence_replaces_new_image_and_removes_multiple_tail_items()->Result<()>{
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;let assets=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let mut t=vpx::read(&path)?;
+        for name in ["Keep","RemoveA","RemoveB"]{
+            let mut k=vpx::gameitem::kicker::Kicker::default();k.name=name.into();k.center.x=100.0;k.center.y=200.0;
+            t.add_game_item(vpx::gameitem::GameItemEnum::Kicker(k));
+        }
+        vpx::write(&path,&t)?;
+        let a=assets.path().join("a.png");let b=assets.path().join("b.png");
+        image::RgbImage::from_pixel(2,2,image::Rgb([1,2,3])).save(&a)?;
+        image::RgbImage::from_pixel(2,2,image::Rgb([4,5,6])).save(&b)?;
+        let before=change_plan::fingerprint(&path)?;let hash=before.sha256.clone();
+        let edit=Edit{expected_source_sha256:hash.clone(),steps:vec![
+            Step::AssetAppend(asset_create::Edit{expected_source_sha256:hash.clone(),asset_name:"NewImage".into(),
+                asset_path:"a.png".into(),expected_asset_sha256:change_plan::fingerprint(&a)?.sha256}),
+            Step::ImageReplacement(asset_plan::Edit{expected_source_sha256:hash.clone(),index:0,expected_name:"NewImage".into(),
+                replacement_path:"b.png".into(),expected_replacement_sha256:change_plan::fingerprint(&b)?.sha256}),
+            Step::ItemRemove(item_remove::Edit{expected_source_sha256:hash.clone(),index:2,expected_name:"RemoveB".into()}),
+            Step::ItemRemove(item_remove::Edit{expected_source_sha256:hash.clone(),index:1,expected_name:"RemoveA".into()}),
+        ]};
+        let p=plan_at(&path,"source.vpx",&edit,Some(assets.path()))?;
+        let mut wrong=edit.clone();wrong.steps.swap(2,3);
+        assert!(plan_at(&path,"source.vpx",&wrong,Some(assets.path())).is_err());
+        apply(src.path(),out.path(),Some(assets.path()),"result.vpx",&p,|_|Ok(()))?;
+        let target=out.path().join("result.vpx");assert!(matches_plan(&target,&p)?);
+        let mut f=vpx::open(&target)?;let items=f.read_gameitems()?;assert_eq!(items.len(),1);assert_eq!(items[0].name(),"Keep");
+        let images=f.read_images()?;assert_eq!(images.len(),1);
+        assert_eq!(images[0].jpeg.as_ref().context("Missing encoded payload")?.data,fs::read(&b)?);
+        assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
+    }
     #[test]
     fn sequence_media_material_geometry_and_collection_with_final_script()->Result<()>{
         let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;let assets=tempfile::tempdir()?;
