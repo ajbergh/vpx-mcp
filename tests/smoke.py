@@ -450,8 +450,20 @@ def check_structural_authoring(server, vpxtool):
         root, backups = base / 'tables', base / 'backups'
         root.mkdir()
         backups.mkdir()
+        assets = base / 'assets'
+        assets.mkdir()
+        def chunk(tag, data):
+            return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data))
+        png = (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 2, 1, 8, 2, 0, 0, 0))
+               + chunk(b'IDAT', zlib.compress(b'\x00\xff\x00\x00\x00\xff\x00')) + chunk(b'IEND', b''))
+        samples = b'\x01\x00\x02\x00'
+        wav = (b'RIFF' + struct.pack('<I', 36 + len(samples)) + b'WAVEfmt '
+               + struct.pack('<IHHIIHH', 16, 1, 1, 44100, 88200, 2, 16)
+               + b'data' + struct.pack('<I', len(samples)) + samples)
+        (assets / 'texture.png').write_bytes(png)
+        (assets / 'bell.wav').write_bytes(wav)
         env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPX_OUTPUT_ROOT': str(backups),
-               'VPXTOOL_PATH': vpxtool}
+               'VPXTOOL_PATH': vpxtool, 'VPX_ASSETS_ROOT': str(assets)}
         for key in ('VPX_ENABLE_MCP_WRITES', 'VPX_ENABLE_SOURCE_WRITES'):
             env.pop(key, None)
         def connect(e):
@@ -505,10 +517,40 @@ def check_structural_authoring(server, vpxtool):
                 'expected_backup_sha256': before, 'confirm_restore': True}})
             assert restored['restored']['sha256'] == before == digest(table)
             assert c.call('vpx_table_summary', {'path': table.name})['stored_game_items'] == 5
+            for filename, name, kind in [('texture.png', 'Texture', 'image'), ('bell.wav', 'Bell', 'sound')]:
+                asset = assets / filename
+                before = digest(table)
+                edit = {'expected_source_sha256': before, 'asset_name': name,
+                    'asset_path': filename, 'expected_asset_sha256': digest(asset)}
+                p = c.call('vpx_plan_insert_asset', {'path': table.name, 'edit': edit})
+                assert p['asset_kind'] == kind and p['new_index'] == 0
+                assert c.call('vpx_validate_insert_asset_plan', {'path': table.name, 'plan': p})['plan_id'] == p['plan_id']
+                original_media = asset.read_bytes()
+                asset.write_bytes(b'changed')
+                c.call('vpx_validate_insert_asset_plan', {'path': table.name, 'plan': p}, expect_error=True)
+                assert digest(table) == before
+                asset.write_bytes(original_media)
+                added = apply(p)
+                assert added['original']['sha256'] == before and added['updated']['sha256'] == digest(table)
+                c.call('vpx_plan_insert_asset', {'path': table.name, 'edit': {
+                    **edit, 'expected_source_sha256': digest(table), 'asset_name': name.lower()}}, expect_error=True)
+                assert digest(asset) == edit['expected_asset_sha256']
+            # Initialize the script only after the conservative empty-script structural workflow.
+            script = 'Option Explicit\r\nConst NewValue = 7\r\n'
+            p = c.call('vpx_plan_full_script', {'path': table.name, 'edit': {
+                'expected_source_sha256': digest(table), 'expected_script_sha256': hashlib.sha256(b'').hexdigest(),
+                'new_text': script}})
+            assert p['old_text'] == '' and p['operation'] == 'exact_full_script_replace'
+            assert c.call('vpx_validate_change_plan', {'path': table.name, 'plan': p})['plan_id'] == p['plan_id']
+            apply(p)
+            lines = c.call('vpx_read_script_page', {'path': table.name})['lines']
+            assert any(row['text'] == 'Const NewValue = 7' for row in lines)
+            c.call('vpx_plan_remove_game_item', {'path': table.name, 'edit': {
+                'expected_source_sha256': digest(table), 'index': 4, 'expected_name': 'Item4'}}, expect_error=True)
             assert set(root.iterdir()) == {table}
         finally:
             c.close()
-    print('PASS: native new table, five new object types, tail removal, replay refusal and restore')
+    print('PASS: native table, objects, tail removal, restore, media insertion and full-script initialization')
 
 
 def main():
