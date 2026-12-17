@@ -123,6 +123,8 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4: added stored surface edges to static/unified dependency graphs for nine known object types and surface dependency refusal for all tail removals. Wall tail removal (twelve types total) additionally requires known items, ASCII identity and conservative narrow/wide name scan of other streams; Rust graph/refusal/publication regression. CI pending; dynamic/encoded dependencies and runtime surface resolution not certified.
 
+- PR #4: initial single-copy optimization for numeric-only batches (object and global table f32 edits). Builds cumulative exact expected bytes in memory from the original snapshot, writes each touched stream once, recomputes MAC once, verifies full GameData and all stream hashes, cumulative typed readback and script/parser/slope gates; no partial output on cancellation. Receipt execution_strategy distinguishes this path from existing private intermediate copies. Rust cancellation/no-clobber/cumulative bytes test. CI pending; structural, script and media batches retain the previous engine.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.

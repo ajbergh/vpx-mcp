@@ -26,6 +26,7 @@ pub struct Receipt {
     pub source:Fingerprint,
     pub output:Fingerprint,
     pub steps:Vec<Step>,
+    pub execution_strategy:String,
     pub all_operations_readback:bool,
     pub mac_verified:bool,
     pub source_unchanged:bool,
@@ -91,6 +92,85 @@ pub(crate) fn matches_plan(path:&Path,p:&Plan)->Result<bool> {
     Ok(true)
 }
 
+/// Narrow fast path for fixed-width numeric edits only. Build cumulative
+/// expected bytes independently from the original snapshot, write each
+/// touched stream once, then verify the complete final snapshot and readback.
+fn apply_numeric_single_copy(source:&Path,root:&Path,target:&Path,name:&str,p:&Plan,
+    before_publish:impl FnOnce(&Fingerprint)->Result<()>)->Result<Receipt>{
+    use crate::structured_audit::{self,AuditQuery,ScriptParseStatus};
+    use std::collections::BTreeMap;
+    let mut stage=tempfile::Builder::new().prefix(".vpx-mcp-stage-").suffix(".vpx").tempfile_in(root)?;
+    {let mut input=File::open(source)?;io::copy(&mut input,stage.as_file_mut())?;stage.as_file_mut().flush()?;}
+    if change_plan::fingerprint(stage.path())?!=p.source{bail!("Single-copy staging source mismatch");}
+    let (original_data,mut expected_streams)=apply_plan::snapshot(stage.path())?;
+    let mut expected_data=original_data.clone();
+    let mut changed_items=BTreeMap::<usize,Vec<u8>>::new();
+    let original_script=vpx::open(stage.path())?.read_gamedata()?.code.string;
+    let mut steps=Vec::new();
+    for op in &p.operations{
+        let (kind,receipt)=match op{
+            Operation::ObjectProperty(s)=>{
+                let raw=match changed_items.remove(&s.index){
+                    Some(raw)=>raw,None=>{
+                        let raw=apply_property::read_item_at(stage.path(),s.index)?;
+                        let slot=crate::item_create::item_path(s.index);
+                        if expected_streams.get(&slot)!=Some(&(raw.len() as u64,change_plan::sha(&raw))){
+                            bail!("Original numeric object snapshot mismatch");
+                        }
+                        raw
+                    }
+                };
+                let patched=apply_property::patched(&raw,s)?;
+                if patched.len()!=raw.len(){bail!("Numeric patch changed stream size");}
+                let slot=crate::item_create::item_path(s.index);
+                expected_streams.insert(slot,(patched.len() as u64,change_plan::sha(&patched)));
+                changed_items.insert(s.index,patched);
+                ("object_property",serde_json::json!({"schema_version":1,"operation":"object_property_replace",
+                    "plan_id":s.plan_id,"index":s.index,"item_name":s.item_name,"property":s.property,
+                    "old_value":s.old_value,"new_value":s.new_value,"staged_only":true,"runtime_tested":false}))
+            }
+            Operation::TableProperty(s)=>{
+                expected_data=table_plan::patch(&expected_data,s.property,s.old_value,s.new_value)?;
+                ("table_property",serde_json::json!({"schema_version":1,"operation":"table_property_replace",
+                    "plan_id":s.plan_id,"property":s.property,"old_value":s.old_value,
+                    "new_value":s.new_value,"staged_only":true,"runtime_tested":false}))
+            }
+            _=>bail!("Unsupported single-copy operation"),
+        };
+        steps.push(Step{reviewed_plan_id:op.id().into(),operation:kind.into(),receipt});
+    }
+    {
+        let mut c=cfb::open_rw(stage.path())?;
+        if expected_data!=original_data{c.open_stream("/GameStg/GameData")?.write_all(&expected_data)?;}
+        for (index,raw) in &changed_items{c.open_stream(crate::item_create::item_path(*index))?.write_all(raw)?;}
+        c.flush()?;
+    }
+    let mac=vpx::open(stage.path())?.compute_mac()?;
+    {let mut c=cfb::open_rw(stage.path())?;c.create_stream("/GameStg/MAC")?.write_all(&mac)?;c.flush()?;}
+    apply_plan::require_mac(stage.path())?;
+    let (actual_data,actual_streams)=apply_plan::snapshot(stage.path())?;
+    if actual_data!=expected_data||actual_streams!=expected_streams||!matches_plan(stage.path(),p)?{
+        bail!("Single-copy cumulative byte or typed readback mismatch");
+    }
+    let data=vpx::open(stage.path())?.read_gamedata()?;
+    if data.code.string!=original_script{bail!("Script changed in numeric batch");}
+    if p.operations.iter().any(|o|matches!(o,Operation::TableProperty(s) if matches!(s.property,
+        table_plan::Property::SlopeMinDeg|table_plan::Property::SlopeMaxDeg)))
+        &&(!data.angle_tilt_min.is_finite()||!data.angle_tilt_max.is_finite()||data.angle_tilt_min>data.angle_tilt_max){
+        bail!("Final slope ordering invalid");
+    }
+    let audit=structured_audit::audit(stage.path(),&AuditQuery{limit:Some(1),..Default::default()})?;
+    if audit.script_parse_status==ScriptParseStatus::ParserErrorReported{bail!("Staged parser error");}
+    batch_plan::validate_at(source,&p.source_path,p,None)?;
+    stage.as_file().sync_all()?;
+    let output=change_plan::fingerprint(stage.path())?;
+    if change_plan::fingerprint(source)?!=p.source{bail!("Source changed before publication");}
+    before_publish(&output)?;
+    stage.persist_noclobber(target).map_err(|e|e.error).context("Cannot publish numeric batch without overwrite")?;
+    Ok(Receipt{schema_version:1,operation:"batch_replace".into(),plan_id:p.plan_id.clone(),
+        output_name:name.into(),source:p.source.clone(),output,steps,execution_strategy:"single_copy_numeric".into(),
+        all_operations_readback:true,mac_verified:true,source_unchanged:true,runtime_tested:false})
+}
 pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,name:&str,p:&Plan,
     before_publish:impl FnOnce(&Fingerprint)->Result<()>)->Result<Receipt> {
     let source=Workspace::new(source_root)?.resolve(&p.source_path)?;
@@ -101,6 +181,9 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,nam
     } else {None};
     batch_plan::validate_at(&source,&p.source_path,p,assets.as_deref())?;
     apply_plan::require_mac(&source)?;
+    if p.operations.iter().all(|o|matches!(o,Operation::ObjectProperty(_)|Operation::TableProperty(_))){
+        return apply_numeric_single_copy(&source,&root,&target,name,p,before_publish);
+    }
     let scratch=tempfile::Builder::new().prefix(".vpx-mcp-batch-").tempdir_in(&root)?;
     let mut current=scratch.path().join("a");
     let mut next=scratch.path().join("b");
@@ -270,13 +353,47 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,nam
     before_publish(&output)?;
     stage.persist_noclobber(&target).map_err(|e|e.error).context("Cannot publish batch without overwrite")?;
     Ok(Receipt {schema_version:1,operation:"batch_replace".into(),plan_id:p.plan_id.clone(),
-        output_name:name.into(),source:p.source.clone(),output,steps,all_operations_readback:true,
+        output_name:name.into(),source:p.source.clone(),output,steps,execution_strategy:"private_intermediate_copies".into(),all_operations_readback:true,
         mac_verified:true,source_unchanged:true,runtime_tested:false})
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn numeric_single_copy_cumulative_bytes_and_cancellation()->Result<()>{
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let mut t=vpx::read(&path)?;
+        let mut f=vpx::gameitem::flipper::Flipper::default();f.name="Existing".into();f.strength=2200.0;f.mass=1.0;
+        t.add_game_item(vpx::gameitem::GameItemEnum::Flipper(f));t.gamedata.friction=0.3;
+        vpx::write(&path,&t)?;
+        let before=change_plan::fingerprint(&path)?;
+        let make=|property,old,new|->Result<Operation>{Ok(Operation::ObjectProperty(property_plan::plan(&path,"source.vpx",&property_plan::Edit{
+            expected_source_sha256:before.sha256.clone(),index:0,expected_name:"Existing".into(),
+            property,expected_value:old,new_value:new})?))};
+        let a=make(property_plan::Property::FlipperStrength,2200.0,2500.0)?;
+        let b=make(property_plan::Property::FlipperMass,1.0,2.0)?;
+        let c=Operation::TableProperty(table_plan::plan(&path,"source.vpx",&table_plan::Edit{
+            expected_source_sha256:before.sha256.clone(),property:table_plan::Property::Friction,expected_value:0.3,new_value:0.5})?);
+        let p=batch_plan::plan_at(&path,"source.vpx",&[a,b,c],None)?;
+        assert!(apply(src.path(),out.path(),None,"blocked.vpx",&p,|_|bail!("Cancelled")).is_err());
+        assert_eq!(fs::read_dir(out.path())?.count(),0);
+        let receipt=apply(src.path(),out.path(),None,"numeric.vpx",&p,|_|Ok(()))?;
+        assert_eq!(receipt.execution_strategy,"single_copy_numeric");
+        let target=out.path().join("numeric.vpx");
+        assert!(matches_plan(&target,&p)?);assert_eq!(change_plan::fingerprint(&path)?,before);
+        let (old_data,mut old_streams)=apply_plan::snapshot(&path)?;
+        let (new_data,mut new_streams)=apply_plan::snapshot(&target)?;
+        old_streams.remove(&crate::item_create::item_path(0));new_streams.remove(&crate::item_create::item_path(0));
+        assert_eq!(old_streams,new_streams);
+        assert_eq!(new_data,table_plan::patch(&old_data,table_plan::Property::Friction,0.3,0.5)?);
+        let mut expected=apply_property::read_item_at(&path,0)?;
+        for op in &p.operations{if let Operation::ObjectProperty(s)=op{expected=apply_property::patched(&expected,s)?;}}
+        assert_eq!(apply_property::read_item_at(&target,0)?,expected);
+        assert!(apply(src.path(),out.path(),None,"numeric.vpx",&p,|_|Ok(())).is_err());
+        Ok(())
+    }
     #[test]
     fn collection_and_object_property_batch_preserves_full_gamedata_hash()->Result<()>{
         let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;

@@ -214,7 +214,7 @@ fn verify_identity(item: &gameitem::GameItemEnum, plan: &Plan, expected: f32) ->
     Ok(())
 }
 
-fn patched(original: &[u8], plan: &Plan) -> Result<Vec<u8>> {
+pub(crate) fn patched(original: &[u8], plan: &Plan) -> Result<Vec<u8>> {
     verify_identity(&gameitem::read(original)?, plan, plan.old_value)?;
     let offset = check_record(original, plan.property, plan.old_value)?;
     let mut bytes = original.to_vec();
