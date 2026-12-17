@@ -29,6 +29,7 @@ mod field_diff;
 mod item_create;
 mod apply_item;
 mod item_remove;
+mod table_create;
 
 use anyhow::Result;
 use rmcp::{ServiceExt, transport::stdio};
