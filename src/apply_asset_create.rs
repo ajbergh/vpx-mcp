@@ -6,14 +6,17 @@ use crate::{apply_plan,apply_asset,asset_create::{self,Plan},asset_plan::{self,K
 use vpin::vpx;
 
 pub(crate) fn matches_plan(path:&Path,p:&Plan)->Result<bool>{
+    matches_at(path,p,p.new_index,p.original_asset_count+1)
+}
+pub(crate) fn matches_at(path:&Path,p:&Plan,index:usize,final_count:u32)->Result<bool>{
     let mut f=vpx::open(path)?;
     if f.read_version()?.u32()!=p.version{return Ok(false);}
     let d=f.read_gamedata()?;
     let count=match p.asset_kind{Kind::Image=>d.images_size,Kind::Sound=>d.sounds_size};
-    if count!=p.original_asset_count+1||p.new_index!=p.original_asset_count as usize{return Ok(false);}
-    let raw=apply_asset::read_stream(path,&asset_create::slot(p.asset_kind,p.new_index))?;
+    if count!=final_count||index>=final_count as usize{return Ok(false);}
+    let raw=apply_asset::read_stream(path,&asset_create::slot(p.asset_kind,index))?;
     Ok(raw.len()==p.new_stream_bytes&&change_plan::sha(&raw)==p.new_stream_sha256
-        &&asset_create::matches_payload(path,p.asset_kind,p.new_index,&p.asset_name,&p.media_input)?)
+        &&asset_create::matches_payload(path,p.asset_kind,index,&p.asset_name,&p.media_input)?)
 }
 
 pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:&Path,name:&str,p:&Plan,

@@ -83,3 +83,5 @@ Existing control-point edits require exact expected values and canonical sized n
 Structural batches permit multiple uniquely named item appends or one tail removal (not mixed), no script edit alongside structure, exclusive ownership of hash-bound object streams and duplication origins, private intermediate copies, recomputed exact intent and final cumulative readback. No partial public output.
 
 Geometry duplication is limited to known canonical wall/ramp/rubber records, empty script, ungrouped/uncollected unlocked source and points, bounded translated control geometry and exact stream fingerprint. No runtime path clearance certification.
+
+Batch media insertion binds independent catalog slot offsets, exact reviewed external media fingerprints and generated stream hashes, rechecks inputs before publication, and preserves the same approved asset-root restrictions.

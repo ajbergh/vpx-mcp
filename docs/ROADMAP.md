@@ -117,6 +117,8 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4: multiple same-source reviewed item appends within existing 2–8 operation batches. Case-insensitive unique names, deterministic ordered count/index offset only on rebase, unchanged generated stream hashes and original identity, cumulative exact slot and final count checks; Rust and MCP multi-append/cancellation/rollback tests. Tail removal remains exclusive of other item structural operations. CI pending.
 
+- PR #4: added reviewed asset_append batch category (ten total), supports multiple same-kind images/sounds with per-catalog ordered offsets alongside item appends, exact generated hashes and media fingerprints, final typed slot/count checks, and revalidation of inputs before publication. MCP source batch/restore regression added. CI pending; no new tools.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.

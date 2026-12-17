@@ -45,9 +45,13 @@ fn equal_intent(original:&impl Serialize,rebased:&impl Serialize)->Result<()> {
     Ok(())
 }
 
+fn asset_kind_slot(kind:asset_plan::Kind)->usize{
+    match kind{asset_plan::Kind::Image=>0,asset_plan::Kind::Sound=>1}
+}
 pub(crate) fn matches_plan(path:&Path,p:&Plan)->Result<bool> {
     let append_count=p.operations.iter().filter(|o|matches!(o,Operation::ItemAppend(_))).count();
     let mut append_offset=0usize;
+    let mut asset_offsets=[0usize;2];
     for o in &p.operations {
         let matches=match o {
             Operation::Script(s)=>{
@@ -58,6 +62,14 @@ pub(crate) fn matches_plan(path:&Path,p:&Plan)->Result<bool> {
             Operation::ObjectProperty(s)=>apply_property::matches_plan(path,s)?,
             Operation::TableProperty(s)=>apply_table::matches_plan(path,s)?,
             Operation::Asset(s)=>apply_asset::matches_plan(path,s)?,
+            Operation::AssetAppend(s)=>{
+                let k=asset_kind_slot(s.asset_kind);
+                let index=s.new_index.checked_add(asset_offsets[k]).context("Asset index overflow")?;
+                asset_offsets[k]+=1;
+                let added=p.operations.iter().filter(|o|matches!(o,Operation::AssetAppend(a) if a.asset_kind==s.asset_kind)).count();
+                let count=s.original_asset_count.checked_add(u32::try_from(added)?).context("Asset count overflow")?;
+                crate::apply_asset_create::matches_at(path,s,index,count)?
+            },
             Operation::TypedProperty(s)=>crate::typed_property::matches_plan(path,s)?,
             Operation::ObjectReference(s)=>crate::reference_edit::matches_plan(path,s)?,
             Operation::ControlPoints(s)=>crate::geometry_edit::matches_plan(path,s)?,
@@ -99,6 +111,7 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,nam
     if change_plan::fingerprint(&current.join(relative))?!=p.source {bail!("Private copy differs from reviewed source");}
     let mut steps=Vec::new();
     let mut appended=0u32;
+    let mut assets_appended=[0u32;2];
     for o in &p.operations {
         let path=current.join(relative);
         let fingerprint=change_plan::fingerprint(&path)?;
@@ -170,6 +183,19 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,nam
                 equal_intent(s,&b)?;
                 ("item_remove",crate::item_remove::apply(&current,&next,relative,&b,|_|Ok(()))?)
             }
+            Operation::AssetAppend(s)=>{
+                let assets=assets.as_deref().context("Asset root required")?;
+                let b=crate::asset_create::plan_at(&path,relative,assets,&crate::asset_create::Edit{
+                    expected_source_sha256:hash,asset_name:s.asset_name.clone(),asset_path:s.media_input.path.clone(),
+                    expected_asset_sha256:s.media_input.fingerprint.sha256.clone()})?;
+                let k=asset_kind_slot(s.asset_kind);
+                let mut adjusted=s.clone();
+                adjusted.original_asset_count=adjusted.original_asset_count.checked_add(assets_appended[k]).context("Asset count overflow")?;
+                adjusted.new_index=adjusted.new_index.checked_add(assets_appended[k] as usize).context("Asset index overflow")?;
+                equal_intent(&adjusted,&b)?;
+                assets_appended[k]+=1;
+                ("asset_append",crate::apply_asset_create::apply(&current,&next,assets,relative,&b,|_|Ok(()))?)
+            }
             Operation::Asset(s)=>{
                 let assets=assets.as_deref().context("Asset root required")?;
                 let b=asset_plan::plan_at(&path,relative,assets,s.asset_kind,&asset_plan::Edit {
@@ -198,9 +224,10 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,nam
     if output!=change_plan::fingerprint(&final_path)? {bail!("Final publication copy mismatch");}
     if change_plan::fingerprint(&source)?!=p.source {bail!("Source changed before publication");}
     for o in &p.operations {
-        if let Operation::Asset(s)=o {
-            let path=asset_plan::resolve(assets.as_deref().context("Asset root required")?,&s.replacement.path)?;
-            if change_plan::fingerprint(&path)?!=s.replacement.fingerprint {bail!("Replacement changed before publication");}
+        let input=match o{Operation::Asset(s)=>Some(&s.replacement),Operation::AssetAppend(s)=>Some(&s.media_input),_=>None};
+        if let Some(input)=input{
+            let path=asset_plan::resolve(assets.as_deref().context("Asset root required")?,&input.path)?;
+            if change_plan::fingerprint(&path)?!=input.fingerprint{bail!("Reviewed media changed before publication");}
         }
     }
     before_publish(&output)?;

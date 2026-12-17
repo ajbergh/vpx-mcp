@@ -535,6 +535,29 @@ def check_structural_authoring(server, vpxtool):
                 c.call('vpx_plan_insert_asset', {'path': table.name, 'edit': {
                     **edit, 'expected_source_sha256': digest(table), 'asset_name': name.lower()}}, expect_error=True)
                 assert digest(asset) == edit['expected_asset_sha256']
+            # Bulk media insertion and item append share a reviewed source and
+            # deterministic per-catalog offsets. Restore the single publication.
+            before = digest(table)
+            ops = []
+            for filename, name in [('texture.png', 'ExtraTextureA'), ('texture.png', 'ExtraTextureB'), ('bell.wav', 'ExtraBell')]:
+                p = c.call('vpx_plan_insert_asset', {'path': table.name, 'edit': {
+                    'expected_source_sha256': before, 'asset_name': name, 'asset_path': filename,
+                    'expected_asset_sha256': digest(assets / filename)}})
+                ops.append({'kind': 'asset_append', 'plan': p})
+            item = c.call('vpx_plan_create_game_item', {'path': table.name, 'edit': {
+                'expected_source_sha256': before, 'kind': 'kicker', 'name': 'MediaBatchKicker', 'x': 150.0, 'y': 250.0}})
+            ops.append({'kind': 'item_append', 'plan': item})
+            p = c.call('vpx_plan_batch', {'path': table.name, 'operations': ops})
+            assert c.call('vpx_validate_batch_plan', {'path': table.name, 'plan': p})['plan_id'] == p['plan_id']
+            changed = apply(p)
+            images = c.call('vpx_image_catalog', {'path': table.name})['entries']
+            sounds = c.call('vpx_sound_catalog', {'path': table.name})['entries']
+            assert [v['name'] for v in images][-2:] == ['ExtraTextureA', 'ExtraTextureB']
+            assert sounds[-1]['name'] == 'ExtraBell'
+            c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                'backup_directory': changed['backup_directory'], 'expected_current_sha256': digest(table),
+                'expected_backup_sha256': before, 'confirm_restore': True}})
+            assert digest(table) == before
             # Tail asset removal uses reviewed source backups and exact restoration.
             for kind, name in [('image', 'Texture'), ('sound', 'Bell')]:
                 before = digest(table)
