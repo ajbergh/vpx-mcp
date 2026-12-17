@@ -1,4 +1,4 @@
-use crate::{table_create, item_remove, item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{asset_create, table_create, item_remove, item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -275,6 +275,13 @@ struct ValidateItemRemoveRequest { path: String, plan: item_remove::Plan }
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct CreateTableRequest { path: String, request: table_create::Request }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AssetAppendRequest { path: String, edit: asset_create::Edit }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateAssetAppendRequest { path: String, plan: asset_create::Plan }
 
 #[derive(Clone)]
 pub struct VpxServer {
@@ -583,6 +590,16 @@ impl VpxServer {
         }
         crate::apply_plan::validate_output_name(&req.path).map_err(invalid)?;
         self.worker.run(req.path, NativeOp::CreateTable(req.request)).await.map(Json).map_err(internal)
+    }
+
+    #[tool(description = "Preview inserting a unique named PNG/JPEG image or canonical PCM WAV sound from the configured asset root. Binds exact source and media fingerprints and generated stream. Format 1072 only; no automatic assignment. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_insert_asset(&self, Parameters(req): Parameters<AssetAppendRequest>) -> Result<Json<asset_create::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanAssetAppend(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a source-bound image or PCM sound insertion manifest, including input and generated stream hashes. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_validate_insert_asset_plan(&self, Parameters(req): Parameters<ValidateAssetAppendRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateAssetAppend(req.plan)).await
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]
