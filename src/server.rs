@@ -1,4 +1,4 @@
-use crate::{item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{item_remove, item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -264,6 +264,13 @@ struct ValidateItemAppendRequest {
     path: String,
     plan: item_create::Plan,
 }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ItemRemoveRequest { path: String, edit: item_remove::Edit }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateItemRemoveRequest { path: String, plan: item_remove::Plan }
 
 #[derive(Clone)]
 pub struct VpxServer {
@@ -545,7 +552,7 @@ impl VpxServer {
         self.native_read(req.original, NativeOp::CompareFields { modified: req.modified, name: req.name, query: req.query.unwrap_or_default() }).await
     }
 
-    #[tool(description = "Preview appending a new default flipper, bumper or kicker at a finite playfield position. Requires a unique script-friendly stored name and matching source fingerprint; supported format version and canonical item slots only. No automatic script wiring, materials, collection membership or gameplay certification. Read-only source preview.", annotations(read_only_hint = true))]
+    #[tool(description = "Preview appending a new default flipper, bumper, kicker, light, plunger, spinner, gate or primitive at a finite playfield position. Requires a unique script-friendly stored name and matching source fingerprint; supported format version and canonical item slots only. No automatic script wiring, materials, collection membership or gameplay certification. Read-only source preview.", annotations(read_only_hint = true))]
     async fn vpx_plan_create_game_item(&self, Parameters(req): Parameters<ItemAppendRequest>) -> Result<Json<item_create::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanItemAppend(req.edit)).await
     }
@@ -553,6 +560,16 @@ impl VpxServer {
     #[tool(description = "Recompute a reviewed append-only object creation manifest. Checks exact source, generated stream fingerprint, count and name uniqueness. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_validate_game_item_plan(&self, Parameters(req): Parameters<ValidateItemAppendRequest>) -> Result<Json<PlanValidation>, ErrorData> {
         self.native_read(req.path, NativeOp::ValidateItemAppend(req.plan)).await
+    }
+
+    #[tool(description = "Preview removing only the last canonical game-item slot. Requires an empty script, unique unlocked supported object, and no detected collection or group dependency. No reindexing. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_remove_game_item(&self, Parameters(req): Parameters<ItemRemoveRequest>) -> Result<Json<item_remove::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanItemRemove(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a conservative tail-item removal manifest against the current source. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_validate_remove_game_item_plan(&self, Parameters(req): Parameters<ValidateItemRemoveRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateItemRemove(req.plan)).await
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]
