@@ -204,6 +204,26 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:&Path,name:&str,p
 mod tests{
     use super::*;
     #[test]
+    fn install_glb_preserves_source_and_nonmesh_state()->Result<()>{
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;let assets=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let mut t=vpx::read(&path)?;let mut p=Primitive::default();p.name="Model".into();p.position.x=123.0;p.friction=0.7;
+        t.add_game_item(GameItemEnum::Primitive(Box::new(p)));vpx::write(&path,&t)?;
+        let asset=assets.path().join("triangle.glb");std::fs::write(&asset,crate::mesh_asset::tests::glb_fixture())?;
+        let before=change_plan::fingerprint(&path)?;
+        let e=Edit{expected_source_sha256:before.sha256.clone(),index:0,expected_name:"Model".into(),
+            expected_use_3d_mesh:false,mesh_path:"triangle.glb".into(),expected_mesh_sha256:change_plan::fingerprint(&asset)?.sha256};
+        let p=plan_at(&path,"source.vpx",assets.path(),&e)?;
+        apply(src.path(),out.path(),assets.path(),"edited.vpx",&p,|_|Ok(()))?;
+        let target=out.path().join("edited.vpx");assert!(matches_plan(&target,&p)?);
+        let after=decoded(&target,0)?;assert_eq!(after.position.x,123.0);assert_eq!(after.friction,0.7);
+        let nonmesh=|raw:&[u8]|->Result<Vec<u8>>{
+            let mut bytes=Vec::new();item_patch::walk(raw,|tag,r|{if !MESH_TAGS.contains(&tag)&&&tag!=b"U3DM"{bytes.extend_from_slice(&raw[r]);}Ok(())})?;Ok(bytes)
+        };
+        assert_eq!(nonmesh(&apply_property::read_item_at(&path,0)?)?,nonmesh(&apply_property::read_item_at(&target,0)?)?);
+        assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
+    }
+    #[test]
     fn install_and_replace_static_mesh_preserves_nonmesh_records()->Result<()>{
         let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;let next=tempfile::tempdir()?;let assets=tempfile::tempdir()?;
         let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
