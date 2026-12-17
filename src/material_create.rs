@@ -201,7 +201,23 @@ mod tests{
         e.material.name="Rubber".into();e.material.is_metal=false;
         let second=plan(&first,"first.vpx",&e)?;
         apply(out.path(),next.path(),"second.vpx",&second,|_|Ok(()))?;
-        let d=vpx::open(&next.path().join("second.vpx"))?.read_gamedata()?;
+        let second_path=next.path().join("second.vpx");
+        let d=vpx::open(&second_path)?.read_gamedata()?;
+        let (first_raw,first_streams)=apply_plan::snapshot(&first)?;
+        let (second_raw,second_streams)=apply_plan::snapshot(&second_path)?;
+        let first_records=records::records(&first_raw)?;
+        let second_records=records::records(&second_raw)?;
+        for tag in [b"MATE",b"PHMA"]{
+            let first_row=records::unique(&first_records,tag)?.unwrap();
+            let second_row=records::unique(&second_records,tag)?.unwrap();
+            assert!(second_raw[second_row.payload.clone()].starts_with(&first_raw[first_row.payload.clone()]));
+        }
+        let untouched=|raw:&[u8],list:&[records::Record]|->Vec<u8>{
+            list.iter().filter(|r|!matches!(&r.tag,b"MASI"|b"MATE"|b"PHMA"))
+                .flat_map(|r|raw[r.full.clone()].iter().copied()).collect()
+        };
+        assert_eq!(untouched(&first_raw,&first_records),untouched(&second_raw,&second_records));
+        assert_eq!(first_streams,second_streams);
         assert_eq!(d.materials_old[0].name,"Metal");assert_eq!(d.materials_old[1].name,"Rubber");
         assert_eq!(d.materials_size,2);
         assert_eq!(change_plan::fingerprint(&path)?,before);
