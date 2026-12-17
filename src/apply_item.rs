@@ -49,7 +49,7 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,name:&str,p:&Plan,
     let target=apply_plan::output_path(&root,name)?;
     item_create::validate_plan(&source,&p.source_path,p)?;
     apply_plan::require_mac(&source)?;
-    let (version,kind,raw_item)=item_create::generate(p.kind,&p.item_name,p.x,p.y)?;
+    let (version,kind,raw_item)=item_create::generate_for_plan(&source,p)?;
     if version!=p.version||kind!=p.item_type||raw_item.len()!=p.new_stream_bytes||change_plan::sha(&raw_item)!=p.new_stream_sha256{
         bail!("Generated item differs from reviewed plan");
     }
@@ -93,7 +93,7 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,name:&str,p:&Plan,
     if change_plan::fingerprint(&source)?!=p.source{bail!("Source changed before publication");}
     before_publish(&output)?;
     stage.persist_noclobber(&target).map_err(|e|e.error).context("Cannot publish item append without overwrite")?;
-    Ok(Receipt{schema_version:1,operation:"item_append".into(),plan_id:p.plan_id.clone(),output_name:name.into(),
+    Ok(Receipt{schema_version:1,operation:if p.duplicate_origin.is_some(){"item_duplicate".into()}else{"item_append".into()},plan_id:p.plan_id.clone(),output_name:name.into(),
         source:p.source.clone(),output,kind:p.kind,item_name:p.item_name.clone(),new_index:p.new_index,
         new_item_count:p.original_item_count+1,new_stream_sha256:p.new_stream_sha256.clone(),
         unchanged_other_streams:streams.len(),script_unchanged:true,source_unchanged:true,mac_verified:true,
@@ -103,6 +103,31 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,name:&str,p:&Plan,
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn duplicate_publication_preserves_original_and_copies_strength()->Result<()>{
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let mut t=vpx::read(&path)?;
+        let mut f=vpx::gameitem::flipper::Flipper::default();
+        f.name="Original".into();f.strength=2700.0;
+        t.add_game_item(vpx::gameitem::GameItemEnum::Flipper(f));vpx::write(&path,&t)?;
+        let before=change_plan::fingerprint(&path)?;
+        let original=apply_property::read_item_at(&path,0)?;
+        let p=item_create::plan_duplicate(&path,"source.vpx",&item_create::DuplicateEdit{
+            expected_source_sha256:before.sha256.clone(),index:0,expected_name:"Original".into(),
+            name:"Copy".into(),x:100.0,y:200.0})?;
+        let r=apply(src.path(),out.path(),"copy.vpx",&p,|_|Ok(()))?;
+        let target=out.path().join("copy.vpx");
+        assert_eq!(r.operation,"item_duplicate");
+        assert!(matches_plan(&target,&p)?);
+        assert_eq!(apply_property::read_item_at(&target,0)?,original);
+        let items=vpx::open(&target)?.read_gameitems()?;
+        let vpx::gameitem::GameItemEnum::Flipper(copy)=&items[1] else {bail!("Wrong type")};
+        assert_eq!(copy.strength,2700.0);
+        assert_eq!(change_plan::fingerprint(&path)?,before);
+        Ok(())
+    }
+
     #[test]
     fn append_preserves_existing_items_and_rejects_name_collision()->Result<()>{
         let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;
