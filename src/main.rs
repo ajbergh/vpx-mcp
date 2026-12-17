@@ -33,6 +33,7 @@ mod table_create;
 mod asset_create;
 mod apply_asset_create;
 mod item_patch;
+mod reference_edit;
 
 use anyhow::Result;
 use rmcp::{ServiceExt, transport::stdio};
