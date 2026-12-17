@@ -79,9 +79,11 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4: expanded numeric allowlist from 54 to 84 across nine types, adding 18 plunger, five spinner and seven gate fields. Spinner/gate stored property inspection and generated exact four-byte patch coverage added. Optional gate physics requires explicit stored records. Coupled angle limits deferred; existing numeric API and transaction schema unchanged. CI pending.
 
+- PR #4: extended existing editable-property discovery with a separate typed_fields array, including exact stored value and canonical-record eligibility without copying streams; executable smoke tests exercise numeric edits on plunger/spinner/gate and RGB source edits with wrong-type refusal. Existing numeric fields and tool count unchanged. CI pending.
+
 ### PR #4 remaining authoring milestones
 
-- Add typed-property discovery and expand numeric coverage to additional real object layouts.
+- Expand typed and numeric coverage to additional real object layouts.
 - Modern material creation, material editing, table texture/material assignment.
 - Wall, ramp, rubber and trigger control-point geometry; collections and membership.
 - Dependency-aware asset removal, expanded duplication, mixed structural transactions, single-copy optimization and broader format compatibility.

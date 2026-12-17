@@ -17,6 +17,33 @@ pub enum Value { Bool(bool), Rgb([u8; 3]) }
 pub enum Field { FlipperVisible, FlipperEnabled, FlipperReflectionEnabled, BumperCapVisible, BumperBaseVisible, BumperRingVisible, BumperSocketVisible, BumperHitEvent, BumperCollidable, BumperReflectionEnabled, KickerEnabled, KickerFallThrough, PrimitiveVisible, PrimitiveHitEvent, PrimitiveCollidable, PrimitiveReflectionEnabled, PrimitiveBackfacesEnabled, FlasherVisible, FlasherDisplayTexture, LightVisible, LightShowBulbMesh, LightReflectionOnBall, LightColor, LightColor2, FlasherColor }
 
 impl Field {
+    const ALL: [Self; 25] = [
+        Self::FlipperVisible,
+        Self::FlipperEnabled,
+        Self::FlipperReflectionEnabled,
+        Self::BumperCapVisible,
+        Self::BumperBaseVisible,
+        Self::BumperRingVisible,
+        Self::BumperSocketVisible,
+        Self::BumperHitEvent,
+        Self::BumperCollidable,
+        Self::BumperReflectionEnabled,
+        Self::KickerEnabled,
+        Self::KickerFallThrough,
+        Self::PrimitiveVisible,
+        Self::PrimitiveHitEvent,
+        Self::PrimitiveCollidable,
+        Self::PrimitiveReflectionEnabled,
+        Self::PrimitiveBackfacesEnabled,
+        Self::FlasherVisible,
+        Self::FlasherDisplayTexture,
+        Self::LightVisible,
+        Self::LightShowBulbMesh,
+        Self::LightReflectionOnBall,
+        Self::LightColor,
+        Self::LightColor2,
+        Self::FlasherColor,
+    ];
     fn tag(self) -> &'static [u8; 4] {
         match self {
             Self::FlipperVisible => b"VSBL",
@@ -109,22 +136,45 @@ pub struct Plan {
     pub apply_enabled: bool,
 }
 
-/// Boolean values use canonical little-endian 0/1; RGB retains the fourth
-/// unused COLORREF byte, which can contain nonzero historical data.
-fn patch_payload(raw: &[u8], field: Field, old: Value, new: Value) -> Result<Vec<u8>> {
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct EditableField {
+    pub field: Field,
+    pub stored_value: Value,
+    pub explicit_record_verified: bool,
+    pub eligible_for_preview: bool,
+}
+
+/// Return the verified payload offset without copying potentially large streams.
+fn checked_payload(raw: &[u8], field: Field, old: Value) -> Result<usize> {
     let r = item_patch::record(raw, field.tag())?;
     let payload = &raw[r.start+8..r.end];
     if payload.len() != 4 { bail!("Invalid typed record size"); }
+    let matches = match old {
+        Value::Bool(v) => payload == [u8::from(v), 0, 0, 0],
+        Value::Rgb(v) => payload[..3] == v,
+    };
+    if !matches { bail!("Raw value differs from reviewed typed value"); }
+    Ok(r.start+8)
+}
+
+pub(crate) fn editable_fields(item: &GameItemEnum, raw: &[u8], identity_eligible: bool) -> Vec<EditableField> {
+    Field::ALL.into_iter().filter_map(|field| {
+        let stored_value = field.read(item).ok()?;
+        let explicit_record_verified = checked_payload(raw, field, stored_value).is_ok();
+        Some(EditableField { field, stored_value, explicit_record_verified,
+            eligible_for_preview: explicit_record_verified && identity_eligible })
+    }).collect()
+}
+
+/// Boolean values use canonical little-endian 0/1; RGB retains the fourth
+/// unused COLORREF byte, which can contain nonzero historical data.
+fn patch_payload(raw: &[u8], field: Field, old: Value, new: Value) -> Result<Vec<u8>> {
+    let at = checked_payload(raw, field, old)?;
     let mut out = raw.to_vec();
-    let dst = &mut out[r.start+8..r.end];
     match (old, new) {
-        (Value::Bool(old), Value::Bool(new)) if payload == [u8::from(old), 0, 0, 0] => {
-            dst[0] = u8::from(new);
-        }
-        (Value::Rgb(old), Value::Rgb(new)) if payload[..3] == old => {
-            dst[..3].copy_from_slice(&new);
-        }
-        _ => bail!("Raw value differs from reviewed value or incompatible value type"),
+        (Value::Bool(_), Value::Bool(new)) => out[at] = u8::from(new),
+        (Value::Rgb(_), Value::Rgb(new)) => out[at..at+3].copy_from_slice(&new),
+        _ => bail!("Incompatible typed value"),
     }
     Ok(out)
 }

@@ -467,6 +467,8 @@ pub struct EditableFields {
     pub table_locked: bool,
     pub object_unlocked: bool,
     pub fields: Vec<EditableField>,
+    /// Separate strict boolean/RGB allowlist; existing numeric fields remain unchanged.
+    pub typed_fields: Vec<crate::typed_property::EditableField>,
 }
 
 /// Enumerate finite stored values, not a generic writable field dictionary.
@@ -491,11 +493,14 @@ pub fn editable_fields(path: &Path, index: usize) -> Result<EditableFields> {
                     !table_locked && object_unlocked && identity_usable });
         }
     }
+    let unique = items.iter().filter(|i| i.name().eq_ignore_ascii_case(item.name())).count() == 1;
+    let typed_fields = crate::typed_property::editable_fields(item, &raw,
+        !table_locked && object_unlocked && identity_usable && unique);
     if change_plan::fingerprint(path)? != source { bail!("Source changed during inspection"); }
     let mut end = item.name().len().min(256);
     while !item.name().is_char_boundary(end) { end -= 1; }
     Ok(EditableFields { schema_version: 1, source, index, item_name: item.name()[..end].into(),
-        item_type: item.type_name(), table_locked, object_unlocked, fields })
+        item_type: item.type_name(), table_locked, object_unlocked, fields, typed_fields })
 }
 
 #[cfg(test)]
@@ -521,6 +526,7 @@ mod tests {
             expected_value: 2200.0, new_value: 2400.0 };
         let fields = editable_fields(&path, 0)?;
         assert_eq!(fields.fields.len(), 9);
+        assert!(fields.typed_fields.iter().any(|f| f.field == crate::typed_property::Field::FlipperVisible && f.eligible_for_preview));
         assert!(fields.fields.iter().all(|f| f.eligible_for_preview));
         let p = plan(&path, "source.vpx", &edit)?;
         assert_eq!(p.old_value, 2200.0);

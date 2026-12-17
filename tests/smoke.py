@@ -561,6 +561,28 @@ def check_structural_authoring(server, vpxtool):
                 'expected_source_sha256': digest(table), 'index': 4, 'expected_name': 'Item4',
                 'field': 'primitive_material', 'expected_value': '', 'new_value': material['name']}})
             apply(assignment)
+            # Numeric authoring on newly supported object types, then RGB source editing.
+            for index, field in [(1, 'plunger_stroke'), (2, 'spinner_length'), (3, 'gate_friction')]:
+                fields = c.call('vpx_get_editable_properties', {'path': table.name, 'index': index})
+                f = next(f for f in fields['fields'] if f['property'] == field)
+                assert f['eligible_for_preview']
+                value = f['policy_min'] if f['stored_value'] != f['policy_min'] else f['policy_max']
+                p = c.call('vpx_plan_property_edit', {'path': table.name, 'edit': {
+                    'expected_source_sha256': digest(table), 'index': index, 'expected_name': 'Item' + str(index),
+                    'property': field, 'expected_value': f['stored_value'], 'new_value': value}})
+                apply(p)
+                updated = c.call('vpx_get_editable_properties', {'path': table.name, 'index': index})
+                assert abs(next(f['stored_value'] for f in updated['fields'] if f['property'] == field) - value) < 0.0001
+            fields = c.call('vpx_get_editable_properties', {'path': table.name, 'index': 0})
+            rgb = next(f for f in fields['typed_fields'] if f['field'] == 'light_color')
+            assert rgb['eligible_for_preview']
+            value = [1, 2, 3] if rgb['stored_value'] != [1, 2, 3] else [4, 5, 6]
+            edit = {'expected_source_sha256': digest(table), 'index': 0, 'expected_name': 'Item0',
+                'field': 'light_color', 'expected_value': rgb['stored_value'], 'new_value': value}
+            c.call('vpx_plan_typed_property_edit', {'path': table.name, 'edit': {**edit, 'new_value': True}}, expect_error=True)
+            p = c.call('vpx_plan_typed_property_edit', {'path': table.name, 'edit': edit})
+            apply(p)
+            assert c.call('vpx_get_object_properties', {'path': table.name, 'index': 0})['properties']['rendering']['color_rgb'] == value
             # Typed flags reuse the approved source-write and recovery path.
             props = c.call('vpx_get_object_properties', {'path': table.name, 'index': 4})
             visible = props['properties']['flags']['is_visible']
