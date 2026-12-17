@@ -9,18 +9,29 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 
 EXPECTED = {
     'vpx_version', 'vpx_list_tables', 'vpx_get_table_info', 'vpx_get_script',
     'vpx_get_game_data', 'vpx_list_game_items', 'vpx_list_images', 'vpx_list_sounds',
     'vpx_list_materials', 'vpx_list_collections', 'vpx_get_rom_name',
     'vpx_list_contents', 'vpx_verify_table', 'vpx_audit_table',
-    'vpx_compare_tables', 'vpx_optimize_preview',
+    'vpx_compare_tables', 'vpx_optimize_preview', 'vpx_table_summary',
+    'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items',
+    'vpx_get_game_item', 'vpx_get_object_properties', 'vpx_collection_catalog', 'vpx_get_collection_members',
+    'vpx_image_catalog', 'vpx_sound_catalog', 'vpx_material_catalog', 'vpx_physics_material_catalog', 'vpx_get_table_settings',
+    'vpx_get_dependency_graph', 'vpx_find_asset_references', 'vpx_find_missing_references',
+    'vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies', 'vpx_audit_structured',
+    'vpx_get_unified_dependency_graph', 'vpx_find_script_references',
+    'vpx_get_table_fingerprint', 'vpx_plan_script_edit', 'vpx_validate_change_plan',
+    'vpx_plan_property_edit', 'vpx_validate_property_plan',
+    'vpx_inspect_replacement_asset', 'vpx_plan_image_replacement', 'vpx_plan_sound_replacement', 'vpx_validate_asset_plan',
 }
 
 
 def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
 class Client:
@@ -43,8 +54,9 @@ class Client:
     def request(self, method, params):
         self.request_id += 1
         self.send({'id': self.request_id, 'method': method, 'params': params})
+        deadline = time.monotonic() + 140
         while True:
-            line = self.incoming.get(timeout=140)
+            line = self.incoming.get(timeout=max(0, deadline - time.monotonic()))
             if line is None:
                 raise RuntimeError('MCP server exited before replying')
             message = json.loads(line)
@@ -73,6 +85,112 @@ class Client:
         self.process.stdout.close()
 
 
+def check_local_apply(server, vpxtool):
+    """Exercise the actual release executable, not only internal Rust functions."""
+    with tempfile.TemporaryDirectory(prefix='vpx-edit-smoke-') as directory:
+        base = pathlib.Path(directory)
+        root = base / 'source'
+        output = base / 'output'
+        root.mkdir()
+        output.mkdir()
+        table = root / 'Fixture.vpx'
+        script = table.with_suffix('.vbs')
+        subprocess.run([vpxtool, 'new', str(table)], check=True, timeout=120)
+        script.write_bytes(b'Option Explicit\r\nConst TestValue = 1\r\n')
+        subprocess.run([vpxtool, 'importvbs', str(table)], check=True, timeout=120)
+        script.unlink()
+        before = digest(table)
+        env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPX_OUTPUT_ROOT': str(output),
+               'VPXTOOL_PATH': vpxtool}
+        env.pop('VPX_ENABLE_WRITES', None)
+        client = Client(server, env)
+        try:
+            init = client.request('initialize', {'protocolVersion': '2025-11-25',
+                'capabilities': {}, 'clientInfo': {'name': 'apply-smoke', 'version': '1'}})
+            assert 'result' in init
+            client.send({'method': 'notifications/initialized'})
+            plan = client.call('vpx_plan_script_edit', {'path': table.name,
+                'edit': {'expected_source_sha256': before,
+                         'old_text': 'TestValue = 1', 'new_text': 'TestValue = 2'}})
+            assert client.call('vpx_validate_change_plan', {'path': table.name,
+                'plan': plan})['plan_id'] == plan['plan_id']
+            bad = client.call('vpx_plan_script_edit', {'path': table.name,
+                'edit': {'expected_source_sha256': before,
+                         'old_text': 'Const TestValue = 1', 'new_text': 'Sub ('}})
+        finally:
+            client.close()
+        manifest = base / 'reviewed.json'
+        manifest.write_text(json.dumps(plan), encoding='utf-8')
+        cmd = [server, '--approve-reviewed-plan', str(manifest), 'Edited.vpx', plan['plan_id'], '600']
+        def run(command, environment):
+            return subprocess.run(command, env=environment, capture_output=True,
+                                  text=True, encoding='utf-8', timeout=140)
+        denied = run(cmd, env)
+        assert denied.returncode != 0 and not list(output.iterdir()), denied
+        allowed = {**env, 'VPX_ENABLE_WRITES': '1'}
+        wrong_id = run([*cmd[:-2], '0' * 64, '600'], allowed)
+        assert wrong_id.returncode != 0 and not list(output.iterdir()), wrong_id
+        approved = run(cmd, allowed)
+        assert approved.returncode == 0, approved.stderr
+        approval = json.loads(approved.stdout)
+        txn = approval['transaction_id']
+        assert approval['status'] == 'approved' and not (output / 'Edited.vpx').exists()
+        apply_cmd = [server, '--apply-transaction', txn]
+        denied = run(apply_cmd, env)
+        assert denied.returncode != 0, denied
+        successful = run(apply_cmd, allowed)
+        assert successful.returncode == 0, successful.stderr
+        published = json.loads(successful.stdout)
+        assert published['status'] == 'published'
+        receipt = published['receipt']
+        target = output / 'Edited.vpx'
+        assert receipt['source']['sha256'] == before and receipt['output']['sha256'] == digest(target)
+        assert receipt['mac_verified'] and receipt['source_unchanged'] and not receipt['runtime_tested']
+        assert receipt['script_parse_status'] == 'no_parser_error_reported'
+        assert receipt['script_sha256'] == plan['proposed_script_sha256']
+        status = run([server, '--transaction-status', txn], env)
+        assert status.returncode == 0 and json.loads(status.stdout) == published, status
+        inspected = run([server, '--inspect-transaction', txn], env)
+        assert inspected.returncode == 0, inspected.stderr
+        evidence = json.loads(inspected.stdout)
+        assert evidence['recorded_status'] == 'published'
+        assert evidence['matches_prepublication_candidate'] and evidence['matches_recorded_receipt']
+        assert evidence['mac_verified'] and evidence['script_matches_plan'] and evidence['source_matches_approved']
+        replay = run(apply_cmd, allowed)
+        assert replay.returncode != 0 and digest(target) == receipt['output']['sha256'], replay
+        collision = run(cmd, allowed)
+        assert collision.returncode != 0, collision
+        discard_cmd = [server, '--approve-reviewed-plan', str(manifest), 'Discard.vpx', plan['plan_id'], '600']
+        approved = run(discard_cmd, allowed)
+        assert approved.returncode == 0, approved.stderr
+        discard_id = json.loads(approved.stdout)['transaction_id']
+        discarded = run([server, '--discard-transaction', discard_id], allowed)
+        assert discarded.returncode == 0 and json.loads(discarded.stdout)['status'] == 'discarded', discarded
+        assert run([server, '--apply-transaction', discard_id], allowed).returncode != 0
+        manifest.write_text(json.dumps(bad), encoding='utf-8')
+        approved = run([server, '--approve-reviewed-plan', str(manifest), 'Invalid.vpx', bad['plan_id'], '600'], allowed)
+        assert approved.returncode == 0, approved.stderr
+        bad_id = json.loads(approved.stdout)['transaction_id']
+        syntax = run([server, '--apply-transaction', bad_id], allowed)
+        assert syntax.returncode != 0 and 'parser error' in syntax.stderr, syntax
+        failed = run([server, '--transaction-status', bad_id], env)
+        assert failed.returncode == 0 and json.loads(failed.stdout)['status'] == 'failed', failed
+        assert set(output.iterdir()) == {target, output / '.vpx-mcp-transactions'}
+        assert digest(table) == before and set(root.iterdir()) == {table}
+        # Independently read the published script over the unchanged read-only MCP interface.
+        verifier = Client(server, {**env, 'VPX_TABLES_ROOT': str(output)})
+        try:
+            init = verifier.request('initialize', {'protocolVersion': '2025-11-25',
+                'capabilities': {}, 'clientInfo': {'name': 'verify-smoke', 'version': '1'}})
+            assert 'result' in init
+            verifier.send({'method': 'notifications/initialized'})
+            result = verifier.call('vpx_read_script_page', {'path': target.name})
+            assert any(row['text'] == 'Const TestValue = 2' for row in result['lines']), result
+        finally:
+            verifier.close()
+    print('PASS: local approval, single-use transaction, status, discard, verified copy, syntax rejection and no-clobber')
+
+
 def main():
     parser = argparse.ArgumentParser()
     binary = 'vpx-mcp.exe' if os.name == 'nt' else 'vpx-mcp'
@@ -90,7 +208,22 @@ def main():
         subprocess.run([vpxtool, 'new', str(original)], check=True, timeout=120)
         shutil.copyfile(original, modified)
         hashes = {p: digest(p) for p in (original, modified)}
-        client = Client(server, {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPXTOOL_PATH': vpxtool})
+        env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPXTOOL_PATH': vpxtool}
+        # The worker is an internal one-shot JSON protocol, never an MCP endpoint.
+        def worker(request):
+            return subprocess.run([server, '--native-worker'], input=request, capture_output=True,
+                                  env=env, timeout=140)
+        valid = worker(json.dumps({'path': original.name, 'op': {'operation': 'summary'}}).encode())
+        assert valid.returncode == 0, valid.stderr
+        assert json.loads(valid.stdout)['schema_version'] == 1
+        for path in ('../outside.vpx', str(original)):
+            invalid = worker(json.dumps({'path': path, 'op': {'operation': 'summary'}}).encode())
+            assert invalid.returncode != 0 and not invalid.stdout, invalid
+        invalid = worker(b'{"path":"Test Table.vpx","op":{"operation":"write"}}')
+        assert invalid.returncode != 0 and not invalid.stdout, invalid
+        invalid = worker(b' ' * (64 * 1024 + 1))
+        assert invalid.returncode != 0 and not invalid.stdout, invalid
+        client = Client(server, env)
         try:
             init = client.request('initialize', {'protocolVersion': '2025-11-25', 'capabilities': {},
                                                 'clientInfo': {'name': 'smoke', 'version': '0.1'}})
@@ -102,7 +235,7 @@ def main():
             assert client.call('vpx_version', {})['exit_success']
             tables = client.call('vpx_list_tables', {'limit': 10})['tables']
             assert {t['path'] for t in tables} == {original.name, modified.name}, tables
-            for tool in sorted(EXPECTED - {'vpx_version', 'vpx_list_tables', 'vpx_compare_tables'}):
+            for tool in sorted(EXPECTED - {'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary', 'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items', 'vpx_get_game_item', 'vpx_get_object_properties', 'vpx_collection_catalog', 'vpx_get_collection_members', 'vpx_image_catalog', 'vpx_sound_catalog', 'vpx_material_catalog', 'vpx_physics_material_catalog', 'vpx_get_table_settings', 'vpx_get_dependency_graph', 'vpx_find_asset_references', 'vpx_find_missing_references', 'vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies', 'vpx_audit_structured', 'vpx_get_unified_dependency_graph', 'vpx_find_script_references', 'vpx_get_table_fingerprint', 'vpx_plan_script_edit', 'vpx_validate_change_plan', 'vpx_plan_property_edit', 'vpx_validate_property_plan', 'vpx_inspect_replacement_asset', 'vpx_plan_image_replacement', 'vpx_plan_sound_replacement', 'vpx_validate_asset_plan'}):
                 report = client.call(tool, {'path': original.name})
                 assert not report['truncated'], report
                 # A fresh minimal table may lack a ROM and may contain audit findings.
@@ -112,16 +245,105 @@ def main():
                     assert 'unexpected argument' not in report['stderr'].lower(), report
                 else:
                     assert report['exit_success'], report
+            summary = client.call('vpx_table_summary', {'path': original.name})
+            assert summary['schema_version'] == 1 and 'stored_game_items' in summary, summary
+            page = client.call('vpx_read_script_page', {'path': original.name, 'limit': 1})
+            assert page['total_lines'] == summary['script_lines'], page
+            search = client.call('vpx_search_script', {'path': original.name, 'query': 'unlikely_very_unique_token'})
+            assert search['lines'] == [] and search['next_line'] is None, search
+            client.call('vpx_table_summary', {'path': '../outside.vpx'}, expect_error=True)
+            client.call('vpx_read_script_page', {'path': original.name, 'start_line': 0}, expect_error=True)
+            client.call('vpx_search_script', {'path': original.name, 'query': ''}, expect_error=True)
+            items = client.call('vpx_find_game_items', {'path': original.name})
+            assert items['schema_version'] == 1 and items['total_items'] == summary['stored_game_items'], items
+            collections = client.call('vpx_collection_catalog', {'path': original.name})
+            assert collections['total_collections'] == summary['stored_collections'], collections
+            client.call('vpx_get_game_item', {'path': original.name, 'index': items['total_items']}, expect_error=True)
+            client.call('vpx_get_object_properties', {'path': original.name, 'index': items['total_items']}, expect_error=True)
+            if items['total_items']:
+                props = client.call('vpx_get_object_properties', {'path': original.name, 'index': 0})
+                assert props['schema_version'] == 1 and props['index'] == 0, props
+            client.call('vpx_get_object_properties', {'path': '../outside.vpx', 'index': 0}, expect_error=True)
+            client.call('vpx_get_collection_members', {'path': original.name, 'collection_index': collections['total_collections']}, expect_error=True)
+            client.call('vpx_find_game_items', {'path': original.name, 'query': {'limit': 26}}, expect_error=True)
+            client.call('vpx_collection_catalog', {'path': '../outside.vpx'}, expect_error=True)
+            for tool, expected_count in [('vpx_image_catalog', summary['stored_images']),
+                                         ('vpx_sound_catalog', summary['stored_sounds'])]:
+                result = client.call(tool, {'path': original.name})
+                assert result['schema_version'] == 1 and result['total_entries'] == expected_count, result
+            for tool in ('vpx_material_catalog', 'vpx_physics_material_catalog'):
+                result = client.call(tool, {'path': original.name})
+                assert result['schema_version'] == 1 and 'source' in result, result
+            settings = client.call('vpx_get_table_settings', {'path': original.name})
+            assert settings['schema_version'] == 1 and 'override_physics' in settings, settings
+            client.call('vpx_image_catalog', {'path': original.name, 'query': {'limit': 101}}, expect_error=True)
+            client.call('vpx_sound_catalog', {'path': '../outside.vpx'}, expect_error=True)
+            graph = client.call('vpx_get_dependency_graph', {'path': original.name})
+            assert graph['schema_version'] == 1 and graph['matching_edges'] == graph['total_edges'], graph
+            missing = client.call('vpx_find_missing_references', {'path': original.name})
+            assert all(e['resolution'] == 'not_found_in_catalog' for e in missing['edges']), missing
+            reverse = client.call('vpx_find_asset_references', {'path': original.name, 'query': {'target_name': 'unlikely_very_unique_token'}})
+            assert reverse['matching_edges'] == 0 and reverse['next_index'] is None, reverse
+            client.call('vpx_find_asset_references', {'path': original.name}, expect_error=True)
+            client.call('vpx_get_dependency_graph', {'path': '../outside.vpx'}, expect_error=True)
+            for tool in ('vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies'):
+                result = client.call(tool, {'path': original.name})
+                assert result['schema_version'] == 1 and result['analysis_mode'] == 'lexical_candidates', result
+                assert result['total_matches'] >= len(result['entries']), result
+            client.call('vpx_analyze_script_dependencies', {'path': original.name, 'query': {'limit': 101}}, expect_error=True)
+            client.call('vpx_analyze_event_handlers', {'path': '../outside.vpx'}, expect_error=True)
+            audit = client.call('vpx_audit_structured', {'path': original.name})
+            assert audit['schema_version'] == 1 and audit['audit_engine'] == 'vpin-0.42.0+script-audit', audit
+            assert sum(audit['total_counts'].values()) == audit['total_findings'], audit
+            script_audit = client.call('vpx_audit_structured', {'path': original.name, 'query': {'scope': 'ast_script', 'limit': 1}})
+            assert all(e['ast_script_check'] for e in script_audit['entries']), script_audit
+            assert sum(script_audit['matching_counts'].values()) == script_audit['matching_findings'], script_audit
+            client.call('vpx_audit_structured', {'path': original.name, 'query': {'limit': 101}}, expect_error=True)
+            client.call('vpx_audit_structured', {'path': '../outside.vpx'}, expect_error=True)
+            unified = client.call('vpx_get_unified_dependency_graph', {'path': original.name})
+            assert unified['total_edges'] == unified['stored_edges'] + unified['lexical_edges'], unified
+            assert unified['stored_edges'] == graph['total_edges'], unified
+            script_refs = client.call('vpx_find_script_references', {'path': original.name, 'query': {'target_name': 'unlikely_very_unique_token'}})
+            assert script_refs['matching_edges'] == 0, script_refs
+            client.call('vpx_find_script_references', {'path': original.name}, expect_error=True)
+            client.call('vpx_get_unified_dependency_graph', {'path': '../outside.vpx'}, expect_error=True)
+            fingerprint = client.call('vpx_get_table_fingerprint', {'path': original.name})
+            assert fingerprint['sha256'] == hashes[original] and fingerprint['bytes'] == original.stat().st_size, fingerprint
+            client.call('vpx_plan_script_edit', {'path': original.name, 'edit': {'expected_source_sha256': '0' * 64, 'old_text': 'a', 'new_text': 'b'}}, expect_error=True)
+            client.call('vpx_plan_script_edit', {'path': original.name, 'edit': {'expected_source_sha256': fingerprint['sha256'], 'old_text': 'unlikely_very_unique_token', 'new_text': 'b'}}, expect_error=True)
+            client.call('vpx_validate_change_plan', {'path': original.name, 'plan': {}}, expect_error=True)
+            client.call('vpx_get_table_fingerprint', {'path': '../outside.vpx'}, expect_error=True)
+            client.call('vpx_plan_property_edit', {'path': original.name, 'edit': {
+                'expected_source_sha256': fingerprint['sha256'], 'index': items['total_items'],
+                'expected_name': 'Missing', 'property': 'flipper_strength',
+                'expected_value': 1, 'new_value': 2}}, expect_error=True)
+            client.call('vpx_validate_property_plan', {'path': original.name, 'plan': {}}, expect_error=True)
+            client.call('vpx_inspect_replacement_asset', {'path': '../outside.png'}, expect_error=True)
+            client.call('vpx_validate_asset_plan', {'path': original.name, 'plan': {}}, expect_error=True)
+            for tool in ('vpx_plan_image_replacement', 'vpx_plan_sound_replacement'):
+                client.call(tool, {'path': original.name, 'edit': {
+                    'expected_source_sha256': fingerprint['sha256'], 'index': 0, 'expected_name': 'Missing',
+                    'replacement_path': '../outside.wav', 'expected_replacement_sha256': '0' * 64}}, expect_error=True)
             comparison = client.call('vpx_compare_tables', {'original': original.name, 'modified': modified.name})
             assert comparison['exit_success'], comparison
             client.call('vpx_get_script', {'path': '../outside.vpx'}, expect_error=True)
             client.call('vpx_get_script', {'path': str(original)}, expect_error=True)
             client.call('vpx_get_script', {'path': 'missing.vpx'}, expect_error=True)
+            # A parser failure in a child must not terminate the MCP server.
+            broken = root / 'Malformed.vpx'
+            broken.write_bytes(b'not a compound VPX file')
+            try:
+                client.call('vpx_table_summary', {'path': broken.name}, expect_error=True)
+                assert client.call('vpx_table_summary', {'path': original.name})['schema_version'] == 1
+                assert broken.read_bytes() == b'not a compound VPX file'
+            finally:
+                broken.unlink()
             assert all(digest(p) == before for p, before in hashes.items()), 'Table changed during read-only smoke test'
             assert set(root.iterdir()) == set(hashes), 'Unexpected sidecar files'
         finally:
             client.close()
-    print('PASS: MCP handshake, 16 tools, path checks, and unchanged fixture hashes')
+    print('PASS: MCP handshake, 47 tools, path checks, worker failure recovery, and unchanged fixture hashes')
+    check_local_apply(server, vpxtool)
 
 
 if __name__ == '__main__':

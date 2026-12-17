@@ -1,8 +1,12 @@
 name: Build and smoke test
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -10,7 +14,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            binary: vpx-mcp
+          - os: windows-latest
+            binary: vpx-mcp.exe
+          - os: macos-latest
+            binary: vpx-mcp
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -18,9 +28,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: cargo test
-      - run: cargo build
+      - name: Regression harness unit tests
+        run: python -m unittest discover -s tests -p test_regression.py
+      - run: cargo test --locked
+      - run: cargo build --release --locked
       - name: Install pinned upstream VPXTool
         run: cargo install --git https://github.com/francisdb/vpxtool --rev baf64e0c63affb31b5bba51554026efc4e7095a6 --locked vpxtool
-      - name: Protocol smoke test
-        run: python tests/smoke.py
+      - name: Protocol smoke test (release binary)
+        run: python tests/smoke.py --server target/release/${{ matrix.binary }}
+      - name: Upload validated binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: vpx-mcp-${{ matrix.os }}
+          path: target/release/${{ matrix.binary }}
+          if-no-files-found: error

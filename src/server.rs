@@ -1,7 +1,7 @@
-use crate::{backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use std::{env, path::PathBuf};
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -29,17 +29,167 @@ struct CompareRequest {
     modified: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ScriptRequest {
+    path: String,
+    /// First source line (1-based; default 1).
+    start_line: Option<usize>,
+    /// Maximum returned lines (1–200; default 50).
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SearchRequest {
+    path: String,
+    /// ASCII case-insensitive literal search, not a regex.
+    query: String,
+    start_line: Option<usize>,
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FindItemsRequest {
+    path: String,
+    /// Optional filters and file-order pagination.
+    query: Option<ItemQuery>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ItemIndexRequest {
+    path: String,
+    /// Zero-based index from vpx_find_game_items; only valid for the same table revision.
+    index: usize,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CollectionRequest {
+    path: String,
+    start_index: Option<usize>,
+    /// Maximum rows, 1–100 (default 50).
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct MembersRequest {
+    path: String,
+    /// Zero-based index from vpx_collection_catalog.
+    collection_index: usize,
+    start_index: Option<usize>,
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AssetRequest {
+    path: String,
+    /// Optional name filter and source-index pagination.
+    query: Option<AssetQuery>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ReferenceRequest {
+    path: String,
+    /// Filter the static stored-reference graph by kind, names or resolution.
+    query: Option<ReferenceQuery>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AnalysisRequest {
+    path: String,
+    /// Optional source-line and same-line offset pagination.
+    query: Option<ScanQuery>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AuditRequest {
+    path: String,
+    /// Optional scope (all or ast_script), severity, code and pagination filters.
+    query: Option<AuditQuery>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct UnifiedRequest {
+    path: String,
+    /// Optional evidence, source/target name, target kind, resolution and pagination filters.
+    query: Option<UnifiedQuery>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PlanScriptRequest {
+    path: String,
+    edit: Edit,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidatePlanRequest {
+    path: String,
+    plan: Plan,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PropertyPlanRequest {
+    path: String,
+    edit: property_plan::Edit,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidatePropertyPlanRequest {
+    path: String,
+    plan: property_plan::Plan,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AssetPlanRequest {
+    path: String,
+    edit: asset_plan::Edit,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateAssetPlanRequest {
+    path: String,
+    plan: asset_plan::Plan,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ReplacementRequest {
+    /// Relative PNG, JPEG or WAV path under VPX_ASSETS_ROOT.
+    path: String,
+}
+
 #[derive(Clone)]
 pub struct VpxServer {
     workspace: Workspace,
     backend: Backend,
+    worker: Worker,
 }
 
 impl VpxServer {
     pub fn from_env() -> Result<Self> {
         let root = PathBuf::from(env::var_os("VPX_TABLES_ROOT").context("Set VPX_TABLES_ROOT")?);
         let exe = PathBuf::from(env::var_os("VPXTOOL_PATH").context("Set VPXTOOL_PATH")?);
-        Ok(Self { workspace: Workspace::new(&root)?, backend: Backend::new(&exe)? })
+        Ok(Self { workspace: Workspace::new(&root)?, backend: Backend::new(&exe)?, worker: Worker::new()? })
+    }
+
+    async fn native_read<T: DeserializeOwned>(&self, path: String, op: NativeOp) -> Result<Json<T>, ErrorData> {
+        self.workspace.resolve(&path).map_err(invalid)?;
+        self.worker.run(path, op).await.map(Json).map_err(internal)
     }
 
     async fn inspect(&self, operation: Operation, path: String) -> Result<Json<CommandReport>, ErrorData> {
@@ -63,6 +213,161 @@ impl VpxServer {
         let workspace = self.workspace.clone();
         tokio::task::spawn_blocking(move || workspace.list(req.max_depth.unwrap_or(5), req.limit.unwrap_or(200)))
             .await.map_err(|e| internal(e.into()))?.map(Json).map_err(invalid)
+    }
+
+    #[tool(description = "Structured native table summary: metadata, stored counts, lock state and script size. No media decoding.", annotations(read_only_hint = true))]
+    async fn vpx_table_summary(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<Summary>, ErrorData> {
+        self.native_read(req.path, NativeOp::Summary).await
+    }
+
+    #[tool(description = "Read embedded VBScript by numbered page; continue with next_line. Does not execute scripts.", annotations(read_only_hint = true))]
+    async fn vpx_read_script_page(&self, Parameters(req): Parameters<ScriptRequest>) -> Result<Json<ScriptPage>, ErrorData> {
+        self.native_read(req.path, NativeOp::Script { start: req.start_line.unwrap_or(1), limit: req.limit.unwrap_or(50), query: None }).await
+    }
+
+    #[tool(description = "Search script text using ASCII case-insensitive literal matching. May match comments and strings; follow next_line.", annotations(read_only_hint = true))]
+    async fn vpx_search_script(&self, Parameters(req): Parameters<SearchRequest>) -> Result<Json<ScriptPage>, ErrorData> {
+        self.native_read(req.path, NativeOp::Script { start: req.start_line.unwrap_or(1), limit: req.limit.unwrap_or(50), query: Some(req.query) }).await
+    }
+
+    #[tool(description = "Find game items by name, type or exact asset reference, with structured metadata and file-order pagination. No media payloads returned.", annotations(read_only_hint = true))]
+    async fn vpx_find_game_items(&self, Parameters(req): Parameters<FindItemsRequest>) -> Result<Json<ItemPage>, ErrorData> {
+        self.native_read(req.path, NativeOp::FindItems(req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Read one game item's structured metadata and image/material/group references by zero-based file index.", annotations(read_only_hint = true))]
+    async fn vpx_get_game_item(&self, Parameters(req): Parameters<ItemIndexRequest>) -> Result<Json<ItemDetail>, ErrorData> {
+        self.native_read(req.path, NativeOp::GetItem { index: req.index }).await
+    }
+
+    #[tool(description = "Inspect selected type-specific stored geometry, physics, rendering, flags and asset names of a game item by file index. Supported: flipper, bumper, light, flasher, primitive, kicker, ramp, wall, plunger and trigger. Never returns meshes or full drag-point arrays.", annotations(read_only_hint = true))]
+    async fn vpx_get_object_properties(&self, Parameters(req): Parameters<ItemIndexRequest>) -> Result<Json<ObjectProperties>, ErrorData> {
+        self.native_read(req.path, NativeOp::ObjectProperties { index: req.index }).await
+    }
+
+    #[tool(description = "List collections with member counts and event/group flags; follow next_index for more rows.", annotations(read_only_hint = true))]
+    async fn vpx_collection_catalog(&self, Parameters(req): Parameters<CollectionRequest>) -> Result<Json<CollectionPage>, ErrorData> {
+        self.native_read(req.path, NativeOp::Collections { start: req.start_index.unwrap_or(0), limit: req.limit.unwrap_or(50) }).await
+    }
+
+    #[tool(description = "Read ordered collection members by collection index, with pagination. Member names are stored references, not validated objects.", annotations(read_only_hint = true))]
+    async fn vpx_get_collection_members(&self, Parameters(req): Parameters<MembersRequest>) -> Result<Json<MemberPage>, ErrorData> {
+        self.native_read(req.path, NativeOp::Members { index: req.collection_index, start: req.start_index.unwrap_or(0), limit: req.limit.unwrap_or(50) }).await
+    }
+
+    #[tool(description = "Structured embedded image metadata: stored dimensions, import extension, linked state and inline payload sizes. No image bytes returned.", annotations(read_only_hint = true))]
+    async fn vpx_image_catalog(&self, Parameters(req): Parameters<AssetRequest>) -> Result<Json<AssetPage<ImageRow>>, ErrorData> {
+        self.native_read(req.path, NativeOp::Images(req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Structured sound metadata: payload sizes, stored routing, offsets and WAV headers when applicable. No audio bytes returned.", annotations(read_only_hint = true))]
+    async fn vpx_sound_catalog(&self, Parameters(req): Parameters<AssetRequest>) -> Result<Json<AssetPage<SoundRow>>, ErrorData> {
+        self.native_read(req.path, NativeOp::Sounds(req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Paginated native rendering material catalog. Reports modern or legacy storage, not runtime rendering behavior.", annotations(read_only_hint = true))]
+    async fn vpx_material_catalog(&self, Parameters(req): Parameters<AssetRequest>) -> Result<Json<AssetPage<MaterialRow>>, ErrorData> {
+        self.native_read(req.path, NativeOp::Materials(req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Paginated physics material catalog: stored elasticity, falloff, friction and scatter. Reports modern or legacy storage.", annotations(read_only_hint = true))]
+    async fn vpx_physics_material_catalog(&self, Parameters(req): Parameters<AssetRequest>) -> Result<Json<AssetPage<PhysicsRow>>, ErrorData> {
+        self.native_read(req.path, NativeOp::PhysicsMaterials(req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Structured stored playfield dimensions, physics profile and global settings. Does not resolve runtime INI overrides.", annotations(read_only_hint = true))]
+    async fn vpx_get_table_settings(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<TableSettings>, ErrorData> {
+        self.native_read(req.path, NativeOp::Settings).await
+    }
+
+    #[tool(description = "Paginated static graph of selected table, object and collection stored-name references. Not a complete script or runtime dependency graph.", annotations(read_only_hint = true))]
+    async fn vpx_get_dependency_graph(&self, Parameters(req): Parameters<ReferenceRequest>) -> Result<Json<ReferencePage>, ErrorData> {
+        self.native_read(req.path, NativeOp::Graph(req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Reverse lookup of stored references by exact target_name in query; optionally filter target_kind. ASCII case-insensitive.", annotations(read_only_hint = true))]
+    async fn vpx_find_asset_references(&self, Parameters(req): Parameters<ReferenceRequest>) -> Result<Json<ReferencePage>, ErrorData> {
+        self.native_read(req.path, NativeOp::Reverse(req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Find explicit stored references with no match in the selected catalog. Candidates for review, not proof of runtime failures; excludes unavailable catalogs.", annotations(read_only_hint = true))]
+    async fn vpx_find_missing_references(&self, Parameters(req): Parameters<ReferenceRequest>) -> Result<Json<ReferencePage>, ErrorData> {
+        self.native_read(req.path, NativeOp::Missing(req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Inventory lexical VBScript Sub, Function and Property declarations with source lines. Not a semantic parser.", annotations(read_only_hint = true))]
+    async fn vpx_list_script_functions(&self, Parameters(req): Parameters<AnalysisRequest>) -> Result<Json<Page<Procedure>>, ErrorData> {
+        self.native_read(req.path, NativeOp::Procedures(req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Identify lexical VBScript event-handler candidates and correlate owner prefixes with stored table, object and collection names. No runtime binding validation.", annotations(read_only_hint = true))]
+    async fn vpx_analyze_event_handlers(&self, Parameters(req): Parameters<AnalysisRequest>) -> Result<Json<Page<Event>>, ErrorData> {
+        self.native_read(req.path, NativeOp::Events(req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Find lexical dependency hints in VBScript: COM activation, sound/music, DOF, LoadVPM, external scripts and dynamic code. Reports only simple literal arguments when recognized; not a semantic analysis.", annotations(read_only_hint = true))]
+    async fn vpx_analyze_script_dependencies(&self, Parameters(req): Parameters<AnalysisRequest>) -> Result<Json<Page<Dependency>>, ErrorData> {
+        self.native_read(req.path, NativeOp::Dependencies(req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Run the pinned VPin structured consistency audit, including AST-based VBScript diagnostics. Filter by scope, severity and code. Findings are not proof of runtime correctness; never executes script.", annotations(read_only_hint = true))]
+    async fn vpx_audit_structured(&self, Parameters(req): Parameters<AuditRequest>) -> Result<Json<AuditPage>, ErrorData> {
+        self.native_read(req.path, NativeOp::StructuredAudit(req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Combine stored table references and lexical VBScript event, explicit member receiver, literal sound, COM, music/file and DOF evidence. Filter related_name for one-hop impact review. Not a runtime resolver.", annotations(read_only_hint = true))]
+    async fn vpx_get_unified_dependency_graph(&self, Parameters(req): Parameters<UnifiedRequest>) -> Result<Json<UnifiedPage>, ErrorData> {
+        self.native_read(req.path, NativeOp::UnifiedGraph(req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Find lexical script reference candidates for an exact target_name; includes event-owner, receiver and selected literal API evidence. Not exhaustive semantic references.", annotations(read_only_hint = true))]
+    async fn vpx_find_script_references(&self, Parameters(req): Parameters<UnifiedRequest>) -> Result<Json<UnifiedPage>, ErrorData> {
+        self.native_read(req.path, NativeOp::ScriptReferences(req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Compute streaming SHA-256 and size of a source VPX for read-only change planning. Does not verify VPX integrity.", annotations(read_only_hint = true))]
+    async fn vpx_get_table_fingerprint(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<Fingerprint>, ErrorData> {
+        self.native_read(req.path, NativeOp::Fingerprint).await
+    }
+
+    #[tool(description = "Preview one exact unique VBScript fragment replacement, bound to an expected source SHA-256. Returns a stateless manifest; no files modified, no apply authorization or runtime validation.", annotations(read_only_hint = true))]
+    async fn vpx_plan_script_edit(&self, Parameters(req): Parameters<PlanScriptRequest>) -> Result<Json<Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanScriptEdit(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a read-only script change manifest against the current source; reject stale or modified previews. Does not apply changes or approve execution.", annotations(read_only_hint = true))]
+    async fn vpx_validate_change_plan(&self, Parameters(req): Parameters<ValidatePlanRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateChangePlan(req.plan)).await
+    }
+
+    #[tool(description = "Preview one allowlisted numeric flipper, bumper, light or kicker property change. Requires exact source SHA-256, object index/name and expected stored value. Read-only MCP preview; may be reviewed and applied separately using the local operator transaction CLI.", annotations(read_only_hint = true))]
+    async fn vpx_plan_property_edit(&self, Parameters(req): Parameters<PropertyPlanRequest>) -> Result<Json<property_plan::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanPropertyEdit(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a property preview against its source, detecting stale or modified manifests. No property writes or apply authorization.", annotations(read_only_hint = true))]
+    async fn vpx_validate_property_plan(&self, Parameters(req): Parameters<ValidatePropertyPlanRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidatePropertyPlan(req.plan)).await
+    }
+
+    #[tool(description = "Inspect a replacement PNG, JPEG or canonical PCM WAV under explicitly configured VPX_ASSETS_ROOT. Returns format metadata and SHA-256, not media bytes. No table write.", annotations(read_only_hint = true))]
+    async fn vpx_inspect_replacement_asset(&self, Parameters(req): Parameters<ReplacementRequest>) -> Result<Json<asset_plan::Replacement>, ErrorData> {
+        self.worker.run(req.path, NativeOp::InspectReplacement).await.map(Json).map_err(internal)
+    }
+
+    #[tool(description = "Preview replacement of an existing uniquely named inline PNG/JPEG image by catalog index, with exact source and replacement SHA-256, matching format/dimensions/color/transparency. Read-only; cannot be applied yet.", annotations(read_only_hint = true))]
+    async fn vpx_plan_image_replacement(&self, Parameters(req): Parameters<AssetPlanRequest>) -> Result<Json<asset_plan::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanAsset { kind: asset_plan::Kind::Image, edit: req.edit }).await
+    }
+
+    #[tool(description = "Preview replacement of an existing uniquely named PCM WAV sound by catalog index and source/replacement hashes. Requires matching audio format parameters, records routing; duration may differ. Read-only; cannot be applied yet.", annotations(read_only_hint = true))]
+    async fn vpx_plan_sound_replacement(&self, Parameters(req): Parameters<AssetPlanRequest>) -> Result<Json<asset_plan::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanAsset { kind: asset_plan::Kind::Sound, edit: req.edit }).await
+    }
+
+    #[tool(description = "Recompute a read-only image/sound replacement preview against both current inputs. Rejects stale or modified manifests; no apply authorization.", annotations(read_only_hint = true))]
+    async fn vpx_validate_asset_plan(&self, Parameters(req): Parameters<ValidateAssetPlanRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateAssetPlan(req.plan)).await
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]

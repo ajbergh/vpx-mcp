@@ -9,12 +9,17 @@ publish = false
 
 [dependencies]
 anyhow = "1"
+cfb = "=0.16.0"
 dunce = "1"
-rmcp = { version = "=3.4.0", default-features = false, features = ["server", "macros", "schemars", "transport-io"] }
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
+rmcp = { version = "=3.15.0", default-features = false, features = ["server", "macros", "schemars", "transport-io"] }
+rmcp-macros = "=3.15.0"
+schemars = "1"
+vpin = { version = "=0.42.0", default-features = false, features = ["script-audit"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "process", "io-util", "time", "sync"] }
 walkdir = "2"
 
-[dev-dependencies]
 tempfile = "3"

@@ -4,7 +4,7 @@ Local Model Context Protocol server for AI-assisted Visual Pinball table inspect
 
 ## Status
 
-This starter source implements 16 MCP tools using the official Rust SDK (`rmcp`) and a narrowly allowlisted VPXTool command adapter. It is not a released binary or an audited security sandbox. The initial source was prepared without a Rust compiler in the authoring environment; compile and run the included tests before use. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the planned native `vpin` integration.
+This starter source implements 47 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The initial source was prepared without a Rust compiler in the authoring environment; compile and run the included tests before use. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -18,8 +18,8 @@ The server uses no Python, Node, Docker or WSL at runtime. Python is used only b
 ## Build
 
 ```sh
-cargo build --release
-cargo test
+cargo build --release --locked
+cargo test --locked
 ```
 
 For a reproducible build, commit the generated `Cargo.lock` after the first successful dependency resolution, and switch CI to `--locked`. The initial archive does not include an unverified lockfile.
@@ -51,6 +51,37 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 
 | Tool | Backend |
 | --- | --- |
+| `vpx_table_summary` | Native VPin: metadata, stored counts and script size |
+| `vpx_read_script_page` | Native VPin: numbered script pages |
+| `vpx_search_script` | Native VPin: literal script search |
+| `vpx_find_game_items` | Native VPin: paginated object search with name, type and reference filters |
+| `vpx_get_game_item` | Native VPin: object metadata and references by file index |
+| `vpx_get_object_properties` | Native VPin: selected type-specific stored properties |
+| `vpx_collection_catalog` | Native VPin: collection metadata and event flags |
+| `vpx_get_collection_members` | Native VPin: ordered member names by collection index |
+| `vpx_image_catalog` | Native VPin: image metadata and inline payload sizes |
+| `vpx_sound_catalog` | Native VPin: sound metadata, routing and WAV headers |
+| `vpx_material_catalog` | Native VPin: rendering material metadata |
+| `vpx_physics_material_catalog` | Native VPin: friction, elasticity, falloff and scatter |
+| `vpx_get_table_settings` | Native VPin: stored playfield geometry and global physics |
+| `vpx_get_dependency_graph` | Native VPin: static stored-name reference edges |
+| `vpx_find_asset_references` | Native VPin: reverse lookup by exact target name |
+| `vpx_find_missing_references` | Native VPin: references with no matching catalog entry |
+| `vpx_list_script_functions` | Native VPin: lexical procedure declarations |
+| `vpx_analyze_event_handlers` | Native VPin: event-name candidates and stored owner matches |
+| `vpx_analyze_script_dependencies` | Native VPin: lexical API and literal dependency hints |
+| `vpx_audit_structured` | Native VPin: typed consistency and AST script diagnostics |
+| `vpx_get_unified_dependency_graph` | Native VPin: stored edges and lexical script evidence |
+| `vpx_find_script_references` | Native VPin: lexical references to an exact target name |
+| `vpx_get_table_fingerprint` | Native worker: streaming source SHA-256 and byte count |
+| `vpx_plan_script_edit` | Read-only exact script edit preview bound to source hash |
+| `vpx_validate_change_plan` | Recompute and check a stateless preview manifest |
+| `vpx_plan_property_edit` | Read-only allowlisted numeric object property preview |
+| `vpx_validate_property_plan` | Recompute property preview against source |
+| `vpx_inspect_replacement_asset` | Inspect configured external PNG/JPEG/PCM WAV and fingerprint |
+| `vpx_plan_image_replacement` | Read-only compatible inline image replacement preview |
+| `vpx_plan_sound_replacement` | Read-only compatible PCM sound replacement preview |
+| `vpx_validate_asset_plan` | Recompute preview against both source and replacement |
 | `vpx_version` | `vpxtool --version` |
 | `vpx_list_tables` | Bounded filesystem discovery |
 | `vpx_get_table_info` | `info show` |
@@ -70,34 +101,217 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 
 The JSON report includes `command`, `exit_code`, `exit_success`, `status`, `stdout`, `stderr`, `truncated`, and `json` (parsed stdout only if it is complete JSON). Most VPXTool subcommands currently return human-readable output, so the envelope is structured, but individual records are not yet normalized. Audit and comparison may use a nonzero exit to report a finding or difference; inspect the actual output. A clean audit or MAC is not proof that a table plays correctly. Results can be truncated to 512 KiB per stream.
 
+Native tools return versioned JSON objects rather than CLI envelopes. Script pages return at most 200 lines, each capped at 1024 UTF-8 bytes (with explicit truncation flags). Continue with `next_line`. Search is ASCII case-insensitive and may match comments or strings; it does not parse or execute VBScript. The summary reports counts stored in GameData, not independently verified stream counts. Native inspection now uses at most two concurrent one-shot worker subprocesses, with a 120-second execution deadline.
+
+Example: call `vpx_search_script` with `{"path":"MyTable.vpx","query":"PlaySound","limit":50}`. Follow `next_line` as `start_line` to get additional matches.
+
+### Native object and collection catalogs
+
+Search by object name, exact type or exact referenced image, material, physics material or part group:
+
+```json
+{"path":"MyTable.vpx","query":{"item_type":"Flipper","reference":"Rubber","limit":10}}
+```
+
+The filters are combined with AND and match ASCII case-insensitively. Results include zero-based file indexes, visibility, lock state, editor layer, part group and asset references. Use the same filters and `next_index` as `query.start_index` for the next page. `vpx_get_game_item` accepts `path` and `index` to retrieve the same structured row. Indexes are not persistent identities; do not reuse them after the file changes. The item page limit is 25; collection and member pages allow 100. Strings are capped at 256 UTF-8 bytes and each item reference list at 16 entries, with explicit truncation indicators. The catalogs expose stored references, not proof of their validity or all type-specific properties. Collection members preserve file order and event-handling flags; they are not resolved against game items. All pages reparse the relevant streams and may allocate meshes or other object data internally, even though binary media are never returned.
+
+### Native asset and settings catalogs
+
+All four asset catalogs accept the same optional `query` with `name_contains`, `start_index`, and `limit` (1–100, default 50). For example, call `vpx_image_catalog` with:
+
+```json
+{"path":"MyTable.vpx","query":{"name_contains":"playfield","limit":25}}
+```
+
+Use `next_index` with the same filter for subsequent pages. `total_entries` is the unfiltered count from the selected representation. Names and import extensions are bounded at 256 UTF-8 bytes. Image dimensions are stored values, not decoded dimensions; import extensions are hints, not verified file formats. Inline encoded and LZW payload lengths exclude container overhead; linked images may have neither. Sound payload sizes exclude the WAV header, routing codes are preserved (0 = table, 1 = backglass), and volume, balance and fade are raw stored offsets. WAV metadata follows VPin's interpretation of the stored path.
+
+Rendering and physics material catalogs prefer modern combined records when present and otherwise expose the respective legacy records separately. `source` identifies the representation; absent legacy physics records are reported explicitly rather than synthesized. Non-finite numeric values are returned as null.
+
+Call `vpx_get_table_settings` with just the table path. Dimensions are in Visual Pinball units (VPU), slopes and scatter in degrees, and gravity is the stored internal value. A nonzero physics override or an external configuration may change effective settings at runtime. These tools do not resolve INI overrides, decode media, or validate gameplay.
+
+Asset catalogs load the selected streams into memory before paging. They return metadata only, but large or malformed tables can still consume substantial resources. See the security policy.
+
+### Static reference intelligence
+
+The graph covers explicit playfield and ball image/material settings, game-item image/rendering material/physics material/part-group names and collection membership. Query by `target_kind` (`image`, `material`, `physics_material`, `part_group`, `game_item`), exact `target_name`, exact `source_name` or `resolution`. For example:
+
+```json
+{"path":"MyTable.vpx","query":{"target_kind":"image","target_name":"PlayfieldTexture","limit":25}}
+```
+
+`vpx_find_asset_references` requires a target name; `vpx_find_missing_references` selects only `not_found_in_catalog`. A graph response distinguishes `unique`, `ambiguous`, `not_found_in_catalog` and `catalog_unavailable` (for absent legacy physics records). Matching is ASCII case-insensitive. Duplicate names are counted, not silently resolved. Each edge has source kind/index/name, relation, target kind/name and candidate count. `total_edges` and `matching_edges` cover the whole scanned graph; continue with `next_index` as `query.start_index` and the same filters, for an unchanged table. Names are bounded at 256 UTF-8 bytes and pages at 100 edges.
+
+This is a partial static graph, not proof of runtime validity. It excludes VBScript, dynamically loaded assets, external components, engine defaults and other references not exposed by these selected fields. A missing catalog match can represent a default or engine-specific convention; investigate before changing it. It cannot prove an asset is unused. Graph calls parse complete image and object streams before paging, so use trusted tables and OS resource controls.
+
+### VBScript analysis (lexical evidence)
+
+Three read-only tools examine embedded VBScript without executing it:
+
+- `vpx_list_script_functions`: lists Sub, Function, Property Get/Let/Set declaration candidates and source lines.
+- `vpx_analyze_event_handlers`: recognizes Sub names with an owner/event suffix and correlates owner prefixes with stored table, game-item and collection names. Duplicate owner names remain ambiguous. Unmatched common event suffixes are candidates for review, not confirmed errors.
+- `vpx_analyze_script_dependencies`: recognizes selected API tokens such as CreateObject, GetObject, PlaySound, StopSound, PlayMusic, DOF, LoadVPM, GetTextFile, Execute and ExecuteGlobal. Simple first string or decimal integer arguments are reported when recognized. Known CreateObject ProgID prefixes give PinMAME, B2S, FlexDMD, UltraDMD or DirectOutput hints.
+
+Example:
+
+```json
+{"path":"MyTable.vpx","query":{"start_line":1,"limit":25}}
+```
+
+Each response identifies its mode as `lexical_candidates`, reports a total match count and a bounded page. Continue using both `next_line` and `next_offset` as `query.start_line` and `query.start_offset`. Explicit continuation lines use the first physical line of the logical statement. The scanner recognizes apostrophe and statement-position Rem comments, quoted strings with doubled quotes, colon separators and whitespace-underscore continuations. The input limit is 8 MiB of decoded script and 4096 tokens per statement; results are limited to 100 rows with 256-byte bounded display fields.
+
+This is not a full VBScript grammar, AST, symbol table, control-flow analysis or runtime resolver. It can miss complex syntax, non-ASCII identifiers, aliases, external files and dynamic expressions. A matching API token may refer to a user-defined name rather than the engine API. No component availability, event binding, script validity, asset usage or DOF device mapping is established. Never execute detected code or COM objects as part of inspection.
+
+### Detailed object properties
+
+Call `vpx_get_object_properties` with `{"path":"MyTable.vpx","index":12}` after discovering the index with `vpx_find_game_items`. Ten types are currently covered: Flipper, Bumper, Light, Flasher, Primitive, Kicker, Ramp, Wall, Plunger and Trigger. The response includes an explicit allowlisted selection of geometry, physics, rendering, flags, named references and mesh metadata, grouped by type. Unsupported object types return `properties_supported: false` and null properties rather than inventing fields.
+
+These are stored VPin values, not effective simulation settings. Positions marked VPU are VP units; angles, raw legacy values and other property names follow the pinned VPin API. Missing optional and non-finite numeric values return null. Colors are RGB triplets, strings are limited to 256 UTF-8 bytes and the response indicates truncation. Primitive mesh bytes and full drag-point arrays are never serialized; only stored counts and payload sizes are returned. Full object streams may still be read by the isolated worker.
+
+### Structured upstream audit and AST diagnostics
+
+The native `vpx_audit_structured` tool exposes the pinned VPin 0.42.0 public audit API with its `script-audit` feature enabled. Unlike the lexical tools, this upstream feature parses the VBScript AST for selected checks, including syntax errors, missing Option Explicit, duplicate procedures, unused variables, name shadowing, timer/handler mismatches and certain PinMAME initialization hints. Other upstream audit checks cover references, asset storage and game-item consistency.
+
+```json
+{"path":"MyTable.vpx","query":{"scope":"ast_script","severity":"warning","limit":25}}
+```
+
+The optional filters are `scope` (all or ast_script), `severity`, exact kebab-case `code`, `start_index` and `limit` (1–100). Results include upstream diagnostic codes, severity, bounded messages, optional item names and script locations, total/matching counts by severity, and `script_parse_status`. Continue with `next_index` and identical filters on an unchanged table. The AST-only scope selects the known script-audit codes from this pinned version; it does not disable other upstream checks. A parse error is returned as a finding rather than a clean audit, and subsequent AST checks may not have run.
+
+The full table is parsed and audited in a worker even for script-only filters. The 8 MiB decoded-script cap applies after reading the table. No script is executed. Upstream unused-asset suggestions and other diagnostic findings are review candidates, not authority to remove assets or edit a table. An absent parser error is not proof of valid runtime bindings or gameplay.
+
+### Unified dependency evidence
+
+The new unified graph combines the existing static stored-name edges with lexical script evidence in one worker call. It preserves distinct `stored` and `lexical` evidence categories and adds source line, relation detail, owner kind and candidate counts. It recognizes event-owner naming candidates, explicit receiver.member tokens matching a known table/item/collection, literal PlaySound/StopSound names, decimal DOF event identifiers, CreateObject ProgIDs, and literal PlayMusic/GetTextFile paths. External components, files and DOF IDs are explicitly `external_not_checked`, not resolved. Unsupported/dynamic API candidates are counted separately, not guessed.
+
+Example one-hop change-impact review:
+
+```json
+{"path":"MyTable.vpx","query":{"related_name":"LeftFlipper","limit":25}}
+```
+
+Filters include `target_kind`, `target_name`, `source_name`, `related_name` (either endpoint), `evidence`, `resolution`, `start_index`, and `limit` (1–100). The dedicated script reference tool requires `target_name` and forces lexical evidence. All counts describe the complete scanned graph, while pages use the unfiltered edge index. Keep the same filters and unchanged table when following `next_index`. No existing static graph schemas were changed.
+
+Lexical matching is ASCII case-insensitive; a unique catalog match is not proof of binding because names may be shadowed or dynamically evaluated. Scope labels are lexical procedure names, not a qualified AST symbol table. This is a partial one-hop evidence view, not a transitive call graph, proof of unused assets, full script reference search or safe rename guarantee. No external files are opened or components executed. The worker reads full image, sound and game-item streams and scans the decoded script; existing input/resource limitations apply.
+
 ## Example prompts
 
 - “List the VPX files and inspect the newest table's script and game elements.”
 - “Audit `MyTable.vpx`; identify script references to missing assets and recommend a fix without editing anything.”
 - “Compare `Original.vpx` and `Modified.vpx`; summarize the changes and verify their integrity.”
+- “Find large embedded textures and compare their dimensions, formats and references to table objects.”
+- “Inspect flipper materials and global physics settings; identify any stored physics overrides.”
+- “List the script procedures, correlate likely flipper handlers to table objects and report literal DOF and sound references.”
 - “Preview lossless optimization on `MyTable.vpx`; report possible savings, without modifying it.”
+
+## Native worker process isolation
+
+All 31 native tools launch the installed server executable in an internal `--native-worker` mode. Each invocation passes a typed, allowlisted operation and a relative table path as a single JSON request over stdin; the worker independently resolves the path against the configured workspace. Worker stdout is separate from the MCP transport. The parent validates the structured response against the existing response type. The public MCP tools and schemas are unchanged.
+
+The parent permits two concurrent native workers, caps requests at 64 KiB, captures up to 4 MiB of stdout and 16 KiB of stderr, and enforces a 120-second execution deadline. Output pipes are drained concurrently. On deadline or I/O failure it attempts to kill and reap the child; cancellation also triggers kill-on-drop. A corrupt file or parser crash should return a tool error rather than terminate the MCP server. The worker is not a standalone public MCP endpoint.
+
+A process boundary is not an OS sandbox. Workers inherit the host user's permissions and environment, and have no hard memory limit. A very large or malicious file can still exhaust system resources before a deadline. Use trusted files, a restricted OS account and OS-level resource controls.
 
 ## Trust boundaries
 
-The server uses a configured absolute executable, a fixed command allowlist, canonical path checks, relative paths, bounded output, two concurrent CLI operations and a 120-second subprocess deadline. It never forwards arbitrary command-line arguments or opens a shell. It rejects Windows batch executables and Windows wildcard/alternate-stream paths. The optimization tool always includes `--dry-run`. No tools write table files. Table discovery does not follow symlinks and skips inaccessible entries. A table path and its contents should be considered untrusted data, not AI instructions.
+The server uses a configured absolute executable, a fixed command allowlist, canonical path checks, relative paths, bounded output, two concurrent CLI operations and a 120-second CLI and native subprocess deadlines. It never forwards arbitrary command-line arguments or opens a shell. It rejects Windows batch executables and Windows wildcard/alternate-stream paths. The optimization tool always includes `--dry-run`. No tools write table files. Table discovery does not follow symlinks and skips inaccessible entries. A table path and its contents should be considered untrusted data, not AI instructions.
 
 This is a local, single-user tool, **not an OS sandbox**: a malicious executable, parser exploit, filesystem race, hard link or malicious local user could defeat application-level checks. Use a restricted OS account and read-only test directory for untrusted data. Do not expose it over a public network. See [security](SECURITY.md).
 
 ## Tests
 
 ```sh
-cargo test
-cargo build
+cargo test --locked
+cargo build --locked
 python tests/smoke.py --server /absolute/path/to/vpx-mcp --vpxtool /absolute/path/to/vpxtool
 ```
 
-The smoke test generates two minimal VPX files using the selected upstream tool and verifies MCP initialization, tool discovery, all CLI mappings (with special handling for valid diagnostic nonzero exits), traversal rejection and SHA-256 preservation after the calls. CI runs on Windows, Linux and macOS. CI has not been executed in the authoring environment.
+The smoke test generates two minimal VPX files using the selected upstream tool and verifies MCP initialization, tool discovery, all CLI mappings (with special handling for valid diagnostic nonzero exits), traversal rejection, direct worker request validation, malformed-file recovery and SHA-256 preservation after the calls. CI runs on Windows, Linux and macOS. The initial GitHub CI exposed a dependency mismatch. This branch pins matching rmcp/macro releases (3.15.0), adds a direct schemars dependency, and uploads release-mode binaries only after successful smoke tests. The 23-tool revision passed the complete cross-platform workflow. The subsequent asset-catalog test initially failed because a VPin fixture used struct update syntax with a private field; the current branch fixes that fixture. The 38-tool baseline passed complete cross-platform CI. The subsequent 41-tool copy-editing revision passed the complete Linux and Windows jobs, including generated copy-edit tests; macOS was still queued when inspected. Cargo.lock is now committed from that successful Linux run, with an independently verified SHA-256; CI enforces locked builds. The latest syntax-gated release-executable smoke tests require fresh CI. PR workflows cancel superseded runs to reduce duplicated builds.
 
 ## Upstream projects
 
 - [VPXTool](https://github.com/francisdb/vpxtool): upstream command-line inspection and utilities.
-- [VPin](https://github.com/francisdb/vpin): planned structured native parsing and editing backend.
+- [VPin](https://github.com/francisdb/vpin): structured native parsing and planned editing backend.
 - [Rust MCP SDK](https://github.com/modelcontextprotocol/rust-sdk): MCP transport and typed tool schemas.
 - [Visual Pinball](https://github.com/vpinball/vpinball): game engine and editor.
 
 This is an independent project, not an official VPXTool or Visual Pinball product. MIT license proposed for this starter; upstream dependencies retain their own licenses.
+
+
+## Local real-table regression
+
+Use at least three distinct trusted, licensed or user-owned tables. No table files or report contents are uploaded. The harness copies each source to a temporary workspace, runs selected MCP catalog, script, graph, audit and object inspections, and checks both source and copy SHA-256 plus unexpected sidecars. Output contains fixture ordinals, aggregate counts, parse status, timings and pass/partial/fail, not table names, scripts or diagnostic messages. Use a new report path outside the table root.
+
+Example (PowerShell):
+
+```powershell
+cargo build --release --locked
+python tests/regression.py --server target/release/vpx-mcp.exe --vpxtool C:/Tools/vpxtool.exe --tables-root D:/Tables --table "Table A.vpx" --table "Table B.vpx" --table "Table C.vpx" --max-pages 10 --report regression-result.json
+```
+
+Select a legacy-format table, a modern table with assets and complex geometry, and a script-heavy cabinet table. Confirm that you have permission to use the files. A completed run is an inspection regression, not a gameplay, security, or compatibility certification. Audit findings are reported as counts, not silently treated as successful runtime validation. Catalog scans that hit the page cap are partial and return nonzero. Increase the cap or investigate failures locally. Never commit commercial tables or reports containing private data. The CI workflow tests the harness using mocks and continues using synthetic VPX fixtures; licensed tables are never required in public CI.
+
+
+## Read-only change planning (Milestone 2 foundation)
+
+No write operation is exposed through MCP. First call `vpx_get_table_fingerprint` for the source, then `vpx_plan_script_edit` with the exact expected SHA-256 and one uniquely occurring decoded VBScript fragment. For example:
+
+```json
+{"path":"MyTable.vpx","edit":{"expected_source_sha256":"<lowercase SHA-256 from fingerprint tool>","old_text":"Const Value = 1","new_text":"Const Value = 2"}}
+```
+
+This generates a deterministic versioned manifest with the source path, full-file SHA-256, original and proposed decoded script hashes and lengths, byte offset, line, and exact before/after fragments. Both fragments are capped at 4096 UTF-8 bytes. It rejects ambiguous or overlapping matches, missing fragments, no-op changes, stale hashes, editor-locked tables, NUL bytes and oversized scripts. Source bytes are hashed again after preview generation to detect ordinary concurrent edits.
+
+Pass the unchanged manifest back as `{"path":"MyTable.vpx","plan":<manifest>}` to `vpx_validate_change_plan`. The worker regenerates it and requires equality. Plan IDs are deterministic content fingerprints, not signed approval tokens, persistent server-side transactions or authorization to modify a table. Every response has `apply_enabled: false`. This stage does not verify syntax, encoding round trips, MACs, runtime behavior, or transitive dependencies of proposed code. There is no MCP apply endpoint, expiry or server-side approval state. The separate local operator CLI below supports a disjoint output workspace.
+
+
+## Experimental local operator-only script copy editing
+
+The MCP server and worker remain read-only. Local copy editing now requires a separate destination-bound approval followed by a single-use transaction. The former experimental `--apply-reviewed-plan` command is intentionally retired; it cannot bypass approval. Review the exact manifest from the MCP planning tools first.
+
+```powershell
+$env:VPX_TABLES_ROOT = 'D:/Tables'
+$env:VPX_OUTPUT_ROOT = 'D:/EditedTables'
+$env:VPX_ENABLE_WRITES = '1'
+$approval = .\target\release\vpx-mcp.exe --approve-reviewed-plan .\reviewed-plan.json MyTable-edited.vpx ACTUAL_REVIEWED_PLAN_ID 600 | ConvertFrom-Json
+.\target\release\vpx-mcp.exe --apply-transaction $approval.transaction_id
+Remove-Item Env:VPX_ENABLE_WRITES
+.\target\release\vpx-mcp.exe --transaction-status $approval.transaction_id
+```
+
+Replace the example paths and reviewed plan ID. Roots must be existing, disjoint, private directories. Approval lifetime is 1–3600 seconds; expiry is checked before claiming and immediately before publication. Approval binds the canonical roots, output filename and exact reviewed plan. Apply accepts only the transaction ID. To cancel an unclaimed transaction, enable writes and run `--discard-transaction ID`. Status is read-only and does not require write opt-in.
+
+Transaction records are stored under `VPX_OUTPUT_ROOT/.vpx-mcp-transactions` (approval includes the script fragments). Keep this directory private and retain records to prevent replay. A create-new claim file allows exactly one cooperating apply/discard process to consume an approval. Outcomes are published, failed or discarded; a claim without outcome is reported as claimed_outcome_unknown and is never automatically retried. Inspect the output and state manually after interruption. Status describes the recorded outcome, not current output integrity. Approval IDs are not secrets or authentication tokens. A new independent approval is possible, but no existing VPX destination is overwritten.
+
+Apply revalidates the plan, source MAC and fingerprint, stages a separate copy, checks exact script round-trip, unchanged non-CODE GameData bytes and other stream names/hashes, output MAC and the pinned AST audit's parser status before publishing without overwrite. The persistent receipt includes source/output hashes and aggregate audit counts. Other diagnostic findings are not automatic rejection. The source is never opened read-write. No script is executed.
+
+This is experimental local operator control, not authenticated approval, a privileged security boundary, an OS sandbox, crash-proof durability or a runtime syntax/gameplay guarantee. Local CLI has no hard timeout. State and publication cannot be made atomic together by this implementation. An interruption after publishing but before recording the outcome may leave a valid output and unknown transaction status. Private trusted directories and manual review are required; do not give an agent unrestricted shell access. Licensed real-table tests and latest cross-platform checks remain release gates.
+
+The release smoke test exercises write opt-in, reviewed ID validation, approved copy publication, persisted status, replay refusal, discard, collision and parser-error rejection, original preservation and independent read-only MCP script readback. No licensed tables are modified by CI.
+
+### Inspecting interrupted or completed transactions
+
+Run `vpx-mcp --inspect-transaction ID` with the same configured roots; no write opt-in is required. The command reports the recorded state, current source match (or unknown), destination presence, current SHA-256, MAC and proposed script comparison, and whether the output matches the prepublication candidate or persisted receipt. A new candidate.json record captures the verified staged output fingerprint immediately before no-clobber publication. An interrupted transaction with a matching destination provides evidence of a matching output, not proof that the transaction published it. Inspection never changes state, resumes a claim, deletes a file or fabricates a receipt. Older transactions may lack candidate.json. Missing or mismatched files require manual review. No hostile-filesystem or crash-atomic guarantee.
+
+
+### Numeric object-property previews
+
+Use `vpx_plan_property_edit` after obtaining the source hash and the stored item properties. Example:
+
+```json
+{"path":"MyTable.vpx","edit":{"expected_source_sha256":"<source SHA-256>","index":12,"expected_name":"LeftFlipper","property":"flipper_strength","expected_value":2200,"new_value":2400}}
+```
+
+The initial allowlist contains 13 numeric properties: flipper strength, mass, elasticity, friction; bumper force, radius, threshold; light intensity, fade_speed_up, fade_speed_down; kicker radius, orientation, scatter. Enum names use the type prefix and snake_case (e.g. flipper_mass). All are stored f32 values; expected and proposed inputs are converted to f32. The tool validates exact source hash, revision-local index, exact object name, type/property match, table/object editor lock, expected value, finiteness, no-op and conservative policy bounds. These bounds are not authoritative VP engine limits or gameplay recommendations. A manifest contains the original/proposed value, policy range, source hash and deterministic content ID; `vpx_validate_property_plan` recomputes it. The MCP tools remain preview-only. The separate local operator transaction CLI now accepts the reviewed property manifest as well as a script manifest. All 13 properties use an exact, unique, existing four-byte BIFF field in the selected game-item stream; absent/defaulted, duplicated or unsupported raw layouts fail closed. No new record is inserted. The source is copied, the selected field is changed, the upstream MAC is recomputed, and the full expected target stream, unchanged GameData and all unrelated stream hashes are verified. Typed VPin readback, AST parser gate, expiry, candidate fingerprint and no-clobber publication are retained. The receipt records the property, values and tag. Transaction inspection reports property_matches_plan rather than script_matches_plan for property operations. This is experimental and not gameplay validation; legacy/noncanonical layouts or a preexisting script parser error may block editing.
+
+
+### Asset replacement previews (no asset writes)
+
+Set `VPX_ASSETS_ROOT` explicitly to an existing trusted directory containing replacement media (for example, exported Spike2-VPX assets). Relative paths use forward slashes; traversal, absolute paths and escapes from the canonical root are refused. This optional configuration is not needed for existing tools. Use `vpx_inspect_replacement_asset` to obtain the candidate's file SHA-256, payload SHA-256 and format metadata. Then call the image or sound planner with the current table fingerprint, index and exact asset name, replacement relative path and expected replacement fingerprint.
+
+```json
+{"path":"MyTable.vpx","edit":{"expected_source_sha256":"<table SHA-256>","index":12,"expected_name":"PlayfieldTexture","replacement_path":"textures/playfield.png","expected_replacement_sha256":"<replacement SHA-256>"}}
+```
+
+The first-generation image policy permits only existing inline PNG/JPEG, with matching actual format, stored/decoded dimensions, decoded 8-bit color type and transparency class. Images must be at most 4096x4096 and 32 MiB encoded; animated PNG, linked and LZW assets, inconsistent stored opacity/dimensions, and ambiguous names are rejected. The decoder uses bounded dimensions and allocation limits where supported. The WAV policy requires canonical 44-byte-header PCM WAV input, mono/stereo, 8/16-bit, 8–192 kHz and consistent lengths/alignment; no extra chunks or odd-byte payload. Match existing sample rate/channels/bit depth and record the existing cabinet routing and offsets. Duration may differ. These are deliberately restrictive preview policies, not a Visual Pinball engine compatibility guarantee.
+
+The deterministic manifest binds both exact input fingerprints and payload hashes. `vpx_validate_asset_plan` recomputes the preview and rejects stale or altered inputs. Neither the operator transaction CLI nor MCP applies asset manifests yet. No binary payload is exposed; nothing is written. All parsing runs in the existing bounded worker process, which is not an OS memory or privilege sandbox. Media can be large and existing full asset catalogs are parsed in memory. Use trusted files and private roots.

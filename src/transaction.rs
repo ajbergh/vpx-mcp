@@ -1,0 +1,517 @@
+//! Persistent, local-only operator approvals. Not authentication, not MCP IPC.
+//! Claim markers are intentionally never reused; interrupted work fails closed.
+use anyhow::{Context, Result, bail};
+use crate::{apply_plan, apply_property, property_plan, change_plan::{self, Fingerprint, Plan}, workspace::Workspace};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{env, ffi::{OsStr, OsString}, fs::{self, File, OpenOptions}, io::{Read, Write},
+    path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
+
+const STATE_DIR: &str = ".vpx-mcp-transactions";
+const MAX_JSON: u64 = 128 * 1024;
+const MAX_TTL: u64 = 3600;
+
+/// Preserve the original script manifest JSON shape for existing approvals.
+/// Both variants deny unknown fields; a property preview cannot be treated as
+/// a script plan, and the selected validator checks the operation discriminator.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+enum ReviewedPlan {
+    Script(Plan),
+    Property(property_plan::Plan),
+}
+
+impl ReviewedPlan {
+    fn id(&self) -> &str {
+        match self { Self::Script(p) => &p.plan_id, Self::Property(p) => &p.plan_id }
+    }
+    fn path(&self) -> &str {
+        match self { Self::Script(p) => &p.source_path, Self::Property(p) => &p.source_path }
+    }
+    fn source(&self) -> &Fingerprint {
+        match self { Self::Script(p) => &p.source, Self::Property(p) => &p.source }
+    }
+    fn validate(&self, source: &Path) -> Result<()> {
+        match self {
+            Self::Script(p) => { change_plan::validate_plan(source, self.path(), p)?; }
+            Self::Property(p) => { property_plan::validate_plan(source, self.path(), p)?; }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Approval {
+    schema_version: u32,
+    transaction_id: String,
+    source_root: PathBuf,
+    output_root: PathBuf,
+    output_name: String,
+    approved_at: u64,
+    expires_at: u64,
+    plan: ReviewedPlan,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Claim {
+    action: String,
+    claimed_at: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Outcome {
+    status: String,
+    finished_at: u64,
+    // No raw script or parser diagnostics in persistent outcome.
+    receipt: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Candidate {
+    schema_version: u32,
+    transaction_id: String,
+    plan_id: String,
+    output: Fingerprint,
+}
+
+#[derive(Debug, Serialize)]
+struct Inspection {
+    schema_version: u32,
+    transaction_id: String,
+    recorded_status: String,
+    source_matches_approved: Option<bool>,
+    output_status: String,
+    output: Option<Fingerprint>,
+    matches_prepublication_candidate: Option<bool>,
+    matches_recorded_receipt: Option<bool>,
+    mac_verified: Option<bool>,
+    script_matches_plan: Option<bool>,
+    property_matches_plan: Option<bool>,
+    advisory: String,
+}
+
+#[derive(Debug, Serialize)]
+struct Status {
+    schema_version: u32,
+    transaction_id: String,
+    plan_id: String,
+    output_name: String,
+    approved_at: u64,
+    expires_at: u64,
+    status: String,
+    receipt: Option<serde_json::Value>,
+}
+
+fn now() -> Result<u64> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
+}
+
+fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
+    // Reject links for state files; trusted private directory remains required.
+    if !fs::symlink_metadata(path)?.file_type().is_file() { bail!("Expected regular JSON file"); }
+    let mut data = Vec::new();
+    File::open(path)?.take(MAX_JSON + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > MAX_JSON { bail!("JSON record exceeds limit"); }
+    Ok(serde_json::from_slice(&data)?)
+}
+
+fn optional_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(Some(read_json(path)?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn persist_json<T: Serialize>(dir: &Path, name: &str, value: &T) -> Result<()> {
+    let data = serde_json::to_vec(value)?;
+    if data.len() as u64 > MAX_JSON { bail!("JSON record exceeds limit"); }
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    temp.write_all(&data)?;
+    temp.as_file().sync_all()?;
+    temp.persist_noclobber(dir.join(name)).map_err(|e| e.error)?;
+    Ok(())
+}
+
+fn state_directory(root: &Path, create: bool) -> Result<PathBuf> {
+    let dir = root.join(STATE_DIR);
+    if create {
+        match fs::create_dir(&dir) {
+            Ok(()) => {},
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {},
+            Err(e) => return Err(e.into()),
+        }
+    }
+    if !fs::symlink_metadata(&dir)?.file_type().is_dir()
+        || dunce::canonicalize(&dir)? != dir {
+        bail!("Transaction directory must be a real directory in output root");
+    }
+    Ok(dir)
+}
+
+fn valid_id(id: &str) -> bool {
+    id.starts_with("txn-") && (10..=80).contains(&id.len())
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+fn check_time(a: &Approval, time: u64) -> Result<()> {
+    if a.approved_at > time || time >= a.expires_at
+        || a.expires_at.checked_sub(a.approved_at).is_none_or(|ttl| ttl == 0 || ttl > MAX_TTL) {
+        bail!("Approval expired or clock/approval timestamps invalid");
+    }
+    Ok(())
+}
+
+fn approve(source_root: &Path, output_root: &Path, name: &str, plan: ReviewedPlan, ttl: u64) -> Result<Status> {
+    if !(1..=MAX_TTL).contains(&ttl) { bail!("Approval lifetime must be 1–3600 seconds"); }
+    let source_root = dunce::canonicalize(source_root)?;
+    let output_root = apply_plan::output_directory(&source_root, output_root)?;
+    apply_plan::output_path(&output_root, name)?;
+    let source = Workspace::new(&source_root)?.resolve(plan.path())?;
+    plan.validate(&source)?;
+    let state = state_directory(&output_root, true)?;
+    let temp = tempfile::Builder::new().prefix("txn-").rand_bytes(16).tempdir_in(&state)?;
+    let id = temp.path().file_name().and_then(OsStr::to_str).context("Invalid transaction ID")?.to_owned();
+    let approved_at = now()?;
+    let approval = Approval { schema_version: 1, transaction_id: id, source_root,
+        output_root, output_name: name.into(), approved_at, expires_at: approved_at + ttl, plan };
+    persist_json(temp.path(), "approval.json", &approval)?;
+    let _ = temp.keep();
+    Ok(status_value(&approval, "approved", None))
+}
+
+fn load(source_root: &Path, output_root: &Path, id: &str) -> Result<(PathBuf, Approval)> {
+    if !valid_id(id) { bail!("Invalid transaction ID"); }
+    let source_root = dunce::canonicalize(source_root)?;
+    let output_root = apply_plan::output_directory(&source_root, output_root)?;
+    let dir = state_directory(&output_root, false)?.join(id);
+    if !fs::symlink_metadata(&dir)?.file_type().is_dir() || dunce::canonicalize(&dir)? != dir {
+        bail!("Invalid transaction directory");
+    }
+    let a: Approval = read_json(&dir.join("approval.json"))?;
+    if a.schema_version != 1 || a.transaction_id != id || a.source_root != source_root
+        || a.output_root != output_root {
+        bail!("Transaction does not match configured roots or schema");
+    }
+    Ok((dir, a))
+}
+
+fn status_value(a: &Approval, status: &str, receipt: Option<serde_json::Value>) -> Status {
+    Status { schema_version: 1, transaction_id: a.transaction_id.clone(), plan_id: a.plan.id().to_owned(),
+        output_name: a.output_name.clone(), approved_at: a.approved_at, expires_at: a.expires_at,
+        status: status.into(), receipt }
+}
+
+fn status(dir: &Path, a: &Approval) -> Result<Status> {
+    let claim: Option<Claim> = optional_json(&dir.join("claim.json"))?;
+    let outcome: Option<Outcome> = optional_json(&dir.join("outcome.json"))?;
+    if let Some(o) = outcome {
+        if claim.is_none() { bail!("Outcome without claim"); }
+        return Ok(status_value(a, &o.status, o.receipt));
+    }
+    if let Some(c) = claim {
+        return Ok(status_value(a, if c.action == "discard" { "discarded" }
+            else { "claimed_outcome_unknown" }, None));
+    }
+    Ok(status_value(a, if check_time(a, now()?).is_ok() { "approved" } else { "expired" }, None))
+}
+
+fn claim(dir: &Path, action: &str) -> Result<()> {
+    // create_new is the concurrency gate across processes. A partial claim is
+    // also consumed, never auto-retried. A separate approval is required.
+    let mut file = OpenOptions::new().write(true).create_new(true).open(dir.join("claim.json"))
+        .context("Transaction already consumed or cannot claim")?;
+    serde_json::to_writer(&mut file, &Claim { action: action.into(), claimed_at: now()? })?;
+    file.sync_all()?;
+    Ok(())
+}
+
+fn apply_transaction(dir: &Path, a: &Approval) -> Result<Status> {
+    check_time(a, now()?)?;
+    claim(dir, "apply")?;
+    let before_publish = |output: &Fingerprint| {
+        check_time(a, now()?)?;
+        persist_json(dir, "candidate.json", &Candidate { schema_version: 1,
+            transaction_id: a.transaction_id.clone(), plan_id: a.plan.id().to_owned(), output: output.clone() })?;
+        check_time(a, now()?)
+    };
+    let result = match &a.plan {
+        ReviewedPlan::Script(p) => apply_plan::apply(&a.source_root, &a.output_root, &a.output_name, p, before_publish)
+            .and_then(|r| Ok(serde_json::to_value(r)?)),
+        ReviewedPlan::Property(p) => apply_property::apply(&a.source_root, &a.output_root, &a.output_name, p, before_publish)
+            .and_then(|r| Ok(serde_json::to_value(r)?)),
+    };
+    match result {
+        Ok(receipt) => {
+            persist_json(dir, "outcome.json", &Outcome { status: "published".into(),
+                finished_at: now()?, receipt: Some(receipt.clone()) })
+                .context("Output published but transaction receipt could not be persisted; inspect destination, do not retry")?;
+            Ok(status_value(a, "published", Some(receipt)))
+        }
+        Err(error) => {
+            persist_json(dir, "outcome.json", &Outcome { status: "failed".into(),
+                finished_at: now()?, receipt: None })
+                .context("Apply failed and outcome could not be persisted; inspect transaction")?;
+            Err(error)
+        }
+    }
+}
+
+fn discard(dir: &Path, a: &Approval) -> Result<Status> {
+    claim(dir, "discard")?;
+    persist_json(dir, "outcome.json", &Outcome { status: "discarded".into(),
+        finished_at: now()?, receipt: None })?;
+    Ok(status_value(a, "discarded", None))
+}
+
+
+/// Read-only evidence for interrupted or completed transactions. Never resumes,
+/// publishes, repairs, removes, or marks a transaction as successful.
+fn inspect(dir: &Path, a: &Approval) -> Result<Inspection> {
+    let recorded = status(dir, a)?;
+    apply_plan::validate_output_name(&a.output_name)?;
+    let candidate: Option<Candidate> = optional_json(&dir.join("candidate.json"))?;
+    if candidate.as_ref().is_some_and(|c| c.schema_version != 1
+        || c.transaction_id != a.transaction_id || c.plan_id != a.plan.id()) {
+        bail!("Candidate record does not match approval");
+    }
+    let receipt_fp: Option<Fingerprint> = recorded.receipt.as_ref()
+        .and_then(|r| r.get("output")).map(|v| serde_json::from_value(v.clone())).transpose()?;
+    let source_matches = Workspace::new(&a.source_root).and_then(|w| w.resolve(a.plan.path()))
+        .and_then(|p| change_plan::fingerprint(&p)).ok().map(|f| &f == a.plan.source());
+    let target = a.output_root.join(&a.output_name);
+    let mut report = Inspection { schema_version: 1, transaction_id: a.transaction_id.clone(),
+        recorded_status: recorded.status, source_matches_approved: source_matches,
+        output_status: "missing".into(), output: None,
+        matches_prepublication_candidate: None, matches_recorded_receipt: None,
+        mac_verified: None, script_matches_plan: None, property_matches_plan: None,
+        advisory: "Inspection only; never replay a consumed transaction. Retain state records.".into() };
+    match fs::symlink_metadata(&target) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(report),
+        Err(_) => { report.output_status = "unreadable".into(); return Ok(report); }
+        Ok(m) if !m.file_type().is_file() => {
+            report.output_status = "not_regular_file".into();
+            return Ok(report);
+        }
+        Ok(_) => {}
+    }
+    let Ok(resolved) = dunce::canonicalize(&target) else {
+        report.output_status = "unreadable".into(); return Ok(report);
+    };
+    if resolved != target {
+        report.output_status = "unexpected_resolved_path".into(); return Ok(report);
+    }
+    let Ok(fp) = change_plan::fingerprint(&resolved) else {
+        report.output_status = "unreadable".into(); return Ok(report);
+    };
+    report.matches_prepublication_candidate = candidate.as_ref().map(|c| c.output == fp);
+    report.matches_recorded_receipt = receipt_fp.as_ref().map(|r| *r == fp);
+    report.mac_verified = Some(matches!(vpin::vpx::verify(&resolved), vpin::vpx::VerifyResult::Ok(_)));
+    match &a.plan {
+        ReviewedPlan::Script(p) => {
+            report.script_matches_plan = vpin::vpx::open(&resolved).and_then(|mut f| f.read_gamedata()).ok()
+                .map(|d| change_plan::sha(d.code.string.as_bytes()) == p.proposed_script_sha256
+                    && d.code.string.len() == p.proposed_script_bytes);
+        }
+        ReviewedPlan::Property(p) => { report.property_matches_plan = apply_property::matches_plan(&resolved, p).ok(); }
+    }
+    if change_plan::fingerprint(&resolved).ok().as_ref() != Some(&fp) {
+        report.output_status = "changed_during_inspection".into();
+        report.matches_prepublication_candidate = None;
+        report.matches_recorded_receipt = None;
+        report.mac_verified = None;
+        report.script_matches_plan = None;
+        report.property_matches_plan = None;
+        return Ok(report);
+    }
+    report.output_status = "present".into();
+    report.output = Some(fp);
+    if report.matches_prepublication_candidate == Some(true) && report.mac_verified == Some(true)
+        && (report.script_matches_plan == Some(true) || report.property_matches_plan == Some(true)) {
+        report.advisory = "Destination matches prepublication candidate; this is evidence, not a recovered receipt or proof of publication by this transaction.".into();
+    }
+    Ok(report)
+}
+
+fn arg(args: &mut impl Iterator<Item = OsString>, label: &str) -> Result<String> {
+    args.next().with_context(|| format!("Expected {label}"))?.into_string()
+        .map_err(|_| anyhow::anyhow!("{label} must be Unicode"))
+}
+
+pub fn cli(command: &OsStr, mut args: impl Iterator<Item = OsString>) -> Result<()> {
+    if command != "--transaction-status" && command != "--inspect-transaction" && env::var("VPX_ENABLE_WRITES").ok().as_deref() != Some("1") {
+        bail!("Local transaction changes require explicit VPX_ENABLE_WRITES=1");
+    }
+    let source = PathBuf::from(env::var_os("VPX_TABLES_ROOT").context("Set VPX_TABLES_ROOT")?);
+    let output = PathBuf::from(env::var_os("VPX_OUTPUT_ROOT").context("Set VPX_OUTPUT_ROOT")?);
+    let result = if command == "--approve-reviewed-plan" {
+        let manifest = PathBuf::from(args.next().context("Expected manifest JSON file")?);
+        let name = arg(&mut args, "output filename")?;
+        let id = arg(&mut args, "reviewed plan ID")?;
+        let ttl: u64 = arg(&mut args, "lifetime seconds")?.parse()?;
+        if args.next().is_some() { bail!("Unexpected argument"); }
+        let plan: ReviewedPlan = read_json(&manifest)?;
+        if plan.id() != id { bail!("Reviewed plan ID does not match manifest"); }
+        approve(&source, &output, &name, plan, ttl)?
+    } else {
+        let id = arg(&mut args, "transaction ID")?;
+        if args.next().is_some() { bail!("Unexpected argument"); }
+        let (dir, a) = load(&source, &output, &id)?;
+        if command == "--inspect-transaction" {
+            println!("{}", serde_json::to_string_pretty(&inspect(&dir, &a)?)?);
+            return Ok(());
+        }
+        if command == "--transaction-status" { status(&dir, &a)? }
+        else if command == "--apply-transaction" { apply_transaction(&dir, &a)? }
+        else if command == "--discard-transaction" { discard(&dir, &a)? }
+        else { bail!("Unknown transaction command"); }
+    };
+    println!("{}", serde_json::to_string_pretty(&result)?);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::change_plan::Edit;
+    use vpin::vpx;
+
+    fn fixture(root: &Path) -> Result<Plan> {
+        let path = root.join("source.vpx");
+        vpx::new_minimal_vpx(&path)?;
+        let mut table = vpx::read(&path)?;
+        table.set_script("Option Explicit\r\nConst Value = 1\r\n".into());
+        vpx::write(&path, &table)?;
+        change_plan::plan(&path, "source.vpx", &Edit {
+            expected_source_sha256: change_plan::fingerprint(&path)?.sha256,
+            old_text: "Value = 1".into(), new_text: "Value = 2".into(),
+        })
+    }
+
+    #[test]
+    fn approval_bound_to_destination_single_use_and_discard() -> Result<()> {
+        let source = tempfile::tempdir()?;
+        let output = tempfile::tempdir()?;
+        let other = tempfile::tempdir()?;
+        let plan = fixture(source.path())?;
+        let approved = approve(source.path(), output.path(), "copy.vpx", ReviewedPlan::Script(plan.clone()), 60)?;
+        let (dir, a) = load(source.path(), output.path(), &approved.transaction_id)?;
+        assert_eq!(status(&dir, &a)?.status, "approved");
+        assert!(load(source.path(), other.path(), &approved.transaction_id).is_err());
+        let published = apply_transaction(&dir, &a)?;
+        assert_eq!(published.status, "published");
+        assert_eq!(status(&dir, &a)?.status, "published");
+        let evidence = inspect(&dir, &a)?;
+        assert_eq!(evidence.matches_prepublication_candidate, Some(true));
+        assert_eq!(evidence.matches_recorded_receipt, Some(true));
+        assert_eq!(evidence.script_matches_plan, Some(true));
+        assert_eq!(evidence.source_matches_approved, Some(true));
+        assert!(output.path().join("copy.vpx").is_file());
+        assert!(apply_transaction(&dir, &a).is_err());
+        assert!(discard(&dir, &a).is_err());
+        let second = approve(source.path(), output.path(), "discard.vpx", ReviewedPlan::Script(plan), 60)?;
+        let (dir, a) = load(source.path(), output.path(), &second.transaction_id)?;
+        assert_eq!(discard(&dir, &a)?.status, "discarded");
+        assert!(apply_transaction(&dir, &a).is_err());
+        assert!(!output.path().join("discard.vpx").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn expiry_and_interrupted_claim_fail_closed() -> Result<()> {
+        let source = tempfile::tempdir()?;
+        let output = tempfile::tempdir()?;
+        let plan = fixture(source.path())?;
+        let approved = approve(source.path(), output.path(), "copy.vpx", ReviewedPlan::Script(plan), 60)?;
+        let (dir, mut a) = load(source.path(), output.path(), &approved.transaction_id)?;
+        a.expires_at = a.approved_at;
+        assert!(apply_transaction(&dir, &a).is_err());
+        assert_eq!(status(&dir, &a)?.status, "expired");
+        a.expires_at = a.approved_at + 60;
+        claim(&dir, "apply")?;
+        assert_eq!(status(&dir, &a)?.status, "claimed_outcome_unknown");
+        assert!(apply_transaction(&dir, &a).is_err());
+        assert!(!output.path().join("copy.vpx").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn inspection_detects_missing_and_replaced_outputs_without_changing_state() -> Result<()> {
+        let source = tempfile::tempdir()?;
+        let output = tempfile::tempdir()?;
+        let plan = fixture(source.path())?;
+        let approved = approve(source.path(), output.path(), "copy.vpx", ReviewedPlan::Script(plan), 60)?;
+        let (dir, a) = load(source.path(), output.path(), &approved.transaction_id)?;
+        claim(&dir, "apply")?;
+        let evidence = inspect(&dir, &a)?;
+        assert_eq!(evidence.recorded_status, "claimed_outcome_unknown");
+        assert_eq!(evidence.output_status, "missing");
+        let ReviewedPlan::Script(script) = &a.plan else { unreachable!() };
+        let receipt = apply_plan::apply(&a.source_root, &a.output_root, &a.output_name, script,
+            |fp| persist_json(&dir, "candidate.json", &Candidate { schema_version: 1,
+                transaction_id: a.transaction_id.clone(), plan_id: a.plan.id().to_owned(), output: fp.clone() }))?;
+        let evidence = inspect(&dir, &a)?;
+        assert_eq!(evidence.matches_prepublication_candidate, Some(true));
+        assert_eq!(evidence.matches_recorded_receipt, None);
+        assert_eq!(evidence.output.as_ref(), Some(&receipt.output));
+        assert_eq!(evidence.recorded_status, "claimed_outcome_unknown");
+        assert!(!dir.join("outcome.json").exists());
+        fs::copy(source.path().join("source.vpx"), output.path().join("copy.vpx"))?;
+        let evidence = inspect(&dir, &a)?;
+        assert_eq!(evidence.matches_prepublication_candidate, Some(false));
+        assert_eq!(evidence.script_matches_plan, Some(false));
+        assert_eq!(status(&dir, &a)?.status, "claimed_outcome_unknown");
+        assert!(apply_transaction(&dir, &a).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn property_manifest_roundtrips_and_uses_transaction_gate() -> Result<()> {
+        use vpin::vpx::gameitem::{GameItemEnum, flipper::Flipper};
+        use crate::property_plan::{Edit as PropertyEdit, Property};
+        let source = tempfile::tempdir()?;
+        let output = tempfile::tempdir()?;
+        let path = source.path().join("source.vpx");
+        vpx::new_minimal_vpx(&path)?;
+        let mut table = vpx::read(&path)?;
+        let mut item = Flipper::default();
+        item.name = "Left".into();
+        item.strength = 2200.0;
+        item.is_locked = false;
+        table.add_game_item(GameItemEnum::Flipper(item));
+        vpx::write(&path, &table)?;
+        let fp = change_plan::fingerprint(&path)?;
+        let plan = property_plan::plan(&path, "source.vpx", &PropertyEdit {
+            expected_source_sha256: fp.sha256.clone(), index: 0, expected_name: "Left".into(),
+            property: Property::FlipperStrength, expected_value: 2200.0, new_value: 2400.0,
+        })?;
+        let decoded: ReviewedPlan = serde_json::from_slice(&serde_json::to_vec(&plan)?)?;
+        assert!(matches!(&decoded, ReviewedPlan::Property(_)));
+        let approved = approve(source.path(), output.path(), "copy.vpx", decoded, 60)?;
+        let (dir, a) = load(source.path(), output.path(), &approved.transaction_id)?;
+        assert_eq!(apply_transaction(&dir, &a)?.status, "published");
+        let evidence = inspect(&dir, &a)?;
+        assert_eq!(evidence.property_matches_plan, Some(true));
+        assert_eq!(evidence.script_matches_plan, None);
+        assert_eq!(evidence.matches_prepublication_candidate, Some(true));
+        assert_eq!(evidence.matches_recorded_receipt, Some(true));
+        assert!(apply_transaction(&dir, &a).is_err());
+        assert_eq!(change_plan::fingerprint(&path)?, fp);
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_claim_has_one_winner() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let winners = std::thread::scope(|s| {
+            let a = s.spawn(|| claim(dir.path(), "apply").is_ok());
+            let b = s.spawn(|| claim(dir.path(), "discard").is_ok());
+            usize::from(a.join().unwrap()) + usize::from(b.join().unwrap())
+        });
+        assert_eq!(winners, 1);
+        Ok(())
+    }
+}

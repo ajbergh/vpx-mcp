@@ -1,6 +1,20 @@
 mod backend;
+mod native;
+mod catalog;
+mod assets;
+mod references;
+mod script_analysis;
 mod server;
 mod workspace;
+mod worker;
+mod object_properties;
+mod structured_audit;
+mod change_plan;
+mod apply_plan;
+mod transaction;
+mod property_plan;
+mod apply_property;
+mod asset_plan;
 
 use anyhow::Result;
 use rmcp::{ServiceExt, transport::stdio};
@@ -8,6 +22,20 @@ use server::VpxServer;
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    if let Some(arg) = args.next() {
+        if arg == "--apply-reviewed-plan" {
+            anyhow::bail!("Use --approve-reviewed-plan followed by --apply-transaction");
+        }
+        if ["--approve-reviewed-plan", "--apply-transaction", "--transaction-status", "--discard-transaction", "--inspect-transaction"]
+            .iter().any(|command| arg == *command) {
+            return transaction::cli(&arg, args);
+        }
+        if arg == "--native-worker" && args.next().is_none() {
+            return worker::entry();
+        }
+        anyhow::bail!("Unexpected command-line argument");
+    }
     // stdout is exclusively MCP transport. Never inherit CLI stdout or stderr.
     let server = VpxServer::from_env()?;
     let service = server.serve(stdio()).await?;
