@@ -119,6 +119,36 @@ fn tag(p: Property) -> &'static [u8; 4] {
         Property::GateFriction => b"GFRC",
         Property::GateDamping => b"AFRC",
         Property::GateGravityFactor => b"GGFC",
+        Property::WallThreshold => b"THRS",
+        Property::WallSlingshotForce => b"SLGF",
+        Property::WallSlingshotThreshold => b"SLTH",
+        Property::WallElasticity => b"ELAS",
+        Property::WallElasticityFalloff => b"ELFO",
+        Property::WallFriction => b"WFCT",
+        Property::WallScatter => b"WSCT",
+        Property::RampHeightBottom => b"HTBT",
+        Property::RampHeightTop => b"HTTP",
+        Property::RampWidthBottom => b"WDBT",
+        Property::RampWidthTop => b"WDTP",
+        Property::RampLeftWallHeight => b"WLHL",
+        Property::RampRightWallHeight => b"WLHR",
+        Property::RampLeftWallHeightVisible => b"WVHL",
+        Property::RampRightWallHeightVisible => b"WVHR",
+        Property::RampThreshold => b"THRS",
+        Property::RampElasticity => b"ELAS",
+        Property::RampFriction => b"RFCT",
+        Property::RampScatter => b"RSCT",
+        Property::RampDepthBias => b"RADB",
+        Property::RubberHeight => b"HTTP",
+        Property::RubberHitHeight => b"HTHI",
+        Property::RubberElasticity => b"ELAS",
+        Property::RubberElasticityFalloff => b"ELFO",
+        Property::RubberFriction => b"RFCT",
+        Property::RubberScatter => b"RSCT",
+        Property::RubberRotationX => b"ROTX",
+        Property::RubberRotationY => b"ROTY",
+        Property::RubberRotationZ => b"ROTZ",
+        Property::TriggerHitHeight => b"THOT",
     }
 }
 
@@ -321,9 +351,13 @@ mod tests {
         let mut gate = Gate::default();
         gate.name = "Gate1".into(); gate.is_locked = false;
         gate.damping = Some(0.985); gate.gravity_factor = Some(0.25);
+        let mut wall=vpin::vpx::gameitem::wall::Wall::default();wall.name="Wall1".into();wall.elasticity_falloff=Some(0.1);
+        let mut ramp=vpin::vpx::gameitem::ramp::Ramp::default();ramp.name="Ramp1".into();ramp.threshold=Some(1.0);
+        let mut rubber=vpin::vpx::gameitem::rubber::Rubber::default();rubber.name="Rubber1".into();rubber.hit_height=Some(25.0);
+        let mut trigger=vpin::vpx::gameitem::trigger::Trigger::default();trigger.name="Trigger1".into();
         for item in [GameItemEnum::Flipper(flipper), GameItemEnum::Bumper(bumper),
                      GameItemEnum::Light(light), GameItemEnum::Kicker(kicker), GameItemEnum::Primitive(Box::new(primitive)), GameItemEnum::Flasher(flasher),
-                     GameItemEnum::Plunger(plunger), GameItemEnum::Spinner(spinner), GameItemEnum::Gate(gate)] {
+                     GameItemEnum::Plunger(plunger), GameItemEnum::Spinner(spinner), GameItemEnum::Gate(gate), GameItemEnum::Wall(wall), GameItemEnum::Ramp(ramp), GameItemEnum::Rubber(rubber), GameItemEnum::Trigger(trigger)] {
             table.add_game_item(item);
         }
         table.set_script("Option Explicit\r\nConst Value = 1\r\n".into());
@@ -347,6 +381,10 @@ mod tests {
             (6, vec![Property::PlungerWidth, Property::PlungerHeight, Property::PlungerZAdjust, Property::PlungerStroke, Property::PlungerSpeedPull, Property::PlungerSpeedFire, Property::PlungerMechStrength, Property::PlungerParkPosition, Property::PlungerScatterVelocity, Property::PlungerMomentumXfer, Property::PlungerRodDiam, Property::PlungerRingGap, Property::PlungerRingDiam, Property::PlungerRingWidth, Property::PlungerSpringDiam, Property::PlungerSpringGauge, Property::PlungerSpringLoops, Property::PlungerSpringEndLoops]),
             (7, vec![Property::SpinnerRotation, Property::SpinnerHeight, Property::SpinnerLength, Property::SpinnerDamping, Property::SpinnerElasticity]),
             (8, vec![Property::GateLength, Property::GateHeight, Property::GateRotation, Property::GateElasticity, Property::GateFriction, Property::GateDamping, Property::GateGravityFactor]),
+            (9, vec![Property::WallThreshold, Property::WallSlingshotForce, Property::WallSlingshotThreshold, Property::WallElasticity, Property::WallElasticityFalloff, Property::WallFriction, Property::WallScatter]),
+            (10, vec![Property::RampHeightBottom, Property::RampHeightTop, Property::RampWidthBottom, Property::RampWidthTop, Property::RampLeftWallHeight, Property::RampRightWallHeight, Property::RampLeftWallHeightVisible, Property::RampRightWallHeightVisible, Property::RampThreshold, Property::RampElasticity, Property::RampFriction, Property::RampScatter, Property::RampDepthBias]),
+            (11, vec![Property::RubberHeight, Property::RubberHitHeight, Property::RubberElasticity, Property::RubberElasticityFalloff, Property::RubberFriction, Property::RubberScatter, Property::RubberRotationX, Property::RubberRotationY, Property::RubberRotationZ]),
+            (12, vec![Property::TriggerHitHeight]),
         ] {
             for property in props {
                 let old = property.read(&items[index])?;

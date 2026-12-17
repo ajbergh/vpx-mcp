@@ -103,6 +103,8 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4: selective existing wall/ramp/rubber control-point XY/smoothing and ramp Z editing, multi-point same-object proposals, exact nested VCEN/POSZ/SMTH patches with canonical DPNT framing, lock/identity/bounds/intersection checks, typed readback and transaction recovery. Two read-only tools (88 total, 85 read-only, three write-capable), Rust and MCP tests. CI pending; trigger center coupling and insertion/deletion deferred.
 
+- PR #4: expanded numeric allowlist from 84 to 114 fields across thirteen types, including seven wall physics/slingshot, thirteen ramp dimensions/physics, nine rubber physics/rotation and trigger hit height. Explicit optional records required; wall coupled heights and integer thickness deferred. Generated exact four-byte tests for each field, no new tool. Also corrected a borrow-sensitive reverse-patch test. CI pending.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.

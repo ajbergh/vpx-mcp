@@ -192,7 +192,7 @@ mod tests{
         let raw=apply_property::read_item_at(&path,0)?;
         let p=plan(&path,"source.vpx",&e)?;
         let changed=patch(&raw,&p)?;
-        let mut reverse=p.clone();std::mem::swap(&mut reverse.changes[0].expected,&mut reverse.changes[0].proposed);
+        let mut reverse=p.clone();let c=&mut reverse.changes[0];std::mem::swap(&mut c.expected,&mut c.proposed);
         assert_eq!(patch(&changed,&reverse)?,raw);
         apply(src.path(),out.path(),"edited.vpx",&p,|_|Ok(()))?;
         assert!(matches_plan(&out.path().join("edited.vpx"),&p)?);
