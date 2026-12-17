@@ -4,7 +4,7 @@ Independent, general-purpose Model Context Protocol server for AI-assisted Visua
 
 ## Status
 
-The project implements 80 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+The project implements 81 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -97,6 +97,7 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_get_editable_properties` | Discover exact supported properties, values, bounds and record eligibility |
 | `vpx_compare_object_fields` | Compare selected fields of one uniquely named object |
 | `vpx_plan_create_game_item` | Preview appending a default flipper, bumper or kicker |
+| `vpx_plan_create_geometry` | Preview control-point wall, ramp, rubber or trigger creation |
 | `vpx_validate_game_item_plan` | Recompute append-only object creation preview |
 | `vpx_plan_remove_game_item` | Preview dependency-gated removal of the last item |
 | `vpx_validate_remove_game_item_plan` | Recompute a reviewed tail-item removal manifest |
@@ -578,3 +579,7 @@ For format 1080 tables only, use `vpx_plan_modern_material_edit` with `path` and
 ## Table-level texture and material assignment
 
 `vpx_get_table_settings` exposes stored playfield, desktop/fullscreen/single-screen backglass, color-grade, ball/front-ball and environment image references and playfield material. Use `vpx_plan_table_reference_edit` with `path` and `edit` containing `expected_source_sha256`, `field`, `expected_value`, `new_value`. Field names: `playfield_image`, `backglass_desktop_image`, `backglass_fullscreen_image`, `backglass_single_screen_image`, `color_grade_image`, `ball_image`, `ball_front_image`, `environment_image`, `playfield_material`. Destination must exactly match a unique existing catalog entry; only canonical explicit narrow-string records (bounded ASCII) may be changed. Optional absent tags and clearing a reference are not supported. Exact GameData patch preserves every other record including script and all unrelated streams; the existing transaction/backup gates remain. Validate with `vpx_validate_table_reference_plan`. CI pending.
+
+## Native control-point geometry (experimental)
+
+Use `vpx_plan_create_geometry` with `path`, `edit.expected_source_sha256`, `edit.name` and `edit.geometry` (tagged by kind: wall, ramp, rubber, trigger). Supply 2–128 XY points for a flat ramp or 3–128 for closed polygons/loops, without a repeated closing point. Wall fields: height_bottom, height_top, collidable. Ramp fields: height_bottom, height_top, width_bottom, width_top, left_wall_height, right_wall_height, smooth, collidable. Rubber fields: height, thickness (integer), smooth, collidable. Trigger fields: hit_height, enabled (invisible polygon). All coordinates must be inside stored playfield bounds; duplicate, intersecting or degenerate control geometry is refused. Smooth curves, physical width/clearance and resulting collision meshes are not validated by these control-polygon checks. Only the pinned 1072 template format is supported. Validate with the existing game-item plan tool, then apply through approved copy/source transactions. No automatic script wiring or material assignment. CI pending.

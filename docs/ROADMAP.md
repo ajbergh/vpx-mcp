@@ -89,11 +89,13 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4 CI run 50111160787 failed on all platforms at compilation: VPin Material.refraction_tint is private. Corrected construction and discovery to use the public Material/Color serde representation and retain typed equality. Revalidation pending.
 
+- PR #4: bounded native XY control-point model for closed walls, flat ramps, rubber loops and invisible polygon triggers. Explicit dimensions, duplicate/intersection/degeneracy checks, playfield bounds, deterministic pinned-template generation and typed geometry readback; existing item append plan, SEDT, MAC, audit, copy/source and recovery gates reused. One read-only tool (81 total, 78 read-only, three write-capable); 12 creatable types. Generated and MCP append/restore tests added. CI pending; no swept mesh, curved path clearance, runtime or material assignment certification.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.
 - Broaden modern material compatibility, existing material editing and table reference coverage only with preservation evidence.
-- Wall, ramp, rubber and trigger control-point geometry; collections and membership.
+- Existing control-point geometry editing, geometry rendering/physics reference assignment; collections and membership.
 - Dependency-aware asset removal, expanded duplication, mixed structural transactions, single-copy optimization and broader format compatibility.
 
 ## Milestone 3 — Runtime and compatibility

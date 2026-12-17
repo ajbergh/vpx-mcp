@@ -293,6 +293,10 @@ struct DuplicateItemRequest { path: String, edit: item_create::DuplicateEdit }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct GeometryAppendRequest { path: String, edit: crate::geometry::Edit }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct AssignReferenceRequest { path: String, edit: reference_edit::Edit }
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -609,6 +613,11 @@ impl VpxServer {
     #[tool(description = "Preview appending a new default flipper, bumper, kicker, light, plunger, spinner, gate or primitive at a finite playfield position. Requires a unique script-friendly stored name and matching source fingerprint; supported format version and canonical item slots only. No automatic script wiring, materials, collection membership or gameplay certification. Read-only source preview.", annotations(read_only_hint = true))]
     async fn vpx_plan_create_game_item(&self, Parameters(req): Parameters<ItemAppendRequest>) -> Result<Json<item_create::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanItemAppend(req.edit)).await
+    }
+
+    #[tool(description = "Preview creating a wall polygon, flat ramp path, rubber loop or invisible trigger polygon from bounded XY control points. Checks dimensions, playfield bounds and control segment intersections; no runtime mesh or gameplay certification. Validate with vpx_validate_game_item_plan. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_create_geometry(&self, Parameters(req): Parameters<GeometryAppendRequest>) -> Result<Json<item_create::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanGeometryAppend(req.edit)).await
     }
 
     #[tool(description = "Recompute a reviewed append-only object creation manifest. Checks exact source, generated stream fingerprint, count and name uniqueness. Read-only.", annotations(read_only_hint = true))]

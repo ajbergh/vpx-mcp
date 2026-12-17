@@ -9,7 +9,7 @@ use crate::{apply_plan,apply_property,change_plan::{self,Fingerprint,PlanValidat
 
 #[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize,JsonSchema)]
 #[serde(rename_all="snake_case")]
-pub enum Kind{Flipper,Bumper,Kicker,Light,Plunger,Spinner,Gate,Primitive}
+pub enum Kind{Flipper,Bumper,Kicker,Light,Plunger,Spinner,Gate,Primitive,Wall,Ramp,Rubber,Trigger}
 #[derive(Debug,Clone,Serialize,Deserialize,JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Edit{
@@ -59,6 +59,8 @@ pub struct Plan{
     pub apply_enabled:bool,
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub duplicate_origin:Option<DuplicateOrigin>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub geometry:Option<crate::geometry::Shape>,
 }
 pub(crate) fn item_path(index:usize)->PathBuf{
     PathBuf::from(std::path::MAIN_SEPARATOR_STR).join("GameStg").join(format!("GameItem{index}"))
@@ -83,6 +85,7 @@ pub(crate) fn generate(kind:Kind,name:&str,x:f32,y:f32)->Result<(u32,String,Vec<
         Kind::Spinner=>{let mut v=Spinner::default();v.name=name.into();v.center.x=x;v.center.y=y;GameItemEnum::Spinner(v)}
         Kind::Gate=>{let mut v=Gate::default();v.name=name.into();v.center.x=x;v.center.y=y;GameItemEnum::Gate(v)}
         Kind::Primitive=>{let mut v=Primitive::default();v.name=name.into();v.position.x=x;v.position.y=y;GameItemEnum::Primitive(Box::new(v))}
+        _=>bail!("Geometry kinds require the control-point planner"),
     };
     let item_type=item.type_name();
     table.add_game_item(item);
@@ -108,6 +111,15 @@ pub(crate) fn matches_item(item:&GameItemEnum,kind:Kind,name:&str,x:f32,y:f32)->
     cx.to_bits()==x.to_bits()&&cy.to_bits()==y.to_bits()
 }
 pub fn plan(path:&Path,relative:&str,edit:&Edit)->Result<Plan>{
+    plan_internal(path,relative,edit,None)
+}
+pub fn plan_geometry(path:&Path,relative:&str,e:&crate::geometry::Edit)->Result<Plan>{
+    e.geometry.validate()?;
+    let (x,y)=e.geometry.anchor();
+    plan_internal(path,relative,&Edit{expected_source_sha256:e.expected_source_sha256.clone(),
+        kind:e.geometry.kind(),name:e.name.clone(),x,y},Some(&e.geometry))
+}
+fn plan_internal(path:&Path,relative:&str,edit:&Edit,geometry:Option<&crate::geometry::Shape>)->Result<Plan>{
     if !valid_name(&edit.name)||!edit.x.is_finite()||!edit.y.is_finite(){bail!("Invalid name or position");}
     let source=change_plan::fingerprint(path)?;
     if source.sha256!=edit.expected_source_sha256{bail!("Source fingerprint mismatch");}
@@ -117,6 +129,11 @@ pub fn plan(path:&Path,relative:&str,edit:&Edit)->Result<Plan>{
     if data.locked.unwrap_or(0)&1!=0{bail!("Table is editor-locked");}
     if !(data.left..=data.right).contains(&edit.x)||!(data.top..=data.bottom).contains(&edit.y){
         bail!("Object center must be within stored playfield bounds");
+    }
+    if let Some(shape)=geometry {
+        if shape.points().iter().any(|p|!(data.left..=data.right).contains(&p.x)||!(data.top..=data.bottom).contains(&p.y)){
+            bail!("Every control point must be within stored playfield bounds");
+        }
     }
     let items=file.read_gameitems()?;
     if items.len()!=data.gameitems_size as usize||items.len()>=10000{bail!("Unsupported game-item count");}
@@ -132,14 +149,17 @@ pub fn plan(path:&Path,relative:&str,edit:&Edit)->Result<Plan>{
         bail!("Noncanonical game-item stream slots");
     }
     table_plan::patch_u32(&raw,b"SEDT",data.gameitems_size,data.gameitems_size+1)?;
-    let (generated_version,item_type,generated)=generate(edit.kind,&edit.name,edit.x,edit.y)?;
+    let (generated_version,item_type,generated)=match geometry{
+        Some(shape)=>crate::geometry::generate(shape,&edit.name)?,
+        None=>generate(edit.kind,&edit.name,edit.x,edit.y)?,
+    };
     if generated_version!=version{bail!("Source format version differs from pinned default authoring template");}
     if change_plan::fingerprint(path)?!=source{bail!("Source changed during planning");}
-    let mut p=Plan{schema_version:1,plan_id:String::new(),operation:"preview_item_append".into(),
+    let mut p=Plan{schema_version:1,plan_id:String::new(),operation:if geometry.is_some(){"preview_geometry_append"}else{"preview_item_append"}.into(),
         source_path:relative.into(),source,kind:edit.kind,item_name:edit.name.clone(),item_type,
         x:edit.x,y:edit.y,new_index:items.len(),original_item_count:data.gameitems_size,version,
-        new_stream_sha256:change_plan::sha(&generated),new_stream_bytes:generated.len(),apply_enabled:false,duplicate_origin:None};
-    let mut bytes=b"vpx-mcp-item-append-v1\0".to_vec();bytes.extend(serde_json::to_vec(&p)?);
+        new_stream_sha256:change_plan::sha(&generated),new_stream_bytes:generated.len(),apply_enabled:false,duplicate_origin:None,geometry:geometry.cloned()};
+    let mut bytes=if geometry.is_some(){b"vpx-mcp-geometry-append-v1\0".to_vec()}else{b"vpx-mcp-item-append-v1\0".to_vec()};bytes.extend(serde_json::to_vec(&p)?);
     p.plan_id=change_plan::sha(&bytes);
     Ok(p)
 }
@@ -195,6 +215,7 @@ pub fn plan_duplicate(path:&Path,relative:&str,e:&DuplicateEdit)->Result<Plan>{
     Ok(p)
 }
 pub(crate) fn generate_for_plan(path:&Path,p:&Plan)->Result<(u32,String,Vec<u8>)>{
+    if let Some(shape)=&p.geometry{return crate::geometry::generate(shape,&p.item_name);}
     match &p.duplicate_origin{
         None=>generate(p.kind,&p.item_name,p.x,p.y),
         Some(origin)=>{
@@ -209,10 +230,12 @@ pub fn validate_plan(path:&Path,relative:&str,p:&Plan)->Result<PlanValidation>{
     if p.schema_version!=1||p.source_path!=relative||p.apply_enabled{
         bail!("Unsupported item append plan");
     }
-    let rebuilt=match (p.operation.as_str(),&p.duplicate_origin){
-        ("preview_item_append",None)=>plan(path,relative,&Edit{expected_source_sha256:p.source.sha256.clone(),
+    let rebuilt=match (p.operation.as_str(),&p.duplicate_origin,&p.geometry){
+        ("preview_geometry_append",None,Some(shape))=>plan_geometry(path,relative,&crate::geometry::Edit{
+            expected_source_sha256:p.source.sha256.clone(),name:p.item_name.clone(),geometry:shape.clone()})?,
+        ("preview_item_append",None,None)=>plan(path,relative,&Edit{expected_source_sha256:p.source.sha256.clone(),
             kind:p.kind,name:p.item_name.clone(),x:p.x,y:p.y})?,
-        ("preview_item_duplicate",Some(origin))=>plan_duplicate(path,relative,&DuplicateEdit{
+        ("preview_item_duplicate",Some(origin),None)=>plan_duplicate(path,relative,&DuplicateEdit{
             expected_source_sha256:p.source.sha256.clone(),index:origin.index,expected_name:origin.name.clone(),
             name:p.item_name.clone(),x:p.x,y:p.y})?,
         _=>bail!("Unsupported item append operation"),

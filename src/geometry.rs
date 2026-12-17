@@ -1,0 +1,183 @@
+//! Bounded native control-point authoring. Validation describes the control
+//! polygon/polyline, not the swept VPX collision mesh or gameplay behavior.
+use anyhow::{Result,bail};
+use schemars::JsonSchema;
+use serde::{Serialize,Deserialize};
+use vpin::vpx::{self,gameitem::{GameItemEnum,dragpoint::DragPoint,wall::Wall,ramp::{Ramp,RampType},
+    rubber::Rubber,trigger::{Trigger,TriggerShape}}};
+use crate::item_create::Kind;
+
+#[derive(Debug,Clone,Copy,PartialEq,Serialize,Deserialize,JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Point {pub x:f32,pub y:f32}
+#[derive(Debug,Clone,PartialEq,Serialize,Deserialize,JsonSchema)]
+#[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
+pub enum Shape {
+    Wall {points:Vec<Point>,height_bottom:f32,height_top:f32,collidable:bool},
+    Ramp {points:Vec<Point>,height_bottom:f32,height_top:f32,width_bottom:f32,width_top:f32,
+        left_wall_height:f32,right_wall_height:f32,smooth:bool,collidable:bool},
+    Rubber {points:Vec<Point>,height:f32,thickness:i32,smooth:bool,collidable:bool},
+    Trigger {points:Vec<Point>,hit_height:f32,enabled:bool},
+}
+#[derive(Debug,Clone,Serialize,Deserialize,JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Edit {pub expected_source_sha256:String,pub name:String,pub geometry:Shape}
+impl Shape {
+    pub(crate) fn kind(&self)->Kind {
+        match self {Self::Wall{..}=>Kind::Wall,Self::Ramp{..}=>Kind::Ramp,
+            Self::Rubber{..}=>Kind::Rubber,Self::Trigger{..}=>Kind::Trigger}
+    }
+    pub(crate) fn points(&self)->&[Point]{
+        match self {Self::Wall{points,..}|Self::Ramp{points,..}|Self::Rubber{points,..}|Self::Trigger{points,..}=>points}
+    }
+    pub(crate) fn anchor(&self)->(f32,f32){
+        let p=self.points();
+        if matches!(self,Self::Trigger{..}) {
+            let n=p.len() as f64;
+            ((p.iter().map(|v|v.x as f64).sum::<f64>()/n) as f32,
+             (p.iter().map(|v|v.y as f64).sum::<f64>()/n) as f32)
+        }else{(p[0].x,p[0].y)}
+    }
+    fn closed(&self)->bool{!matches!(self,Self::Ramp{..})}
+    fn smooth(&self)->bool{match self{Self::Ramp{smooth,..}|Self::Rubber{smooth,..}=>*smooth,_=>false}}
+    pub(crate) fn validate(&self)->Result<()>{
+        let p=self.points();
+        let min=if self.closed(){3}else{2};
+        if !(min..=128).contains(&p.len())||p.iter().any(|v|!v.x.is_finite()||!v.y.is_finite()
+            ||v.x.abs()>100000.0||v.y.abs()>100000.0){bail!("Invalid control-point count or coordinates");}
+        for i in 0..p.len(){for j in i+1..p.len(){
+            if p[i]==p[j]{bail!("Repeated control point");}
+        }}
+        let n=if self.closed(){p.len()}else{p.len()-1};
+        for i in 0..n {
+            let a=p[i];let b=p[(i+1)%p.len()];
+            let dx=b.x as f64-a.x as f64;let dy=b.y as f64-a.y as f64;
+            if dx*dx+dy*dy<1.0{bail!("Control-point segment shorter than one VPU");}
+            // Reject reversals/overlap at neighboring segments.
+            if i+1<n||self.closed(){
+                let c=p[(i+2)%p.len()];
+                let ex=c.x as f64-b.x as f64;let ey=c.y as f64-b.y as f64;
+                if orient(a,b,c)==0.0&&dx*ex+dy*ey<=0.0{bail!("Adjacent segments reverse or overlap");}
+            }
+            for j in i+2..n {
+                if self.closed()&&i==0&&j==n-1{continue;}
+                if intersects(a,b,p[j],p[(j+1)%p.len()]){bail!("Control-point segments intersect");}
+            }
+        }
+        if self.closed(){
+            let area2:f64=(0..p.len()).map(|i|{
+                let a=p[i];let b=p[(i+1)%p.len()];
+                a.x as f64*b.y as f64-b.x as f64*a.y as f64
+            }).sum();
+            if area2.abs()<2.0{bail!("Degenerate control polygon");}
+        }
+        let height=|v:f32|(-1000.0..=10000.0).contains(&v);
+        let positive=|v:f32|(1.0..=1000.0).contains(&v);
+        let wall=|v:f32|(0.0..=1000.0).contains(&v);
+        let ok=match self {
+            Self::Wall{height_bottom,height_top,..}=>height(*height_bottom)&&height(*height_top)&&height_top>height_bottom,
+            Self::Ramp{height_bottom,height_top,width_bottom,width_top,left_wall_height,right_wall_height,..}=>
+                height(*height_bottom)&&height(*height_top)&&positive(*width_bottom)&&positive(*width_top)
+                    &&wall(*left_wall_height)&&wall(*right_wall_height),
+            Self::Rubber{height:h,thickness,..}=>height(*h)&&(1..=100).contains(thickness),
+            Self::Trigger{hit_height,..}=>positive(*hit_height),
+        };
+        if !ok{bail!("Geometry dimensions outside conservative tool policy");}
+        Ok(())
+    }
+    fn drag_points(&self)->Vec<DragPoint>{
+        self.points().iter().map(|p|DragPoint{x:p.x,y:p.y,z:0.0,smooth:self.smooth(),
+            has_auto_texture:true,..Default::default()}).collect()
+    }
+    pub(crate) fn item(&self,name:&str)->GameItemEnum{
+        match self {
+            Self::Wall{height_bottom,height_top,collidable,..}=>{
+                let mut v=Wall::default();v.name=name.into();v.height_bottom=*height_bottom;
+                v.height_top=*height_top;v.is_collidable=*collidable;v.drag_points=self.drag_points();
+                GameItemEnum::Wall(v)
+            }
+            Self::Ramp{height_bottom,height_top,width_bottom,width_top,left_wall_height,right_wall_height,collidable,..}=>{
+                let mut v=Ramp::default();v.name=name.into();v.ramp_type=RampType::Flat;
+                v.height_bottom=*height_bottom;v.height_top=*height_top;v.width_bottom=*width_bottom;
+                v.width_top=*width_top;v.left_wall_height=*left_wall_height;v.right_wall_height=*right_wall_height;
+                v.left_wall_height_visible=*left_wall_height;v.right_wall_height_visible=*right_wall_height;
+                v.is_collidable=*collidable;v.drag_points=self.drag_points();GameItemEnum::Ramp(v)
+            }
+            Self::Rubber{height,thickness,collidable,..}=>{
+                let mut v=Rubber::default();v.name=name.into();v.height=*height;v.thickness=*thickness;
+                v.is_collidable=*collidable;v.drag_points=self.drag_points();GameItemEnum::Rubber(v)
+            }
+            Self::Trigger{hit_height,enabled,..}=>{
+                let mut v=Trigger::default();v.name=name.into();v.shape=TriggerShape::None;
+                let (x,y)=self.anchor();v.center.x=x;v.center.y=y;v.is_visible=false;
+                v.is_enabled=*enabled;v.hit_height=*hit_height;v.drag_points=self.drag_points();
+                GameItemEnum::Trigger(v)
+            }
+        }
+    }
+    pub(crate) fn matches(&self,item:&GameItemEnum,name:&str)->bool {
+        if item.name()!=name||item.is_locked()!=Some(false){return false;}
+        let points=match (self,item) {
+            (Self::Wall{height_bottom,height_top,collidable,..},GameItemEnum::Wall(v))
+                if v.height_bottom==*height_bottom&&v.height_top==*height_top&&v.is_collidable==*collidable=>&v.drag_points,
+            (Self::Ramp{height_bottom,height_top,width_bottom,width_top,left_wall_height,right_wall_height,collidable,..},GameItemEnum::Ramp(v))
+                if v.height_bottom==*height_bottom&&v.height_top==*height_top&&v.width_bottom==*width_bottom
+                    &&v.width_top==*width_top&&v.left_wall_height==*left_wall_height&&v.right_wall_height==*right_wall_height
+                    &&v.left_wall_height_visible==*left_wall_height&&v.right_wall_height_visible==*right_wall_height
+                    &&v.is_collidable==*collidable&&matches!(v.ramp_type,RampType::Flat)=>&v.drag_points,
+            (Self::Rubber{height,thickness,collidable,..},GameItemEnum::Rubber(v))
+                if v.height==*height&&v.thickness==*thickness&&v.is_collidable==*collidable=>&v.drag_points,
+            (Self::Trigger{hit_height,enabled,..},GameItemEnum::Trigger(v))
+                if v.hit_height==*hit_height&&v.is_enabled==*enabled&&!v.is_visible
+                    &&matches!(v.shape,TriggerShape::None)&&(v.center.x,v.center.y)==self.anchor()=>&v.drag_points,
+            _=>return false,
+        };
+        points.len()==self.points().len()&&points.iter().zip(self.points()).all(|(a,b)|
+            a.x.to_bits()==b.x.to_bits()&&a.y.to_bits()==b.y.to_bits()&&a.z==0.0
+                &&a.smooth==self.smooth()&&a.has_auto_texture&&!a.is_locked)
+    }
+}
+fn orient(a:Point,b:Point,c:Point)->f64{
+    (b.x as f64-a.x as f64)*(c.y as f64-a.y as f64)-(b.y as f64-a.y as f64)*(c.x as f64-a.x as f64)
+}
+fn on(a:Point,b:Point,c:Point)->bool{
+    c.x>=a.x.min(b.x)&&c.x<=a.x.max(b.x)&&c.y>=a.y.min(b.y)&&c.y<=a.y.max(b.y)
+}
+fn intersects(a:Point,b:Point,c:Point,d:Point)->bool{
+    let (o1,o2,o3,o4)=(orient(a,b,c),orient(a,b,d),orient(c,d,a),orient(c,d,b));
+    (o1==0.0&&on(a,b,c))||(o2==0.0&&on(a,b,d))||(o3==0.0&&on(c,d,a))||(o4==0.0&&on(c,d,b))
+        ||(((o1>0.0&&o2<0.0)||(o1<0.0&&o2>0.0))&&((o3>0.0&&o4<0.0)||(o3<0.0&&o4>0.0)))
+}
+pub(crate) fn generate(shape:&Shape,name:&str)->Result<(u32,String,Vec<u8>)>{
+    shape.validate()?;
+    let dir=tempfile::tempdir()?;let path=dir.path().join("geometry.vpx");
+    vpx::new_minimal_vpx(&path)?;let mut t=vpx::read(&path)?;
+    let item=shape.item(name);let item_type=item.type_name();
+    t.add_game_item(item);vpx::write(&path,&t)?;
+    let raw=crate::apply_property::read_item_at(&path,0)?;
+    if !shape.matches(&vpx::gameitem::read(&raw)?,name){bail!("Generated geometry readback mismatch");}
+    Ok((vpx::open(&path)?.read_version()?.u32(),item_type,raw))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn pts()->Vec<Point>{vec![Point{x:100.0,y:100.0},Point{x:200.0,y:100.0},
+        Point{x:200.0,y:200.0},Point{x:100.0,y:200.0}]}
+    #[test]
+    fn geometry_validation_and_generation()->Result<()>{
+        let shapes=[Shape::Wall{points:pts(),height_bottom:0.0,height_top:50.0,collidable:true},
+            Shape::Ramp{points:pts(),height_bottom:0.0,height_top:80.0,width_bottom:80.0,width_top:60.0,
+                left_wall_height:20.0,right_wall_height:30.0,smooth:true,collidable:true},
+            Shape::Rubber{points:pts(),height:25.0,thickness:8,smooth:true,collidable:true},
+            Shape::Trigger{points:pts(),hit_height:50.0,enabled:true}];
+        for s in shapes {
+            let (_,_,raw)=generate(&s,"TestGeometry")?;
+            assert!(s.matches(&vpx::gameitem::read(&raw)?,"TestGeometry"));
+        }
+        let mut p=pts();p.swap(1,2);
+        assert!(Shape::Wall{points:p,height_bottom:0.0,height_top:50.0,collidable:true}.validate().is_err());
+        let mut p=pts();p.push(p[0]);
+        assert!(Shape::Trigger{points:p,hit_height:50.0,enabled:true}.validate().is_err());
+        Ok(())
+    }
+}

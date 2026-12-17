@@ -71,3 +71,5 @@ Typed boolean/RGB object edits use a fixed allowlist and strict value types, uni
 Modern material authoring is restricted to format 1080, complete aligned unique catalogs or empty catalogs, and exact canonical target records for replacement. No automatic upgrade, rename, or dropping unknown target bytes. New compatibility rows use pinned VPin conversion; exact GameData hashes, unrelated stream verification and existing transaction/backup safeguards apply.
 
 Table-level references require exact source, original value, explicit unique canonical GameData record and exact unique catalog destination. No arbitrary record paths, external paths, absent tags or reference clearing. Script, unrelated records/streams, MAC and existing publication/backup gates remain protected.
+
+Control-point geometry creation uses bounded typed dimensions and coordinates, unique names, validated control segments and exact generated stream hashes. It reuses existing append-only publication and backup gates; no runtime mesh, script execution or gameplay safety guarantee.

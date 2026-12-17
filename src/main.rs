@@ -27,6 +27,7 @@ mod backup;
 mod named_diff;
 mod field_diff;
 mod item_create;
+mod geometry;
 mod apply_item;
 mod item_remove;
 mod table_create;
