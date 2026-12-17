@@ -4,7 +4,7 @@ Independent, general-purpose Model Context Protocol server for AI-assisted Visua
 
 ## Status
 
-The project implements 63 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+The project implements 66 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -98,6 +98,9 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_compare_object_fields` | Compare selected fields of one uniquely named object |
 | `vpx_plan_create_game_item` | Preview appending a default flipper, bumper or kicker |
 | `vpx_validate_game_item_plan` | Recompute append-only object creation preview |
+| `vpx_plan_remove_game_item` | Preview dependency-gated removal of the last item |
+| `vpx_validate_remove_game_item_plan` | Recompute a reviewed tail-item removal manifest |
+| `vpx_create_table` | Opt-in creation of a new empty VPX, without overwrite |
 | `vpx_version` | `vpxtool --version` |
 | `vpx_list_tables` | Bounded filesystem discovery |
 | `vpx_get_table_info` | `info show` |
@@ -458,7 +461,7 @@ Use `vpx_compare_object_fields` with original, modified, name, and optional quer
 
 ### Append-only game-item authoring
 
-`vpx_plan_create_game_item` supports three initial default item types, flipper, bumper and kicker. Example:
+`vpx_plan_create_game_item` supports eight default item types: flipper, bumper, kicker, light, plunger, spinner, gate and primitive. Example:
 
 ```json
 {"path":"MyTable.vpx","edit":{"expected_source_sha256":"<source SHA-256>","kind":"flipper","name":"NewFlipper","x":100.0,"y":200.0}}
@@ -468,4 +471,25 @@ Positions are in stored VP units and the center must lie within the playfield bo
 
 Apply the reviewed manifest with the existing local copy transaction CLI or opt-in vpx_apply_source_edit. Only the exact SEDT count field, appended GameItemN stream and recalculated MAC may change. Existing object streams, other GameData bytes including CODE, and unrelated streams are verified unchanged. Typed readback, AST parser gate, staging and source hash checks remain in force. Direct source writes retain mandatory backups and are reversible through vpx_restore_backup. Local transaction recovery includes item_append_matches_plan.
 
-This is initial append-only authoring, not a fully wired playable table generator: no material assignment, collection membership, event handler generation, object removal or automatic collision avoidance. Append plans are not yet supported in mixed batches; generate a fresh plan after each successful append. Current 63-tool CI and licensed real-table validation remain outstanding.
+This is initial append-only authoring, not a fully wired playable table generator: no material assignment, collection membership, event handler generation or automatic collision avoidance. Structural append/removal plans are not yet supported in mixed batches; generate a fresh plan after each successful append. Current 63-tool CI and licensed real-table validation remain outstanding.
+
+
+### Create a standalone table and remove an item
+
+The independent authoring phase adds a native no-overwrite `vpx_create_table` command. Both existing MCP write flags and a valid separate backup/output root must be configured. Use a single safe .vpx filename at the table root:
+
+```json
+{"path":"NewTable.vpx","request":{"confirm_create":true}}
+```
+
+The tool generates a version-1072 minimal VPin table in a private temporary directory, verifies the stored item count, empty script and MAC, and publishes an adjacent staged copy without overwriting any existing file. It returns the new file SHA-256 and version. Since no existing file is replaced, no original backup is made. The template is not a playable table; populate it using subsequent independently reviewed item and property plans. The tool is marked write-capable but non-destructive.
+
+The append planner now also supports light, plunger, spinner, gate and primitive. XY sets the stored center, or primitive position; the remaining settings are pinned VPin defaults. Default light shapes or primitive geometry may require further configuration. No automatic wiring or placement/collision checks.
+
+For conservative removal, call `vpx_plan_remove_game_item`:
+
+```json
+{"path":"NewTable.vpx","edit":{"expected_source_sha256":"<current SHA-256>","index":4,"expected_name":"Item4"}}
+```
+
+Only the final canonical game-item slot is eligible, and only for the eight supported item types. The table and item must be unlocked, the stored name must be unique, the table script must be empty or whitespace, and collection membership/name and stored part-group references must not block the removal. This intentionally refuses scripted tables rather than claiming complete dependency detection. It is not proof that every external or unknown reference is absent. Validate with `vpx_validate_remove_game_item_plan`, then apply through the existing local copy workflow or enabled source editor. The engine decrements the exact SEDT count, removes only the last GameItemN stream, recalculates MAC, verifies all remaining streams and GameData bytes, and checks typed readback and parser status. Source edits retain reversible backups. No object reindexing, cascading removal, automatic script rewriting, missing-source restore or mixed structural batches. Latest PR #3 CI and real-table testing remain outstanding.
