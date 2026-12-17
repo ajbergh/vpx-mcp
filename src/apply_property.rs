@@ -83,12 +83,12 @@ fn tag(p: Property) -> &'static [u8; 4] {
         Property::FlasherDepthBias => b"FLDB",
         Property::FlasherPositionX => b"FLAX",
         Property::FlasherPositionY => b"FLAY",
-        Property::PrimitivePositionX => b"VPOS",
-        Property::PrimitivePositionY => b"VPOS",
-        Property::PrimitivePositionZ => b"VPOS",
-        Property::PrimitiveSizeX => b"VSIZ",
-        Property::PrimitiveSizeY => b"VSIZ",
-        Property::PrimitiveSizeZ => b"VSIZ",
+        Property::PrimitivePositionX | Property::HitTargetPositionX => b"VPOS",
+        Property::PrimitivePositionY | Property::HitTargetPositionY => b"VPOS",
+        Property::PrimitivePositionZ | Property::HitTargetPositionZ => b"VPOS",
+        Property::PrimitiveSizeX | Property::HitTargetSizeX => b"VSIZ",
+        Property::PrimitiveSizeY | Property::HitTargetSizeY => b"VSIZ",
+        Property::PrimitiveSizeZ | Property::HitTargetSizeZ => b"VSIZ",
         Property::PlungerWidth => b"WDTH",
         Property::PlungerHeight => b"HIGH",
         Property::PlungerZAdjust => b"ZADJ",
@@ -149,6 +149,33 @@ fn tag(p: Property) -> &'static [u8; 4] {
         Property::RubberRotationY => b"ROTY",
         Property::RubberRotationZ => b"ROTZ",
         Property::TriggerHitHeight => b"THOT",
+        Property::HitTargetRotation => b"ROTZ",
+        Property::HitTargetThreshold => b"THRS",
+        Property::HitTargetElasticity => b"ELAS",
+        Property::HitTargetElasticityFalloff => b"ELFO",
+        Property::HitTargetFriction => b"RFCT",
+        Property::HitTargetScatter => b"RSCT",
+        Property::HitTargetDepthBias => b"PIDB",
+        Property::HitTargetDropSpeed => b"DRSP",
+        Property::DecalWidth => b"WDTH",
+        Property::DecalHeight => b"HIGH",
+        Property::DecalRotation => b"ROTA",
+        Property::FlipperElasticityFalloff => b"ELFO",
+        Property::FlipperScatter => b"SCTR",
+        Property::FlipperTorqueDamping => b"TODA",
+        Property::FlipperTorqueDampingAngle => b"TDAA",
+        Property::BumperScatter => b"BSCT",
+        Property::BumperRingDropOffset => b"RDLI",
+        Property::LightHeight => b"HGHT",
+        Property::LightBulbModulateVsAdd => b"BMVA",
+        Property::KickerHitHeight => b"KHHI",
+        Property::PrimitiveThreshold => b"THRS",
+        Property::PrimitiveElasticityFalloff => b"ELFO",
+        Property::PrimitiveScatter => b"RSCT",
+        Property::PrimitiveCollisionReductionFactor => b"CORF",
+        Property::PrimitiveAlpha => b"FALP",
+        Property::PrimitiveReflectionStrength => b"RSTR",
+        Property::PrimitiveRefractionThickness => b"RTHI",
     }
 }
 
@@ -163,12 +190,12 @@ fn u32_at(data: &[u8], at: usize) -> Result<u32> {
 /// contain identical bytes. Refuse noncanonical layouts rather than guessing.
 fn component_layout(p: Property) -> (usize, usize) {
     match p {
-        Property::PrimitivePositionX => (16, 0),
-        Property::PrimitivePositionY => (16, 4),
-        Property::PrimitivePositionZ => (16, 8),
-        Property::PrimitiveSizeX => (16, 0),
-        Property::PrimitiveSizeY => (16, 4),
-        Property::PrimitiveSizeZ => (16, 8),
+        Property::PrimitivePositionX | Property::HitTargetPositionX => (16, 0),
+        Property::PrimitivePositionY | Property::HitTargetPositionY => (16, 4),
+        Property::PrimitivePositionZ | Property::HitTargetPositionZ => (16, 8),
+        Property::PrimitiveSizeX | Property::HitTargetSizeX => (16, 0),
+        Property::PrimitiveSizeY | Property::HitTargetSizeY => (16, 4),
+        Property::PrimitiveSizeZ | Property::HitTargetSizeZ => (16, 8),
         _ => (4, 0),
     }
 }
@@ -308,18 +335,29 @@ mod tests {
         flipper.name = "Flipper1".into();
         flipper.strength = 2200.0;
         flipper.is_locked = false;
+        flipper.scatter = Some(0.5);
+        flipper.torque_damping = Some(0.5);
+        flipper.torque_damping_angle = Some(0.5);
         let mut bumper = Bumper::default();
         bumper.name = "Bumper1".into();
         bumper.is_locked = false;
+        bumper.scatter = Some(0.5);
+        bumper.ring_drop_offset = Some(0.5);
         let mut light = Light::default();
         light.name = "Light1".into();
         light.is_locked = false;
+        light.height = Some(0.5);
         let mut kicker = Kicker::default();
         kicker.name = "Kicker1".into();
         kicker.is_locked = false;
+        kicker.hit_height = Some(0.5);
         let mut primitive = Primitive::default();
         primitive.name = "Primitive1".into();
         primitive.is_locked = false;
+        primitive.collision_reduction_factor = Some(0.5);
+        primitive.alpha = Some(0.5);
+        primitive.reflection_strength = Some(0.5);
+        primitive.refraction_thickness = Some(0.5);
         let mut flasher = Flasher::default();
         flasher.name = "Flasher1".into();
         flasher.is_locked = false;
@@ -336,9 +374,11 @@ mod tests {
         let mut ramp=vpin::vpx::gameitem::ramp::Ramp::default();ramp.name="Ramp1".into();ramp.threshold=Some(1.0);
         let mut rubber=vpin::vpx::gameitem::rubber::Rubber::default();rubber.name="Rubber1".into();rubber.hit_height=Some(25.0);
         let mut trigger=vpin::vpx::gameitem::trigger::Trigger::default();trigger.name="Trigger1".into();
+        let mut target=vpin::vpx::gameitem::hittarget::HitTarget::default();target.name="Target1".into();
+        let mut decal=vpin::vpx::gameitem::decal::Decal::default();decal.name="Decal1".into();
         for item in [GameItemEnum::Flipper(flipper), GameItemEnum::Bumper(bumper),
                      GameItemEnum::Light(light), GameItemEnum::Kicker(kicker), GameItemEnum::Primitive(Box::new(primitive)), GameItemEnum::Flasher(flasher),
-                     GameItemEnum::Plunger(plunger), GameItemEnum::Spinner(spinner), GameItemEnum::Gate(gate), GameItemEnum::Wall(wall), GameItemEnum::Ramp(ramp), GameItemEnum::Rubber(rubber), GameItemEnum::Trigger(trigger)] {
+                     GameItemEnum::Plunger(plunger), GameItemEnum::Spinner(spinner), GameItemEnum::Gate(gate), GameItemEnum::Wall(wall), GameItemEnum::Ramp(ramp), GameItemEnum::Rubber(rubber), GameItemEnum::Trigger(trigger), GameItemEnum::HitTarget(target), GameItemEnum::Decal(decal)] {
             table.add_game_item(item);
         }
         table.set_script("Option Explicit\r\nConst Value = 1\r\n".into());
@@ -353,11 +393,11 @@ mod tests {
         let fp = change_plan::fingerprint(&path)?;
         let items = vpx::open(&path)?.read_gameitems()?;
         for (index, props) in [
-            (0, vec![Property::FlipperStrength, Property::FlipperMass, Property::FlipperElasticity, Property::FlipperFriction, Property::FlipperStartAngle, Property::FlipperEndAngle, Property::FlipperHeight, Property::FlipperReturn, Property::FlipperRampUp]),
-            (1, vec![Property::BumperForce, Property::BumperRadius, Property::BumperThreshold, Property::BumperHeightScale, Property::BumperOrientation, Property::BumperRingSpeed]),
-            (2, vec![Property::LightIntensity, Property::LightFadeSpeedUp, Property::LightFadeSpeedDown, Property::LightFalloffRadius, Property::LightFalloffPower, Property::LightTransmissionScale, Property::LightDepthBias, Property::LightMeshRadius, Property::LightBulbHaloHeight]),
-            (3, vec![Property::KickerRadius, Property::KickerOrientation, Property::KickerScatter, Property::KickerHitAccuracy]),
-            (4, vec![Property::PrimitiveRotationX, Property::PrimitiveRotationY, Property::PrimitiveRotationZ, Property::PrimitiveTranslationX, Property::PrimitiveTranslationY, Property::PrimitiveTranslationZ, Property::PrimitiveObjectRotationX, Property::PrimitiveObjectRotationY, Property::PrimitiveObjectRotationZ, Property::PrimitiveElasticity, Property::PrimitiveFriction, Property::PrimitiveDepthBias, Property::PrimitivePositionX, Property::PrimitivePositionY, Property::PrimitivePositionZ, Property::PrimitiveSizeX, Property::PrimitiveSizeY, Property::PrimitiveSizeZ]),
+            (0, vec![Property::FlipperStrength, Property::FlipperMass, Property::FlipperElasticity, Property::FlipperFriction, Property::FlipperStartAngle, Property::FlipperEndAngle, Property::FlipperHeight, Property::FlipperReturn, Property::FlipperRampUp, Property::FlipperElasticityFalloff, Property::FlipperScatter, Property::FlipperTorqueDamping, Property::FlipperTorqueDampingAngle]),
+            (1, vec![Property::BumperForce, Property::BumperRadius, Property::BumperThreshold, Property::BumperHeightScale, Property::BumperOrientation, Property::BumperRingSpeed, Property::BumperScatter, Property::BumperRingDropOffset]),
+            (2, vec![Property::LightIntensity, Property::LightFadeSpeedUp, Property::LightFadeSpeedDown, Property::LightFalloffRadius, Property::LightFalloffPower, Property::LightTransmissionScale, Property::LightDepthBias, Property::LightMeshRadius, Property::LightBulbHaloHeight, Property::LightHeight, Property::LightBulbModulateVsAdd]),
+            (3, vec![Property::KickerRadius, Property::KickerOrientation, Property::KickerScatter, Property::KickerHitAccuracy, Property::KickerHitHeight]),
+            (4, vec![Property::PrimitiveRotationX, Property::PrimitiveRotationY, Property::PrimitiveRotationZ, Property::PrimitiveTranslationX, Property::PrimitiveTranslationY, Property::PrimitiveTranslationZ, Property::PrimitiveObjectRotationX, Property::PrimitiveObjectRotationY, Property::PrimitiveObjectRotationZ, Property::PrimitiveElasticity, Property::PrimitiveFriction, Property::PrimitiveDepthBias, Property::PrimitivePositionX, Property::PrimitivePositionY, Property::PrimitivePositionZ, Property::PrimitiveSizeX, Property::PrimitiveSizeY, Property::PrimitiveSizeZ, Property::PrimitiveThreshold, Property::PrimitiveElasticityFalloff, Property::PrimitiveScatter, Property::PrimitiveCollisionReductionFactor, Property::PrimitiveAlpha, Property::PrimitiveReflectionStrength, Property::PrimitiveRefractionThickness]),
             (5, vec![Property::FlasherHeight, Property::FlasherRotationX, Property::FlasherRotationY, Property::FlasherRotationZ, Property::FlasherModulateVsAdd, Property::FlasherDepthBias, Property::FlasherPositionX, Property::FlasherPositionY]),
             (6, vec![Property::PlungerWidth, Property::PlungerHeight, Property::PlungerZAdjust, Property::PlungerStroke, Property::PlungerSpeedPull, Property::PlungerSpeedFire, Property::PlungerMechStrength, Property::PlungerParkPosition, Property::PlungerScatterVelocity, Property::PlungerMomentumXfer, Property::PlungerRodDiam, Property::PlungerRingGap, Property::PlungerRingDiam, Property::PlungerRingWidth, Property::PlungerSpringDiam, Property::PlungerSpringGauge, Property::PlungerSpringLoops, Property::PlungerSpringEndLoops]),
             (7, vec![Property::SpinnerRotation, Property::SpinnerHeight, Property::SpinnerLength, Property::SpinnerDamping, Property::SpinnerElasticity]),
@@ -366,6 +406,8 @@ mod tests {
             (10, vec![Property::RampHeightBottom, Property::RampHeightTop, Property::RampWidthBottom, Property::RampWidthTop, Property::RampLeftWallHeight, Property::RampRightWallHeight, Property::RampLeftWallHeightVisible, Property::RampRightWallHeightVisible, Property::RampThreshold, Property::RampElasticity, Property::RampFriction, Property::RampScatter, Property::RampDepthBias]),
             (11, vec![Property::RubberHeight, Property::RubberHitHeight, Property::RubberElasticity, Property::RubberElasticityFalloff, Property::RubberFriction, Property::RubberScatter, Property::RubberRotationX, Property::RubberRotationY, Property::RubberRotationZ]),
             (12, vec![Property::TriggerHitHeight]),
+            (13, vec![Property::HitTargetRotation, Property::HitTargetThreshold, Property::HitTargetElasticity, Property::HitTargetElasticityFalloff, Property::HitTargetFriction, Property::HitTargetScatter, Property::HitTargetDepthBias, Property::HitTargetDropSpeed, Property::HitTargetPositionX, Property::HitTargetPositionY, Property::HitTargetPositionZ, Property::HitTargetSizeX, Property::HitTargetSizeY, Property::HitTargetSizeZ]),
+            (14, vec![Property::DecalWidth, Property::DecalHeight, Property::DecalRotation]),
         ] {
             for property in props {
                 let old = property.read(&items[index])?;

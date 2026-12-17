@@ -57,7 +57,7 @@ fn encode(s:&str)->Result<Vec<u8>>{
     if s.len()>256||!s.is_ascii()||s.contains('\0'){bail!("Only bounded ASCII table references supported");}
     let mut out=(s.len() as u32).to_le_bytes().to_vec();out.extend(s.as_bytes());Ok(out)
 }
-fn patched(raw:&[u8],field:Field,old:&str,new:&str)->Result<Vec<u8>>{
+pub(crate) fn patched(raw:&[u8],field:Field,old:&str,new:&str)->Result<Vec<u8>>{
     let list=records::records(raw)?;
     let record=records::unique(&list,field.tag())?.context("Explicit table reference record missing")?;
     if raw[record.payload.clone()]!=encode(old)?{bail!("Raw table reference differs from expected stored value");}

@@ -102,8 +102,8 @@ pub(crate) fn discover(m:&Material)->Option<MaterialSpec>{
     if validate_spec(&s).is_err()||&material(&s).ok()?!=m {return None;}
     Some(s)
 }
-struct Rows { mate:Vec<u8>, phma:Vec<u8>, matr:Vec<u8> }
-fn rows(s:&MaterialSpec,version:&Version)->Result<Rows> {
+pub(crate) struct Rows { pub mate:Vec<u8>, pub phma:Vec<u8>, pub matr:Vec<u8> }
+pub(crate) fn rows(s:&MaterialSpec,version:&Version)->Result<Rows> {
     let m=material(s)?;
     let mut d=GameData::default();
     d.materials_size=1;
@@ -119,7 +119,7 @@ fn rows(s:&MaterialSpec,version:&Version)->Result<Rows> {
     Ok(Rows {mate:generated[mate.payload.clone()].to_vec(),phma:generated[phma.payload.clone()].to_vec(),
         matr:generated[matr.full.clone()].to_vec()})
 }
-fn checked_catalog(d:&GameData)->Result<&[Material]> {
+pub(crate) fn checked_catalog(d:&GameData)->Result<&[Material]> {
     let modern=d.materials.as_deref().unwrap_or(&[]);
     let count=d.materials_size as usize;
     if count>=10000||modern.len()!=count||d.materials_old.len()!=count
@@ -138,7 +138,7 @@ fn checked_catalog(d:&GameData)->Result<&[Material]> {
 /// Patch only the selected material rows or append new rows. Replacement
 /// initially requires exact canonical target rows, including compatibility
 /// records; unknown fields/padding are not normalized or discarded.
-fn patched(path:&Path,raw:&[u8],e:&Edit)->Result<(Vec<u8>,usize,u32,u32)> {
+pub(crate) fn patched(path:&Path,raw:&[u8],e:&Edit)->Result<(Vec<u8>,usize,u32,u32)> {
     validate_spec(&e.material)?;
     let mut f=vpx::open(path)?;
     let version=f.read_version()?;
@@ -349,6 +349,35 @@ mod tests {
         assert_eq!(change_plan::fingerprint(&first)?,fp);
         assert_eq!(change_plan::fingerprint(&second)?,fp2);
         Ok(())
+    }
+    #[test]
+    fn modern_tail_removal_preserves_previous_rows_and_refuses_referenced_material()->Result<()>{
+        use crate::catalog_remove::{self,Kind};
+        let src=tempfile::tempdir()?;let a=tempfile::tempdir()?;let b=tempfile::tempdir()?;let out=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let mut t=vpx::read(&path)?;t.version=Version::new(1080);vpx::write(&path,&t)?;
+        let p=plan(&path,"source.vpx",&Edit{expected_source_sha256:change_plan::fingerprint(&path)?.sha256,
+            expected_material:None,material:spec("FirstGlass")})?;
+        apply(src.path(),a.path(),"first.vpx",&p,|_|Ok(()))?;
+        let first=a.path().join("first.vpx");
+        let p=plan(&first,"first.vpx",&Edit{expected_source_sha256:change_plan::fingerprint(&first)?.sha256,
+            expected_material:None,material:spec("UniqueTailGlass")})?;
+        apply(a.path(),b.path(),"second.vpx",&p,|_|Ok(()))?;
+        let second=b.path().join("second.vpx");let fp=change_plan::fingerprint(&second)?;
+        let e=catalog_remove::Edit{expected_source_sha256:fp.sha256.clone(),kind:Kind::Material,index:1,expected_name:"UniqueTailGlass".into()};
+        let plan=catalog_remove::plan(&second,"second.vpx",&e)?;
+        catalog_remove::apply(b.path(),out.path(),"removed.vpx",&plan,|_|Ok(()))?;
+        assert!(catalog_remove::matches_plan(&out.path().join("removed.vpx"),&plan)?);
+        let (expected,expected_streams)=apply_plan::snapshot(&first)?;
+        let (actual,actual_streams)=apply_plan::snapshot(&out.path().join("removed.vpx"))?;
+        assert_eq!(expected,actual);assert_eq!(expected_streams,actual_streams);
+        let referenced=b.path().join("referenced.vpx");
+        let mut t=vpx::read(&second)?;
+        let mut wall=vpin::vpx::gameitem::wall::Wall::default();wall.name="ReferenceWall".into();wall.top_material="UniqueTailGlass".into();
+        t.add_game_item(vpin::vpx::gameitem::GameItemEnum::Wall(wall));vpx::write(&referenced,&t)?;
+        let e=catalog_remove::Edit{expected_source_sha256:change_plan::fingerprint(&referenced)?.sha256,..e};
+        assert!(catalog_remove::plan(&referenced,"referenced.vpx",&e).is_err());
+        assert_eq!(change_plan::fingerprint(&second)?,fp);Ok(())
     }
     #[test]
     fn legacy_and_invalid_specs_refused()->Result<()> {

@@ -15,14 +15,14 @@ Written in Rust, it combines native [VPin](https://github.com/francisdb/vpin) pa
 | Explore a table | Browse objects, images, sounds, materials, collections, script and global settings; inspect geometry and embedded 3D meshes. |
 | Diagnose problems | Find missing or ambiguous stored references, inspect event-handler candidates, run static/AST audits and check MAC integrity. |
 | Compare revisions | Compare raw streams, named objects/assets, selected object fields and script fingerprints. |
-| Tune a table | Preview 114 numeric object properties, 22 Boolean flags, three RGB colors, seven global properties and 30 object reference fields. |
-| Build table components | Create 13 supported object types, duplicate configured objects, edit six kinds of control-point geometry, and insert/delete points. |
-| Manage assets | Insert and replace PNG/JPEG/PCM WAV media, assign textures/materials/surfaces, create legacy or modern materials, and edit collections. |
-| Work with 3D models | Inspect and import static OBJ geometry, install or replace primitive meshes, diagnose mesh topology and export paginated OBJ text. |
+| Tune a table | Preview 147 numeric object properties, 27 Boolean flags, three RGB colors, one integer timer field, seven global properties and 35 object reference fields. |
+| Build table components | Create 16 supported object types, duplicate configured objects, rename eligible unreferenced items, edit six kinds of control-point geometry, and insert/delete points. |
+| Manage assets | Insert and replace PNG/JPEG/PCM WAV media, assign textures/materials/surfaces, create legacy or modern materials, edit collections, and conservatively remove final material/collection entries. |
+| Work with 3D models | Inspect and import static OBJ and restricted glTF/GLB geometry, install or replace primitive meshes, audit table-wide mesh complexity, preview exact mesh deduplication, diagnose topology and export paginated OBJ text. |
 | Automate larger changes | Review independent batches or dependency-aware sequences of 2–8 operations; publish one verified result. |
 | Recover | Inspect source backup history and restore an eligible prior revision with explicit confirmation. |
 
-The current merged implementation exposes **96 MCP tools: 93 read-only and three opt-in write-capable tools**. See [capability and format matrix](docs/CAPABILITIES.md) and the [complete tool reference](docs/TOOL_REFERENCE.md).
+This implementation exposes **103 MCP tools: 100 read-only and three opt-in write-capable tools**. See [capability and format matrix](docs/CAPABILITIES.md) and the [complete tool reference](docs/TOOL_REFERENCE.md).
 
 ## Quick start
 
@@ -78,7 +78,7 @@ Start with the [step-by-step how-to guide](docs/HOW_TO.md). For enabling writes,
 | [Getting started](docs/GETTING_STARTED.md) | Install, build, configure clients and verify connectivity |
 | [How-to guide](docs/HOW_TO.md) | Inspection, editing, table construction, media, mesh and sequence recipes |
 | [Capabilities](docs/CAPABILITIES.md) | Supported object types, field allowlists, format restrictions and limits |
-| [Tool reference](docs/TOOL_REFERENCE.md) | All 96 tools and input conventions |
+| [Tool reference](docs/TOOL_REFERENCE.md) | All 103 tools and input conventions |
 | [Reviewed writes and recovery](docs/WRITES_AND_RECOVERY.md) | Copy-only approval, opt-in source editing, backups and restore |
 | [Development and testing](docs/DEVELOPMENT.md) | Architecture, tests, benchmarks and contributing |
 | [Roadmap](docs/ROADMAP.md) | Current baseline and planned engineering milestones |
@@ -90,7 +90,7 @@ See also the [documentation index](docs/README.md) and the checked-in [client co
 
 The PR #5 head passed Windows, Linux and macOS CI before squash merge; [workflow 50138835280](https://github.com/ajbergh/vpx-mcp/actions/runs/50138835280) is the verified baseline. The [Actions tab](https://github.com/ajbergh/vpx-mcp/actions) shows current per-revision results. Build from source; this guide does not assume a published release binary.
 
-Authoring is deliberately limited to supported native records and formats (principally 1072 and 1080). Removing or duplicating objects and changing collections has conservative dependency restrictions; arbitrary renaming, non-tail deletion and material deletion are not implemented. Static validation is not runtime or gameplay certification. Real-table regression and measured performance remain release gates. Use trusted files, isolated working copies and your own local backups.
+Authoring is deliberately limited to supported native records and formats (principally 1072 and 1080). Removing or duplicating objects and changing collections has conservative dependency restrictions; dependency-cascading renaming and non-tail deletion are not implemented. Static validation is not runtime or gameplay certification. Real-table regression and measured performance remain release gates. Use trusted files, isolated working copies and your own local backups.
 
 ## Upstream and license
 

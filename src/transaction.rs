@@ -34,17 +34,19 @@ pub(crate) enum ReviewedPlan {
     AssetRemove(crate::asset_remove::Plan),
     GeometryEdit(crate::geometry_edit::Plan),
     MeshEdit(crate::mesh_edit::Plan),
+    CatalogRemove(crate::catalog_remove::Plan),
+    ItemRename(crate::item_rename::Plan),
 }
 
 impl ReviewedPlan {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::Script(p) => &p.plan_id, Self::Property(p) => &p.plan_id, Self::Asset(p) => &p.plan_id, Self::Table(p) => &p.plan_id, Self::Batch(p) => &p.plan_id, Self::Sequence(p) => &p.plan_id, Self::ItemAppend(p) => &p.plan_id, Self::ItemRemove(p) => &p.plan_id, Self::AssetAppend(p) => &p.plan_id, Self::Reference(p) => &p.plan_id, Self::MaterialAppend(p) => &p.plan_id, Self::TypedProperty(p) => &p.plan_id, Self::ModernMaterial(p) => &p.plan_id, Self::TableReference(p) => &p.plan_id, Self::Collection(p) => &p.plan_id, Self::AssetRemove(p) => &p.plan_id, Self::GeometryEdit(p) => &p.plan_id, Self::MeshEdit(p) => &p.plan_id }
+        match self { Self::Script(p) => &p.plan_id, Self::Property(p) => &p.plan_id, Self::Asset(p) => &p.plan_id, Self::Table(p) => &p.plan_id, Self::Batch(p) => &p.plan_id, Self::Sequence(p) => &p.plan_id, Self::ItemAppend(p) => &p.plan_id, Self::ItemRemove(p) => &p.plan_id, Self::AssetAppend(p) => &p.plan_id, Self::Reference(p) => &p.plan_id, Self::MaterialAppend(p) => &p.plan_id, Self::TypedProperty(p) => &p.plan_id, Self::ModernMaterial(p) => &p.plan_id, Self::TableReference(p) => &p.plan_id, Self::Collection(p) => &p.plan_id, Self::AssetRemove(p) => &p.plan_id, Self::GeometryEdit(p) => &p.plan_id, Self::MeshEdit(p) => &p.plan_id, Self::CatalogRemove(p) => &p.plan_id, Self::ItemRename(p) => &p.plan_id }
     }
     pub(crate) fn path(&self) -> &str {
-        match self { Self::Script(p) => &p.source_path, Self::Property(p) => &p.source_path, Self::Asset(p) => &p.source_path, Self::Table(p) => &p.source_path, Self::Batch(p) => &p.source_path, Self::Sequence(p) => &p.source_path, Self::ItemAppend(p) => &p.source_path, Self::ItemRemove(p) => &p.source_path, Self::AssetAppend(p) => &p.source_path, Self::Reference(p) => &p.source_path, Self::MaterialAppend(p) => &p.source_path, Self::TypedProperty(p) => &p.source_path, Self::ModernMaterial(p) => &p.source_path, Self::TableReference(p) => &p.source_path, Self::Collection(p) => &p.source_path, Self::AssetRemove(p) => &p.source_path, Self::GeometryEdit(p) => &p.source_path, Self::MeshEdit(p) => &p.source_path }
+        match self { Self::Script(p) => &p.source_path, Self::Property(p) => &p.source_path, Self::Asset(p) => &p.source_path, Self::Table(p) => &p.source_path, Self::Batch(p) => &p.source_path, Self::Sequence(p) => &p.source_path, Self::ItemAppend(p) => &p.source_path, Self::ItemRemove(p) => &p.source_path, Self::AssetAppend(p) => &p.source_path, Self::Reference(p) => &p.source_path, Self::MaterialAppend(p) => &p.source_path, Self::TypedProperty(p) => &p.source_path, Self::ModernMaterial(p) => &p.source_path, Self::TableReference(p) => &p.source_path, Self::Collection(p) => &p.source_path, Self::AssetRemove(p) => &p.source_path, Self::GeometryEdit(p) => &p.source_path, Self::MeshEdit(p) => &p.source_path, Self::CatalogRemove(p) => &p.source_path, Self::ItemRename(p) => &p.source_path }
     }
     pub(crate) fn source(&self) -> &Fingerprint {
-        match self { Self::Script(p) => &p.source, Self::Property(p) => &p.source, Self::Asset(p) => &p.source, Self::Table(p) => &p.source, Self::Batch(p) => &p.source, Self::Sequence(p) => &p.source, Self::ItemAppend(p) => &p.source, Self::ItemRemove(p) => &p.source, Self::AssetAppend(p) => &p.source, Self::Reference(p) => &p.source, Self::MaterialAppend(p) => &p.source, Self::TypedProperty(p) => &p.source, Self::ModernMaterial(p) => &p.source, Self::TableReference(p) => &p.source, Self::Collection(p) => &p.source, Self::AssetRemove(p) => &p.source, Self::GeometryEdit(p) => &p.source, Self::MeshEdit(p) => &p.source }
+        match self { Self::Script(p) => &p.source, Self::Property(p) => &p.source, Self::Asset(p) => &p.source, Self::Table(p) => &p.source, Self::Batch(p) => &p.source, Self::Sequence(p) => &p.source, Self::ItemAppend(p) => &p.source, Self::ItemRemove(p) => &p.source, Self::AssetAppend(p) => &p.source, Self::Reference(p) => &p.source, Self::MaterialAppend(p) => &p.source, Self::TypedProperty(p) => &p.source, Self::ModernMaterial(p) => &p.source, Self::TableReference(p) => &p.source, Self::Collection(p) => &p.source, Self::AssetRemove(p) => &p.source, Self::GeometryEdit(p) => &p.source, Self::MeshEdit(p) => &p.source, Self::CatalogRemove(p) => &p.source, Self::ItemRename(p) => &p.source }
     }
     pub(crate) fn needs_assets(&self) -> bool {
         match self { Self::Asset(_) | Self::AssetAppend(_) | Self::MeshEdit(_) => true, Self::Batch(p) => p.needs_assets(), Self::Sequence(p) => p.needs_assets(), _ => false }
@@ -69,6 +71,8 @@ impl ReviewedPlan {
             Self::AssetRemove(p) => { crate::asset_remove::validate_plan(source,self.path(),p)?; }
             Self::GeometryEdit(p) => { crate::geometry_edit::validate_plan(source,self.path(),p)?; }
             Self::MeshEdit(p) => { crate::mesh_edit::validate_at(source,self.path(),assets.context("Asset root required")?,p)?; }
+            Self::CatalogRemove(p) => { crate::catalog_remove::validate_plan(source,self.path(),p)?; }
+            Self::ItemRename(p) => { crate::item_rename::validate_plan(source,self.path(),p)?; }
         }
         Ok(())
     }
@@ -143,6 +147,8 @@ struct Inspection {
     asset_remove_matches_plan: Option<bool>,
     geometry_edit_matches_plan: Option<bool>,
     mesh_edit_matches_plan: Option<bool>,
+    catalog_remove_matches_plan: Option<bool>,
+    item_rename_matches_plan: Option<bool>,
     advisory: String,
 }
 
@@ -362,6 +368,8 @@ pub(crate) fn apply_reviewed(plan: &ReviewedPlan, source_root: &Path, output_roo
         ReviewedPlan::AssetRemove(p) => crate::asset_remove::apply(source_root,output_root,name,p,before_publish),
         ReviewedPlan::GeometryEdit(p) => crate::geometry_edit::apply(source_root,output_root,name,p,before_publish),
         ReviewedPlan::MeshEdit(p) => crate::mesh_edit::apply(source_root,output_root,assets.context("Asset root required")?,name,p,before_publish),
+        ReviewedPlan::CatalogRemove(p) => crate::catalog_remove::apply(source_root,output_root,name,p,before_publish),
+        ReviewedPlan::ItemRename(p) => crate::item_rename::apply(source_root,output_root,name,p,before_publish),
     }
 }
 
@@ -392,7 +400,7 @@ fn inspect(dir: &Path, a: &Approval) -> Result<Inspection> {
         recorded_status: recorded.status, source_matches_approved: source_matches,
         output_status: "missing".into(), output: None,
         matches_prepublication_candidate: None, matches_recorded_receipt: None,
-        mac_verified: None, script_matches_plan: None, property_matches_plan: None, asset_matches_plan: None, table_property_matches_plan: None, batch_matches_plan: None, sequence_matches_plan: None, item_append_matches_plan: None, item_remove_matches_plan: None, asset_append_matches_plan: None, reference_matches_plan: None, material_append_matches_plan: None, typed_property_matches_plan: None, modern_material_matches_plan: None, table_reference_matches_plan: None, collection_matches_plan: None, asset_remove_matches_plan: None, geometry_edit_matches_plan: None, mesh_edit_matches_plan: None,
+        mac_verified: None, script_matches_plan: None, property_matches_plan: None, asset_matches_plan: None, table_property_matches_plan: None, batch_matches_plan: None, sequence_matches_plan: None, item_append_matches_plan: None, item_remove_matches_plan: None, asset_append_matches_plan: None, reference_matches_plan: None, material_append_matches_plan: None, typed_property_matches_plan: None, modern_material_matches_plan: None, table_reference_matches_plan: None, collection_matches_plan: None, asset_remove_matches_plan: None, geometry_edit_matches_plan: None, mesh_edit_matches_plan: None, catalog_remove_matches_plan: None, item_rename_matches_plan: None,
         advisory: "Inspection only; never replay a consumed transaction. Retain state records.".into() };
     match fs::symlink_metadata(&target) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(report),
@@ -438,6 +446,8 @@ fn inspect(dir: &Path, a: &Approval) -> Result<Inspection> {
         ReviewedPlan::AssetRemove(p) => { report.asset_remove_matches_plan = crate::asset_remove::matches_plan(&resolved,p).ok(); }
         ReviewedPlan::GeometryEdit(p) => { report.geometry_edit_matches_plan = crate::geometry_edit::matches_plan(&resolved,p).ok(); }
         ReviewedPlan::MeshEdit(p) => { report.mesh_edit_matches_plan = crate::mesh_edit::matches_plan(&resolved,p).ok(); }
+        ReviewedPlan::CatalogRemove(p) => { report.catalog_remove_matches_plan = crate::catalog_remove::matches_plan(&resolved,p).ok(); }
+        ReviewedPlan::ItemRename(p) => { report.item_rename_matches_plan = crate::item_rename::matches_plan(&resolved,p).ok(); }
     }
     if change_plan::fingerprint(&resolved).ok().as_ref() != Some(&fp) {
         report.output_status = "changed_during_inspection".into();
@@ -462,12 +472,14 @@ fn inspect(dir: &Path, a: &Approval) -> Result<Inspection> {
         report.asset_remove_matches_plan = None;
         report.geometry_edit_matches_plan = None;
         report.mesh_edit_matches_plan = None;
+        report.catalog_remove_matches_plan = None;
+        report.item_rename_matches_plan = None;
         return Ok(report);
     }
     report.output_status = "present".into();
     report.output = Some(fp);
     if report.matches_prepublication_candidate == Some(true) && report.mac_verified == Some(true)
-        && (report.script_matches_plan == Some(true) || report.property_matches_plan == Some(true) || report.asset_matches_plan == Some(true) || report.table_property_matches_plan == Some(true) || report.batch_matches_plan == Some(true) || report.sequence_matches_plan == Some(true) || report.item_append_matches_plan == Some(true) || report.item_remove_matches_plan == Some(true) || report.asset_append_matches_plan == Some(true) || report.reference_matches_plan == Some(true) || report.material_append_matches_plan == Some(true) || report.typed_property_matches_plan == Some(true) || report.modern_material_matches_plan == Some(true) || report.table_reference_matches_plan == Some(true) || report.collection_matches_plan == Some(true) || report.asset_remove_matches_plan == Some(true) || report.geometry_edit_matches_plan == Some(true) || report.mesh_edit_matches_plan == Some(true)) {
+        && (report.script_matches_plan == Some(true) || report.property_matches_plan == Some(true) || report.asset_matches_plan == Some(true) || report.table_property_matches_plan == Some(true) || report.batch_matches_plan == Some(true) || report.sequence_matches_plan == Some(true) || report.item_append_matches_plan == Some(true) || report.item_remove_matches_plan == Some(true) || report.asset_append_matches_plan == Some(true) || report.reference_matches_plan == Some(true) || report.material_append_matches_plan == Some(true) || report.typed_property_matches_plan == Some(true) || report.modern_material_matches_plan == Some(true) || report.table_reference_matches_plan == Some(true) || report.collection_matches_plan == Some(true) || report.asset_remove_matches_plan == Some(true) || report.geometry_edit_matches_plan == Some(true) || report.mesh_edit_matches_plan == Some(true) || report.catalog_remove_matches_plan == Some(true) || report.item_rename_matches_plan == Some(true)) {
         report.advisory = "Destination matches prepublication candidate; this is evidence, not a recovered receipt or proof of publication by this transaction.".into();
     }
     Ok(report)

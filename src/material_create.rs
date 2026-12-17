@@ -68,7 +68,7 @@ fn checked_legacy(d:&GameData,s:&MaterialSpec)->Result<()>{
     }
     Ok(())
 }
-fn patched(path:&Path,raw:&[u8],s:&MaterialSpec)->Result<Vec<u8>>{
+pub(crate) fn patched(path:&Path,raw:&[u8],s:&MaterialSpec)->Result<Vec<u8>>{
     let mut file=vpx::open(path)?;
     let version=file.read_version()?;
     if version.u32()!=1072{bail!("Initial legacy material authoring requires version 1072");}

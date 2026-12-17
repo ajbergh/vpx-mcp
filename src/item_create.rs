@@ -4,12 +4,12 @@ use anyhow::{Context,Result,bail};
 use schemars::JsonSchema;
 use serde::{Deserialize,Serialize};
 use std::path::{Path,PathBuf};
-use vpin::vpx::{self,gameitem::{GameItemEnum,flipper::Flipper,bumper::Bumper,kicker::Kicker,light::Light,plunger::Plunger,spinner::Spinner,gate::Gate,primitive::Primitive}};
+use vpin::vpx::{self,gameitem::{GameItemEnum,flipper::Flipper,bumper::Bumper,kicker::Kicker,light::Light,plunger::Plunger,spinner::Spinner,gate::Gate,primitive::Primitive,hittarget::HitTarget,timer::Timer,decal::Decal}};
 use crate::{apply_plan,apply_property,change_plan::{self,Fingerprint,PlanValidation},table_plan};
 
 #[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize,JsonSchema)]
 #[serde(rename_all="snake_case")]
-pub enum Kind{Flipper,Bumper,Kicker,Light,Plunger,Spinner,Gate,Primitive,Wall,Ramp,Rubber,Trigger,Flasher}
+pub enum Kind{Flipper,Bumper,Kicker,Light,Plunger,Spinner,Gate,Primitive,Wall,Ramp,Rubber,Trigger,Flasher,HitTarget,Timer,Decal}
 #[derive(Debug,Clone,Serialize,Deserialize,JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Edit{
@@ -87,6 +87,10 @@ pub(crate) fn generate(kind:Kind,name:&str,x:f32,y:f32,version:u32)->Result<(u32
         Kind::Spinner=>{let mut v=Spinner::default();v.name=name.into();v.center.x=x;v.center.y=y;GameItemEnum::Spinner(v)}
         Kind::Gate=>{let mut v=Gate::default();v.name=name.into();v.center.x=x;v.center.y=y;GameItemEnum::Gate(v)}
         Kind::Primitive=>{let mut v=Primitive::default();v.name=name.into();v.position.x=x;v.position.y=y;GameItemEnum::Primitive(Box::new(v))}
+        Kind::HitTarget=>{let mut v=HitTarget::default();v.name=name.into();v.position.x=x;v.position.y=y;GameItemEnum::HitTarget(v)}
+        Kind::Timer=>{let mut v=Timer::default();v.name=name.into();v.center.x=x;v.center.y=y;
+            v.timer.is_enabled=false;v.timer.interval=100;GameItemEnum::Timer(v)}
+        Kind::Decal=>{let mut v=Decal::default();v.name=name.into();v.center.x=x;v.center.y=y;GameItemEnum::Decal(v)}
         _=>bail!("Geometry kinds require the control-point planner"),
     };
     let item_type=item.type_name();
@@ -108,6 +112,9 @@ pub(crate) fn matches_item(item:&GameItemEnum,kind:Kind,name:&str,x:f32,y:f32)->
         (Kind::Spinner,GameItemEnum::Spinner(v))=>(v.center.x,v.center.y),
         (Kind::Gate,GameItemEnum::Gate(v))=>(v.center.x,v.center.y),
         (Kind::Primitive,GameItemEnum::Primitive(v))=>(v.position.x,v.position.y),
+        (Kind::HitTarget,GameItemEnum::HitTarget(v))=>(v.position.x,v.position.y),
+        (Kind::Timer,GameItemEnum::Timer(v)) if !v.backglass=>(v.center.x,v.center.y),
+        (Kind::Decal,GameItemEnum::Decal(v)) if !v.backglass=>(v.center.x,v.center.y),
         (Kind::Wall,GameItemEnum::Wall(v)) if !v.drag_points.is_empty()=>(v.drag_points[0].x,v.drag_points[0].y),
         (Kind::Ramp,GameItemEnum::Ramp(v)) if !v.drag_points.is_empty()=>(v.drag_points[0].x,v.drag_points[0].y),
         (Kind::Rubber,GameItemEnum::Rubber(v)) if !v.drag_points.is_empty()=>(v.drag_points[0].x,v.drag_points[0].y),
@@ -202,6 +209,9 @@ fn duplicate_stream(path:&Path,index:usize,expected_name:&str,name:&str,x:f32,y:
         GameItemEnum::Gate(v)=>(Kind::Gate,(v.center.x,v.center.y)),
         GameItemEnum::Light(v) if !v.is_backglass=>(Kind::Light,(v.center.x,v.center.y)),
         GameItemEnum::Primitive(v)=>(Kind::Primitive,(v.position.x,v.position.y)),
+        GameItemEnum::HitTarget(v)=>(Kind::HitTarget,(v.position.x,v.position.y)),
+        GameItemEnum::Timer(v) if !v.backglass=>(Kind::Timer,(v.center.x,v.center.y)),
+        GameItemEnum::Decal(v) if !v.backglass=>(Kind::Decal,(v.center.x,v.center.y)),
         GameItemEnum::Wall(v) if !v.drag_points.is_empty()=>(Kind::Wall,(v.drag_points[0].x,v.drag_points[0].y)),
         GameItemEnum::Ramp(v) if !v.drag_points.is_empty()=>(Kind::Ramp,(v.drag_points[0].x,v.drag_points[0].y)),
         GameItemEnum::Rubber(v) if !v.drag_points.is_empty()=>(Kind::Rubber,(v.drag_points[0].x,v.drag_points[0].y)),
@@ -217,6 +227,8 @@ fn duplicate_stream(path:&Path,index:usize,expected_name:&str,name:&str,x:f32,y:
         ||matches!(item,GameItemEnum::Light(v) if !v.drag_points.is_empty()){
         crate::geometry_edit::translate(&renamed,x,y,(data.left,data.right,data.top,data.bottom))?
     }else if let GameItemEnum::Primitive(v)=item{
+        crate::item_patch::position_xy(&renamed,(v.position.x,v.position.y,v.position.z),(x,y))?
+    }else if let GameItemEnum::HitTarget(v)=item{
         crate::item_patch::position_xy(&renamed,(v.position.x,v.position.y,v.position.z),(x,y))?
     }else{crate::item_patch::center(&renamed,center,(x,y))?};
     if !matches_item(&vpx::gameitem::read(&result)?,kind,name,x,y){bail!("Duplicate typed readback failed");}
@@ -393,11 +405,40 @@ mod tests{
         assert!(generate(Kind::Flipper,"Unsupported",100.0,100.0,1090).is_err());Ok(())
     }
     #[test]
+    fn new_simple_types_roundtrip_append_duplicate_and_remove()->Result<()>{
+        for kind in [Kind::HitTarget,Kind::Timer,Kind::Decal]{
+            let src=tempfile::tempdir()?;let a=tempfile::tempdir()?;let b=tempfile::tempdir()?;let c=tempfile::tempdir()?;
+            let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+            let before=change_plan::fingerprint(&path)?;
+            let p=plan(&path,"source.vpx",&Edit{expected_source_sha256:before.sha256.clone(),kind,
+                name:"Original".into(),x:100.0,y:200.0})?;
+            crate::apply_item::apply(src.path(),a.path(),"created.vpx",&p,|_|Ok(()))?;
+            let created=a.path().join("created.vpx");
+            let original_raw=apply_property::read_item_at(&created,0)?;
+            let d=plan_duplicate(&created,"created.vpx",&DuplicateEdit{expected_source_sha256:change_plan::fingerprint(&created)?.sha256,
+                index:0,expected_name:"Original".into(),name:"Cloned".into(),x:300.0,y:400.0})?;
+            crate::apply_item::apply(a.path(),b.path(),"cloned.vpx",&d,|_|Ok(()))?;
+            let cloned=b.path().join("cloned.vpx");
+            let raw=apply_property::read_item_at(&cloned,1)?;
+            let renamed=crate::item_patch::wide_string(&raw,b"NAME","Cloned","Original")?;
+            let restored=if let GameItemEnum::HitTarget(v)=vpx::gameitem::read(&raw)?{
+                crate::item_patch::position_xy(&renamed,(300.0,400.0,v.position.z),(100.0,200.0))?
+            }else{crate::item_patch::center(&renamed,(300.0,400.0),(100.0,200.0))?};
+            assert_eq!(restored,original_raw);assert_eq!(apply_property::read_item_at(&cloned,0)?,original_raw);
+            let q=crate::item_remove::plan(&cloned,"cloned.vpx",&crate::item_remove::Edit{
+                expected_source_sha256:change_plan::fingerprint(&cloned)?.sha256,index:1,expected_name:"Cloned".into()})?;
+            crate::item_remove::apply(b.path(),c.path(),"removed.vpx",&q,|_|Ok(()))?;
+            assert!(crate::item_remove::matches_plan(&c.path().join("removed.vpx"),&q)?);
+            assert_eq!(change_plan::fingerprint(&path)?,before);
+        }
+        Ok(())
+    }
+    #[test]
     fn deterministic_append_preview_for_each_kind()->Result<()>{
         let dir=tempfile::tempdir()?;
         let path=dir.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
         let source=change_plan::fingerprint(&path)?;
-        for kind in [Kind::Flipper,Kind::Bumper,Kind::Kicker,Kind::Light,Kind::Plunger,Kind::Spinner,Kind::Gate,Kind::Primitive]{
+        for kind in [Kind::Flipper,Kind::Bumper,Kind::Kicker,Kind::Light,Kind::Plunger,Kind::Spinner,Kind::Gate,Kind::Primitive,Kind::HitTarget,Kind::Timer,Kind::Decal]{
             let mut e=Edit{expected_source_sha256:source.sha256.clone(),kind,name:"NewItem".into(),x:100.0,y:200.0};
             let p=plan(&path,"source.vpx",&e)?;
             assert_eq!(validate_plan(&path,"source.vpx",&p)?.plan_id,p.plan_id);

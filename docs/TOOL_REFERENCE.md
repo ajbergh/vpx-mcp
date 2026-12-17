@@ -1,11 +1,11 @@
 # MCP tool reference
 
-All **96 tools** registered in `src/server.rs` at the merged PR #5 baseline. Descriptions below are based on the registered tool annotations, with outdated scope wording reconciled to the current implementation. The live MCP `tools/list` input schemas are authoritative, including exact nested fields and enum values. See [How-to](HOW_TO.md) for concrete requests and [Capabilities](CAPABILITIES.md) for allowlists and limits.
+All **103 tools** registered in `src/server.rs` in the PR #7 implementation (CI pending). Descriptions below are based on the registered tool annotations, with outdated scope wording reconciled to the current implementation. The live MCP `tools/list` input schemas are authoritative, including exact nested fields and enum values. See [How-to](HOW_TO.md) for concrete requests and [Capabilities](CAPABILITIES.md) for allowlists and limits.
 
 ## Request conventions
 
 - Tool arguments are JSON objects. A question mark in this reference denotes an optional field, not a literal key suffix.
-- Table paths are relative to VPX_TABLES_ROOT; external media and OBJ paths are relative to VPX_ASSETS_ROOT.
+- Table paths are relative to VPX_TABLES_ROOT; external media and mesh paths are relative to VPX_ASSETS_ROOT.
 - Object and asset indices are zero-based and revision-local; script lines start at 1. Pagination uses returned cursors and the same unchanged source/filters.
 - Planners return complete review manifests; validators take the exact object as `plan`. Only the three named publication tools below can write user tables when enabled.
 - Native calls return typed structured JSON; VPXTool adapter calls return a command report (command, exit_code, exit_success, status, stdout, stderr, truncated, json). Diagnostic nonzero exit codes require interpretation; parsed JSON can be null.
@@ -37,6 +37,9 @@ All **96 tools** registered in `src/server.rs` at the merged PR #5 baseline. Des
 | `vpx_get_editable_properties` | `path, index` | List finite stored numeric properties supported by the editor for one object, current values, policy bounds and exact BIFF record eligibility. Read-only; does not authorize writes. |
 | `vpx_get_control_points` | `path, index, start?, limit?` | Read a bounded page of stored control points for walls, ramps, rubbers, triggers, lights or flashers. Returns coordinates, smoothing, texture/slingshot flags and source fingerprint; no generated mesh. Read-only. |
 | `vpx_get_primitive_mesh` | `path, query` | Inspect an existing primitive base mesh by index and exact name; optional source hash and bounded vertex/triangle pages. Returns native bounds, hashes and index topology diagnostics. No animation decoding, export files or runtime validation. Read-only. |
+| `vpx_audit_table_consistency` | `path, query` | Combined source-bound static mesh, control-point policy, reference, upstream audit and MAC evidence; independent cursors. |
+| `vpx_audit_meshes` | `path, query` | Audit bounded item-slot pages for native primitive mesh complexity, topology diagnostics, failed slots and source-bound page totals. |
+| `vpx_preview_mesh_optimization` | `path, query` | Source-bound, read-only exact full-vertex deduplication and unused-vertex candidate analysis; no apply. |
 | `vpx_get_primitive_obj_page` | `path, query` | Return a bounded read-only OBJ text page for a static primitive base mesh. Requires exact source SHA-256 and part vertices or triangles; concatenate all vertex pages then triangle pages. No filesystem output, material library, animation or runtime execution. |
 | `vpx_list_game_items` | `path` | List table elements and their references. |
 
@@ -52,7 +55,7 @@ All **96 tools** registered in `src/server.rs` at the merged PR #5 baseline. Des
 | `vpx_physics_material_catalog` | `path, query?` | Paginated physics material catalog: stored elasticity, falloff, friction and scatter. Reports modern or legacy storage. |
 | `vpx_get_table_settings` | `path` | Structured stored playfield dimensions, physics profile and global settings. Does not resolve runtime INI overrides. |
 | `vpx_inspect_replacement_asset` | `path (asset-relative)` | Inspect a replacement PNG, JPEG or canonical PCM WAV under explicitly configured VPX_ASSETS_ROOT. Returns format metadata and SHA-256, not media bytes. No table write. |
-| `vpx_inspect_mesh_asset` | `path (asset-relative)` | Inspect a bounded self-contained triangulated OBJ under VPX_ASSETS_ROOT. Requires positive v/vt/vn indices and finite unit normals. Returns native vertex/index hashes, counts and bounds; never follows material libraries or external files. Read-only. |
+| `vpx_inspect_mesh_asset` | `path (asset-relative)` | Inspect a bounded self-contained triangulated OBJ or restricted glTF/GLB under VPX_ASSETS_ROOT. Requires indexed positions, UVs and finite unit normals. Returns native vertex/index hashes, counts and bounds; never follows material libraries or external files. Read-only. |
 | `vpx_list_images` | `path` | List embedded image assets. |
 | `vpx_list_sounds` | `path` | List embedded sound assets. |
 | `vpx_list_materials` | `path` | List table materials. |
@@ -92,9 +95,9 @@ All **96 tools** registered in `src/server.rs` at the merged PR #5 baseline. Des
 | `vpx_plan_script_edit` | `path, edit` | Preview one exact unique VBScript fragment replacement, bound to an expected source SHA-256. Returns a stateless manifest; no files modified, no apply authorization or runtime validation. |
 | `vpx_plan_full_script` | `path, edit` | Preview initialization of an empty script or exact whole-script replacement. Requires current source SHA-256 and decoded script SHA-256. Old and new scripts limited to 8192 UTF-8 bytes each, bounded manifest. Never executes script; use vpx_validate_change_plan and reviewed apply workflow. |
 | `vpx_validate_change_plan` | `path, plan` | Recompute a read-only script change manifest against the current source; reject stale or modified previews. Does not apply changes or approve execution. |
-| `vpx_plan_property_edit` | `path, edit` | Preview one of 114 allowlisted numeric fields across 13 object types. Requires exact source SHA-256, object index/name and expected stored value. Read-only preview; apply separately through reviewed copy or opt-in source publication. |
+| `vpx_plan_property_edit` | `path, edit` | Preview one of 131 allowlisted numeric fields across supported object types. Requires exact source SHA-256, object index/name and expected stored value. Read-only preview; apply separately through reviewed copy or opt-in source publication. |
 | `vpx_validate_property_plan` | `path, plan` | Recompute a property preview against its source, detecting stale or modified manifests. No property writes or apply authorization. |
-| `vpx_plan_typed_property_edit` | `path, edit` | Preview changing an explicit stored boolean or RGB object field. Values must be JSON booleans or arrays of three bytes. Exact source hash, old value and unique unlocked object required; noncanonical or absent records refused. Read-only. |
+| `vpx_plan_typed_property_edit` | `path, edit` | Preview changing an explicit stored boolean, RGB or timer integer object field. Values must be JSON booleans or arrays of three bytes. Exact source hash, old value and unique unlocked object required; noncanonical or absent records refused. Read-only. |
 | `vpx_validate_typed_property_plan` | `path, plan` | Recompute a reviewed typed boolean or RGB object property plan against the current source. Read-only. |
 | `vpx_plan_table_property_edit` | `path, edit` | Preview a single global stored physics property change: gravity_internal, friction, elasticity, elastic_falloff, slope_min_deg, slope_max_deg or global_difficulty. Requires exact source SHA-256 and expected f32 value. Read-only. |
 | `vpx_validate_table_property_plan` | `path, plan` | Recompute a global table property preview against the current source. Reject stale or changed manifests. No write or approval authorization. |
@@ -107,17 +110,17 @@ All **96 tools** registered in `src/server.rs` at the merged PR #5 baseline. Des
 
 | Tool | Arguments | Purpose |
 | --- | --- | --- |
-| `vpx_plan_create_game_item` | `path, edit` | Preview appending a new default flipper, bumper, kicker, light, plunger, spinner, gate or primitive at a finite playfield position. Requires a unique script-friendly stored name and matching source fingerprint; supported format version and canonical item slots only. No automatic script wiring, materials, collection membership or gameplay certification. Read-only source preview. |
-| `vpx_plan_create_geometry` | `path, edit` | Preview creating a wall polygon, flat ramp path, rubber loop, ordinary flasher polygon or invisible trigger polygon from bounded XY control points. Checks dimensions, playfield bounds and control segment intersections; no runtime mesh or gameplay certification. Validate with vpx_validate_game_item_plan. Read-only. |
-| `vpx_plan_duplicate_game_item` | `path, edit` | Preview duplicating a configured flipper, bumper, kicker, plunger, spinner, gate, playfield light (including supported shaped lights), primitive, wall, ramp, rubber, ordinary playfield flasher or invisible polygon trigger in an empty-script table. Changes only clone name and XY center or translates every geometry point from the first-point anchor (or stored trigger/light center); original stream and other bytes preserved. Grouped or collected originals refused. Use existing item-plan validation and reviewed apply workflow. |
+| `vpx_plan_create_game_item` | `path, edit` | Preview appending a new default flipper, bumper, kicker, light, plunger, spinner, gate, primitive, hit target, timer or decal at a finite playfield position. Requires a unique script-friendly stored name and matching source fingerprint; supported format version and canonical item slots only. No automatic script wiring, materials, collection membership or gameplay certification. Read-only source preview. |
+| `vpx_plan_create_geometry` | `path, edit` | Preview creating a wall polygon, flat ramp path, rubber loop, ordinary flasher polygon, shaped playfield light or invisible trigger polygon from bounded XY control points. Checks dimensions, playfield bounds and control segment intersections; no runtime mesh or gameplay certification. Validate with vpx_validate_game_item_plan. Read-only. |
+| `vpx_plan_duplicate_game_item` | `path, edit` | Preview duplicating a configured flipper, bumper, kicker, plunger, spinner, gate, playfield light (including supported shaped lights), primitive, hit target, playfield timer, playfield decal, wall, ramp, rubber, ordinary playfield flasher or invisible polygon trigger in an empty-script table. Changes only clone name and XY center or translates every geometry point from the first-point anchor (or stored trigger/light center); original stream and other bytes preserved. Grouped or collected originals refused. Use existing item-plan validation and reviewed apply workflow. |
 | `vpx_validate_game_item_plan` | `path, plan` | Recompute a reviewed append-only object creation manifest. Checks exact source, generated stream fingerprint, count and name uniqueness. Read-only. |
 | `vpx_plan_remove_game_item` | `path, edit` | Preview removing only the last canonical game-item slot. Requires an empty script, unique unlocked supported object, and no detected collection, group or named surface dependency; walls and flashers have additional name scans. No reindexing. Read-only. |
 | `vpx_validate_remove_game_item_plan` | `path, plan` | Recompute a conservative tail-item removal manifest against the current source. Read-only. |
 | `vpx_plan_control_point_edit` | `path, edit` | Preview selective XY and smoothing changes to existing wall/ramp/rubber/invisible polygon trigger/shaped playfield light/ordinary playfield flasher points, plus ramp Z. Requires canonical nested point records, exact source and point values, unlocked points and valid proposed control geometry. Read-only. |
 | `vpx_plan_control_point_topology` | `path, edit` | Preview inserting or deleting one point, or a batch of 2–16 insert/delete actions with original-list indices, on a supported control polygon/path. Validate the final polygon atomically. Requires unlocked auto-textured non-slingshot points and canonical deleted records. Use existing point-plan validation and reviewed apply. Read-only. |
 | `vpx_validate_control_point_plan` | `path, plan` | Recompute a reviewed control point edit against current source. Read-only. |
-| `vpx_plan_primitive_mesh` | `path, edit` | Preview installation or replacement of a static primitive mesh using a reviewed OBJ under VPX_ASSETS_ROOT. Requires exact source and mesh hashes, target name/index and expected use-mesh flag. Preserves nonmesh records. Animated/playfield/bounded primitives refused. Read-only. |
-| `vpx_validate_primitive_mesh_plan` | `path, plan` | Recompute a reviewed primitive mesh plan against exact source and OBJ input. Read-only. |
+| `vpx_plan_primitive_mesh` | `path, edit` | Preview installation or replacement of a static primitive mesh using a reviewed OBJ or static glTF/GLB under VPX_ASSETS_ROOT. Requires exact source and mesh hashes, target name/index and expected use-mesh flag. Preserves nonmesh records. Animated/playfield/bounded primitives refused. Read-only. |
+| `vpx_validate_primitive_mesh_plan` | `path, plan` | Recompute a reviewed primitive mesh plan against exact source and mesh input. Read-only. |
 
 ## Media, materials and collection planning
 
@@ -136,6 +139,10 @@ All **96 tools** registered in `src/server.rs` at the merged PR #5 baseline. Des
 | `vpx_validate_modern_material_plan` | `path, plan` | Recompute a reviewed modern material append or replacement against exact source bytes. Read-only. |
 | `vpx_plan_collection_edit` | `path, edit` | Preview appending a collection or replacing its exact ordered membership and event/group flags without renaming. Requires empty script, exact source and canonical target, unique unlocked member objects. Read-only. |
 | `vpx_validate_collection_plan` | `path, plan` | Recompute a reviewed collection edit against the exact current source. Read-only. |
+| `vpx_plan_remove_catalog_entry` | `path, edit` | Preview canonical tail material or collection removal, with empty script and no retained name dependency. |
+| `vpx_validate_remove_catalog_entry_plan` | `path, plan` | Recompute catalog tail-removal preview. |
+| `vpx_plan_rename_game_item` | `path, edit` | Preview canonical unreferenced item rename; all detected dependencies block. |
+| `vpx_validate_rename_game_item_plan` | `path, plan` | Recompute reviewed item rename. |
 
 ## Transactions, publication and recovery
 

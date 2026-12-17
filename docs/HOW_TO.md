@@ -108,6 +108,10 @@ Use the `typed_fields` array from editable-property discovery. The `vpx_plan_typ
 
 Validate with `vpx_validate_typed_property_plan`. Boolean edits follow the same shape with `true` or `false` rather than quoted strings. Do not assume that optional fields are stored on every table.
 
+### Configure a timer
+
+Use the same typed planner with `field: timer_interval`, integer `expected_value` (e.g. 100) and integer `new_value` (e.g. 250). The proposed interval must be 1–600000 ms. Use `timer_enabled` with Boolean values to enable or disable a timer in a separate plan or ordered sequence. No event code is created or executed.
+
 ### Adjust a global property
 
 Inspect `vpx_get_table_settings` first. Call `vpx_plan_table_property_edit`:
@@ -174,7 +178,7 @@ Call `vpx_plan_create_game_item` with a unique name, supported kind and XY posit
 {"path":"Development.vpx","edit":{"expected_source_sha256":"<current table SHA-256>","kind":"flipper","name":"NewFlipper","x":100.0,"y":200.0}}
 ```
 
-The eight standard kinds are flipper, bumper, kicker, light, plunger, spinner, gate and primitive. The remaining properties are pinned VPin defaults. Validate with `vpx_validate_game_item_plan`. For custom polygons/paths use the geometry planner below.
+The eleven standard kinds are flipper, bumper, kicker, light, plunger, spinner, gate, primitive, hit_target, timer and decal. Timers start disabled with a 100 ms interval. Decals start as image/manual-size playfield decals. The remaining properties are pinned VPin defaults. Validate with `vpx_validate_game_item_plan`. For custom polygons/paths use the geometry planner below.
 
 ### Create a custom wall or ramp
 
@@ -216,6 +220,10 @@ Or create a ramp with the following geometry object inside the same request:
 
 Use 2–128 points for ramps and 3–128 for closed geometry; do not repeat the closing point. See the [geometry matrix](CAPABILITIES.md#geometry-authoring) for rubber, trigger and flasher fields. Bounds, degenerate segments, duplicates and intersections are checked; actual curved-path clearance and collision behavior are not. Validate using `vpx_validate_game_item_plan`.
 
+### Create a shaped playfield light
+
+Use the geometry planner with `kind: shaped_light`, `points`, an independent `center: {x,y}`, `intensity`, `falloff_radius` and `smooth`. Both center and points must lie within the stored playfield bounds. Other light settings use pinned defaults; inspect them before tuning. The independent center is preserved in point edits and translated with the polygon during duplication.
+
 ### Duplicate a configured item
 
 Use `vpx_plan_duplicate_game_item`:
@@ -230,7 +238,11 @@ The source must meet the empty-script, unlocked, unique-name and collection/grou
 
 Use `vpx_plan_remove_game_item` with `expected_source_sha256`, `index` and `expected_name`. Only a supported final canonical slot is eligible; scripts must be empty/whitespace and detected collection, group or named surface references must not block removal. Wall/flasher removal has additional conservative name scans. Validate using `vpx_validate_remove_game_item_plan`.
 
-Do not infer that an arbitrary object is unused from an empty graph. Non-tail removal, arbitrary renaming and cascade deletion are not implemented.
+Do not infer that an arbitrary object is unused from an empty graph. Non-tail removal and cascade deletion are not implemented.
+
+### Rename an eligible unreferenced object
+
+Use `vpx_plan_rename_game_item` with `{path, edit: {expected_source_sha256, index, expected_name, new_name}}`, then `vpx_validate_rename_game_item_plan`. Only an unlocked, canonical, uniquely named item with no detected group, collection, surface or other old/new name dependency is supported, and the script must be empty. The planner modifies only the wide NAME record and checks reverse-byte equality. It refuses referenced objects instead of rewriting dependencies. No automatic script or event-handler rename.
 
 ## 5. Edit existing control-point geometry
 
@@ -366,13 +378,17 @@ Use `vpx_plan_collection_edit`:
 {"path":"Development.vpx","edit":{"expected_source_sha256":"<current table SHA-256>","collection":{"name":"LaneParts","items":["UpperDeck","NewFlipper"],"fire_events":false,"stop_single_events":false,"group_elements":false}}}
 ```
 
-Omit `expected_collection` for creation; supply the full old collection for same-name replacement. Members must be exact uniquely named unlocked items. Collection changes require an empty script. Validate with `vpx_validate_collection_plan`. Collection renaming and deletion are not implemented.
+Omit `expected_collection` for creation; supply the full old collection for same-name replacement. Members must be exact uniquely named unlocked items. Collection changes require an empty script. Validate with `vpx_validate_collection_plan`. Collection renaming is not implemented. Use the catalog removal planner below for eligible final collections.
+
+### Remove an eligible final material or collection
+
+Call `vpx_plan_remove_catalog_entry` with `{path, edit: {expected_source_sha256, kind: "material" or "collection", index, expected_name}}`. Validate with `vpx_validate_remove_catalog_entry_plan`. Only the last canonical row/slot is supported, and every retained narrow/wide name occurrence blocks removal. Empty script and unique unlocked members (collections) are mandatory. Never remove a material or collection merely because a lexical audit did not find usage. No reindexing or cascade.
 
 ## 7. Import, inspect and export primitive meshes
 
 ### Import a custom model
 
-The initial importer accepts static, self-contained, pre-triangulated Wavefront OBJ. Create a small test asset under the media root (e.g. `models/triangle.obj`):
+The importer accepts static, self-contained, pre-triangulated Wavefront OBJ and a restricted glTF 2.0/GLB subset. For glTF/GLB, export a single identity-node mesh with packed indexed triangles, positions, normals and UVs; embed the buffer and omit materials, transforms and animations. No external files are followed. Create a small test asset under the media root (e.g. `models/triangle.obj`):
 
 ```obj
 v 0 0 1
@@ -404,6 +420,14 @@ Use `vpx_get_primitive_mesh`:
 ```
 
 Omit part for summary, or choose vertices/triangles. Continue with next_start, keeping the same source hash. The summary includes buffer hashes, local bounds, unused vertices, degenerate/duplicate triangles, boundary/nonmanifold index edges and nonunit normals. Index seams are not spatially welded; do not infer watertightness or collision safety. Animation frames are counted but not decoded.
+
+### Audit mesh complexity across a table
+
+Call `vpx_audit_meshes` with `{path, query: {expected_source_sha256, start_index: 0, limit: 8}}`. Continue at `next_index` with the same hash. Sum only disjoint `page_totals`, retain failed slot counts, and prioritize large vertex/triangle counts or explicit degeneracy and unused-vertex diagnostics. Do not equate an index boundary with a physical hole or count it as a collision failure.
+
+### Preview mesh optimization
+
+Call `vpx_preview_mesh_optimization` with `{path, query: {index, expected_name, expected_source_sha256}}` and no page fields. It compares original and candidate decoded buffer sizes and hashes. Exact duplicate full vertex records can be merged, unused records discarded, and triangle corner attributes are verified unchanged. Distinct UVs/normals remain distinct. No faces are removed; changed index topology is not a collision-equivalence guarantee. This tool has no apply endpoint; do not treat a candidate hash as a reviewed edit.
 
 ### Export an OBJ for external editing
 

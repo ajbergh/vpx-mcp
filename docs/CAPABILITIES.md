@@ -1,6 +1,6 @@
 # Capabilities and compatibility
 
-Baseline: merged PR #5 (1be370b), with 96 MCP tools, 93 read-only and three write-capable. Counts are allowlist sizes, not promises that all fields are present or editable in every table. Use the live MCP schema and preview eligibility; unsupported, missing or noncanonical raw records fail closed.
+Implementation: PR #7 (CI pending), based on merged PR #5 (1be370b), with 103 MCP tools, 100 read-only and three write-capable. Counts are allowlist sizes, not promises that all fields are present or editable in every table. Use the live MCP schema and preview eligibility; unsupported, missing or noncanonical raw records fail closed.
 
 ## Object lifecycle
 
@@ -9,19 +9,23 @@ Baseline: merged PR #5 (1be370b), with 96 MCP tools, 93 read-only and three writ
 | Flipper | Default | Center | Yes | — |
 | Bumper | Default | Center | Yes | — |
 | Kicker | Default | Center | Yes | — |
-| Light | Default | Center, including supported shaped playfield lights | Yes | Shaped playfield |
+| Light | Default or shaped polygon | Center, including supported shaped playfield lights | Yes | Shaped playfield |
 | Plunger | Default | Center | Yes | — |
 | Spinner | Default | Center | Yes | — |
 | Gate | Default | Center | Yes | — |
-| Primitive | Default + static OBJ install | XY, preserves Z | Yes | Mesh tools instead |
+| Primitive | Default + static OBJ/glTF/GLB install | XY, preserves Z | Yes | Mesh tools instead |
 | Wall | Polygon | First point | Yes, extra dependency checks | Yes |
 | Ramp | Path | First point | Yes | Yes, including Z |
 | Rubber | Closed loop | First point | Yes | Yes |
 | Trigger | Invisible polygon | Canonical center | Yes | Supported invisible polygon |
 | Flasher | Ordinary playfield polygon | First point | Yes, extra dependency checks | Supported ordinary playfield |
-| Decal | Not implemented | Not implemented | Not implemented | — |
+| Hit target | Default | XY, preserves Z | Yes | — |
+| Timer | Default disabled, 100 ms | Playfield center | Yes | — |
+| Decal | Default image/manual-size | Playfield center, canonical FONT only | Yes | — |
 
-Creation/duplication names follow the identifier policy (1–31 ASCII characters, starting with a letter). Appends use canonical final slots. Duplication requires an empty/whitespace script, unique unlocked ungrouped origin outside collections; cloned objects retain their other stored configuration but not event wiring. Removal is tail-only, empty-script, unique and dependency-gated; no slot reindexing. Wall/flasher checks include conservative scans for name occurrences in unrelated streams. Specialized light, trigger, primitive and flasher layouts may be refused. Decal surface references are editable when present, despite no decal creation support.
+Creation/duplication names follow the identifier policy (1–31 ASCII characters, starting with a letter). Appends use canonical final slots. Duplication requires an empty/whitespace script, unique unlocked ungrouped origin outside collections; cloned objects retain their other stored configuration but not event wiring. Removal is tail-only, empty-script, unique and dependency-gated; no slot reindexing. Wall/flasher checks include conservative scans for name occurrences in unrelated streams. Specialized light, trigger, primitive and flasher layouts may be refused. Decal FONT descriptors are preserved exactly; only supported version-1 tag-only framing is accepted for selective edits.
+
+Reviewed rename supports a uniquely named unlocked canonical item in an empty-script table, with exact old/new identifier and no group, collection, surface or other narrow/wide name occurrence in retained bytes (including target non-NAME records). Existing dependencies, case-only changes and unknown layouts are refused; no cascade or script rewrite. This is not a proof of runtime/external reference absence.
 
 ## Format policy
 
@@ -40,13 +44,13 @@ Read-only inspection can parse other layouts supported by pinned VPin or VPXTool
 
 ## Editable object fields
 
-| Object | Numeric | Boolean/RGB | References |
+| Object | Numeric | Boolean/RGB/integer | References |
 | --- | ---: | ---: | ---: |
-| flipper | 9 | 3 | 4 |
-| bumper | 6 | 7 | 2 |
-| light | 9 | 5 | 1 |
-| kicker | 4 | 2 | 2 |
-| primitive | 18 | 5 | 2 |
+| flipper | 13 | 3 | 4 |
+| bumper | 8 | 7 | 2 |
+| light | 11 | 5 | 1 |
+| kicker | 5 | 2 | 2 |
+| primitive | 25 | 5 | 2 |
 | flasher | 8 | 3 | 2 |
 | plunger | 18 | 0 | 1 |
 | spinner | 5 | 0 | 1 |
@@ -55,10 +59,12 @@ Read-only inspection can parse other layouts supported by pinned VPin or VPXTool
 | ramp | 13 | 0 | 3 |
 | rubber | 9 | 0 | 3 |
 | trigger | 1 | 0 | 1 |
-| decal | 0 | 0 | 1 |
-| **Total** | **114** | **25** | **30** |
+| hit target | 14 | 4 | 3 |
+| timer | 0 | 2 | 0 |
+| decal | 3 | 0 | 3 |
+| **Total** | **147** | **31** | **35** |
 
-169 combined object fields: 114 numeric (stored f32), 22 Boolean, three RGB and 30 references. Numeric/typed discovery: `vpx_get_editable_properties`. Reference eligibility: exact existing explicit record, matching type, name, source and catalog destination. Reference names use the schema enum rather than arbitrary property paths. Bounds are conservative tool policy and not runtime recommendations. RGB values are JSON triplets; material colors instead use packed 0xRRGGBB.
+213 combined object fields: 147 numeric (stored f32), 27 Boolean, three RGB, one signed integer and 35 references. Numeric/typed discovery: `vpx_get_editable_properties`. Reference eligibility: exact existing explicit record, matching type, name, source and catalog destination. Reference names use the schema enum rather than arbitrary property paths. Bounds are conservative tool policy and not runtime recommendations. RGB values are JSON triplets; material colors instead use packed 0xRRGGBB.
 
 ### Flipper
 
@@ -150,9 +156,23 @@ Numeric: `trigger_hit_height`.
 
 References: `trigger_surface`.
 
+### Hit target
+
+Numeric: `hit_target_rotation`, `hit_target_threshold`, `hit_target_elasticity`, `hit_target_elasticity_falloff`, `hit_target_friction`, `hit_target_scatter`, `hit_target_depth_bias`, `hit_target_drop_speed`, `hit_target_position_x`, `hit_target_position_y`, `hit_target_position_z`, `hit_target_size_x`, `hit_target_size_y`, `hit_target_size_z`.
+
+Boolean: `hit_target_visible`, `hit_target_hit_event`, `hit_target_collidable`, `hit_target_reflection_enabled`.
+
+References: `hit_target_image`, `hit_target_material`, `hit_target_physics_material`.
+
+### Timer
+
+Boolean: `timer_enabled`. Integer: `timer_interval` (1–600,000 ms; exact old signed i32 value).
+
 ### Decal
 
-References: `decal_surface`.
+Numeric: `decal_width`, `decal_height`, `decal_rotation`.
+
+References: `decal_surface`, `decal_image`, `decal_material`.
 
 
 ## Global fields and table references
@@ -174,6 +194,7 @@ Slope ordering must remain valid; nonempty unique destinations and existing expl
 | rubber | 3–128 closed | height, thickness (integer), smooth, collidable |
 | trigger | 3–128 closed | hit_height, enabled |
 | flasher | 3–128 closed | height, alpha (integer 0–100), visible, smooth |
+| shaped_light | 3–128 closed | center (XY), intensity (0–1000), falloff_radius (1–1000), smooth |
 
 No repeated closing point. Degenerate/duplicate/intersecting control geometry is refused. This does not certify smooth interpolated shapes, mesh collision or clearance.
 
@@ -189,18 +210,21 @@ Existing wall, ramp, rubber, invisible polygon trigger, shaped playfield light a
 | Modern material | Append, same-name replace | Name plus 17 settings; version 1080, canonical aligned catalogs; use catalog modern_edit_spec for old values. |
 | Collection | Append, same-name ordered membership/event/group edit | 1024 members maximum, empty script, exact unique unlocked members; single-event suppression requires collection events. |
 
-Media insertion uses generated names/metadata and neutral sound routing offsets. No automatic transcoding, resampling, or assignment. Asset removal requires empty script, known item catalog, no linked images and no detected stored or narrow/wide name references; conservative false positives are possible. Material and collection removal are not implemented.
+Media insertion uses generated names/metadata and neutral sound routing offsets. No automatic transcoding, resampling, or assignment. Asset removal requires empty script, known item catalog, no linked images and no detected stored or narrow/wide name references; conservative false positives are possible. Material and collection tail removal is supported for exact canonical rows/streams with empty script, known items and no retained narrow/wide name occurrences. Legacy and modern compatibility rows are removed together, and collections require unique unlocked members. Conservative substring matches can refuse benign cases.
 
 ## Mesh authoring and inspection
 
 | Capability | Policy |
 | --- | --- |
 | External OBJ inspection/import | Self-contained UTF-8, 8 MiB, 65,535 expanded vertices, 100,000 triangle faces, 4096-byte lines, bounded finite components, explicit positive declared v/vt/vn, unit normals; no external directives, duplicate/degenerate triangles or implicit triangulation. |
-| Static primitive replacement | Exact source and OBJ hashes, target identity and expected mesh flag; known canonical records, bounded zlib, preserve all nonmesh records. Animated, locked, playfield, explicitly bounded and mixed/incomplete meshes excluded. |
+| Static glTF/GLB import | Single self-contained buffer, identity node and indexed triangle primitive; packed float32 positions/normals/UVs, u16/u32 indices, no external URIs, materials, animations, sparse accessors or transforms. Local units, reflected Z, reversed winding, top-left UV convention. 8 MiB input cap. |
+| Static primitive replacement | Exact source and mesh hashes, target identity and expected mesh flag; known canonical records, bounded zlib, preserve all nonmesh records. Animated, locked, playfield, explicitly bounded and mixed/incomplete meshes excluded. |
 | Existing native mesh inspection | 131,072 vertices, 100,000 triangles, compressed/uncompressed base mesh, 16/32-bit indices; bounded inflation, 1–256 rows per page. |
 | OBJ text export | Exact source hash, vertex pages then triangle pages; local base geometry, inverse coordinate conversion, no files written, no animation/material/transform export. |
 
-Diagnostics are index topology, not welded topology or runtime collision proof. Export may not reimport byte-identically; imported vertex order and deduplication can differ. GLTF/GLB, FBX, animated mesh import and automated optimization are not implemented.
+Diagnostics are index topology, not welded topology or runtime collision proof. Export may not reimport byte-identically; imported vertex order and deduplication can differ. FBX, animated mesh import and automated optimization application are not implemented. The read-only optimization preview merges only byte-identical complete referenced vertices and discards unused vertices, retaining every triangle corner attribute/order; it reports native candidate hashes and decoded-byte savings, not compressed size or gameplay gains.
+
+Table mesh audit (`vpx_audit_meshes`) scans 1–16 stored slots per page, with a 10,000-slot cap and bounded raw item reads. Returns per-primitive status, summary and page-only totals (mesh vertices/triangles, decoded/stream sizes and quality diagnostics); failures remain visible. Aggregate disjoint pages at the same source hash for table totals. These counts do not predict runtime rendering cost.
 
 ## Transactions
 
@@ -210,9 +234,9 @@ Independent batch kinds (15): `script`, `object_property`, `table_property`, `as
 
 All plans bind one original revision; conflicting targets and overlapping hash-bound streams are refused. Item appends may share a batch or one tail item removal may occur, not both. Structural appends exclude scripts. Collection/material/table-reference/asset-removal plans are exclusive GameData writers; asset removal additionally excludes object references and asset replacement. Numeric/append-only batches can use one staging copy; other independent batches use private intermediate copies.
 
-Dependent sequence kinds (21): `item_append`, `geometry_append`, `item_duplicate`, `item_remove`, `asset_append`, `image_replacement`, `sound_replacement`, `asset_remove`, `material_append`, `modern_material`, `collection`, `object_property`, `typed_property`, `object_reference`, `table_property`, `table_reference`, `control_points`, `point_topology`, `primitive_mesh`, `full_script`, `script_fragment`.
+Dependent sequence kinds (23): `item_append`, `geometry_append`, `item_duplicate`, `item_remove`, `asset_append`, `image_replacement`, `sound_replacement`, `asset_remove`, `material_append`, `modern_material`, `collection`, `catalog_remove`, `item_rename`, `object_property`, `typed_property`, `object_reference`, `table_property`, `table_reference`, `control_points`, `point_topology`, `primitive_mesh`, `full_script`, `script_fragment`.
 
-All step edits use the original source hash but expected indices/values refer to the actual previous private state. The complete state chain and reviewed intent are recomputed; script edits must be last. This permits referencing newly created objects/assets, repeated GameData changes and multiple descending tail removals when every individual policy passes. Dependent sequences still use intermediate copies, capped at 512 MiB per table stage and 2 GiB cumulative stage sizes; media input 32 MiB, OBJ 8 MiB. Limits are not measured I/O or memory ceilings.
+All step edits use the original source hash but expected indices/values refer to the actual previous private state. The complete state chain and reviewed intent are recomputed; script edits must be last. This permits referencing newly created objects/assets, repeated GameData changes and multiple descending tail removals when every individual policy passes. Dependent sequences use a single private stage for supported item/media appends, tail removals, numeric/typed/reference/geometry edits, material and collection changes/removals. Image/sound replacements, mesh and script edits also use the private stage; all 23 step kinds are implemented, pending CI. The final private stage is published directly without a second full copy. Sequences remain capped at 512 MiB per table stage and 2 GiB cumulative stage sizes; media input 32 MiB, mesh inputs 8 MiB. Limits are not measured I/O or memory ceilings.
 
 ## Inspection and transport limits
 

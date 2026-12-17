@@ -4,7 +4,7 @@ use anyhow::{Context,Result,bail};
 use schemars::JsonSchema;
 use serde::{Deserialize,Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap,fs::{self,File},io::{self,Write},path::{Path,PathBuf}};
+use std::{collections::BTreeMap,fs::{self,File},io,path::{Path,PathBuf}};
 use crate::{apply_plan,apply_asset,asset_plan,asset_create,change_plan::{self,Fingerprint,PlanValidation},
     item_create,item_remove,geometry,geometry_edit,property_plan,typed_property,reference_edit,table_plan,
     table_reference,material_create,modern_material,collection_edit,asset_remove,
@@ -31,6 +31,8 @@ pub enum Step{
     MaterialAppend(material_create::Edit),
     ModernMaterial(modern_material::Edit),
     Collection(collection_edit::Edit),
+    CatalogRemove(crate::catalog_remove::Edit),
+    ItemRename(crate::item_rename::Edit),
     ObjectProperty(property_plan::Edit),
     TypedProperty(typed_property::Edit),
     ObjectReference(reference_edit::Edit),
@@ -81,6 +83,8 @@ impl Step{
             Self::MaterialAppend(e)=>prepare!(e,MaterialAppend,material_create::plan),
             Self::ModernMaterial(e)=>prepare!(e,ModernMaterial,modern_material::plan),
             Self::Collection(e)=>prepare!(e,Collection,collection_edit::plan),
+            Self::CatalogRemove(e)=>prepare!(e,CatalogRemove,crate::catalog_remove::plan),
+            Self::ItemRename(e)=>prepare!(e,ItemRename,crate::item_rename::plan),
             Self::ObjectProperty(e)=>prepare!(e,Property,property_plan::plan),
             Self::TypedProperty(e)=>prepare!(e,TypedProperty,typed_property::plan),
             Self::ObjectReference(e)=>prepare!(e,Reference,reference_edit::plan),
@@ -162,7 +166,7 @@ fn check_inputs(edit:&Edit,assets:Option<&Path>)->Result<()>{
         match step{
             Step::PrimitiveMesh(e)=>{
                 let m=crate::mesh_asset::load(assets.context("Asset root required")?,&e.mesh_path)?;
-                if m.summary.fingerprint.sha256!=e.expected_mesh_sha256{bail!("Reviewed OBJ changed");}
+                if m.summary.fingerprint.sha256!=e.expected_mesh_sha256{bail!("Reviewed mesh changed");}
             }
             Step::AssetAppend(e)=>check_media(assets.context("Asset root required")?,&e.asset_path,&e.expected_asset_sha256)?,
             Step::ImageReplacement(e)|Step::SoundReplacement(e)=>check_media(assets.context("Asset root required")?,
@@ -210,8 +214,12 @@ struct Simulation{
     plan:Plan,
     _scratch:tempfile::TempDir,
     final_path:PathBuf,
+    in_place_steps:usize,
 }
 fn simulate(source:&Path,relative:&str,edit:&Edit,assets:Option<&Path>,scratch:tempfile::TempDir)->Result<Simulation>{
+    simulate_with_mode(source,relative,edit,assets,scratch,true)
+}
+fn simulate_with_mode(source:&Path,relative:&str,edit:&Edit,assets:Option<&Path>,scratch:tempfile::TempDir,optimize:bool)->Result<Simulation>{
     if !(2..=MAX_STEPS).contains(&edit.steps.len()){bail!("Sequence must contain 2–8 steps");}
     if serde_json::to_vec(edit)?.len()>MAX_MANIFEST{bail!("Sequence exceeds manifest policy");}
     // Script is deliberately last: structural steps retain their existing
@@ -233,6 +241,7 @@ fn simulate(source:&Path,relative:&str,edit:&Edit,assets:Option<&Path>,scratch:t
     let mut before=original_state;
     let mut evidence=Vec::new();
     let mut cumulative=source_fp.bytes;
+    let mut in_place_steps=0;
     for (i,step) in edit.steps.iter().enumerate(){
         let path=current.join(STAGE);
         let fp=table_fingerprint(&path)?;
@@ -242,17 +251,20 @@ fn simulate(source:&Path,relative:&str,edit:&Edit,assets:Option<&Path>,scratch:t
         let reviewed_intent=intent(&plan)?;
         // Reuse each existing operation's exact byte, dependency, typed
         // readback and parser gates. Only private outputs are published here.
-        transaction::apply_reviewed(&plan,&current,&next,assets,STAGE,|_|Ok(()))
-            .with_context(||format!("Sequence step {} verification failed",i+1))?;
-        let after_path=next.join(STAGE);
+        let in_place=optimize&&crate::sequence_stage::apply(&path,&plan,assets)
+            .with_context(||format!("Sequence step {} private-stage verification failed",i+1))?;
+        let after_path=if in_place{in_place_steps+=1;path.clone()}else{
+            transaction::apply_reviewed(&plan,&current,&next,assets,STAGE,|_|Ok(()))
+                .with_context(||format!("Sequence step {} verification failed",i+1))?;
+            next.join(STAGE)
+        };
         cumulative=cumulative.checked_add(table_fingerprint(&after_path)?.bytes).context("Sequence size overflow")?;
         if cumulative>MAX_CUMULATIVE_TABLE_BYTES{bail!("Cumulative intermediate table sizes exceed sequence policy");}
         let after=state(&after_path)?;
         evidence.push(Evidence{before_state_sha256:before,after_state_sha256:after.clone(),reviewed_intent});
         if serde_json::to_vec(&evidence)?.len()>MAX_MANIFEST{bail!("Intermediate evidence exceeds sequence manifest policy");}
         before=after;
-        fs::remove_file(path)?;
-        std::mem::swap(&mut current,&mut next);
+        if !in_place{fs::remove_file(path)?;std::mem::swap(&mut current,&mut next);}
     }
     if change_plan::fingerprint(source)?!=source_fp{bail!("Source changed during simulation");}
     check_inputs(edit,assets)?;
@@ -260,7 +272,7 @@ fn simulate(source:&Path,relative:&str,edit:&Edit,assets:Option<&Path>,scratch:t
         source_path:relative.into(),source:source_fp,edit:edit.clone(),evidence,final_state_sha256:before,apply_enabled:false};
     plan.plan_id=plan_id(&plan)?;
     if serde_json::to_vec(&plan)?.len()>MAX_MANIFEST{bail!("Reviewed sequence exceeds 48 KiB manifest policy");}
-    Ok(Simulation{plan,_scratch:scratch,final_path:current.join(STAGE)})
+    Ok(Simulation{plan,_scratch:scratch,final_path:current.join(STAGE),in_place_steps})
 }
 fn compare(expected:&Plan,actual:&Plan)->Result<()>{
     if serde_json::to_vec(expected)?!=serde_json::to_vec(actual)?{bail!("Sequence differs from recomputed ordered evidence");}
@@ -294,20 +306,21 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,nam
     let assets=if p.needs_assets(){Some(apply_asset::asset_root(source_root,output_root,assets.context("Asset root required")?)?)}else{None};
     let simulation=simulate(&source,&p.source_path,&p.edit,assets.as_deref(),tempfile::tempdir_in(&root)?)?;
     compare(p,&simulation.plan)?;
-    let mut stage=tempfile::Builder::new().prefix(".vpx-mcp-sequence-").suffix(".vpx").tempfile_in(&root)?;
-    {let mut input=File::open(&simulation.final_path)?;io::copy(&mut input,stage.as_file_mut())?;stage.as_file_mut().flush()?;}
-    if !matches_plan(stage.path(),p)?{bail!("Final sequence state mismatch");}
-    stage.as_file().sync_all()?;
-    let output=change_plan::fingerprint(stage.path())?;
-    if output!=change_plan::fingerprint(&simulation.final_path)?||change_plan::fingerprint(&source)?!=p.source{
-        bail!("Source or final publication copy changed");
-    }
+    // The simulation directory was created inside the output root.
+    // Publish its verified final stage directly, without another file copy.
+    let stage=tempfile::TempPath::try_from_path(simulation.final_path.clone())?;
+    if !matches_plan(&stage,p)?{bail!("Final sequence state mismatch");}
+    std::fs::OpenOptions::new().write(true).open(&stage)?.sync_all()?;
+    let output=change_plan::fingerprint(&stage)?;
+    if change_plan::fingerprint(&source)?!=p.source{bail!("Source changed before publication");}
     check_inputs(&p.edit,assets.as_deref())?;
     before_publish(&output)?;
     stage.persist_noclobber(&target).map_err(|e|e.error).context("Cannot publish sequence without overwrite")?;
     Ok(serde_json::json!({"schema_version":1,"operation":"sequential_authoring","plan_id":p.plan_id,
         "source":p.source,"output":output,"output_name":name,"steps":p.evidence,"final_state_sha256":p.final_state_sha256,
-        "execution_strategy":"reviewed_sequential_private_copies","all_steps_verified":true,"mac_verified":true,
+        "execution_strategy":if simulation.in_place_steps==p.edit.steps.len(){"reviewed_sequential_single_stage"}else if simulation.in_place_steps==0{"reviewed_sequential_private_copies"}else{"reviewed_sequential_hybrid"},
+        "in_place_steps":simulation.in_place_steps,"private_copy_steps":p.edit.steps.len()-simulation.in_place_steps,
+        "all_steps_verified":true,"mac_verified":true,
         "source_unchanged":true,"runtime_tested":false}))
 }
 
@@ -315,6 +328,56 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,nam
 mod tests{
     use super::*;
     use vpin::vpx;
+    /// Explicitly opt in: no real table, runtime, network or user files.
+    #[test]
+    #[ignore = "generated performance measurement"]
+    fn benchmark_single_stage_vs_copy_sequence()->Result<()>{
+        use std::time::Instant;
+        let src=tempfile::tempdir()?;let assets=tempfile::tempdir()?;let out=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let mut noise=image::RgbImage::new(1024,1024);
+        let mut rng=0x12345678u32;
+        for p in noise.pixels_mut(){
+            rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;
+            *p=image::Rgb([rng as u8,(rng>>8) as u8,(rng>>16) as u8]);
+        }
+        let asset=assets.path().join("generated.png");noise.save(&asset)?;
+        let before=change_plan::fingerprint(&path)?;
+        let mut steps=vec![Step::AssetAppend(asset_create::Edit{
+            expected_source_sha256:before.sha256.clone(),asset_name:"BenchImage".into(),
+            asset_path:"generated.png".into(),expected_asset_sha256:change_plan::fingerprint(&asset)?.sha256})];
+        for i in 0..6{
+            steps.push(Step::ItemAppend(item_create::Edit{expected_source_sha256:before.sha256.clone(),
+                kind:item_create::Kind::Kicker,name:format!("BenchKicker{i}"),x:100.0+50.0*i as f32,y:200.0}));
+        }
+        steps.push(Step::FullScript(change_plan::FullEdit{expected_source_sha256:before.sha256.clone(),
+            expected_script_sha256:change_plan::sha(b""),new_text:"Option Explicit\r\nConst BenchValue = 1\r\n".into()}));
+        let edit=Edit{expected_source_sha256:before.sha256.clone(),steps};
+        for trial in 0..3{
+            let measure=|optimize|->Result<(Simulation,u128)>{
+                let now=Instant::now();
+                let result=simulate_with_mode(&path,"source.vpx",&edit,Some(assets.path()),tempfile::tempdir()?,optimize)?;
+                Ok((result,now.elapsed().as_millis()))
+            };
+            let ((fast,fast_ms),(slow,slow_ms))=if trial%2==0{
+                let fast=measure(true)?;let slow=measure(false)?;(fast,slow)
+            }else{let slow=measure(false)?;let fast=measure(true)?;(fast,slow)};
+            compare(&fast.plan,&slow.plan)?;
+            assert_eq!(fast.in_place_steps,8);assert_eq!(slow.in_place_steps,0);
+            let name=format!("bench-{trial}.vpx");
+            let start=Instant::now();
+            let receipt=apply(src.path(),out.path(),Some(assets.path()),&name,&fast.plan,|_|Ok(()))?;
+            let apply_ms=start.elapsed().as_millis();
+            let output=out.path().join(&name);assert!(matches_plan(&output,&fast.plan)?);
+            assert_eq!(change_plan::fingerprint(&path)?,before);
+            println!("{}",serde_json::json!({"trial":trial+1,"os":std::env::consts::OS,"arch":std::env::consts::ARCH,
+                "source_bytes":before.bytes,"asset_bytes":fs::metadata(&asset)?.len(),
+                "fast_output_bytes":fs::metadata(&fast.final_path)?.len(),"copy_output_bytes":fs::metadata(&slow.final_path)?.len(),
+                "single_stage_preview_ms":fast_ms,"copy_preview_ms":slow_ms,"reviewed_apply_ms":apply_ms,
+                "in_place_steps":receipt["in_place_steps"],"logical_state_equal":true,"runtime_tested":false}));
+        }
+        Ok(())
+    }
     #[test]
     fn sequence_creates_primitive_and_installs_mesh_before_collection()->Result<()>{
         let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;let assets=tempfile::tempdir()?;
@@ -331,6 +394,10 @@ mod tests{
                 collection:collection_edit::Spec{name:"Models".into(),items:vec!["CustomModel".into()],
                     fire_events:false,stop_single_events:false,group_elements:false}}),
         ]};
+        let fast=simulate_with_mode(&path,"source.vpx",&edit,Some(assets.path()),tempfile::tempdir()?,true)?;
+        let slow=simulate_with_mode(&path,"source.vpx",&edit,Some(assets.path()),tempfile::tempdir()?,false)?;
+        assert_eq!(fast.in_place_steps,edit.steps.len());assert_eq!(slow.in_place_steps,0);
+        compare(&fast.plan,&slow.plan)?;
         let p=plan_at(&path,"source.vpx",&edit,Some(assets.path()))?;
         assert_eq!(validate_at(&path,"source.vpx",&p,Some(assets.path()))?.plan_id,p.plan_id);
         apply(src.path(),out.path(),Some(assets.path()),"result.vpx",&p,|_|Ok(()))?;
@@ -363,6 +430,10 @@ mod tests{
             Step::ItemRemove(item_remove::Edit{expected_source_sha256:hash.clone(),index:2,expected_name:"RemoveB".into()}),
             Step::ItemRemove(item_remove::Edit{expected_source_sha256:hash.clone(),index:1,expected_name:"RemoveA".into()}),
         ]};
+        let fast=simulate_with_mode(&path,"source.vpx",&edit,Some(assets.path()),tempfile::tempdir()?,true)?;
+        let slow=simulate_with_mode(&path,"source.vpx",&edit,Some(assets.path()),tempfile::tempdir()?,false)?;
+        assert_eq!(fast.in_place_steps,edit.steps.len());assert_eq!(slow.in_place_steps,0);
+        compare(&fast.plan,&slow.plan)?;
         let p=plan_at(&path,"source.vpx",&edit,Some(assets.path()))?;
         let mut wrong=edit.clone();wrong.steps.swap(2,3);
         assert!(plan_at(&path,"source.vpx",&wrong,Some(assets.path())).is_err());
@@ -401,6 +472,10 @@ mod tests{
             Step::FullScript(change_plan::FullEdit{expected_source_sha256:hash.clone(),
                 expected_script_sha256:change_plan::sha(b""),new_text:"Option Explicit\r\nConst LaneValue = 1\r\n".into()}),
         ]};
+        let fast=simulate_with_mode(&path,"source.vpx",&edit,Some(assets.path()),tempfile::tempdir()?,true)?;
+        let slow=simulate_with_mode(&path,"source.vpx",&edit,Some(assets.path()),tempfile::tempdir()?,false)?;
+        assert_eq!(fast.in_place_steps,edit.steps.len());assert_eq!(slow.in_place_steps,0);
+        compare(&fast.plan,&slow.plan)?;
         let p=plan_at(&path,"source.vpx",&edit,Some(assets.path()))?;
         assert_eq!(p.evidence.len(),7);assert_eq!(validate_at(&path,"source.vpx",&p,Some(assets.path()))?.plan_id,p.plan_id);
         let mut reordered=edit.clone();reordered.steps.swap(0,3);
@@ -438,7 +513,10 @@ mod tests{
                 collection:collection_edit::Spec{name:"Flippers".into(),items:vec!["NewFlipper".into()],
                     fire_events:false,stop_single_events:false,group_elements:false}}),
         ]};
-        let p=plan_at(&path,"source.vpx",&edit,None)?;
+        let fast=simulate_with_mode(&path,"source.vpx",&edit,None,tempfile::tempdir()?,true)?;
+        let slow=simulate_with_mode(&path,"source.vpx",&edit,None,tempfile::tempdir()?,false)?;
+        assert_eq!(fast.in_place_steps,4);assert_eq!(slow.in_place_steps,0);compare(&fast.plan,&slow.plan)?;
+        let p=fast.plan.clone();
         assert_eq!(p.evidence.len(),4);assert_eq!(p.evidence[0].after_state_sha256,p.evidence[1].before_state_sha256);
         assert_eq!(validate_at(&path,"source.vpx",&p,None)?.plan_id,p.plan_id);
         let mut broken=p.clone();broken.evidence[1].before_state_sha256="0".repeat(64);

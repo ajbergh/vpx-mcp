@@ -72,7 +72,7 @@ pub(crate) fn reviewed_payload(root: &Path, replacement: &asset_plan::Replacemen
     Ok(payload)
 }
 
-fn stream_path(p: &Plan) -> PathBuf {
+pub(crate) fn stream_path(p: &Plan) -> PathBuf {
     let prefix = match p.asset_kind { Kind::Image => "Image", Kind::Sound => "Sound" };
     Path::new(std::path::MAIN_SEPARATOR_STR).join("GameStg").join(format!("{prefix}{}",p.index))
 }
@@ -82,7 +82,7 @@ pub(crate) fn read_stream(path: &Path, stream: &Path) -> Result<Vec<u8>> {
     read_limited(c.open_stream(stream)?, MAX_STREAM)
 }
 
-fn payload(path: &Path, p: &Plan, replacement: bool) -> Result<Vec<u8>> {
+pub(crate) fn payload(path: &Path, p: &Plan, replacement: bool) -> Result<Vec<u8>> {
     let mut f = vpx::open(path)?;
     let expected = if replacement { &p.replacement.media } else { &p.existing_media };
     let data = match p.asset_kind {

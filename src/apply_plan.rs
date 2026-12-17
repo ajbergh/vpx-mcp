@@ -149,29 +149,15 @@ fn check_only_code(before: &[u8], after: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn apply(source_root: &Path, output_root: &Path, name: &str, plan: &Plan,
-    before_publish: impl FnOnce(&Fingerprint) -> Result<()>) -> Result<Receipt> {
-    let workspace = Workspace::new(source_root)?;
-    let source = workspace.resolve(&plan.source_path)?;
-    let root = output_directory(source_root, output_root)?;
-    let target = output_path(&root, name)?;
-    change_plan::validate_plan(&source, &plan.source_path, plan)?;
-    require_mac(&source)?;
-
-    // Same-directory staging and no-clobber publication. Never open the source RW.
-    let mut stage = tempfile::Builder::new().prefix(".vpx-mcp-stage-").suffix(".vpx").tempfile_in(&root)?;
-    {
-        let mut input = File::open(&source)?;
-        io::copy(&mut input, stage.as_file_mut())?;
-        stage.as_file_mut().flush()?;
-    }
-    if change_plan::fingerprint(stage.path())? != plan.source {
-        bail!("Staging copy does not match reviewed source");
-    }
-    let (before_data, before_streams) = snapshot(stage.path())?;
+/// Apply a reviewed script plan only to an unpublished private stage.
+pub(crate) fn apply_stage(path:&Path,plan:&Plan)->Result<(String,crate::structured_audit::Counts,usize)>{
+    change_plan::validate_plan(path,&plan.source_path,plan)?;
+    require_mac(path)?;
+    if change_plan::fingerprint(path)?!=plan.source{bail!("Private script stage mismatch");}
+    let (before_data, before_streams) = snapshot(path)?;
     code_span(&before_data)?;
     {
-        let mut file = vpx::open_rw(stage.path())?;
+        let mut file = vpx::open_rw(path)?;
         let mut data = file.read_gamedata()?;
         if data.locked.unwrap_or(0) & 1 != 0 { bail!("Table is editor-locked"); }
         let original = &data.code.string;
@@ -191,12 +177,12 @@ pub(crate) fn apply(source_root: &Path, output_root: &Path, name: &str, plan: &P
         data.code.string = proposed;
         file.write_gamedata(&data)?;
     }
-    require_mac(stage.path())?;
-    let (after_data, after_streams) = snapshot(stage.path())?;
+    require_mac(path)?;
+    let (after_data, after_streams) = snapshot(path)?;
     check_only_code(&before_data, &after_data)?;
     if before_streams != after_streams { bail!("A non-GameData/MAC stream changed; refusing publication"); }
     {
-        let mut file = vpx::open(stage.path())?;
+        let mut file = vpx::open(path)?;
         let data = file.read_gamedata()?;
         if change_plan::sha(data.code.string.as_bytes()) != plan.proposed_script_sha256
             || data.code.string.len() != plan.proposed_script_bytes {
@@ -205,7 +191,7 @@ pub(crate) fn apply(source_root: &Path, output_root: &Path, name: &str, plan: &P
     }
     // Run the pinned upstream AST-enabled audit on the staged file. A syntax
     // finding prevents publication; other findings are reviewable diagnostics.
-    let audit = crate::structured_audit::audit(stage.path(), &crate::structured_audit::AuditQuery {
+    let audit = crate::structured_audit::audit(path, &crate::structured_audit::AuditQuery {
         limit: Some(1), ..Default::default()
     })?;
     let parse_status = match audit.script_parse_status {
@@ -215,6 +201,30 @@ pub(crate) fn apply(source_root: &Path, output_root: &Path, name: &str, plan: &P
         crate::structured_audit::ScriptParseStatus::EmptyScript => "empty_script",
         crate::structured_audit::ScriptParseStatus::NoParserErrorReported => "no_parser_error_reported",
     };
+    std::fs::OpenOptions::new().write(true).open(path)?.sync_all()?;
+    Ok((parse_status.into(),audit.total_counts,before_streams.len()))
+}
+
+pub(crate) fn apply(source_root: &Path, output_root: &Path, name: &str, plan: &Plan,
+    before_publish: impl FnOnce(&Fingerprint) -> Result<()>) -> Result<Receipt> {
+    let workspace = Workspace::new(source_root)?;
+    let source = workspace.resolve(&plan.source_path)?;
+    let root = output_directory(source_root, output_root)?;
+    let target = output_path(&root, name)?;
+    change_plan::validate_plan(&source, &plan.source_path, plan)?;
+    require_mac(&source)?;
+
+    // Same-directory staging and no-clobber publication. Never open the source RW.
+    let mut stage = tempfile::Builder::new().prefix(".vpx-mcp-stage-").suffix(".vpx").tempfile_in(&root)?;
+    {
+        let mut input = File::open(&source)?;
+        io::copy(&mut input, stage.as_file_mut())?;
+        stage.as_file_mut().flush()?;
+    }
+    if change_plan::fingerprint(stage.path())? != plan.source {
+        bail!("Staging copy does not match reviewed source");
+    }
+    let (parse_status,audit_counts,unchanged_other_streams)=apply_stage(stage.path(),plan)?;
     stage.as_file().sync_all()?;
     let output = change_plan::fingerprint(stage.path())?;
     if change_plan::fingerprint(&source)? != plan.source { bail!("Source changed before publication"); }
@@ -224,9 +234,9 @@ pub(crate) fn apply(source_root: &Path, output_root: &Path, name: &str, plan: &P
     stage.persist_noclobber(&target).map_err(|e| e.error).context("Cannot publish staged table without overwrite")?;
     Ok(Receipt { schema_version: 1, plan_id: plan.plan_id.clone(), output_name: name.into(),
         source: plan.source.clone(), output, script_sha256: plan.proposed_script_sha256.clone(),
-        unchanged_other_streams: before_streams.len(), mac_verified: true,
-        source_unchanged: true, script_parse_status: parse_status.into(),
-        audit_counts: audit.total_counts, runtime_tested: false })
+        unchanged_other_streams, mac_verified: true,
+        source_unchanged: true, script_parse_status: parse_status,
+        audit_counts, runtime_tested: false })
 }
 
 #[cfg(test)]

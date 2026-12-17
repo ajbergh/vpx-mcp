@@ -10,14 +10,14 @@ use crate::{apply_plan, apply_property, item_create, item_patch,
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
-pub enum Value { Bool(bool), Rgb([u8; 3]) }
+pub enum Value { Bool(bool), Rgb([u8; 3]), Integer(i32) }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum Field { FlipperVisible, FlipperEnabled, FlipperReflectionEnabled, BumperCapVisible, BumperBaseVisible, BumperRingVisible, BumperSocketVisible, BumperHitEvent, BumperCollidable, BumperReflectionEnabled, KickerEnabled, KickerFallThrough, PrimitiveVisible, PrimitiveHitEvent, PrimitiveCollidable, PrimitiveReflectionEnabled, PrimitiveBackfacesEnabled, FlasherVisible, FlasherDisplayTexture, LightVisible, LightShowBulbMesh, LightReflectionOnBall, LightColor, LightColor2, FlasherColor }
+pub enum Field { FlipperVisible, FlipperEnabled, FlipperReflectionEnabled, BumperCapVisible, BumperBaseVisible, BumperRingVisible, BumperSocketVisible, BumperHitEvent, BumperCollidable, BumperReflectionEnabled, KickerEnabled, KickerFallThrough, PrimitiveVisible, PrimitiveHitEvent, PrimitiveCollidable, PrimitiveReflectionEnabled, PrimitiveBackfacesEnabled, FlasherVisible, FlasherDisplayTexture, LightVisible, LightShowBulbMesh, LightReflectionOnBall, LightColor, LightColor2, FlasherColor, HitTargetVisible, HitTargetHitEvent, HitTargetCollidable, HitTargetReflectionEnabled, TimerEnabled, TimerInterval }
 
 impl Field {
-    const ALL: [Self; 25] = [
+    const ALL: [Self; 31] = [
         Self::FlipperVisible,
         Self::FlipperEnabled,
         Self::FlipperReflectionEnabled,
@@ -43,6 +43,12 @@ impl Field {
         Self::LightColor,
         Self::LightColor2,
         Self::FlasherColor,
+        Self::HitTargetVisible,
+        Self::HitTargetHitEvent,
+        Self::HitTargetCollidable,
+        Self::HitTargetReflectionEnabled,
+        Self::TimerEnabled,
+        Self::TimerInterval,
     ];
     fn tag(self) -> &'static [u8; 4] {
         match self {
@@ -71,6 +77,12 @@ impl Field {
             Self::LightColor => b"COLR",
             Self::LightColor2 => b"COL2",
             Self::FlasherColor => b"COLR",
+            Self::HitTargetVisible => b"TVIS",
+            Self::HitTargetHitEvent => b"HTEV",
+            Self::HitTargetCollidable => b"CLDR",
+            Self::HitTargetReflectionEnabled => b"REEN",
+            Self::TimerEnabled => b"TMON",
+            Self::TimerInterval => b"TMIN",
         }
     }
     fn read(self, item: &GameItemEnum) -> Result<Value> {
@@ -100,6 +112,12 @@ impl Field {
             (Self::LightColor, GameItemEnum::Light(v)) => Value::Rgb([v.color.r, v.color.g, v.color.b]),
             (Self::LightColor2, GameItemEnum::Light(v)) => Value::Rgb([v.color2.r, v.color2.g, v.color2.b]),
             (Self::FlasherColor, GameItemEnum::Flasher(v)) => Value::Rgb([v.color.r, v.color.g, v.color.b]),
+            (Self::HitTargetVisible, GameItemEnum::HitTarget(v)) => Value::Bool(v.is_visible),
+            (Self::HitTargetHitEvent, GameItemEnum::HitTarget(v)) => Value::Bool(v.use_hit_event),
+            (Self::HitTargetCollidable, GameItemEnum::HitTarget(v)) => Value::Bool(v.is_collidable),
+            (Self::HitTargetReflectionEnabled, GameItemEnum::HitTarget(v)) => Value::Bool(v.is_reflection_enabled),
+            (Self::TimerEnabled, GameItemEnum::Timer(v)) => Value::Bool(v.timer.is_enabled),
+            (Self::TimerInterval, GameItemEnum::Timer(v)) => Value::Integer(v.timer.interval),
             _ => bail!("Typed field does not match object type"),
         })
     }
@@ -152,6 +170,7 @@ fn checked_payload(raw: &[u8], field: Field, old: Value) -> Result<usize> {
     let matches = match old {
         Value::Bool(v) => payload == [u8::from(v), 0, 0, 0],
         Value::Rgb(v) => payload[..3] == v,
+        Value::Integer(v) => payload == v.to_le_bytes(),
     };
     if !matches { bail!("Raw value differs from reviewed typed value"); }
     Ok(r.start+8)
@@ -174,6 +193,7 @@ fn patch_payload(raw: &[u8], field: Field, old: Value, new: Value) -> Result<Vec
     match (old, new) {
         (Value::Bool(_), Value::Bool(new)) => out[at] = u8::from(new),
         (Value::Rgb(_), Value::Rgb(new)) => out[at..at+3].copy_from_slice(&new),
+        (Value::Integer(_), Value::Integer(new)) if field==Field::TimerInterval && (1..=600000).contains(&new) => out[at..at+4].copy_from_slice(&new.to_le_bytes()),
         _ => bail!("Incompatible typed value"),
     }
     Ok(out)
@@ -187,7 +207,7 @@ fn verify_item(item: &GameItemEnum, p: &Plan, expected: Value) -> Result<()> {
     Ok(())
 }
 
-fn patch(raw: &[u8], p: &Plan) -> Result<Vec<u8>> {
+pub(crate) fn patch(raw: &[u8], p: &Plan) -> Result<Vec<u8>> {
     verify_item(&vpx::gameitem::read(raw)?, p, p.old_value)?;
     let out = patch_payload(raw, p.field, p.old_value, p.new_value)?;
     verify_item(&vpx::gameitem::read(&out)?, p, p.new_value)?;
@@ -302,11 +322,30 @@ mod tests {
             raw(b"VSBL", [0,0,0,0]));
         assert!(patch_payload(&raw(b"VSBL", [2,0,0,0]), Field::FlipperVisible, Value::Bool(true), Value::Bool(false)).is_err());
         assert!(patch_payload(&flag, Field::FlipperVisible, Value::Bool(true), Value::Rgb([1,2,3])).is_err());
-        assert!(serde_json::from_str::<Value>("1").is_err());
+        assert_eq!(serde_json::from_str::<Value>("1")?,Value::Integer(1));
+        assert!(patch_payload(&raw(b"TMIN",100i32.to_le_bytes()),Field::TimerInterval,Value::Integer(100),Value::Integer(0)).is_err());
+        assert_eq!(patch_payload(&raw(b"TMIN",100i32.to_le_bytes()),Field::TimerInterval,Value::Integer(100),Value::Integer(500))?,raw(b"TMIN",500i32.to_le_bytes()));
         assert!(serde_json::from_str::<Value>("[256,0,0]").is_err());
         Ok(())
     }
 
+    #[test]
+    fn timer_interval_and_enabled_are_exact_typed_edits()->Result<()>{
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let mut t=vpx::read(&path)?;let mut timer=vpx::gameitem::timer::Timer::default();
+        timer.name="Clock".into();timer.timer.interval=100;timer.timer.is_enabled=false;
+        t.add_game_item(GameItemEnum::Timer(timer));vpx::write(&path,&t)?;
+        let before=change_plan::fingerprint(&path)?;
+        for (field,old,new,name) in [(Field::TimerInterval,Value::Integer(100),Value::Integer(250),"interval.vpx"),
+            (Field::TimerEnabled,Value::Bool(false),Value::Bool(true),"enabled.vpx")]{
+            let p=plan(&path,"source.vpx",&Edit{expected_source_sha256:before.sha256.clone(),index:0,
+                expected_name:"Clock".into(),field,expected_value:old,new_value:new})?;
+            apply(src.path(),out.path(),name,&p,|_|Ok(()))?;
+            assert!(matches_plan(&out.path().join(name),&p)?);
+        }
+        assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
+    }
     #[test]
     fn reviewed_boolean_and_rgb_copy_preserve_source_and_reject_tampering() -> Result<()> {
         let root = tempfile::tempdir()?;
