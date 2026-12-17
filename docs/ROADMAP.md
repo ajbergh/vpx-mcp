@@ -87,6 +87,8 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4: added lossless modern_edit_spec discovery to existing material catalog rows, with policy and typed round-trip checks; no extra tool. Raw canonical-row eligibility is still verified separately at preview time. CI pending.
 
+- PR #4 CI run 50111160787 failed on all platforms at compilation: VPin Material.refraction_tint is private. Corrected construction and discovery to use the public Material/Color serde representation and retain typed equality. Revalidation pending.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.

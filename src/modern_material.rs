@@ -70,16 +70,18 @@ fn validate_spec(s:&MaterialSpec)->Result<()> {
     }
     Ok(())
 }
-fn material(s:&MaterialSpec)->Material {
-    Material {
-        name:s.name.clone(), type_:if s.is_metal {MaterialType::Metal} else {MaterialType::Basic},
-        base_color:Color::from_rgb(s.base_rgb), glossy_color:Color::from_rgb(s.glossy_rgb),
-        clearcoat_color:Color::from_rgb(s.clearcoat_rgb), refraction_tint:Color::from_rgb(s.refraction_tint_rgb),
-        wrap_lighting:s.wrap_lighting, roughness:s.shininess, glossy_image_lerp:s.glossy_image_lerp,
-        thickness:s.thickness, edge:s.edge, edge_alpha:s.edge_alpha, opacity:s.opacity,
-        opacity_active:s.opacity_active, elasticity:s.elasticity, elasticity_falloff:s.elasticity_falloff,
-        friction:s.friction, scatter_angle:s.scatter_angle,
-    }
+fn material(s:&MaterialSpec)->Result<Material> {
+    // The pinned VPin release keeps refraction_tint private but exposes it
+    // through the public lossless Material serde representation.
+    Ok(serde_json::from_value(serde_json::json!({
+        "name":s.name,"type":if s.is_metal {"metal"}else{"basic"},
+        "base_color":Color::from_rgb(s.base_rgb),"glossy_color":Color::from_rgb(s.glossy_rgb),
+        "clearcoat_color":Color::from_rgb(s.clearcoat_rgb),"refraction_tint":Color::from_rgb(s.refraction_tint_rgb),
+        "wrap_lighting":s.wrap_lighting,"roughness":s.shininess,"glossy_image_lerp":s.glossy_image_lerp,
+        "thickness":s.thickness,"edge":s.edge,"edge_alpha":s.edge_alpha,"opacity":s.opacity,
+        "opacity_active":s.opacity_active,"elasticity":s.elasticity,"elasticity_falloff":s.elasticity_falloff,
+        "friction":s.friction,"scatter_angle":s.scatter_angle
+    }))?)
 }
 /// Return a complete expected-value specification only when all modern
 /// fields can be represented without loss by the authoring policy. Raw
@@ -88,19 +90,21 @@ pub(crate) fn discover(m:&Material)->Option<MaterialSpec>{
     let is_metal=match &m.type_ {
         MaterialType::Basic=>false,MaterialType::Metal=>true,_=>return None,
     };
+    let serialized=serde_json::to_value(m).ok()?;
+    let tint:Color=serde_json::from_value(serialized.get("refraction_tint")?.clone()).ok()?;
     let s=MaterialSpec{name:m.name.clone(),is_metal,
         base_rgb:m.base_color.to_rgb(),glossy_rgb:m.glossy_color.to_rgb(),
-        clearcoat_rgb:m.clearcoat_color.to_rgb(),refraction_tint_rgb:m.refraction_tint.to_rgb(),
+        clearcoat_rgb:m.clearcoat_color.to_rgb(),refraction_tint_rgb:tint.to_rgb(),
         wrap_lighting:m.wrap_lighting,shininess:m.roughness,glossy_image_lerp:m.glossy_image_lerp,
         thickness:m.thickness,edge:m.edge,edge_alpha:m.edge_alpha,opacity:m.opacity,
         opacity_active:m.opacity_active,elasticity:m.elasticity,elasticity_falloff:m.elasticity_falloff,
         friction:m.friction,scatter_angle:m.scatter_angle};
-    if validate_spec(&s).is_err()||&material(&s)!=m {return None;}
+    if validate_spec(&s).is_err()||&material(&s).ok()?!=m {return None;}
     Some(s)
 }
 struct Rows { mate:Vec<u8>, phma:Vec<u8>, matr:Vec<u8> }
 fn rows(s:&MaterialSpec,version:&Version)->Result<Rows> {
-    let m=material(s);
+    let m=material(s)?;
     let mut d=GameData::default();
     d.materials_size=1;
     d.materials_old=vec![SaveMaterial::from(&m)];
@@ -158,7 +162,7 @@ fn patched(path:&Path,raw:&[u8],e:&Edit)->Result<(Vec<u8>,usize,u32,u32)> {
         validate_spec(old)?;
         if old.name!=e.material.name||old==&e.material {bail!("Material rename or no-op refused");}
         let index=modern.iter().position(|m|m.name==old.name).context("Exact material name absent")?;
-        if modern[index]!=material(old) {bail!("Stored modern material differs from expected spec");}
+        if modern[index]!=material(old)? {bail!("Stored modern material differs from expected spec");}
         let old_rows=rows(old,&version)?;
         let mr=mate.context("MATE missing")?;
         let pr=phma.context("PHMA missing")?;
@@ -232,7 +236,7 @@ pub(crate) fn matches_plan(path:&Path,p:&Plan)->Result<bool>{
     let (raw,_)=apply_plan::snapshot(path)?;
     if version.u32()!=1080||d.materials_size!=p.proposed_material_count
         ||change_plan::sha(&raw)!=p.proposed_gamedata_sha256
-        ||modern.get(p.material_index)!=Some(&material(&p.edit.material)){return Ok(false);}
+        ||modern.get(p.material_index)!=Some(&material(&p.edit.material)?){return Ok(false);}
     let list=records::records(&raw)?;
     let mate=records::unique(&list,b"MATE")?.context("MATE missing")?;
     let phma=records::unique(&list,b"PHMA")?.context("PHMA missing")?;
@@ -288,7 +292,7 @@ mod tests {
     #[test]
     fn discovery_roundtrips_full_spec_and_refuses_unknown_type(){
         let s=spec("Glass");
-        let mut m=material(&s);
+        let mut m=material(&s).unwrap();
         assert_eq!(discover(&m),Some(s));
         m.type_=MaterialType::Unknown;
         assert!(discover(&m).is_none());
