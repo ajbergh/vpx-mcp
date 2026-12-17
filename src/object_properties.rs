@@ -26,7 +26,7 @@ fn bounded(s: &str, truncated: &mut bool) -> String {
     s[..end].to_owned()
 }
 
-fn properties(index: usize, item: &GameItemEnum) -> ObjectProperties {
+pub(crate) fn properties(index: usize, item: &GameItemEnum) -> ObjectProperties {
     let mut truncated = false;
     let name = bounded(item.name(), &mut truncated);
     let props = match item {
