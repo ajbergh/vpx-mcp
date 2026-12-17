@@ -166,7 +166,7 @@ fn check_inputs(edit:&Edit,assets:Option<&Path>)->Result<()>{
         match step{
             Step::PrimitiveMesh(e)=>{
                 let m=crate::mesh_asset::load(assets.context("Asset root required")?,&e.mesh_path)?;
-                if m.summary.fingerprint.sha256!=e.expected_mesh_sha256{bail!("Reviewed OBJ changed");}
+                if m.summary.fingerprint.sha256!=e.expected_mesh_sha256{bail!("Reviewed mesh changed");}
             }
             Step::AssetAppend(e)=>check_media(assets.context("Asset root required")?,&e.asset_path,&e.expected_asset_sha256)?,
             Step::ImageReplacement(e)|Step::SoundReplacement(e)=>check_media(assets.context("Asset root required")?,

@@ -25,10 +25,10 @@ pub(crate) struct Mesh{
     pub vertex_bytes:Vec<u8>,
     pub index_bytes:Vec<u8>,
 }
-fn extension(p:&Path)->bool{p.extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("obj"))}
+fn extension(p:&Path)->bool{p.extension().and_then(|s|s.to_str()).is_some_and(|s|["obj","glb","gltf"].iter().any(|ext|s.eq_ignore_ascii_case(ext)))}
 pub(crate) fn resolve(root:&Path,relative:&str)->Result<std::path::PathBuf>{
     let path=asset_plan::resolve_file(root,relative)?;
-    if !extension(Path::new(relative))||!extension(&path){bail!("Only rooted OBJ files supported");}
+    if !extension(Path::new(relative))||!extension(&path){bail!("Only rooted OBJ, GLB or glTF files supported");}
     Ok(path)
 }
 fn values<const N:usize>(fields:&[&str])->Result<[f32;N]>{
@@ -117,15 +117,146 @@ fn parse(relative:&str,fp:Fingerprint,bytes:&[u8])->Result<Mesh>{
         coordinate_policy:"obj_to_vpx_reflect_z_flip_v_reverse_winding".into()};
     Ok(Mesh{summary,vertex_bytes,index_bytes})
 }
+
+fn integer(v:&serde_json::Value)->Result<usize>{
+    Ok(usize::try_from(v.as_u64().context("Expected unsigned glTF integer")?)?)
+}
+fn array<'a>(v:&'a serde_json::Value,key:&str)->Result<&'a Vec<serde_json::Value>>{
+    v[key].as_array().context("Missing glTF array")
+}
+fn only(v:&serde_json::Value,keys:&[&str])->Result<()>{
+    if v.as_object().context("Expected glTF object")?.keys().any(|k|!keys.contains(&k.as_str())){
+        bail!("Unsupported glTF property");
+    }Ok(())
+}
+fn u32_at(b:&[u8],i:usize)->Result<u32>{
+    Ok(u32::from_le_bytes(b.get(i..i+4).context("Truncated GLB header")?.try_into()?))
+}
+fn base64(s:&str)->Result<Vec<u8>>{
+    let s=s.strip_prefix("data:application/octet-stream;base64,")
+        .or_else(||s.strip_prefix("data:application/gltf-buffer;base64,"))
+        .context("Only embedded base64 buffers supported")?;
+    if s.len()%4!=0{bail!("Invalid base64 length");}
+    let digit=|b:u8|->Result<u8>{Ok(match b{
+        b'A'..=b'Z'=>b-b'A',b'a'..=b'z'=>b-b'a'+26,b'0'..=b'9'=>b-b'0'+52,
+        b'+'=>62,b'/'=>63,_=>bail!("Invalid base64 digit"),
+    })};
+    let mut out=Vec::new();
+    for (i,c) in s.as_bytes().chunks_exact(4).enumerate(){
+        let a=digit(c[0])?;let b=digit(c[1])?;
+        out.push((a<<2)|(b>>4));
+        if c[2]==b'='{
+            if c[3]!=b'='||i+1!=s.len()/4||b&15!=0{bail!("Invalid base64 padding");}
+        }else{
+            let d=digit(c[2])?;out.push((b<<4)|(d>>2));
+            if c[3]==b'='{if i+1!=s.len()/4||d&3!=0{bail!("Invalid base64 padding");}}
+            else{out.push((d<<6)|digit(c[3])?);}
+        }
+    }Ok(out)
+}
+fn accessor<'a>(doc:&serde_json::Value,bin:&'a [u8],id:usize,kind:&str,component:usize,width:usize,max:usize)->Result<(&'a [u8],usize)>{
+    let a=array(doc,"accessors")?.get(id).context("Missing accessor")?;
+    only(a,&["bufferView","byteOffset","componentType","count","type","min","max","name"])?;
+    if a["type"].as_str()!=Some(kind)||integer(&a["componentType"])?!=component{bail!("Unsupported accessor type");}
+    let n=integer(&a["count"])?;if n==0||n>max{bail!("Accessor count outside policy");}
+    let view=array(doc,"bufferViews")?.get(integer(&a["bufferView"])?).context("Missing buffer view")?;
+    only(view,&["buffer","byteOffset","byteLength","target","name","byteStride"])?;
+    if integer(&view["buffer"])?!=0||view.get("byteStride").is_some(){bail!("Only packed single-buffer accessors supported");}
+    let off=|v:&serde_json::Value|->Result<usize>{if v.get("byteOffset").is_some(){integer(&v["byteOffset"])}else{Ok(0)}};
+    let start=off(view)?;let length=integer(&view["byteLength"])?;
+    let end=start.checked_add(length).context("Buffer view overflow")?;
+    let data=bin.get(start..end).context("Buffer view outside buffer")?;
+    let aoff=off(a)?;let size=n.checked_mul(width).context("Accessor overflow")?;
+    let alignment=if component==5123{2}else{4};
+    if start%alignment!=0||aoff%alignment!=0{bail!("Unaligned accessor");}
+    Ok((data.get(aoff..aoff.checked_add(size).context("Accessor overflow")?).context("Accessor outside view")?,n))
+}
+fn parse_gltf(relative:&str,fp:Fingerprint,bytes:&[u8])->Result<Mesh>{
+    use std::fmt::Write as _;
+    let glb=Path::new(relative).extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("glb"));
+    let (json,embedded)=if glb{
+        if bytes.get(..4)!=Some(b"glTF")||u32_at(bytes,4)?!=2||u32_at(bytes,8)? as usize!=bytes.len(){bail!("Invalid GLB 2 header");}
+        let n=u32_at(bytes,12)? as usize;
+        if n%4!=0||u32_at(bytes,16)?!=0x4e4f534a{bail!("Invalid GLB JSON chunk");}
+        let end=20usize.checked_add(n).context("GLB chunk overflow")?;
+        let json=bytes.get(20..end).context("Truncated GLB JSON")?;
+        let size=u32_at(bytes,end)? as usize;
+        if size%4!=0||u32_at(bytes,end+4)?!=0x004e4942||end.checked_add(8).and_then(|v|v.checked_add(size))!=Some(bytes.len()){bail!("Expected exactly one GLB BIN chunk");}
+        (json,Some(&bytes[end+8..]))
+    }else{(bytes,None)};
+    let doc:serde_json::Value=serde_json::from_slice(json)?;
+    only(&doc,&["asset","buffers","bufferViews","accessors","meshes","nodes","scenes","scene"])?;
+    only(&doc["asset"],&["version","generator","copyright","minVersion"])?;
+    if doc["asset"]["version"].as_str()!=Some("2.0")||doc["asset"].get("minVersion").is_some_and(|v|v.as_str()!=Some("2.0")){bail!("Only glTF 2.0 supported");}
+    let buffers=array(&doc,"buffers")?;if buffers.len()!=1{bail!("Exactly one buffer required");}
+    let b=&buffers[0];only(b,&["byteLength","uri","name"])?;
+    let decoded;
+    let bin=if let Some(raw)=embedded{
+        if b.get("uri").is_some(){bail!("GLB buffer URI forbidden");}raw
+    }else{
+        decoded=base64(b["uri"].as_str().context("Embedded buffer URI required")?)?;&decoded
+    };
+    let len=integer(&b["byteLength"])?;
+    if len>bin.len()||bin.len()-len>if glb{3}else{0}||bin[len..].iter().any(|v|*v!=0){bail!("Buffer length or padding mismatch");}
+    let bin=&bin[..len];
+    let meshes=array(&doc,"meshes")?;if meshes.len()!=1{bail!("Exactly one mesh required");}
+    let nodes=array(&doc,"nodes")?;let scenes=array(&doc,"scenes")?;
+    if nodes.len()!=1||scenes.len()!=1||doc.get("scene").is_some_and(|v|v.as_u64()!=Some(0)){bail!("Exactly one identity node and scene required");}
+    only(&nodes[0],&["mesh","name"])?;only(&scenes[0],&["nodes","name"])?;
+    if integer(&nodes[0]["mesh"])?!=0||array(&scenes[0],"nodes")?.len()!=1||integer(&scenes[0]["nodes"][0])?!=0{bail!("Invalid mesh scene binding");}
+    only(&meshes[0],&["primitives","name"])?;
+    let primitives=array(&meshes[0],"primitives")?;
+    if primitives.len()!=1{bail!("Exactly one primitive required");}
+    let p=&primitives[0];only(p,&["attributes","indices","mode"])?;
+    if p.get("mode").is_some_and(|v|v.as_u64()!=Some(4)){bail!("Only indexed triangles supported");}
+    let attrs=&p["attributes"];only(attrs,&["POSITION","NORMAL","TEXCOORD_0"])?;
+    let (positions,n)=accessor(&doc,bin,integer(&attrs["POSITION"])?,"VEC3",5126,12,MAX_VERTICES)?;
+    let (normals,nn)=accessor(&doc,bin,integer(&attrs["NORMAL"])?,"VEC3",5126,12,MAX_VERTICES)?;
+    let (uv,nt)=accessor(&doc,bin,integer(&attrs["TEXCOORD_0"])?,"VEC2",5126,8,MAX_VERTICES)?;
+    if n!=nn||n!=nt{bail!("Attribute counts differ");}
+    let id=integer(&p["indices"])?;let a=array(&doc,"accessors")?.get(id).context("Missing index accessor")?;
+    let component=integer(&a["componentType"])?;let stride=match component{5123=>2,5125=>4,_=>bail!("Unsupported index component")};
+    let (indices,count)=accessor(&doc,bin,id,"SCALAR",component,stride,MAX_FACES*3)?;
+    if count%3!=0{bail!("Incomplete triangle");}
+    // Normalize to the existing strictly validated OBJ corner pipeline.
+    // glTF UV origin is top-left, so compensate for the OBJ V flip.
+    let mut obj=String::new();
+    for (data,width,tag) in [(positions,12,"v"),(uv,8,"vt"),(normals,12,"vn")]{
+        for row in data.chunks_exact(width){
+            write!(&mut obj,"{tag}")?;
+            for (i,b) in row.chunks_exact(4).enumerate(){
+                let mut f=f32::from_le_bytes(b.try_into()?);
+                if tag=="vt"&&i==1{f=1.0-f;}
+                if !f.is_finite()||f.abs()>MAX_COORD{bail!("Invalid glTF float");}
+                write!(&mut obj," {f}")?;
+            }
+            obj.push('\n');
+        }
+    }
+    for face in indices.chunks_exact(stride*3){
+        obj.push('f');
+        for b in face.chunks_exact(stride){
+            let i=if stride==2{u16::from_le_bytes(b.try_into()?) as usize}else{u32::from_le_bytes(b.try_into()?) as usize};
+            if i>=n{bail!("glTF index out of range");}let i=i+1;
+            write!(&mut obj," {i}/{i}/{i}")?;
+        }obj.push('\n');
+    }
+    let mut mesh=parse(relative,fp,obj.as_bytes())?;
+    mesh.summary.coordinate_policy="gltf_local_units_reflect_z_keep_top_left_uv_reverse_winding".into();
+    Ok(mesh)
+}
+
 pub(crate) fn load(root:&Path,relative:&str)->Result<Mesh>{
     let path=resolve(root,relative)?;
     let len=std::fs::metadata(&path)?.len();
-    if len==0||len>MAX_BYTES{bail!("OBJ size outside 8 MiB policy");}
+    if len==0||len>MAX_BYTES{bail!("Mesh size outside 8 MiB policy");}
     let mut bytes=Vec::new();File::open(&path)?.take(MAX_BYTES+1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64!=len{bail!("OBJ changed or exceeds size policy");}
+    if bytes.len() as u64!=len{bail!("Mesh changed or exceeds size policy");}
     let fp=change_plan::fingerprint(&path)?;
     if fp.bytes!=len||fp.sha256!=change_plan::sha(&bytes){bail!("OBJ changed during read");}
-    parse(relative,fp,&bytes)
+    if Path::new(relative).extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("obj")){
+        parse(relative,fp,&bytes)
+    }else{parse_gltf(relative,fp,&bytes)}
 }
 pub fn inspect(relative:&str)->Result<Summary>{
     Ok(load(&asset_plan::configured_root()?,relative)?.summary)

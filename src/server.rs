@@ -616,17 +616,17 @@ impl VpxServer {
         self.worker.run(req.path, NativeOp::InspectReplacement).await.map(Json).map_err(internal)
     }
 
-    #[tool(description = "Inspect a bounded self-contained triangulated OBJ under VPX_ASSETS_ROOT. Requires positive v/vt/vn indices and finite unit normals. Returns native vertex/index hashes, counts and bounds; never follows material libraries or external files. Read-only.", annotations(read_only_hint = true))]
+    #[tool(description = "Inspect a bounded self-contained triangulated OBJ or restricted static glTF/GLB under VPX_ASSETS_ROOT. Requires indexed positions, UVs and unit normals. Returns native vertex/index hashes, counts and bounds; never follows material libraries or external files. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_inspect_mesh_asset(&self, Parameters(req): Parameters<ReplacementRequest>) -> Result<Json<crate::mesh_asset::Summary>, ErrorData> {
         self.worker.run(req.path, NativeOp::InspectMesh).await.map(Json).map_err(internal)
     }
 
-    #[tool(description = "Preview installation or replacement of a static primitive mesh using a reviewed OBJ under VPX_ASSETS_ROOT. Requires exact source and mesh hashes, target name/index and expected use-mesh flag. Preserves nonmesh records. Animated/playfield/bounded primitives refused. Read-only.", annotations(read_only_hint = true))]
+    #[tool(description = "Preview installation or replacement of a static primitive mesh using a reviewed OBJ or static glTF/GLB under VPX_ASSETS_ROOT. Requires exact source and mesh hashes, target name/index and expected use-mesh flag. Preserves nonmesh records. Animated/playfield/bounded primitives refused. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_plan_primitive_mesh(&self, Parameters(req): Parameters<MeshEditRequest>) -> Result<Json<crate::mesh_edit::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanMeshEdit(req.edit)).await
     }
 
-    #[tool(description = "Recompute a reviewed primitive mesh plan against exact source and OBJ input. Read-only.", annotations(read_only_hint = true))]
+    #[tool(description = "Recompute a reviewed primitive mesh plan against exact source and mesh input. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_validate_primitive_mesh_plan(&self, Parameters(req): Parameters<ValidateMeshEditRequest>) -> Result<Json<PlanValidation>, ErrorData> {
         self.native_read(req.path, NativeOp::ValidateMeshEdit(req.plan)).await
     }
