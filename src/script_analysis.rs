@@ -311,28 +311,78 @@ fn first_literal<'a>(tokens: &'a [Token<'_>], index: usize) -> (Option<&'a str>,
     } else { (None, None) }
 }
 
+fn visit_calls(tokens: &[Token<'_>], mut visit: impl FnMut(&str, &str, Option<&str>, Option<&str>)) {
+    if declaration(tokens).is_some() { return; }
+    for (i, token) in tokens.iter().enumerate() {
+        let Some(api) = word(Some(token)) else { continue; };
+        let Some(category) = api_category(api) else { continue; };
+        if symbol(tokens.get(i+1), b'=') || tokens.get(i+1).is_none()
+            || keyword(tokens.first(), "dim") || keyword(tokens.first(), "const")
+            || keyword(tokens.first(), "redim") || keyword(tokens.first(), "end") { continue; }
+        let (value, literal_kind) = first_literal(tokens, i);
+        let category = value.map_or(category, |v| component(api, v, category));
+        visit(api, category, value, literal_kind);
+    }
+}
+
 fn dependencies(source: &str, q: &ScanQuery) -> Result<Page<Dependency>> {
     q.validate()?;
     let mut c = Collector::new(q);
     scan(source, |line, tokens| {
-        if declaration(tokens).is_some() { return; }
-        for (i, token) in tokens.iter().enumerate() {
-            let Some(api) = word(Some(token)) else { continue; };
-            let Some(category) = api_category(api) else { continue; };
-            // Avoid obvious assignments, declarations and member properties without arguments.
-            if symbol(tokens.get(i+1), b'=') || tokens.get(i+1).is_none()
-                || keyword(tokens.first(), "dim") || keyword(tokens.first(), "const")
-                || keyword(tokens.first(), "redim") || keyword(tokens.first(), "end") { continue; }
-            let (value, literal_kind) = first_literal(tokens, i);
-            let category = value.map_or(category, |v| component(api, v, category));
+        visit_calls(tokens, |api, category, value, literal_kind| {
             let mut truncated = false;
             c.push(line, Dependency { line, api: bounded(api, &mut truncated), category: category.into(),
                 literal: value.map(|v| bounded(v, &mut truncated)),
                 literal_kind: literal_kind.map(str::to_owned), truncated });
-        }
+        });
     })?;
     Ok(c.page)
 }
+
+/// Untruncated evidence for the unified graph. All strings are borrowed for the
+/// duration of the callback; the graph owns only its bounded result page.
+pub(crate) enum Link<'a> {
+    EventOwner { procedure: &'a str, owner: &'a str, event: &'a str },
+    MemberReceiver { receiver: &'a str, member: &'a str },
+    Api { api: &'a str, category: &'a str, literal: Option<&'a str>, literal_kind: Option<&'a str> },
+}
+
+pub(crate) fn visit_links(source: &str, mut visit: impl FnMut(usize, &str, Link<'_>)) -> Result<()> {
+    let mut procedure = None;
+    scan(source, |line, tokens| {
+        if let Some((name, kind)) = declaration(tokens) {
+            procedure = Some(name);
+            if kind == "sub" {
+                if let Some((owner, event)) = name.rsplit_once('_') {
+                    if !owner.is_empty() && !event.is_empty() {
+                        visit(line, name, Link::EventOwner { procedure: name, owner, event });
+                    }
+                }
+            }
+            return;
+        }
+        if keyword(tokens.first(), "end") &&
+            ["sub", "function", "property"].iter().any(|k| keyword(tokens.get(1), k)) {
+            procedure = None;
+            return;
+        }
+        let scope = procedure.unwrap_or("<script>");
+        for (i, token) in tokens.iter().enumerate() {
+            let Some(receiver) = word(Some(token)) else { continue; };
+            // Only explicit unqualified receiver.member; never infer With/aliases.
+            if i > 0 && symbol(tokens.get(i - 1), b'.') { continue; }
+            if !symbol(tokens.get(i + 1), b'.') { continue; }
+            if let Some(member) = word(tokens.get(i + 2)) {
+                visit(line, scope, Link::MemberReceiver { receiver, member });
+            }
+        }
+        visit_calls(tokens, |api, category, literal, literal_kind| {
+            visit(line, scope, Link::Api { api, category, literal, literal_kind });
+        });
+    })
+}
+
+pub(crate) fn common_event_suffix(s: &str) -> bool { event_suffix(s) }
 
 pub fn list_procedures(path: &Path, q: &ScanQuery) -> Result<Page<Procedure>> {
     q.validate()?;

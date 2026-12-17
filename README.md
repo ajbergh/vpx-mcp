@@ -4,7 +4,7 @@ Local Model Context Protocol server for AI-assisted Visual Pinball table inspect
 
 ## Status
 
-This starter source implements 36 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The initial source was prepared without a Rust compiler in the authoring environment; compile and run the included tests before use. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+This starter source implements 38 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The initial source was prepared without a Rust compiler in the authoring environment; compile and run the included tests before use. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -71,6 +71,8 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_analyze_event_handlers` | Native VPin: event-name candidates and stored owner matches |
 | `vpx_analyze_script_dependencies` | Native VPin: lexical API and literal dependency hints |
 | `vpx_audit_structured` | Native VPin: typed consistency and AST script diagnostics |
+| `vpx_get_unified_dependency_graph` | Native VPin: stored edges and lexical script evidence |
+| `vpx_find_script_references` | Native VPin: lexical references to an exact target name |
 | `vpx_version` | `vpxtool --version` |
 | `vpx_list_tables` | Bounded filesystem discovery |
 | `vpx_get_table_info` | `info show` |
@@ -168,6 +170,20 @@ The optional filters are `scope` (all or ast_script), `severity`, exact kebab-ca
 
 The full table is parsed and audited in a worker even for script-only filters. The 8 MiB decoded-script cap applies after reading the table. No script is executed. Upstream unused-asset suggestions and other diagnostic findings are review candidates, not authority to remove assets or edit a table. An absent parser error is not proof of valid runtime bindings or gameplay.
 
+### Unified dependency evidence
+
+The new unified graph combines the existing static stored-name edges with lexical script evidence in one worker call. It preserves distinct `stored` and `lexical` evidence categories and adds source line, relation detail, owner kind and candidate counts. It recognizes event-owner naming candidates, explicit receiver.member tokens matching a known table/item/collection, literal PlaySound/StopSound names, decimal DOF event identifiers, CreateObject ProgIDs, and literal PlayMusic/GetTextFile paths. External components, files and DOF IDs are explicitly `external_not_checked`, not resolved. Unsupported/dynamic API candidates are counted separately, not guessed.
+
+Example one-hop change-impact review:
+
+```json
+{"path":"MyTable.vpx","query":{"related_name":"LeftFlipper","limit":25}}
+```
+
+Filters include `target_kind`, `target_name`, `source_name`, `related_name` (either endpoint), `evidence`, `resolution`, `start_index`, and `limit` (1–100). The dedicated script reference tool requires `target_name` and forces lexical evidence. All counts describe the complete scanned graph, while pages use the unfiltered edge index. Keep the same filters and unchanged table when following `next_index`. No existing static graph schemas were changed.
+
+Lexical matching is ASCII case-insensitive; a unique catalog match is not proof of binding because names may be shadowed or dynamically evaluated. Scope labels are lexical procedure names, not a qualified AST symbol table. This is a partial one-hop evidence view, not a transitive call graph, proof of unused assets, full script reference search or safe rename guarantee. No external files are opened or components executed. The worker reads full image, sound and game-item streams and scans the decoded script; existing input/resource limitations apply.
+
 ## Example prompts
 
 - “List the VPX files and inspect the newest table's script and game elements.”
@@ -180,7 +196,7 @@ The full table is parsed and audited in a worker even for script-only filters. T
 
 ## Native worker process isolation
 
-All 20 native tools launch the installed server executable in an internal `--native-worker` mode. Each invocation passes a typed, allowlisted operation and a relative table path as a single JSON request over stdin; the worker independently resolves the path against the configured workspace. Worker stdout is separate from the MCP transport. The parent validates the structured response against the existing response type. The public MCP tools and schemas are unchanged.
+All 22 native tools launch the installed server executable in an internal `--native-worker` mode. Each invocation passes a typed, allowlisted operation and a relative table path as a single JSON request over stdin; the worker independently resolves the path against the configured workspace. Worker stdout is separate from the MCP transport. The parent validates the structured response against the existing response type. The public MCP tools and schemas are unchanged.
 
 The parent permits two concurrent native workers, caps requests at 64 KiB, captures up to 4 MiB of stdout and 16 KiB of stderr, and enforces a 120-second execution deadline. Output pipes are drained concurrently. On deadline or I/O failure it attempts to kill and reap the child; cancellation also triggers kill-on-drop. A corrupt file or parser crash should return a tool error rather than terminate the MCP server. The worker is not a standalone public MCP endpoint.
 
@@ -200,7 +216,7 @@ cargo build
 python tests/smoke.py --server /absolute/path/to/vpx-mcp --vpxtool /absolute/path/to/vpxtool
 ```
 
-The smoke test generates two minimal VPX files using the selected upstream tool and verifies MCP initialization, tool discovery, all CLI mappings (with special handling for valid diagnostic nonzero exits), traversal rejection, direct worker request validation, malformed-file recovery and SHA-256 preservation after the calls. CI runs on Windows, Linux and macOS. The initial GitHub CI exposed a dependency mismatch. This branch pins matching rmcp/macro releases (3.15.0), adds a direct schemars dependency, and uploads release-mode binaries only after successful smoke tests. The 23-tool revision passed the complete cross-platform workflow. The subsequent asset-catalog test initially failed because a VPin fixture used struct update syntax with a private field; the current branch fixes that fixture. The 36-tool isolated-worker revision requires its own successful CI checks. PR workflows cancel superseded runs to reduce duplicated builds.
+The smoke test generates two minimal VPX files using the selected upstream tool and verifies MCP initialization, tool discovery, all CLI mappings (with special handling for valid diagnostic nonzero exits), traversal rejection, direct worker request validation, malformed-file recovery and SHA-256 preservation after the calls. CI runs on Windows, Linux and macOS. The initial GitHub CI exposed a dependency mismatch. This branch pins matching rmcp/macro releases (3.15.0), adds a direct schemars dependency, and uploads release-mode binaries only after successful smoke tests. The 23-tool revision passed the complete cross-platform workflow. The subsequent asset-catalog test initially failed because a VPin fixture used struct update syntax with a private field; the current branch fixes that fixture. The 38-tool isolated-worker revision requires its own successful CI checks. PR workflows cancel superseded runs to reduce duplicated builds.
 
 ## Upstream projects
 

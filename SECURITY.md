@@ -19,3 +19,5 @@ Script analysis is lexical only and never executes VBScript or activates COM obj
 Detailed object inspection uses an explicit property allowlist; primitive meshes and full drag-point arrays are never returned. The worker may still allocate the entire game-item stream set when extracting a single object. Property values are stored data, not runtime simulation results.
 
 Structured audit invokes the upstream full-table audit, including AST parsing, within an isolated worker. The script-only filter applies after all upstream checks. Large assets, mesh validation and AST allocations may still exhaust resources. No upstream diagnostic, including unused-asset suggestions, authorizes automatic deletion, and no VBScript is executed.
+
+Unified graph uses stored and lexical candidate evidence only. It does not open external files, activate COM, map DOF devices or execute code. A unique name match does not guarantee runtime symbol binding. Do not infer safe rename/delete or complete change impact from absent graph edges. Full image/sound/object stream allocation and lexical scanner limits still apply.

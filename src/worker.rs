@@ -1,6 +1,6 @@
 //! One-shot native parser subprocess. A process boundary is not an OS sandbox.
 use crate::{structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
-    references::{self, ReferenceQuery}, script_analysis::{self, ScanQuery}, workspace::Workspace};
+    references::{self, ReferenceQuery, UnifiedQuery}, script_analysis::{self, ScanQuery}, workspace::Workspace};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -30,6 +30,8 @@ pub enum NativeOp {
     PhysicsMaterials(AssetQuery),
     Settings,
     Graph(ReferenceQuery),
+    UnifiedGraph(UnifiedQuery),
+    ScriptReferences(UnifiedQuery),
     Reverse(ReferenceQuery),
     Missing(ReferenceQuery),
     Procedures(ScanQuery),
@@ -138,6 +140,8 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::PhysicsMaterials(q) => serde_json::to_value(assets::physics_materials(&path, &q)?)?,
         NativeOp::Settings => serde_json::to_value(assets::settings(&path)?)?,
         NativeOp::Graph(q) => serde_json::to_value(references::graph(&path, &q)?)?,
+        NativeOp::UnifiedGraph(q) => serde_json::to_value(references::unified(&path, &q)?)?,
+        NativeOp::ScriptReferences(q) => serde_json::to_value(references::script_references(&path, q)?)?,
         NativeOp::Reverse(q) => serde_json::to_value(references::reverse(&path, &q)?)?,
         NativeOp::Missing(q) => serde_json::to_value(references::missing(&path, q)?)?,
         NativeOp::Procedures(q) => serde_json::to_value(script_analysis::list_procedures(&path, &q)?)?,
