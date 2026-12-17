@@ -60,6 +60,62 @@ pub enum Property {
 }
 
 impl Property {
+    const ALL: [Self; 54] = [
+        Self::FlipperStrength,
+        Self::FlipperMass,
+        Self::FlipperElasticity,
+        Self::FlipperFriction,
+        Self::BumperForce,
+        Self::BumperRadius,
+        Self::BumperThreshold,
+        Self::LightIntensity,
+        Self::LightFadeSpeedUp,
+        Self::LightFadeSpeedDown,
+        Self::KickerRadius,
+        Self::KickerOrientation,
+        Self::KickerScatter,
+        Self::FlipperStartAngle,
+        Self::FlipperEndAngle,
+        Self::FlipperHeight,
+        Self::FlipperReturn,
+        Self::FlipperRampUp,
+        Self::BumperHeightScale,
+        Self::BumperOrientation,
+        Self::BumperRingSpeed,
+        Self::LightFalloffRadius,
+        Self::LightFalloffPower,
+        Self::LightTransmissionScale,
+        Self::LightDepthBias,
+        Self::LightMeshRadius,
+        Self::LightBulbHaloHeight,
+        Self::KickerHitAccuracy,
+        Self::PrimitiveRotationX,
+        Self::PrimitiveRotationY,
+        Self::PrimitiveRotationZ,
+        Self::PrimitiveTranslationX,
+        Self::PrimitiveTranslationY,
+        Self::PrimitiveTranslationZ,
+        Self::PrimitiveObjectRotationX,
+        Self::PrimitiveObjectRotationY,
+        Self::PrimitiveObjectRotationZ,
+        Self::PrimitiveElasticity,
+        Self::PrimitiveFriction,
+        Self::PrimitiveDepthBias,
+        Self::FlasherHeight,
+        Self::FlasherRotationX,
+        Self::FlasherRotationY,
+        Self::FlasherRotationZ,
+        Self::FlasherModulateVsAdd,
+        Self::FlasherDepthBias,
+        Self::FlasherPositionX,
+        Self::FlasherPositionY,
+        Self::PrimitivePositionX,
+        Self::PrimitivePositionY,
+        Self::PrimitivePositionZ,
+        Self::PrimitiveSizeX,
+        Self::PrimitiveSizeY,
+        Self::PrimitiveSizeZ,
+    ];
     pub(crate) fn bounds(self) -> (f32, f32) {
         match self {
             Self::FlipperMass => (0.01, 100.0),
@@ -238,9 +294,10 @@ pub fn plan(path: &Path, relative: &str, edit: &Edit) -> Result<Plan> {
     let items = file.read_gameitems()?;
     let item = items.get(edit.index).context("Game item index out of range")?;
     if item.name() != edit.expected_name { bail!("Stored item name does not match expected_name"); }
-    if item.is_locked() == Some(true) { bail!("Game item is editor-locked"); }
+    if item.is_locked() != Some(false) { bail!("Game item is editor-locked or lock state unavailable"); }
     let old = edit.property.read(item)?;
     if old.to_bits() != edit.expected_value.to_bits() { bail!("Stored property differs from expected_value"); }
+    crate::apply_property::check_record(&crate::apply_property::read_item_at(path, edit.index)?, edit.property, old)?;
     let (min, max) = edit.property.bounds();
     let mut plan = Plan { schema_version: 1, plan_id: String::new(),
         operation: "preview_object_property_replace".into(), source_path: relative.into(),
@@ -270,6 +327,57 @@ pub fn validate_plan(path: &Path, relative: &str, supplied: &Plan) -> Result<cha
         apply_enabled: false })
 }
 
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct EditableField {
+    pub property: Property,
+    pub stored_value: f32,
+    pub policy_min: f32,
+    pub policy_max: f32,
+    pub explicit_record_verified: bool,
+    pub eligible_for_preview: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct EditableFields {
+    pub schema_version: u32,
+    pub source: Fingerprint,
+    pub index: usize,
+    pub item_name: String,
+    pub item_type: String,
+    pub table_locked: bool,
+    pub object_unlocked: bool,
+    pub fields: Vec<EditableField>,
+}
+
+/// Enumerate finite stored values, not a generic writable field dictionary.
+/// Missing optional values are not synthesized; raw record eligibility is
+/// checked separately from value presence.
+pub fn editable_fields(path: &Path, index: usize) -> Result<EditableFields> {
+    let source = change_plan::fingerprint(path)?;
+    let mut f = vpx::open(path)?;
+    let table_locked = f.read_gamedata()?.locked.unwrap_or(0) & 1 != 0;
+    let items = f.read_gameitems()?;
+    let item = items.get(index).context("Game item index out of range")?;
+    let raw = crate::apply_property::read_item_at(path, index)?;
+    let object_unlocked = item.is_locked() == Some(false);
+    let identity_usable = !item.name().is_empty() && item.name().len() <= 256 && !item.name().contains('\0');
+    let mut fields = Vec::new();
+    for property in Property::ALL {
+        if let Ok(stored_value) = property.read(item) {
+            let (policy_min, policy_max) = property.bounds();
+            let explicit_record_verified = crate::apply_property::check_record(&raw, property, stored_value).is_ok();
+            fields.push(EditableField { property, stored_value, policy_min, policy_max,
+                explicit_record_verified, eligible_for_preview: explicit_record_verified &&
+                    !table_locked && object_unlocked && identity_usable });
+        }
+    }
+    if change_plan::fingerprint(path)? != source { bail!("Source changed during inspection"); }
+    let mut end = item.name().len().min(256);
+    while !item.name().is_char_boundary(end) { end -= 1; }
+    Ok(EditableFields { schema_version: 1, source, index, item_name: item.name()[..end].into(),
+        item_type: item.type_name(), table_locked, object_unlocked, fields })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,6 +399,9 @@ mod tests {
         let mut edit = Edit { expected_source_sha256: before.sha256.clone(),
             index: 0, expected_name: "LeftFlipper".into(), property: Property::FlipperStrength,
             expected_value: 2200.0, new_value: 2400.0 };
+        let fields = editable_fields(&path, 0)?;
+        assert_eq!(fields.fields.len(), 9);
+        assert!(fields.fields.iter().all(|f| f.eligible_for_preview));
         let p = plan(&path, "source.vpx", &edit)?;
         assert_eq!(p.old_value, 2200.0);
         assert_eq!(p.new_value, 2400.0);

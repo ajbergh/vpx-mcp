@@ -150,6 +150,18 @@ fn read_item(path: &Path, stream: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+pub(crate) fn read_item_at(path: &Path, index: usize) -> Result<Vec<u8>> {
+    read_item(path, &item_path(index))
+}
+
+pub(crate) fn check_record(raw: &[u8], property: Property, value: f32) -> Result<usize> {
+    let offset = payload_offset(raw, tag(property), component_layout(property))?;
+    if u32_at(raw, offset)? != value.to_bits() {
+        bail!("Raw f32 differs from stored typed value");
+    }
+    Ok(offset)
+}
+
 fn verify_identity(item: &gameitem::GameItemEnum, plan: &Plan, expected: f32) -> Result<()> {
     if item.name() != plan.item_name || item.type_name() != plan.item_type
         || item.is_locked() != Some(false) {
@@ -163,10 +175,7 @@ fn verify_identity(item: &gameitem::GameItemEnum, plan: &Plan, expected: f32) ->
 
 fn patched(original: &[u8], plan: &Plan) -> Result<Vec<u8>> {
     verify_identity(&gameitem::read(original)?, plan, plan.old_value)?;
-    let offset = payload_offset(original, tag(plan.property), component_layout(plan.property))?;
-    if u32_at(original, offset)? != plan.old_value.to_bits() {
-        bail!("Raw f32 differs from reviewed stored value");
-    }
+    let offset = check_record(original, plan.property, plan.old_value)?;
     let mut bytes = original.to_vec();
     bytes[offset..offset+4].copy_from_slice(&plan.new_value.to_le_bytes());
     verify_identity(&gameitem::read(&bytes)?, plan, plan.new_value)?;
