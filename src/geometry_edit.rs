@@ -39,22 +39,17 @@ fn points(item:&GameItemEnum)->Result<(&[DragPoint],bool)>{
 }
 /// Parse explicitly sized top-level records and a single PNTS section.
 fn point_ranges(raw:&[u8])->Result<Vec<Range<usize>>>{
-    let mut at=4usize;let mut ranges=Vec::new();let mut marker=false;
-    while at<raw.len(){
-        let size=u32::from_le_bytes(raw.get(at..at+4).context("Truncated record length")?.try_into()?) as usize;
-        if size<4{bail!("Invalid record length");}
-        let end=at.checked_add(4).and_then(|v|v.checked_add(size)).context("Record overflow")?;
-        let tag=raw.get(at+4..at+8).context("Truncated tag")?;
-        if end>raw.len(){bail!("Truncated record");}
-        match tag{
-            b"ENDB"=>{if size!=4||end!=raw.len()||!marker{bail!("Noncanonical point section");}return Ok(ranges);}
-            b"PNTS"=>{if marker||size!=4{bail!("Invalid point marker");}marker=true;}
-            b"DPNT"=>{if !marker||size==4||ranges.len()>=128{bail!("Unsupported point framing or count");}ranges.push(at+8..end);}
+    let mut ranges=Vec::new();let mut marker=false;
+    item_patch::walk(raw,|tag,r|{
+        match &tag{
+            b"PNTS"=>{if marker||r.len()!=8{bail!("Invalid point marker");}marker=true;}
+            b"DPNT"=>{if !marker||r.len()<=8||ranges.len()>=128{bail!("Unsupported point framing or count");}ranges.push(r.start+8..r.end);}
             _=>{if marker{bail!("Unknown point section record");}}
         }
-        at=end;
-    }
-    bail!("Missing item terminator")
+        Ok(())
+    })?;
+    if !marker{bail!("Missing point section");}
+    Ok(ranges)
 }
 fn payload(raw:&[u8],r:&Range<usize>,tag:&[u8;4])->Result<Range<usize>>{
     // item_patch expects a four-byte item type prefix; use a synthetic prefix

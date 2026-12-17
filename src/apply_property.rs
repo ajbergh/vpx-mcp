@@ -174,28 +174,9 @@ fn component_layout(p: Property) -> (usize, usize) {
 }
 
 fn payload_offset(data: &[u8], wanted: &[u8; 4], layout: (usize, usize)) -> Result<usize> {
-    u32_at(data, 0)?;
-    let mut at = 4usize;
-    let mut found = None;
-    while at < data.len() {
-        let size = u32_at(data, at)? as usize;
-        if size < 4 { bail!("Invalid item BIFF record size"); }
-        let start = at.checked_add(4).context("BIFF offset overflow")?;
-        let payload = start.checked_add(4).context("BIFF offset overflow")?;
-        let end = start.checked_add(size).context("BIFF size overflow")?;
-        let record_tag = data.get(start..payload).context("Truncated item BIFF tag")?;
-        if end > data.len() { bail!("Truncated item BIFF record"); }
-        if record_tag == b"ENDB" {
-            if size != 4 || end != data.len() { bail!("Noncanonical item ENDB"); }
-            return found.context("Property has no explicit supported BIFF record");
-        }
-        if record_tag == wanted {
-            if size != 4 + layout.0 || found.is_some() || layout.1 + 4 > layout.0 { bail!("Ambiguous or incorrectly sized property record"); }
-            found = Some(payload + layout.1);
-        }
-        at = end;
-    }
-    bail!("Missing item ENDB")
+    let r=crate::item_patch::record(data,wanted)?;
+    if r.len()!=8+layout.0||layout.1+4>layout.0{bail!("Incorrectly sized property record");}
+    Ok(r.start+8+layout.1)
 }
 
 fn item_path(index: usize) -> PathBuf {

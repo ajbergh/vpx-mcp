@@ -4,26 +4,59 @@ use std::ops::Range;
 fn u32_at(raw:&[u8],at:usize)->Result<u32>{
     Ok(u32::from_le_bytes(raw.get(at..at+4).context("Truncated BIFF field")?.try_into()?))
 }
-pub(crate) fn record(raw:&[u8],wanted:&[u8;4])->Result<Range<usize>>{
+/// Read a single explicitly sized record, including its header.
+fn sized(raw:&[u8],at:usize)->Result<([u8;4],Range<usize>)>{
+    let size=u32_at(raw,at)? as usize;
+    if size<4{bail!("Invalid BIFF size");}
+    let end=at.checked_add(4).and_then(|v|v.checked_add(size)).context("BIFF overflow")?;
+    let tag=raw.get(at+4..at+8).context("Truncated BIFF tag")?.try_into()?;
+    if end>raw.len(){bail!("Truncated record");}
+    Ok((tag,at..end))
+}
+/// VPin 0.42 emits DPNT with a tag-only size followed by a separately
+/// terminated child stream. Accept explicit payload lengths too, only if the
+/// nested ENDB exactly matches that boundary. Never scan for magic bytes.
+fn point_end(raw:&[u8],start:usize,declared_end:usize)->Result<usize>{
+    let mut at=start;
+    let limit=if start==declared_end{raw.len()}else{declared_end};
+    while at<limit{
+        let (tag,r)=sized(raw,at)?;
+        if r.end>limit{bail!("Point record crosses declared boundary");}
+        if &tag==b"ENDB"{
+            if r.len()!=8||(start!=declared_end&&r.end!=declared_end){bail!("Noncanonical nested ENDB");}
+            return Ok(r.end);
+        }
+        if &tag==b"DPNT"||&tag==b"PNTS"{bail!("Unexpected nested point framing");}
+        at=r.end;
+    }
+    bail!("Missing nested ENDB")
+}
+/// Walk an item stream with bounded nested DPNT handling. Other records
+/// remain opaque, and malformed/unsupported framing fails closed.
+pub(crate) fn walk(raw:&[u8],mut visit:impl FnMut([u8;4],Range<usize>)->Result<()>)->Result<()>{
     u32_at(raw,0)?;
-    let mut at=4;let mut found=None;
+    let mut at=4;
     while at<raw.len(){
-        let size=u32_at(raw,at)? as usize;
-        if size<4{bail!("Invalid BIFF size");}
-        let end=at.checked_add(4).and_then(|v|v.checked_add(size)).context("BIFF overflow")?;
-        let tag=raw.get(at+4..at+8).context("Truncated BIFF tag")?;
-        if end>raw.len(){bail!("Truncated record");}
-        if tag==b"ENDB"{
-            if size!=4||end!=raw.len(){bail!("Noncanonical ENDB");}
-            return found.context("Required record absent");
+        let (tag,mut r)=sized(raw,at)?;
+        if &tag==b"DPNT"{r.end=point_end(raw,r.start+8,r.end)?;}
+        if &tag==b"ENDB"{
+            if r.len()!=8||r.end!=raw.len(){bail!("Noncanonical ENDB");}
+            return Ok(());
         }
-        if tag==wanted{
-            if found.is_some(){bail!("Duplicate record");}
-            found=Some(at..end);
-        }
-        at=end;
+        at=r.end;visit(tag,r)?;
     }
     bail!("Missing ENDB")
+}
+pub(crate) fn record(raw:&[u8],wanted:&[u8;4])->Result<Range<usize>>{
+    let mut found=None;
+    walk(raw,|tag,r|{
+        if &tag==wanted{
+            if found.is_some(){bail!("Duplicate record");}
+            found=Some(r);
+        }
+        Ok(())
+    })?;
+    found.context("Required record absent")
 }
 fn replace(raw:&[u8],tag:&[u8;4],old:&[u8],new:&[u8])->Result<Vec<u8>>{
     let r=record(raw,tag)?;
@@ -53,6 +86,22 @@ pub(crate) fn center(raw:&[u8],old:(f32,f32),new:(f32,f32))->Result<Vec<u8>>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn nested_marker_and_sized_point_framing_are_bounded()->Result<()>{
+        let mut raw=0u32.to_le_bytes().to_vec();
+        raw.extend(4u32.to_le_bytes());raw.extend(b"PNTS");
+        let start=raw.len();raw.extend(4u32.to_le_bytes());raw.extend(b"DPNT");
+        raw.extend(12u32.to_le_bytes());raw.extend(b"VCEN");raw.extend([0u8;8]);
+        raw.extend(4u32.to_le_bytes());raw.extend(b"ENDB");
+        let end=raw.len();raw.extend(4u32.to_le_bytes());raw.extend(b"ENDB");
+        assert_eq!(record(&raw,b"DPNT")?,start..end);
+        assert!(record(&raw,b"VCEN").is_err());
+        let mut sized=raw.clone();sized[start..start+4].copy_from_slice(&((end-start-4) as u32).to_le_bytes());
+        assert_eq!(record(&sized,b"DPNT")?,start..end);
+        sized[start..start+4].copy_from_slice(&((end-start-5) as u32).to_le_bytes());
+        assert!(record(&sized,b"DPNT").is_err());
+        raw.truncate(end);assert!(record(&raw,b"DPNT").is_err());Ok(())
+    }
     #[test]
     fn record_patch_roundtrip_and_rejection()->Result<()>{
         let mut raw=0u32.to_le_bytes().to_vec();

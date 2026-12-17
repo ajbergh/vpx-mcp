@@ -113,6 +113,8 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4: release MCP smoke now exercises initial mixed structural batch source publication, two-append conflict refusal, cumulative property/append readback, stale batch rejection and exact backup restoration. Updated tool inventory and geometry duplication documentation. CI pending.
 
+- PR #4 CI run 50118185397: Linux compiled successfully, 97 tests passed, three failed and one ignored; geometry point editing, duplication and reference assignment failed due to tag-only DPNT nested framing. Added shared structural walker that recognizes tag-only and exactly sized DPNT children, verifies nested terminators, and excludes nested fields from top-level lookups; reused by numeric, reference and geometry patchers. Added malformed/truncated framing regression. Revalidation pending.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.
