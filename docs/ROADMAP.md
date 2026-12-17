@@ -18,7 +18,7 @@ The [capability matrix](CAPABILITIES.md) is the current feature reference. The f
 
 ## Next development phase — comprehensive authoring and optimization
 
-The following are proposed priorities for the next implementation branch. They are not implemented until corresponding code, tests and CI evidence exist.
+PR #7 (`feature/comprehensive-authoring`) delivers initial implementations for priorities 1–9 and part of 11; remaining work is tracked below. All new validation is pending CI on the actual head. Tests include generated record preservation, staged sequence equivalence, 1072/1080 material removal, dependency refusal, and MCP rollback.
 
 | Priority | Work | Acceptance criteria |
 | ---: | --- | --- |

@@ -351,6 +351,35 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn modern_tail_removal_preserves_previous_rows_and_refuses_referenced_material()->Result<()>{
+        use crate::catalog_remove::{self,Kind};
+        let src=tempfile::tempdir()?;let a=tempfile::tempdir()?;let b=tempfile::tempdir()?;let out=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let mut t=vpx::read(&path)?;t.version=Version::new(1080);vpx::write(&path,&t)?;
+        let p=plan(&path,"source.vpx",&Edit{expected_source_sha256:change_plan::fingerprint(&path)?.sha256,
+            expected_material:None,material:spec("FirstGlass")})?;
+        apply(src.path(),a.path(),"first.vpx",&p,|_|Ok(()))?;
+        let first=a.path().join("first.vpx");
+        let p=plan(&first,"first.vpx",&Edit{expected_source_sha256:change_plan::fingerprint(&first)?.sha256,
+            expected_material:None,material:spec("UniqueTailGlass")})?;
+        apply(a.path(),b.path(),"second.vpx",&p,|_|Ok(()))?;
+        let second=b.path().join("second.vpx");let fp=change_plan::fingerprint(&second)?;
+        let e=catalog_remove::Edit{expected_source_sha256:fp.sha256.clone(),kind:Kind::Material,index:1,expected_name:"UniqueTailGlass".into()};
+        let plan=catalog_remove::plan(&second,"second.vpx",&e)?;
+        catalog_remove::apply(b.path(),out.path(),"removed.vpx",&plan,|_|Ok(()))?;
+        assert!(catalog_remove::matches_plan(&out.path().join("removed.vpx"),&plan)?);
+        let (expected,expected_streams)=apply_plan::snapshot(&first)?;
+        let (actual,actual_streams)=apply_plan::snapshot(&out.path().join("removed.vpx"))?;
+        assert_eq!(expected,actual);assert_eq!(expected_streams,actual_streams);
+        let referenced=b.path().join("referenced.vpx");
+        let mut t=vpx::read(&second)?;
+        let mut wall=vpin::vpx::gameitem::wall::Wall::default();wall.name="ReferenceWall".into();wall.top_material="UniqueTailGlass".into();
+        t.add_game_item(vpin::vpx::gameitem::GameItemEnum::Wall(wall));vpx::write(&referenced,&t)?;
+        let e=catalog_remove::Edit{expected_source_sha256:change_plan::fingerprint(&referenced)?.sha256,..e};
+        assert!(catalog_remove::plan(&referenced,"referenced.vpx",&e).is_err());
+        assert_eq!(change_plan::fingerprint(&second)?,fp);Ok(())
+    }
+    #[test]
     fn legacy_and_invalid_specs_refused()->Result<()> {
         let dir=tempfile::tempdir()?;let path=dir.path().join("legacy.vpx");vpx::new_minimal_vpx(&path)?;
         let mut e=Edit{expected_source_sha256:change_plan::fingerprint(&path)?.sha256,

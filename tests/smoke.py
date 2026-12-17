@@ -638,6 +638,33 @@ def check_structural_authoring(server, vpxtool):
                 'backup_directory': changed['backup_directory'], 'expected_current_sha256': digest(table),
                 'expected_backup_sha256': before, 'confirm_restore': True}})
             assert digest(table) == before
+            # Ordered timer creation and typed interval configuration, followed by reviewed rename.
+            before = digest(table)
+            index = c.call('vpx_table_summary', {'path': table.name})['stored_game_items']
+            steps = [
+                {'kind': 'item_append', 'edit': {'expected_source_sha256': before, 'kind': 'timer',
+                    'name': 'RoadmapClockUnique', 'x': 100.0, 'y': 200.0}},
+                step('typed_property', index=index, expected_name='RoadmapClockUnique',
+                     field='timer_interval', expected_value=100, new_value=250),
+            ]
+            timer_plan = c.call('vpx_plan_authoring_sequence', {'path': table.name, 'edit': {
+                'expected_source_sha256': before, 'steps': steps}})
+            timer_receipt = apply(timer_plan)
+            timer_hash = digest(table)
+            assert c.call('vpx_get_object_properties', {'path': table.name, 'index': index})['properties']['timer']['interval_ms'] == 250
+            rename = c.call('vpx_plan_rename_game_item', {'path': table.name, 'edit': {
+                'expected_source_sha256': timer_hash, 'index': index, 'expected_name': 'RoadmapClockUnique',
+                'new_name': 'RoadmapClockRenamed'}})
+            assert c.call('vpx_validate_rename_game_item_plan', {'path': table.name, 'plan': rename})['plan_id'] == rename['plan_id']
+            renamed = apply(rename)
+            props = c.call('vpx_get_object_properties', {'path': table.name, 'index': index})
+            assert props['properties']['timer']['interval_ms'] == 250
+            assert c.call('vpx_get_game_item', {'path': table.name, 'index': index})['name'] == 'RoadmapClockRenamed'
+            for receipt, expected in [(renamed, timer_hash), (timer_receipt, before)]:
+                c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                    'backup_directory': receipt['backup_directory'], 'expected_current_sha256': digest(table),
+                    'expected_backup_sha256': expected, 'confirm_restore': True}})
+                assert digest(table) == expected
             # Tail asset removal uses reviewed source backups and exact restoration.
             for kind, name in [('image', 'Texture'), ('sound', 'Bell')]:
                 before = digest(table)
