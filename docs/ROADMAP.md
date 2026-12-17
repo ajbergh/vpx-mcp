@@ -40,6 +40,8 @@ PR #7 was squash-merged at [8b935ae](https://github.com/ajbergh/vpx-mcp/commit/8
 
 ## Public beta release engineering
 
+PR #8's standard [CI 50173178060](https://github.com/ajbergh/vpx-mcp/actions/runs/50173178060) passed on all three platforms. The separate [release workflow run 50173135173](https://github.com/ajbergh/vpx-mcp/actions/runs/50173135173) failed before creating any jobs; startup diagnostic text was unavailable through the API. Explicit release-branch push validation and workflow linting are added to expose and prevent configuration failures. Packaging and compliance gates remain outstanding.
+
 See [release checklist](RELEASING.md) for the package, dependency, compatibility and publication gates. Major feature work is frozen for the first beta. The real-table, measured-performance and runtime evidence remains separately tracked; runtime certification is not a beta claim.
 
 ## Additional compatibility and distribution work

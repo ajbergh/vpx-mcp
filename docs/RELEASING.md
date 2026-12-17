@@ -19,7 +19,7 @@ Controlled VPX runtime testing is an outstanding separate acceptance gate for st
 
 ## CI workflow
 
-The Beta release validation workflow runs on relevant PR changes. No PR can publish a release. On merged main, open Actions → Beta release validation → Run workflow with publish unchecked to validate without publishing.
+The Beta release validation workflow runs on pushes to release branches; standard PR CI also lints workflow definitions. No branch push or PR can publish a release. On merged main, open Actions → Beta release validation → Run workflow with publish unchecked to validate without publishing.
 
 After the real-table gate and checklist are actually reviewed, dispatch on main with both publish and acceptance_reviewed checked. The workflow rebuilds and tests every native package, audits dependencies, generates the license notice and SBOM, executes both benchmarks on Linux, validates the checksum files, and publishes the prerelease only when all jobs pass. It refuses existing release/tag names. If a prior attempt left a tag or release, investigate rather than silently overwrite.
 

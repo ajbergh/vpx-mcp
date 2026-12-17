@@ -1,17 +1,8 @@
 name: Beta release validation
-on:
-  pull_request:
-    paths:
-      - '.github/workflows/release.yml'
-      - 'scripts/release_package.py'
-      - 'tests/test_release_package.py'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'src/**'
-      - 'about.*'
-      - 'docs/**'
-      - 'README.md'
-      - 'CHANGELOG.md'
+'on':
+  push:
+    branches:
+      - 'release/**'
   workflow_dispatch:
     inputs:
       publish:
@@ -112,7 +103,7 @@ jobs:
           if-no-files-found: error
   publish:
     needs: [compliance, package]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish && inputs.acceptance_reviewed
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true && inputs.acceptance_reviewed == true }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
