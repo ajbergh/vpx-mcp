@@ -405,6 +405,65 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,nam
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "opt-in generated authoring performance measurement"]
+    fn benchmark_independent_append_vs_sequence()->Result<()>{
+        use crate::sequence_plan::{self,Step as SequenceStep};
+        use std::time::Instant;
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;let assets=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        // Deterministic nonuniform media. No external tables or licensed
+        // content; output sizes and actual elapsed times are reported.
+        let png=assets.path().join("texture.png");
+        image::RgbImage::from_fn(1024,1024,|x,y|{
+            let mut v=x.wrapping_mul(374761393).wrapping_add(y.wrapping_mul(668265263));
+            v=(v^(v>>13)).wrapping_mul(1274126177);
+            image::Rgb([v as u8,(v>>8) as u8,(v>>16) as u8])
+        }).save(&png)?;
+        let before=change_plan::fingerprint(&path)?;
+        let media=change_plan::fingerprint(&png)?;
+        let mut steps=Vec::new();let mut ops=Vec::new();
+        let started=Instant::now();
+        for name in ["TextureA","TextureB","TextureC"]{
+            let edit=crate::asset_create::Edit{expected_source_sha256:before.sha256.clone(),asset_name:name.into(),
+                asset_path:"texture.png".into(),expected_asset_sha256:media.sha256.clone()};
+            ops.push(Operation::AssetAppend(crate::asset_create::plan_at(&path,"source.vpx",assets.path(),&edit)?));
+            steps.push(SequenceStep::AssetAppend(edit));
+        }
+        for i in 0..5{
+            let edit=crate::item_create::Edit{expected_source_sha256:before.sha256.clone(),kind:crate::item_create::Kind::Kicker,
+                name:format!("Kicker{i}"),x:100.0+50.0*i as f32,y:200.0};
+            ops.push(Operation::ItemAppend(crate::item_create::plan(&path,"source.vpx",&edit)?));
+            steps.push(SequenceStep::ItemAppend(edit));
+        }
+        let batch=batch_plan::plan_at(&path,"source.vpx",&ops,Some(assets.path()))?;
+        let batch_plan_ms=started.elapsed().as_millis();
+        let started=Instant::now();
+        let batch_receipt=apply(src.path(),out.path(),Some(assets.path()),"batch.vpx",&batch,|_|Ok(()))?;
+        let batch_apply_ms=started.elapsed().as_millis();
+        let started=Instant::now();
+        let sequence=sequence_plan::plan_at(&path,"source.vpx",&sequence_plan::Edit{
+            expected_source_sha256:before.sha256.clone(),steps},Some(assets.path()))?;
+        let sequence_plan_ms=started.elapsed().as_millis();
+        let started=Instant::now();
+        sequence_plan::apply(src.path(),out.path(),Some(assets.path()),"sequence.vpx",&sequence,|_|Ok(()))?;
+        let sequence_apply_ms=started.elapsed().as_millis();
+        let batch_state=sequence_plan::state(&out.path().join("batch.vpx"))?;
+        let sequence_state=sequence_plan::state(&out.path().join("sequence.vpx"))?;
+        assert_eq!(batch_state,sequence_state);
+        assert_eq!(batch_receipt.execution_strategy,"single_copy_append");
+        assert_eq!(change_plan::fingerprint(&path)?,before);
+        println!("{}",serde_json::json!({
+            "fixture":"generated_3_images_5_kickers","operations":8,"source_bytes":before.bytes,
+            "media_bytes":media.bytes,"batch_output_bytes":batch_receipt.output.bytes,
+            "sequence_output_bytes":change_plan::fingerprint(&out.path().join("sequence.vpx"))?.bytes,
+            "batch_plan_ms":batch_plan_ms,"batch_apply_ms":batch_apply_ms,
+            "sequence_plan_ms":sequence_plan_ms,"sequence_apply_ms":sequence_apply_ms,
+            "logical_state_sha256":batch_state,"logical_states_equal":true,
+            "runtime_tested":false
+        }));
+        Ok(())
+    }
+    #[test]
     fn append_single_copy_preserves_catalogs_and_rejects_stale_media()->Result<()>{
         let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;let assets=tempfile::tempdir()?;
         let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
