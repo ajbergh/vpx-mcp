@@ -1,15 +1,21 @@
 # Engineering roadmap
 
+## Project scope
+
+VPX MCP is an independent, general-purpose Visual Pinball inspection and authoring project. Development targets VPX tables, standard media formats and MCP-compatible clients without requiring any particular external table generator or asset extraction workflow. Project-specific adapters are outside the current roadmap.
+
+**Validated baseline:** PR #1 was squash-merged into main at `dffdacef` after all Windows, Linux and macOS jobs passed (CI run `49954562013`). The baseline includes 47 read-only MCP tools and local operator-controlled script/property transactions. Asset replacement remains preview-only. Licensed real-table and runtime compatibility testing are still release gates.
+
 ## Milestone 0 — Initial read-only prototype (lockfile committed; release gates remain)
 
-- The 38-tool revision fd48e0f passed all Windows/Linux/macOS unit, release-build and protocol checks (49938138150). The 41-tool local copy prototype a4dcd95 passed complete Linux and Windows jobs (49943224940), including generated VPX copy-edit tests; macOS was queued at inspection. Committed the exact CI-generated Cargo.lock in 4e6253d (234 packages, SHA-256 e37dba5209657ea1761de7a22c6fa8299994598f07dbcfa7be5d258e6f57994a) after independent checksum verification. Removed temporary dependency-generation/transfer steps and require --locked in CI. Latest locked revision still needs full validation. Licensed real-table testing remains a release gate.
+- The 38-tool revision fd48e0f passed all Windows/Linux/macOS unit, release-build and protocol checks (49938138150). The 41-tool local copy prototype a4dcd95 passed complete Linux and Windows jobs (49943224940), including generated VPX copy-edit tests; macOS was queued at inspection. Committed the exact CI-generated Cargo.lock in 4e6253d (234 packages, SHA-256 e37dba5209657ea1761de7a22c6fa8299994598f07dbcfa7be5d258e6f57994a) after independent checksum verification. Removed temporary dependency-generation/transfer steps and require --locked in CI. The merged locked baseline passed full cross-platform CI. Licensed real-table testing remains a release gate.
 
 - Native Rust stdio server, strongly typed tools, configurable trusted CLI backend.
 - Table discovery, metadata, script, game items, assets, verification, audit, semantic comparison, optimization preview.
 - Path validation, allowlisted operations, time/output limits, no arbitrary shell, no mutation.
 - Acceptance: all platforms build, all protocol smoke tests pass against pinned upstream, generated `Cargo.lock` committed, version/feature matrix documented, manual verification with at least three licensed or user-owned real tables. Never include commercial table assets in fixtures.
 
-## Milestone 1 — Native structured inspection (native catalogs, static graph, lexical script analysis and process isolation implemented; latest CI pending)
+## Milestone 1 — Native structured inspection (implemented; merged baseline CI passed)
 
 - First slice: selective VPin summary, script paging and literal search, with versioned structured results and unit/protocol tests. No table writes.
 
@@ -49,11 +55,18 @@
 - Version-aware audio, texture and script compatibility rules for 10.8/10.9 and standalone/mobile, including conservative optimization policies.
 - Analyze DOF, B2S, PinMAME, FlexDMD and external dependencies; no blind remediation of cabinet settings. Document static-analysis limits.
 
-## Milestone 4 — Ecosystem / Spike2-VPX
+## Milestone 4 — Standalone table authoring and distribution
 
-- Independent adapter for Spike2-VPX-generated asset manifests. Match named images, sound files, and table objects; validate asset mapping before authoring changes.
+- General-purpose asset mapping manifests using standard image/audio files and named VPX assets and objects. Validate mappings independently of how source media was produced.
 - Table creation via minimal templates, deterministic asset insertion, semantic diff and reviewable script edits. Preserve licensing and attribution for source assets.
 - Community release workflow, signed hashes, Windows/macOS/Linux binaries, example agent workflows and contributor documentation.
+
+## Next development priorities
+
+1. Selective image and sound stream replacement through the existing local approval workflow, with exact metadata preservation, input fingerprints, typed readback and no-clobber publication.
+2. Licensed real-table inspection and copy-edit regression; expand compatibility only when validated.
+3. Global table property editing and reviewed multi-operation transactions.
+4. Native table creation, asset insertion, and standalone distribution.
 
 ## Design principles
 

@@ -1,10 +1,10 @@
 # VPX MCP
 
-Local Model Context Protocol server for AI-assisted Visual Pinball table inspection, diagnostics and development. The initial release candidate is an **inspection-only prototype**: no edits, script execution, launch, or asset replacement are exposed.
+Independent, general-purpose Model Context Protocol server for AI-assisted Visual Pinball table inspection, diagnostics and development. All MCP tools are read-only; experimental script and numeric object-property editing is available separately through explicit local operator transactions. No dependency on any particular table generator or asset extraction project.
 
 ## Status
 
-This starter source implements 47 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The initial source was prepared without a Rust compiler in the authoring environment; compile and run the included tests before use. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+The project implements 47 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -22,7 +22,7 @@ cargo build --release --locked
 cargo test --locked
 ```
 
-For a reproducible build, commit the generated `Cargo.lock` after the first successful dependency resolution, and switch CI to `--locked`. The initial archive does not include an unverified lockfile.
+The repository includes `Cargo.lock`; CI enforces `--locked` builds and tests.
 
 If installing VPXTool from source for matching command support:
 
@@ -306,7 +306,7 @@ The initial allowlist contains 13 numeric properties: flipper strength, mass, el
 
 ### Asset replacement previews (no asset writes)
 
-Set `VPX_ASSETS_ROOT` explicitly to an existing trusted directory containing replacement media (for example, exported Spike2-VPX assets). Relative paths use forward slashes; traversal, absolute paths and escapes from the canonical root are refused. This optional configuration is not needed for existing tools. Use `vpx_inspect_replacement_asset` to obtain the candidate's file SHA-256, payload SHA-256 and format metadata. Then call the image or sound planner with the current table fingerprint, index and exact asset name, replacement relative path and expected replacement fingerprint.
+Set `VPX_ASSETS_ROOT` explicitly to an existing trusted directory containing replacement media (for example, your own textures and sound files). Relative paths use forward slashes; traversal, absolute paths and escapes from the canonical root are refused. This optional configuration is not needed for existing tools. Use `vpx_inspect_replacement_asset` to obtain the candidate's file SHA-256, payload SHA-256 and format metadata. Then call the image or sound planner with the current table fingerprint, index and exact asset name, replacement relative path and expected replacement fingerprint.
 
 ```json
 {"path":"MyTable.vpx","edit":{"expected_source_sha256":"<table SHA-256>","index":12,"expected_name":"PlayfieldTexture","replacement_path":"textures/playfield.png","expected_replacement_sha256":"<replacement SHA-256>"}}
