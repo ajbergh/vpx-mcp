@@ -18,7 +18,7 @@ The [capability matrix](CAPABILITIES.md) is the current feature reference. The f
 
 ## Next development phase — comprehensive authoring and optimization
 
-PR #7 (`feature/comprehensive-authoring`) delivers initial implementations for priorities 1–9 and part of 11; remaining work is tracked below. All new validation is pending CI on the actual head. Tests include generated record preservation, staged sequence equivalence, 1072/1080 material removal, dependency refusal, and MCP rollback.
+PR #7 (`feature/comprehensive-authoring`) delivers initial implementations for priorities 1–12; remaining work is tracked below. All new validation is pending CI on the actual head. Tests include generated record preservation, staged sequence equivalence, 1072/1080 material removal, dependency refusal, and MCP rollback.
 
 | Priority | Work | Acceptance criteria |
 | ---: | --- | --- |
@@ -32,7 +32,7 @@ PR #7 (`feature/comprehensive-authoring`) delivers initial implementations for p
 | 8 | Table-wide mesh complexity audit (implemented as paginated scan; CI pending) | Bounded per-object metrics, aggregate counts/size and prioritized diagnostics; separate index topology from spatial welding and collision validity. |
 | 9 | Mesh optimization previews (exact dedup/unused candidate; CI pending) | Deterministic, reviewable deduplication/repair estimates; preserve UV/normal seams, winding, material and geometry semantics; no unapproved modification. |
 | 10 | GLTF/GLB import (restricted single identity-node static subset implemented; generated GLB fixture test added; CI pending) | Bounded self-contained static subset, explicit coordinate/material policy, no implicit external fetch; deterministic native encoding and preservation tests. |
-| 11 | Broader rendering/physics fields (partial: targets, decals, timer; CI pending) | Typed allowlists, explicit record layout, coupled-value validation, exact byte preservation. |
+| 11 | Broader rendering/physics fields (147 numeric fields including 16 additional flipper/bumper/light/kicker/primitive fields; coupled geometry coverage remains limited; CI pending) | Typed allowlists, explicit record layout, coupled-value validation, exact byte preservation. |
 | 12 | Table-wide consistency audit (combined static report and bounded control-point policy diagnostics implemented; CI pending) | Combine stored geometry, catalog/reference and script evidence without claiming runtime equivalence; actionable diagnostics with source identity. |
 | 13 | Licensed real-table regression | Run inspection and copy-only regressions on at least three trusted licensed/user-owned fixtures; report sanitized evidence, never commit restricted content. |
 | 14 | Performance measurement | Run the opt-in generated benchmark on supported hosts; capture plan/apply timing, sizes, host details and logical-state equality. |

@@ -62,9 +62,9 @@ Read-only inspection can parse other layouts supported by pinned VPin or VPXTool
 | hit target | 14 | 4 | 3 |
 | timer | 0 | 2 | 0 |
 | decal | 3 | 0 | 3 |
-| **Total** | **131** | **31** | **35** |
+| **Total** | **147** | **31** | **35** |
 
-197 combined object fields: 131 numeric (stored f32), 27 Boolean, three RGB, one signed integer and 35 references. Numeric/typed discovery: `vpx_get_editable_properties`. Reference eligibility: exact existing explicit record, matching type, name, source and catalog destination. Reference names use the schema enum rather than arbitrary property paths. Bounds are conservative tool policy and not runtime recommendations. RGB values are JSON triplets; material colors instead use packed 0xRRGGBB.
+213 combined object fields: 147 numeric (stored f32), 27 Boolean, three RGB, one signed integer and 35 references. Numeric/typed discovery: `vpx_get_editable_properties`. Reference eligibility: exact existing explicit record, matching type, name, source and catalog destination. Reference names use the schema enum rather than arbitrary property paths. Bounds are conservative tool policy and not runtime recommendations. RGB values are JSON triplets; material colors instead use packed 0xRRGGBB.
 
 ### Flipper
 
