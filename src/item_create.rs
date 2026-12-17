@@ -71,11 +71,13 @@ fn valid_name(s:&str)->bool{
     !s.is_empty()&&s.len()<=31&&s.as_bytes()[0].is_ascii_alphabetic()
         &&s.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'_')
 }
-pub(crate) fn generate(kind:Kind,name:&str,x:f32,y:f32)->Result<(u32,String,Vec<u8>)>{
+pub(crate) fn generate(kind:Kind,name:&str,x:f32,y:f32,version:u32)->Result<(u32,String,Vec<u8>)>{
+    if !matches!(version,1072|1080){bail!("Unsupported object authoring format");}
     let dir=tempfile::tempdir()?;
     let path=dir.path().join("template.vpx");
     vpx::new_minimal_vpx(&path)?;
     let mut table=vpx::read(&path)?;
+    table.version=vpx::version::Version::new(version);
     let item=match kind{
         Kind::Flipper=>{let mut v=Flipper::default();v.name=name.into();v.center.x=x;v.center.y=y;GameItemEnum::Flipper(v)}
         Kind::Bumper=>{let mut v=Bumper::default();v.name=name.into();v.center.x=x;v.center.y=y;GameItemEnum::Bumper(v)}
@@ -156,8 +158,8 @@ fn plan_internal(path:&Path,relative:&str,edit:&Edit,geometry:Option<&crate::geo
     table_plan::patch_u32(&raw,b"SEDT",data.gameitems_size,data.gameitems_size+1)?;
     let (generated_version,item_type,generated)=match (geometry,generated_override){
         (_,Some(raw))=>raw,
-        (Some(shape),None)=>crate::geometry::generate(shape,&edit.name)?,
-        (None,None)=>generate(edit.kind,&edit.name,edit.x,edit.y)?,
+        (Some(shape),None)=>crate::geometry::generate(shape,&edit.name,version)?,
+        (None,None)=>generate(edit.kind,&edit.name,edit.x,edit.y,version)?,
     };
     if generated_version!=version{bail!("Source format version differs from pinned default authoring template");}
     if change_plan::fingerprint(path)?!=source{bail!("Source changed during planning");}
@@ -239,9 +241,9 @@ pub fn plan_duplicate(path:&Path,relative:&str,e:&DuplicateEdit)->Result<Plan>{
     Ok(p)
 }
 pub(crate) fn generate_for_plan(path:&Path,p:&Plan)->Result<(u32,String,Vec<u8>)>{
-    if let Some(shape)=&p.geometry{return crate::geometry::generate(shape,&p.item_name);}
+    if let Some(shape)=&p.geometry{return crate::geometry::generate(shape,&p.item_name,p.version);}
     match &p.duplicate_origin{
-        None=>generate(p.kind,&p.item_name,p.x,p.y),
+        None=>generate(p.kind,&p.item_name,p.x,p.y,p.version),
         Some(origin)=>{
             let (kind,item_type,raw,hash)=duplicate_stream(path,origin.index,&origin.name,&p.item_name,p.x,p.y)?;
             if kind!=p.kind||hash!=origin.stream_sha256{bail!("Original duplicate stream changed");}
@@ -363,6 +365,29 @@ mod tests{
             assert_eq!(validate_plan(&path,"source.vpx",&p)?.plan_id,p.plan_id);
         }
         assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
+    }
+    #[test]
+    fn format_1080_item_and_geometry_append_preserve_version_and_other_streams()->Result<()>{
+        use crate::geometry::{Shape,Point};
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;let next=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let mut t=vpx::read(&path)?;t.version=vpx::version::Version::new(1080);vpx::write(&path,&t)?;
+        let before=change_plan::fingerprint(&path)?;
+        let p=plan(&path,"source.vpx",&Edit{expected_source_sha256:before.sha256.clone(),
+            kind:Kind::Flipper,name:"Flipper1080".into(),x:100.0,y:200.0})?;
+        assert_eq!(p.version,1080);
+        crate::apply_item::apply(src.path(),out.path(),"first.vpx",&p,|_|Ok(()))?;
+        let first=out.path().join("first.vpx");assert!(crate::apply_item::matches_plan(&first,&p)?);
+        let first_fp=change_plan::fingerprint(&first)?;
+        let q=plan_geometry(&first,"first.vpx",&crate::geometry::Edit{expected_source_sha256:first_fp.sha256.clone(),
+            name:"Wall1080".into(),geometry:Shape::Wall{points:vec![Point{x:100.0,y:100.0},Point{x:200.0,y:100.0},
+                Point{x:200.0,y:200.0}],height_bottom:0.0,height_top:50.0,collidable:true}})?;
+        crate::apply_item::apply(out.path(),next.path(),"second.vpx",&q,|_|Ok(()))?;
+        let second=next.path().join("second.vpx");assert!(crate::apply_item::matches_plan(&second,&q)?);
+        assert_eq!(vpx::open(&second)?.read_version()?.u32(),1080);
+        assert_eq!(apply_property::read_item_at(&first,0)?,apply_property::read_item_at(&second,0)?);
+        assert_eq!(change_plan::fingerprint(&path)?,before);assert_eq!(change_plan::fingerprint(&first)?,first_fp);
+        assert!(generate(Kind::Flipper,"Unsupported",100.0,100.0,1090).is_err());Ok(())
     }
     #[test]
     fn deterministic_append_preview_for_each_kind()->Result<()>{

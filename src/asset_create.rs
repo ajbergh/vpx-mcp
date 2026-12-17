@@ -47,12 +47,14 @@ fn import_name(name:&str,media:&Media)->String{
         Media::Image{..}=>"jpg",Media::Sound{..}=>"wav"};
     format!("{name}.{ext}")
 }
-pub(crate) fn generate(assets:&Path,name:&str,input:&Replacement)->Result<(u32,Kind,Vec<u8>)>{
+pub(crate) fn generate(assets:&Path,name:&str,input:&Replacement,version:u32)->Result<(u32,Kind,Vec<u8>)>{
+    if !matches!(version,1072|1080){bail!("Unsupported asset authoring format");}
     let payload=apply_asset::reviewed_payload(assets,input)?;
     let dir=tempfile::tempdir()?;
     let path=dir.path().join("template.vpx");
     vpx::new_minimal_vpx(&path)?;
     let mut table=vpx::read(&path)?;
+    table.version=vpx::version::Version::new(version);
     let filename=import_name(name,&input.media);
     let kind=match &input.media{
         Media::Image{width,height,transparent_pixels,..}=>{
@@ -113,7 +115,7 @@ pub(crate) fn plan_at(path:&Path,relative:&str,assets:&Path,e:&Edit)->Result<Pla
     let version=f.read_version()?.u32();
     let d=f.read_gamedata()?;
     if d.locked.unwrap_or(0)&1!=0{bail!("Table editor-locked");}
-    let (generated_version,kind,generated)=generate(assets,&e.asset_name,&media_input)?;
+    let (generated_version,kind,generated)=generate(assets,&e.asset_name,&media_input,version)?;
     if version!=generated_version{bail!("Source version differs from pinned media template");}
     let (count,names):(u32,Vec<String>)=match kind{
         Kind::Image=>(d.images_size,f.read_images()?.into_iter().map(|i|i.name).collect()),

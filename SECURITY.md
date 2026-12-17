@@ -95,3 +95,5 @@ Single-copy numeric batches are limited to validated fixed-width object/global p
 Invisible polygon trigger edits/duplication require an exact canonical stored center equal to the point mean and patch that center together with nested points; other trigger shapes and rounding mismatches are refused.
 
 Point topology changes require unlocked auto-textured non-slingshot points, exact reviewed source/count and canonical removed child bytes. Retained point records are never reserialized. Runtime geometry and texture interpolation are not certified.
+
+Object/geometry/media append generation is restricted to exact source format 1072 or 1080, using version-matched isolated templates. This is not source version conversion or a claim of runtime compatibility.

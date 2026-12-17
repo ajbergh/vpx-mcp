@@ -133,6 +133,8 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4 follow-up: use public VPin minimal-table writer for isolated canonical point generation (upstream BIFF module is crate-private), verify the generated point before splicing, and exercise center-coupled trigger source edits/duplication/restore in MCP smoke. Updated older README restrictions. CI pending.
 
+- PR #4: version-matched isolated template generation for default objects, custom geometry and embedded image/sound appends (1072/1080). Apply regenerates against reviewed version; source Version stream is preserved and unsupported versions fail closed. Rust 1080 object/geometry/image copy tests added; 1080 sound and licensed real-table/runtime compatibility still pending. CI pending.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.

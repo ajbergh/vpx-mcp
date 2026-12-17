@@ -152,10 +152,12 @@ fn intersects(a:Point,b:Point,c:Point,d:Point)->bool{
     (o1==0.0&&on(a,b,c))||(o2==0.0&&on(a,b,d))||(o3==0.0&&on(c,d,a))||(o4==0.0&&on(c,d,b))
         ||(((o1>0.0&&o2<0.0)||(o1<0.0&&o2>0.0))&&((o3>0.0&&o4<0.0)||(o3<0.0&&o4>0.0)))
 }
-pub(crate) fn generate(shape:&Shape,name:&str)->Result<(u32,String,Vec<u8>)>{
+pub(crate) fn generate(shape:&Shape,name:&str,version:u32)->Result<(u32,String,Vec<u8>)>{
+    if !matches!(version,1072|1080){bail!("Unsupported geometry authoring format");}
     shape.validate()?;
     let dir=tempfile::tempdir()?;let path=dir.path().join("geometry.vpx");
     vpx::new_minimal_vpx(&path)?;let mut t=vpx::read(&path)?;
+    t.version=vpx::version::Version::new(version);
     let item=shape.item(name);let item_type=item.type_name();
     t.add_game_item(item);vpx::write(&path,&t)?;
     let raw=crate::apply_property::read_item_at(&path,0)?;
@@ -228,7 +230,7 @@ mod tests {
             Shape::Rubber{points:pts(),height:25.0,thickness:8,smooth:true,collidable:true},
             Shape::Trigger{points:pts(),hit_height:50.0,enabled:true}];
         for s in shapes {
-            let (_,_,raw)=generate(&s,"TestGeometry")?;
+            let (_,_,raw)=generate(&s,"TestGeometry",1072)?;
             assert!(s.matches(&vpx::gameitem::read(&raw)?,"TestGeometry"));
         }
         let mut p=pts();p.swap(1,2);
