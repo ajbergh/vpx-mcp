@@ -293,7 +293,7 @@ struct DuplicateItemRequest { path: String, edit: item_create::DuplicateEdit }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct ReferenceRequest { path: String, edit: reference_edit::Edit }
+struct AssignReferenceRequest { path: String, edit: reference_edit::Edit }
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ValidateReferenceRequest { path: String, plan: reference_edit::Plan }
@@ -628,7 +628,7 @@ impl VpxServer {
     }
 
     #[tool(description = "Preview assigning an existing uniquely named embedded image or rendering material to a supported explicit object field. Requires exact current value and source hash; absent BIFF tags are refused. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_plan_assign_reference(&self, Parameters(req): Parameters<ReferenceRequest>) -> Result<Json<reference_edit::Plan>, ErrorData> {
+    async fn vpx_plan_assign_reference(&self, Parameters(req): Parameters<AssignReferenceRequest>) -> Result<Json<reference_edit::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanReference(req.edit)).await
     }
 
