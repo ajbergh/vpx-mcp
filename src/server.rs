@@ -1,4 +1,4 @@
-use crate::{asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -171,6 +171,20 @@ struct ValidateAssetPlanRequest {
 struct ReplacementRequest {
     /// Relative PNG, JPEG or WAV path under VPX_ASSETS_ROOT.
     path: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct TablePropertyRequest {
+    path: String,
+    edit: table_plan::Edit,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateTablePropertyRequest {
+    path: String,
+    plan: table_plan::Plan,
 }
 
 #[derive(Clone)]
@@ -368,6 +382,16 @@ impl VpxServer {
     #[tool(description = "Recompute a read-only image/sound replacement preview against both current inputs. Rejects stale or modified manifests; no apply authorization.", annotations(read_only_hint = true))]
     async fn vpx_validate_asset_plan(&self, Parameters(req): Parameters<ValidateAssetPlanRequest>) -> Result<Json<PlanValidation>, ErrorData> {
         self.native_read(req.path, NativeOp::ValidateAssetPlan(req.plan)).await
+    }
+
+    #[tool(description = "Preview a single global stored physics property change: gravity_internal, friction, elasticity, elastic_falloff, slope_min_deg, slope_max_deg or global_difficulty. Requires exact source SHA-256 and expected f32 value. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_table_property_edit(&self, Parameters(req): Parameters<TablePropertyRequest>) -> Result<Json<table_plan::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanTableProperty(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a global table property preview against the current source. Reject stale or changed manifests. No write or approval authorization.", annotations(read_only_hint = true))]
+    async fn vpx_validate_table_property_plan(&self, Parameters(req): Parameters<ValidateTablePropertyRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateTableProperty(req.plan)).await
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]
