@@ -363,9 +363,57 @@ def check_source_write(server, vpxtool):
             assert digest(table) == receipt['updated']['sha256']
             assert set(root.iterdir()) == {table}
             assert set(backups.iterdir()) == {backup}
+            page = client.call('vpx_list_backups', {'path': table.name, 'query': {'limit': 1}})
+            assert page['total_matching'] == 1 and page['entries'][0]['root_bound']
+            info = client.call('vpx_inspect_backup', {'path': table.name, 'backup_directory': backup.name})
+            assert info['restore_eligible'] and info['current_relation'] == 'matches_candidate'
+            assert info['original_mac_verified'] and info['candidate_mac_verified']
+            client.call('vpx_inspect_backup', {'path': table.name, 'backup_directory': '../outside'}, expect_error=True)
+            restore = {'path': table.name, 'request': {'backup_directory': backup.name,
+                'expected_current_sha256': receipt['updated']['sha256'],
+                'expected_backup_sha256': before, 'confirm_restore': True}}
+            denied = {**restore, 'request': {**restore['request'], 'confirm_restore': False}}
+            client.call('vpx_restore_backup', denied, expect_error=True)
+            wrong = {**restore, 'request': {**restore['request'], 'expected_current_sha256': '0' * 64}}
+            client.call('vpx_restore_backup', wrong, expect_error=True)
+            assert digest(table) == receipt['updated']['sha256']
         finally:
             client.close()
-    print('PASS: source write opt-in, destructive annotation, mandatory backup, readback and stale-plan refusal')
+        client = connect(env)
+        try:
+            assert client.call('vpx_inspect_backup', {'path': table.name, 'backup_directory': backup.name})['restore_eligible']
+            client.call('vpx_restore_backup', restore, expect_error=True)
+        finally:
+            client.close()
+        client = connect(enabled)
+        try:
+            recovered = client.call('vpx_restore_backup', restore)
+            assert recovered['mac_verified'] and recovered['restored']['sha256'] == before == digest(table)
+            assert client.call('vpx_get_table_settings', {'path': table.name})['friction'] == old
+            client.call('vpx_restore_backup', restore, expect_error=True)
+            undo_id = recovered['backup_directory']
+            undo_info = client.call('vpx_inspect_backup', {'path': table.name, 'backup_directory': undo_id})
+            assert undo_info['restore_eligible']
+            redo = {'path': table.name, 'request': {'backup_directory': undo_id,
+                'expected_current_sha256': before, 'expected_backup_sha256': receipt['updated']['sha256'],
+                'confirm_restore': True}}
+            redone = client.call('vpx_restore_backup', redo)
+            assert redone['restored']['sha256'] == receipt['updated']['sha256'] == digest(table)
+            page = client.call('vpx_list_backups', {'path': table.name, 'query': {'limit': 1}})
+            assert page['total_matching'] == 3 and page['next_index'] == 1
+            later = client.call('vpx_list_backups', {'path': table.name, 'query': {'start_index': 1, 'limit': 2}})
+            assert len(later['entries']) == 2 and later['next_index'] is None
+            assert len({page['entries'][0]['backup_directory'], *[e['backup_directory'] for e in later['entries']]}) == 3
+            (backup / 'original.vpx').write_bytes(b'corrupt')
+            invalid = client.call('vpx_inspect_backup', {'path': table.name, 'backup_directory': backup.name})
+            assert not invalid['original_matches_record'] and not invalid['restore_eligible']
+            client.call('vpx_restore_backup', restore, expect_error=True)
+            assert digest(table) == receipt['updated']['sha256']
+            assert set(root.iterdir()) == {table}
+            assert len(list(backups.iterdir())) == 3
+        finally:
+            client.close()
+    print('PASS: source writes, backups, verified restore/redo, disabled writes, pagination and corrupt backup refusal')
 
 
 def main():
