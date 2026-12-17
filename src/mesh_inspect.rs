@@ -150,6 +150,48 @@ pub fn inspect(path:&Path,q:&Query)->Result<Page>{
     if change_plan::fingerprint(path)?!=page.source{bail!("Source changed during inspection");}
     Ok(page)
 }
+/// Read-only OBJ text pages. Caller concatenates all vertex pages first,
+/// followed by all triangle pages, binding every request to one source.
+#[derive(Debug,Serialize,Deserialize,JsonSchema)]
+pub struct ObjPage{
+    pub schema_version:u32,pub source:Fingerprint,pub index:usize,pub item_name:String,
+    pub part:Part,pub start:usize,pub next_start:Option<usize>,pub total:usize,
+    pub obj_text:String,pub vertex_bytes_sha256:String,pub index_bytes_sha256:String,
+    pub animation_frames:usize,pub coordinate_policy:String,
+}
+pub fn obj_page(path:&Path,q:&Query)->Result<ObjPage>{
+    use std::fmt::Write as _;
+    if q.expected_source_sha256.is_none(){bail!("OBJ export requires exact source SHA-256");}
+    let part=q.part.context("Choose vertices or triangles for OBJ export")?;
+    let p=inspect(path,q)?;
+    let summary=p.summary.context("Primitive has no embedded mesh")?;
+    let mut text=String::new();
+    let total=match part{
+        Part::Vertices=>{
+            if p.start==0{text.push_str("# VPX MCP static base mesh; native coordinates converted to OBJ\n");}
+            for v in p.vertices{
+                let [x,y,z]=v.position;let [nx,ny,nz]=v.normal;let [u,tv]=v.uv;
+                // f32 display round-trips finite components. Compute the V
+                // flip in f64 to avoid unnecessary second f32 rounding.
+                writeln!(&mut text,"v {x} {y} {}",-z)?;
+                writeln!(&mut text,"vt {u} {}",1.0-f64::from(tv))?;
+                writeln!(&mut text,"vn {nx} {ny} {}",-nz)?;
+            }
+            summary.vertices
+        }
+        Part::Triangles=>{
+            for t in p.triangles{
+                let [a,b,c]=t.vertices.map(|i|i+1);
+                writeln!(&mut text,"f {c}/{c}/{c} {b}/{b}/{b} {a}/{a}/{a}")?;
+            }
+            summary.triangles
+        }
+    };
+    Ok(ObjPage{schema_version:1,source:p.source,index:p.index,item_name:p.item_name,part,start:p.start,
+        next_start:p.next_start,total,obj_text:text,vertex_bytes_sha256:summary.vertex_bytes_sha256,
+        index_bytes_sha256:summary.index_bytes_sha256,animation_frames:summary.animation_frames,
+        coordinate_policy:"vpx_to_obj_reflect_z_flip_v_reverse_winding_base_mesh_only".into()})
+}
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -173,6 +215,14 @@ mod tests{
         assert_eq!(summary.degenerate_triangles,0);assert_eq!(page.next_start,Some(3));assert_eq!(page.vertices[0].position,[1.,0.,0.]);
         q.part=Some(Part::Triangles);q.start=Some(0);
         assert_eq!(inspect(&path,&q)?.triangles[0].vertices,[0,1,2]);
+        let face=obj_page(&path,&q)?;assert_eq!(face.obj_text,"f 3/3/3 2/2/2 1/1/1\n");
+        q.part=Some(Part::Vertices);q.limit=Some(2);
+        let first=obj_page(&path,&q)?;assert_eq!(first.next_start,Some(2));assert!(first.obj_text.contains("v 0 0 -0\nvt 0 1\nvn 0 0 -1\n"));
+        q.start=Some(2);let second=obj_page(&path,&q)?;assert_eq!(second.next_start,None);
+        let obj=dir.path().join("export.obj");std::fs::write(&obj,format!("{}{}{}",first.obj_text,second.obj_text,face.obj_text))?;
+        let imported=crate::mesh_asset::load(dir.path(),"export.obj")?;
+        assert_eq!(imported.summary.triangles,1);assert_eq!(imported.summary.vertices,3); // unused vertex is discarded by importer
+        q.expected_source_sha256=None;assert!(obj_page(&path,&q).is_err());
         q.limit=Some(257);assert!(inspect(&path,&q).is_err());
         assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
     }

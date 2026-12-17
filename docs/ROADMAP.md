@@ -156,6 +156,7 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 - Ordinary playfield flasher geometry creation/edit/topology/duplication and conservative tail removal, markerless DPNT, first-point anchor, exclude special display/linked/backglass and deprecated center layouts. Generated create/edit/clone/removal regression. Six editable geometry and thirteen object lifecycle types. CI pending.
 - Extended object references with two flasher image slots and nine named surface fields, exact wall-only target/clear semantics and existing dependency refusal; generated assign/clear/reverse-byte and referenced-wall removal test. 30 reference fields, 169 combined object fields. CI pending.
 - Native existing primitive mesh summary and paginated vertex/triangle inspection: compressed/uncompressed, 16/32-bit indices, exact native buffer hashes, bounds and index-topology diagnostics, bounded inflation and source identity. Generated native fixture and imported-mesh MCP readback tests. One read-only tool (95 total). CI pending.
+- Read-only source-bound OBJ page export with inverse coordinate/winding conversion, native hash evidence, deterministic page assembly and no filesystem writes; generated export/reimport and MCP pagination tests. 96 tools. Base geometry only, not byte-identical reimport or animation/material export. CI pending.
 - Next: single-copy dependent structural optimization, broader mesh and geometry layout support, licensed real-table regression and performance measurements.
 
 ### Remaining authoring milestones
