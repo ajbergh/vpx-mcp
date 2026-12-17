@@ -47,8 +47,12 @@ fn material_patch(path:&Path,raw:&[u8],name:&str,index:usize)->Result<Vec<u8>>{
     let (expected_mate,expected_phma)=match version.u32(){
         1072=>{
             if d.materials.is_some()||!matr.is_empty(){bail!("Mixed legacy material representation");}
-            let mut t=GameData::default();t.materials_size=1;t.materials_old=vec![d.materials_old[index].clone()];
-            t.materials_physics_old=Some(vec![physics[index].clone()]);t.materials=None;
+            // Re-read into an owned value: upstream legacy row types are not Clone.
+            let mut owned=f.read_gamedata()?;
+            let target=owned.materials_old.pop().context("Missing legacy target row")?;
+            let target_physics=owned.materials_physics_old.as_mut().context("Missing physics rows")?.pop().context("Missing target physics row")?;
+            let mut t=GameData::default();t.materials_size=1;t.materials_old=vec![target];
+            t.materials_physics_old=Some(vec![target_physics]);t.materials=None;
             let bytes=write_all_gamedata_records(&t,&version);let l=records::records(&bytes)?;
             (bytes[records::unique(&l,b"MATE")?.context("Generated MATE missing")?.payload.clone()].to_vec(),
              bytes[records::unique(&l,b"PHMA")?.context("Generated PHMA missing")?.payload.clone()].to_vec())
