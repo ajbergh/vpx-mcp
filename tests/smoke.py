@@ -34,7 +34,7 @@ EXPECTED = {
     'vpx_list_backups', 'vpx_inspect_backup', 'vpx_restore_backup',
     'vpx_compare_objects', 'vpx_compare_assets', 'vpx_get_editable_properties', 'vpx_compare_object_fields',
     'vpx_plan_create_game_item', 'vpx_validate_game_item_plan',
-    'vpx_plan_remove_game_item', 'vpx_validate_remove_game_item_plan', 'vpx_create_table', 'vpx_plan_insert_asset', 'vpx_validate_insert_asset_plan', 'vpx_plan_full_script',
+    'vpx_plan_remove_game_item', 'vpx_validate_remove_game_item_plan', 'vpx_create_table', 'vpx_plan_insert_asset', 'vpx_validate_insert_asset_plan', 'vpx_plan_full_script', 'vpx_plan_duplicate_game_item',
 }
 
 
@@ -535,6 +535,30 @@ def check_structural_authoring(server, vpxtool):
                 c.call('vpx_plan_insert_asset', {'path': table.name, 'edit': {
                     **edit, 'expected_source_sha256': digest(table), 'asset_name': name.lower()}}, expect_error=True)
                 assert digest(asset) == edit['expected_asset_sha256']
+            # Clone a configured item while the script is still empty.
+            count = c.call('vpx_table_summary', {'path': table.name})['stored_game_items']
+            original = c.call('vpx_plan_create_game_item', {'path': table.name, 'edit': {
+                'expected_source_sha256': digest(table), 'kind': 'flipper', 'name': 'OriginalFlipper',
+                'x': 250.0, 'y': 300.0}})
+            apply(original)
+            fields = c.call('vpx_get_editable_properties', {'path': table.name, 'index': count})
+            strength = next(f for f in fields['fields'] if f['property'] == 'flipper_strength')['stored_value']
+            updated_strength = 2700.0 if strength != 2700.0 else 2800.0
+            tune = c.call('vpx_plan_property_edit', {'path': table.name, 'edit': {
+                'expected_source_sha256': digest(table), 'index': count, 'expected_name': 'OriginalFlipper',
+                'property': 'flipper_strength', 'expected_value': strength, 'new_value': updated_strength}})
+            apply(tune)
+            before_clone = digest(table)
+            duplicate = c.call('vpx_plan_duplicate_game_item', {'path': table.name, 'edit': {
+                'expected_source_sha256': before_clone, 'index': count, 'expected_name': 'OriginalFlipper',
+                'name': 'ClonedFlipper', 'x': 400.0, 'y': 350.0}})
+            assert duplicate['duplicate_origin']['index'] == count and duplicate['new_index'] == count + 1
+            assert c.call('vpx_validate_game_item_plan', {'path': table.name, 'plan': duplicate})['plan_id'] == duplicate['plan_id']
+            apply(duplicate)
+            fields = c.call('vpx_get_editable_properties', {'path': table.name, 'index': count + 1})
+            assert next(f for f in fields['fields'] if f['property'] == 'flipper_strength')['stored_value'] == updated_strength
+            c.call('vpx_apply_source_edit', {'path': table.name, 'request': {
+                'plan': duplicate, 'reviewed_plan_id': duplicate['plan_id'], 'confirm_source_write': True}}, expect_error=True)
             # Initialize the script only after the conservative empty-script structural workflow.
             script = 'Option Explicit\r\nConst NewValue = 7\r\n'
             p = c.call('vpx_plan_full_script', {'path': table.name, 'edit': {
@@ -597,7 +621,7 @@ def main():
             assert client.call('vpx_version', {})['exit_success']
             tables = client.call('vpx_list_tables', {'limit': 10})['tables']
             assert {t['path'] for t in tables} == {original.name, modified.name}, tables
-            for tool in sorted(EXPECTED - {'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary', 'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items', 'vpx_get_game_item', 'vpx_get_object_properties', 'vpx_collection_catalog', 'vpx_get_collection_members', 'vpx_image_catalog', 'vpx_sound_catalog', 'vpx_material_catalog', 'vpx_physics_material_catalog', 'vpx_get_table_settings', 'vpx_get_dependency_graph', 'vpx_find_asset_references', 'vpx_find_missing_references', 'vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies', 'vpx_audit_structured', 'vpx_get_unified_dependency_graph', 'vpx_find_script_references', 'vpx_get_table_fingerprint', 'vpx_plan_script_edit', 'vpx_validate_change_plan', 'vpx_plan_property_edit', 'vpx_validate_property_plan', 'vpx_inspect_replacement_asset', 'vpx_plan_image_replacement', 'vpx_plan_sound_replacement', 'vpx_validate_asset_plan', 'vpx_plan_table_property_edit', 'vpx_validate_table_property_plan', 'vpx_plan_batch', 'vpx_validate_batch_plan', 'vpx_get_write_capabilities', 'vpx_apply_source_edit', 'vpx_compare_native', 'vpx_list_backups', 'vpx_inspect_backup', 'vpx_restore_backup', 'vpx_compare_objects', 'vpx_compare_assets', 'vpx_get_editable_properties', 'vpx_compare_object_fields', 'vpx_plan_create_game_item', 'vpx_validate_game_item_plan', 'vpx_plan_remove_game_item', 'vpx_validate_remove_game_item_plan', 'vpx_create_table', 'vpx_plan_insert_asset', 'vpx_validate_insert_asset_plan', 'vpx_plan_full_script'}):
+            for tool in sorted(EXPECTED - {'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary', 'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items', 'vpx_get_game_item', 'vpx_get_object_properties', 'vpx_collection_catalog', 'vpx_get_collection_members', 'vpx_image_catalog', 'vpx_sound_catalog', 'vpx_material_catalog', 'vpx_physics_material_catalog', 'vpx_get_table_settings', 'vpx_get_dependency_graph', 'vpx_find_asset_references', 'vpx_find_missing_references', 'vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies', 'vpx_audit_structured', 'vpx_get_unified_dependency_graph', 'vpx_find_script_references', 'vpx_get_table_fingerprint', 'vpx_plan_script_edit', 'vpx_validate_change_plan', 'vpx_plan_property_edit', 'vpx_validate_property_plan', 'vpx_inspect_replacement_asset', 'vpx_plan_image_replacement', 'vpx_plan_sound_replacement', 'vpx_validate_asset_plan', 'vpx_plan_table_property_edit', 'vpx_validate_table_property_plan', 'vpx_plan_batch', 'vpx_validate_batch_plan', 'vpx_get_write_capabilities', 'vpx_apply_source_edit', 'vpx_compare_native', 'vpx_list_backups', 'vpx_inspect_backup', 'vpx_restore_backup', 'vpx_compare_objects', 'vpx_compare_assets', 'vpx_get_editable_properties', 'vpx_compare_object_fields', 'vpx_plan_create_game_item', 'vpx_validate_game_item_plan', 'vpx_plan_remove_game_item', 'vpx_validate_remove_game_item_plan', 'vpx_create_table', 'vpx_plan_insert_asset', 'vpx_validate_insert_asset_plan', 'vpx_plan_full_script', 'vpx_plan_duplicate_game_item'}):
                 report = client.call(tool, {'path': original.name})
                 assert not report['truncated'], report
                 # A fresh minimal table may lack a ROM and may contain audit findings.
@@ -741,7 +765,7 @@ def main():
             assert set(root.iterdir()) == set(hashes), 'Unexpected sidecar files'
         finally:
             client.close()
-    print('PASS: MCP handshake, 69 tools, path checks, worker failure recovery, and unchanged fixture hashes')
+    print('PASS: MCP handshake, 70 tools, path checks, worker failure recovery, and unchanged fixture hashes')
     check_local_apply(server, vpxtool)
     check_external_asset_inspection(server, vpxtool)
     check_source_write(server, vpxtool)
