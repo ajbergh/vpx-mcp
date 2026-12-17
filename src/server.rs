@@ -287,6 +287,10 @@ struct ValidateAssetAppendRequest { path: String, plan: asset_create::Plan }
 #[serde(deny_unknown_fields)]
 struct FullScriptRequest { path: String, edit: crate::change_plan::FullEdit }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DuplicateItemRequest { path: String, edit: item_create::DuplicateEdit }
+
 #[derive(Clone)]
 pub struct VpxServer {
     workspace: Workspace,
@@ -609,6 +613,11 @@ impl VpxServer {
     #[tool(description = "Preview initialization of an empty script or exact whole-script replacement. Requires current source SHA-256 and decoded script SHA-256. Old and new scripts limited to 8192 UTF-8 bytes each, bounded manifest. Never executes script; use vpx_validate_change_plan and reviewed apply workflow.", annotations(read_only_hint = true))]
     async fn vpx_plan_full_script(&self, Parameters(req): Parameters<FullScriptRequest>) -> Result<Json<Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanFullScript(req.edit)).await
+    }
+
+    #[tool(description = "Preview duplicating a configured flipper, bumper or kicker in an empty-script table. Changes only the clone's explicit name and XY center; original stream and other bytes preserved. Grouped or collected originals refused. Use existing item-plan validation and reviewed apply workflow.", annotations(read_only_hint = true))]
+    async fn vpx_plan_duplicate_game_item(&self, Parameters(req): Parameters<DuplicateItemRequest>) -> Result<Json<item_create::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanItemDuplicate(req.edit)).await
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]
