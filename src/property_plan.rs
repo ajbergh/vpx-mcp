@@ -601,7 +601,7 @@ pub fn plan(path: &Path, relative: &str, edit: &Edit) -> Result<Plan> {
     if data.locked.unwrap_or(0) & 1 != 0 { bail!("Table is editor-locked"); }
     let items = file.read_gameitems()?;
     let item = items.get(edit.index).context("Game item index out of range")?;
-    if item.name() != edit.expected_name { bail!("Stored item name does not match expected_name"); }
+    if item.name() != edit.expected_name || items.iter().filter(|i| i.name().eq_ignore_ascii_case(&edit.expected_name)).count()!=1 { bail!("Stored item identity is ambiguous or differs from expected_name"); }
     if item.is_locked() != Some(false) { bail!("Game item is editor-locked or lock state unavailable"); }
     let old = edit.property.read(item)?;
     if old.to_bits() != edit.expected_value.to_bits() { bail!("Stored property differs from expected_value"); }
@@ -671,6 +671,7 @@ pub fn editable_fields(path: &Path, index: usize) -> Result<EditableFields> {
     let raw = crate::apply_property::read_item_at(path, index)?;
     let object_unlocked = item.is_locked() == Some(false);
     let identity_usable = !item.name().is_empty() && item.name().len() <= 256 && !item.name().contains('\0');
+    let unique = items.iter().filter(|i| i.name().eq_ignore_ascii_case(item.name())).count() == 1;
     let mut fields = Vec::new();
     for property in Property::ALL {
         if let Ok(stored_value) = property.read(item) {
@@ -678,10 +679,9 @@ pub fn editable_fields(path: &Path, index: usize) -> Result<EditableFields> {
             let explicit_record_verified = crate::apply_property::check_record(&raw, property, stored_value).is_ok();
             fields.push(EditableField { property, stored_value, policy_min, policy_max,
                 explicit_record_verified, eligible_for_preview: explicit_record_verified &&
-                    !table_locked && object_unlocked && identity_usable });
+                    !table_locked && object_unlocked && identity_usable && unique });
         }
     }
-    let unique = items.iter().filter(|i| i.name().eq_ignore_ascii_case(item.name())).count() == 1;
     let typed_fields = crate::typed_property::editable_fields(item, &raw,
         !table_locked && object_unlocked && identity_usable && unique);
     if change_plan::fingerprint(path)? != source { bail!("Source changed during inspection"); }
