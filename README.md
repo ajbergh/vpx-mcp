@@ -4,7 +4,7 @@ Independent, general-purpose Model Context Protocol server for AI-assisted Visua
 
 ## Status
 
-The project implements 72 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+The project implements 74 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -107,6 +107,8 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_plan_duplicate_game_item` | Preview cloning a configured simple object with a new name and center |
 | `vpx_plan_assign_reference` | Preview assigning an existing image or rendering material |
 | `vpx_validate_reference_plan` | Recompute a reviewed reference assignment |
+| `vpx_plan_create_material` | Preview appending a version-1072 legacy material |
+| `vpx_validate_material_plan` | Recompute a reviewed legacy material append |
 | `vpx_version` | `vpxtool --version` |
 | `vpx_list_tables` | Bounded filesystem discovery |
 | `vpx_get_table_info` | `info show` |
@@ -542,4 +544,17 @@ The original must be unlocked, uniquely named and not grouped or in a collection
 {"path":"NewTable.vpx","edit":{"expected_source_sha256":"<table SHA-256>","index":4,"expected_name":"PlayfieldPrimitive","field":"primitive_image","expected_value":"","new_value":"PlayfieldTexture"}}
 ```
 
-The destination reference must match exactly one existing catalog entry, ignoring ASCII case for uniqueness but requiring exact spelling in the request. The existing stored field must have a canonical explicit BIFF record. Reference strings are limited to 256 ASCII bytes; absent tags and empty destination references are refused. The planner checks source fingerprint, unique unlocked object identity, expected field value and target catalog. It binds the original and proposed stream hashes. Use vpx_validate_reference_plan, then the existing copy or source transaction engine. Only the exact reference record (including its length) and regenerated MAC may change. GameData, all other streams and typed object readback are checked, with the AST gate and mandatory source-write backups retained. This assigns existing rendering materials; it does not create materials or change their properties. Mixed batches, arbitrary reference paths and runtime verification are not supported for these new operations. Current 72-tool CI is pending.
+The destination reference must match exactly one existing catalog entry, ignoring ASCII case for uniqueness but requiring exact spelling in the request. The existing stored field must have a canonical explicit BIFF record. Reference strings are limited to 256 ASCII bytes; absent tags and empty destination references are refused. The planner checks source fingerprint, unique unlocked object identity, expected field value and target catalog. It binds the original and proposed stream hashes. Use vpx_validate_reference_plan, then the existing copy or source transaction engine. Only the exact reference record (including its length) and regenerated MAC may change. GameData, all other streams and typed object readback are checked, with the AST gate and mandatory source-write backups retained. This assigns existing rendering materials; create a supported legacy material separately using vpx_plan_create_material. It does not edit existing material properties. Mixed batches, arbitrary reference paths and runtime verification are not supported for these new operations. Current 72-tool CI is pending.
+
+
+### Native legacy material creation
+
+Create rendering and physics material rows together, then assign the new material to a supported game item using vpx_plan_assign_reference:
+
+```json
+{"path":"NewTable.vpx","edit":{"expected_source_sha256":"<table SHA-256>","material":{"name":"PlayfieldMaterial","base_rgb":3359829,"is_metal":false,"shininess":0.5,"friction":0.3,"elasticity":0.8}}}
+```
+
+Use vpx_plan_create_material, vpx_validate_material_plan and the existing reviewed copy/source apply workflow. The initial policy is version 1072 and canonical legacy MATE/PHMA arrays only; a nonempty existing rendering catalog must have a complete parallel physics array with matching names. Modern MATR or mixed catalogs are refused. The name must be unique case-insensitively, 1–31 ASCII identifier characters beginning with a letter. base_rgb is an integer in 0xRRGGBB order (not COLORREF); shininess and friction range from 0 to 1, elasticity from 0 to 2. VPX shininess is the stored roughness field, inverted relative to standard PBR roughness. Other material properties use pinned VPin defaults.
+
+The planner generates the new fixed-size material rows using the pinned writer and binds exact original and proposed GameData hashes. It appends only the new rendering/physics rows (or creates the two records in an empty catalog), updates MASI and regenerates MAC. Existing array bytes and all unrelated GameData records, including unsized CODE, are preserved. Publication verifies every other stream and typed material readback; source edits retain mandatory backups. No existing material editing, modern material creation, mixed structural batches or runtime validation yet. Current 74-tool CI pending.
