@@ -761,6 +761,23 @@ mod tests {
     use vpin::vpx::gameitem::flipper::Flipper;
 
     #[test]
+    fn ambiguous_case_insensitive_identity_is_not_editable()->Result<()>{
+        let dir=tempfile::tempdir()?;let path=dir.path().join("source.vpx");
+        vpx::new_minimal_vpx(&path)?;let mut table=vpx::read(&path)?;
+        for name in ["LeftFlipper","leftflipper"]{
+            let mut f=Flipper::default();f.name=name.into();f.strength=2200.0;f.is_locked=false;
+            table.add_game_item(GameItemEnum::Flipper(f));
+        }
+        vpx::write(&path,&table)?;
+        let before=change_plan::fingerprint(&path)?;
+        let fields=editable_fields(&path,0)?;
+        assert!(!fields.fields.is_empty());assert!(fields.fields.iter().all(|f|!f.eligible_for_preview));
+        let e=Edit{expected_source_sha256:before.sha256.clone(),index:0,expected_name:"LeftFlipper".into(),
+            property:Property::FlipperStrength,expected_value:2200.0,new_value:2400.0};
+        assert!(plan(&path,"source.vpx",&e).is_err());
+        assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
+    }
+    #[test]
     fn typed_plan_checks_identity_range_staleness_and_preserves_source() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("source.vpx");

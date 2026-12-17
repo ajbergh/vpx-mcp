@@ -39,13 +39,13 @@ fn geometry_page(path:&Path,start:usize)->Result<GeometryPage>{
             GameItemEnum::Wall(v)=>(&v.drag_points,true),
             GameItemEnum::Ramp(v)=>(&v.drag_points,false),
             GameItemEnum::Rubber(v)=>(&v.drag_points,true),
-            GameItemEnum::Trigger(v)=>(&v.drag_points,true),
-            GameItemEnum::Light(v)=>(&v.drag_points,true),
-            GameItemEnum::Flasher(v)=>(&v.drag_points,true),
+            GameItemEnum::Trigger(v) if matches!(v.shape,vpin::vpx::gameitem::trigger::TriggerShape::None)&&!v.is_visible=>(&v.drag_points,true),
+            GameItemEnum::Light(v) if !v.is_backglass&&!v.drag_points.is_empty()=>(&v.drag_points,true),
+            GameItemEnum::Flasher(v) if crate::geometry::supported_flasher(v)&&!v.drag_points.is_empty()=>(&v.drag_points,true),
             _=>continue,
         };
-        // Empty point lists may represent ordinary nonpolygon objects.
-        if points.is_empty(){continue;}
+        // Only known polygon/path layouts reach this branch. Empty mandatory
+        // wall/ramp/rubber/polygon-trigger points are a policy violation.
         let mut diagnostics=Vec::new();
         if points.iter().any(|p|!p.x.is_finite()||!p.y.is_finite()||!p.z.is_finite()||!p.tex_coord.is_finite()){
             diagnostics.push("nonfinite_control_point".into());

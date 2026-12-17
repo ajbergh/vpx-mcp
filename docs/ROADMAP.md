@@ -36,7 +36,7 @@ PR #7 (`feature/comprehensive-authoring`) delivers initial implementations for p
 | 12 | Table-wide consistency audit (combined static report and bounded control-point policy diagnostics implemented; CI pending) | Combine stored geometry, catalog/reference and script evidence without claiming runtime equivalence; actionable diagnostics with source identity. |
 | 13 | Licensed real-table regression | Run inspection and copy-only regressions on at least three trusted licensed/user-owned fixtures; report sanitized evidence, never commit restricted content. |
 | 14 | Performance measurement (generated dependent replay benchmark implemented; measurements outstanding) | Run the opt-in generated benchmark on supported hosts; capture plan/apply timing, sizes, host details and logical-state equality. |
-| 15 | Controlled runtime validation | Separate explicitly authorized runtime test design, trusted VPX and dependencies, resource controls; no automatic execution of unknown tables or scripts. |
+| 15 | Controlled runtime validation (manual protocol documented; execution outstanding) | Separate explicitly authorized runtime test design, trusted VPX and dependencies, resource controls; no automatic execution of unknown tables or scripts. |
 
 ## Additional compatibility and distribution work
 

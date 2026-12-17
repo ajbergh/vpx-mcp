@@ -93,6 +93,10 @@ cargo test --release --locked benchmark_single_stage_vs_copy_sequence -- --ignor
 
 This compares the single-stage preview against the original copy replay and measures reviewed publication separately. JSON lines include host OS/architecture, input/output sizes, per-trial durations and exact logical-state equivalence. The benchmark does not launch VPX or claim physical disk I/O savings; report actual results only.
 
+## Controlled runtime validation (manual, opt-in)
+
+See [Runtime validation protocol](RUNTIME_VALIDATION.md). This is a separate release evidence gate, never part of MCP tool execution or default CI.
+
 ## Implementing new tools
 
 1. Add a typed request and bounded output; favor structured native responses over scraping CLI text.
