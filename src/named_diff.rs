@@ -148,6 +148,36 @@ mod tests{
     use super::*;
     use vpin::vpx::gameitem::{GameItemEnum,flipper::Flipper};
     #[test]
+    fn named_assets_report_add_remove_move_and_payload_change()->Result<()>{
+        use vpin::vpx::{image::ImageData,pinbinary::PinBinary};
+        fn image(name:&str,value:u8)->Result<ImageData>{
+            let mut data=std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(1,1,image::Rgb([value,0,0])))
+                .write_to(&mut data,image::ImageFormat::Png)?;
+            Ok(ImageData{name:name.into(),path:format!("{name}.png"),width:1,height:1,
+                jpeg:Some(PinBinary{name:name.into(),path:format!("{name}.png"),
+                    internal_name:None,data:data.into_inner()}),..Default::default()})
+        }
+        let dir=tempfile::tempdir()?;
+        let a=dir.path().join("a.vpx");let b=dir.path().join("b.vpx");
+        vpx::new_minimal_vpx(&a)?;vpx::new_minimal_vpx(&b)?;
+        let mut left=vpx::read(&a)?;let mut right=vpx::read(&b)?;
+        for (name,value) in [("Moved",1),("Changed",2),("Removed",3)]{
+            left.add_or_replace_image(image(name,value)?);
+        }
+        for (name,value) in [("Changed",9),("Moved",1),("Added",4)]{
+            right.add_or_replace_image(image(name,value)?);
+        }
+        vpx::write(&a,&left)?;vpx::write(&b,&right)?;
+        let p=compare(&a,&b,&[Kind::Image],&Query{limit:Some(2),..Default::default()})?;
+        assert_eq!(p.counts.added,1);assert_eq!(p.counts.removed,1);
+        assert_eq!(p.counts.modified,1);assert_eq!(p.counts.moved_only,1);
+        assert_eq!(p.next_index,Some(2));
+        let second=compare(&a,&b,&[Kind::Image],&Query{start_index:p.next_index,limit:Some(2),..Default::default()})?;
+        assert_eq!(second.rows.len(),2);assert!(second.next_index.is_none());
+        Ok(())
+    }
+    #[test]
     fn unique_names_detect_modification_and_duplicate_ambiguity()->Result<()>{
         let dir=tempfile::tempdir()?;
         let a=dir.path().join("a.vpx");let b=dir.path().join("b.vpx");

@@ -70,6 +70,7 @@ struct Evidence<'a> {
     original:&'a Fingerprint,
     candidate:&'a Fingerprint,
     copy_receipt:&'a Value,
+    created_at_unix_seconds:u64,
 }
 
 pub(crate) struct SourceLock { path:PathBuf, file:Option<File> }
@@ -148,7 +149,7 @@ fn apply(root:&Path,output:&Path,assets:Option<&Path>,relative:&str,req:&Request
     adjacent.as_file().set_permissions(fs::metadata(&source)?.permissions())?;
     adjacent.as_file().sync_all()?;
     let evidence=Evidence{schema_version:1,source_path:relative,source_root:&root,plan_id:req.plan.id(),
-        original:&original,candidate:&updated,copy_receipt:&copy_receipt};
+        original:&original,candidate:&updated,copy_receipt:&copy_receipt,created_at_unix_seconds:crate::backup::now_seconds()?};
     {
         let mut file=OpenOptions::new().create_new(true).write(true).open(scratch.path().join("prepublication.json"))?;
         serde_json::to_writer_pretty(&mut file,&evidence)?;

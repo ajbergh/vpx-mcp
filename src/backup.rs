@@ -18,6 +18,8 @@ pub(crate) struct Evidence {
     pub plan_id:String,
     pub original:Fingerprint,
     pub candidate:Fingerprint,
+    #[serde(default)]
+    pub created_at_unix_seconds:Option<u64>,
 }
 
 #[derive(Debug,Clone,Default,Deserialize,Serialize,JsonSchema)]
@@ -33,6 +35,7 @@ pub struct Entry {
     pub original:Fingerprint,
     pub candidate:Fingerprint,
     pub root_bound:bool,
+    pub created_at_unix_seconds:Option<u64>,
 }
 #[derive(Debug,Deserialize,Serialize,JsonSchema)]
 pub struct Page {
@@ -102,9 +105,12 @@ pub(crate) fn evidence(dir:&Path)->Result<Evidence> {
 fn matches_source(e:&Evidence,root:&Path,relative:&str)->bool {
     e.source_path==relative&&e.source_root.as_deref().is_none_or(|r|r==root)
 }
+pub(crate) fn now_seconds()->Result<u64>{
+    Ok(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs())
+}
 fn entry(id:&str,e:&Evidence)->Entry {
     Entry{backup_directory:id.into(),plan_id:e.plan_id.clone(),original:e.original.clone(),
-        candidate:e.candidate.clone(),root_bound:e.source_root.is_some()}
+        candidate:e.candidate.clone(),root_bound:e.source_root.is_some(),created_at_unix_seconds:e.created_at_unix_seconds}
 }
 pub(crate) fn list_at(root:&Path,output:&Path,relative:&str,q:&Query)->Result<Page> {
     let root=dunce::canonicalize(root)?;
@@ -126,7 +132,8 @@ pub(crate) fn list_at(root:&Path,output:&Path,relative:&str,q:&Query)->Result<Pa
             Err(_)=>skipped+=1,
         }
     }
-    matching.sort_by(|a,b|a.backup_directory.cmp(&b.backup_directory));
+    matching.sort_by(|a,b|b.created_at_unix_seconds.cmp(&a.created_at_unix_seconds)
+        .then_with(||a.backup_directory.cmp(&b.backup_directory)));
     let total=matching.len();
     let entries=matching.into_iter().skip(start).take(limit).collect::<Vec<_>>();
     let end=start.saturating_add(entries.len());
@@ -224,7 +231,7 @@ pub(crate) fn restore_at(root:&Path,output:&Path,relative:&str,req:&RestoreReque
     let id=change_plan::sha(&serde_json::to_vec(&("vpx-mcp-restore-v1",relative,
         &req.backup_directory,&previous,&restored))?);
     let evidence=Evidence{schema_version:1,source_path:relative.into(),source_root:Some(root.clone()),
-        plan_id:id,original:previous.clone(),candidate:restored.clone()};
+        plan_id:id,original:previous.clone(),candidate:restored.clone(),created_at_unix_seconds:Some(now_seconds()?)};
     {
         let mut file=OpenOptions::new().create_new(true).write(true).open(scratch.path().join("prepublication.json"))?;
         let mut value=serde_json::to_value(&evidence)?;
