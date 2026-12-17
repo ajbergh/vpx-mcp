@@ -75,6 +75,15 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #3: version-1072 legacy material append with paired MATE/PHMA rows and exact MASI increment; bounded record scanner preserves unsized CODE and all unrelated bytes, source and proposed GameData hashes, typed readback and existing reviewed copy/source transaction and recovery integration. Name, RGB, metal flag, shininess, friction and elasticity supported. Two tools (74 total, 71 read-only, three write-capable); generated and executable create/assign tests. Modern/mixed material catalogs refused; material editing and typed color/boolean object edits remain next. Fixed reported request-type collision and non-Clone Material fixture compilation errors; final CI pending.
 
+- PR #4 (feature/geometry-rendering-authoring): implemented initial typed boolean (22 fields) and RGB (three fields) edits for existing canonical BIFF records. Strict JSON value types, exact old value and unique unlocked object, preserve unused COLORREF byte, original/proposed stream hashes, MAC/AST gates, existing local and source transactions, copy recovery evidence, Rust tests and source-edit/restore MCP smoke coverage. Two read-only tools (76 total, 73 read-only, three write-capable). Cross-platform CI and real-table validation pending. Nested layouts, absent tags and structural mode switches remain unsupported.
+
+### PR #4 remaining authoring milestones
+
+- Expand numeric fields and typed-property discovery; cover additional real object layouts.
+- Modern material creation, material editing, table texture/material assignment.
+- Wall, ramp, rubber and trigger control-point geometry; collections and membership.
+- Dependency-aware asset removal, expanded duplication, mixed structural transactions, single-copy optimization and broader format compatibility.
+
 ## Milestone 3 — Runtime and compatibility
 
 - Explicit permission for launching trusted Visual Pinball executables and capturing playfield images; use a controlled runtime, never auto-launch unknown scripts.

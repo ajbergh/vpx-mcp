@@ -4,7 +4,7 @@ Independent, general-purpose Model Context Protocol server for AI-assisted Visua
 
 ## Status
 
-The project implements 74 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+The project implements 76 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -107,6 +107,8 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_plan_duplicate_game_item` | Preview cloning a configured simple object with a new name and center |
 | `vpx_plan_assign_reference` | Preview assigning an existing image or rendering material |
 | `vpx_validate_reference_plan` | Recompute a reviewed reference assignment |
+| `vpx_plan_typed_property_edit` | Preview an existing boolean or RGB object field edit |
+| `vpx_validate_typed_property_plan` | Recompute a reviewed boolean/RGB edit |
 | `vpx_plan_create_material` | Preview appending a version-1072 legacy material |
 | `vpx_validate_material_plan` | Recompute a reviewed legacy material append |
 | `vpx_version` | `vpxtool --version` |
@@ -558,3 +560,7 @@ Create rendering and physics material rows together, then assign the new materia
 Use vpx_plan_create_material, vpx_validate_material_plan and the existing reviewed copy/source apply workflow. The initial policy is version 1072 and canonical legacy MATE/PHMA arrays only; a nonempty existing rendering catalog must have a complete parallel physics array with matching names. Modern MATR or mixed catalogs are refused. The name must be unique case-insensitively, 1–31 ASCII identifier characters beginning with a letter. base_rgb is an integer in 0xRRGGBB order (not COLORREF); shininess and friction range from 0 to 1, elasticity from 0 to 2. VPX shininess is the stored roughness field, inverted relative to standard PBR roughness. Other material properties use pinned VPin defaults.
 
 The planner generates the new fixed-size material rows using the pinned writer and binds exact original and proposed GameData hashes. It appends only the new rendering/physics rows (or creates the two records in an empty catalog), updates MASI and regenerates MAC. Existing array bytes and all unrelated GameData records, including unsized CODE, are preserved. Publication verifies every other stream and typed material readback; source edits retain mandatory backups. No existing material editing, modern material creation, mixed structural batches or runtime validation yet. Current 74-tool CI pending.
+
+## Typed object flag and RGB editing (experimental)
+
+Use `vpx_plan_typed_property_edit` with `path` and an `edit` containing `expected_source_sha256`, `index`, `expected_name`, `field`, `expected_value`, and `new_value`. For example, use `primitive_visible` with JSON `true` / `false`, or `light_color` with RGB arrays `[255,169,87]` / `[0,128,255]`. The allowlist covers 22 boolean fields and three RGB fields (light primary/secondary and flasher color). Field names are snake_case enum variants in the MCP schema. Optional fields must already be stored. Validate with `vpx_validate_typed_property_plan`, then use the existing local approval or opt-in source-write workflow. Canonical four-byte records only; unsupported nested or malformed layouts are refused. Colors preserve the unused fourth byte, and all other streams and GameData remain unchanged except MAC. No runtime or gameplay verification is implied. CI pending.

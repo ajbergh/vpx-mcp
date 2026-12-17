@@ -36,6 +36,7 @@ mod item_patch;
 mod reference_edit;
 mod gamedata_records;
 mod material_create;
+mod typed_property;
 
 use anyhow::Result;
 use rmcp::{ServiceExt, transport::stdio};

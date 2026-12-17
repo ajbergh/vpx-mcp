@@ -1,4 +1,4 @@
-use crate::{material_create, reference_edit, asset_create, table_create, item_remove, item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{typed_property, material_create, reference_edit, asset_create, table_create, item_remove, item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -297,6 +297,13 @@ struct AssignReferenceRequest { path: String, edit: reference_edit::Edit }
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ValidateReferenceRequest { path: String, plan: reference_edit::Plan }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct TypedObjectPropertyRequest { path: String, edit: typed_property::Edit }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateTypedObjectPropertyRequest { path: String, plan: typed_property::Plan }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -642,6 +649,16 @@ impl VpxServer {
     #[tool(description = "Recompute a reviewed image/material reference assignment against current source and catalog. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_validate_reference_plan(&self, Parameters(req): Parameters<ValidateReferenceRequest>) -> Result<Json<PlanValidation>, ErrorData> {
         self.native_read(req.path, NativeOp::ValidateReference(req.plan)).await
+    }
+
+    #[tool(description = "Preview changing an explicit stored boolean or RGB object field. Values must be JSON booleans or arrays of three bytes. Exact source hash, old value and unique unlocked object required; noncanonical or absent records refused. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_typed_property_edit(&self, Parameters(req): Parameters<TypedObjectPropertyRequest>) -> Result<Json<typed_property::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanTypedProperty(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a reviewed typed boolean or RGB object property plan against the current source. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_validate_typed_property_plan(&self, Parameters(req): Parameters<ValidateTypedObjectPropertyRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateTypedProperty(req.plan)).await
     }
 
     #[tool(description = "Preview creating a new legacy rendering/physics material in a version-1072 table with canonical legacy material arrays. Binds source and exact GameData changes. Modern/mixed material catalogs refused. Read-only.", annotations(read_only_hint = true))]
