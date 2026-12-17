@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 
 EXPECTED = {
     'vpx_version', 'vpx_list_tables', 'vpx_get_table_info', 'vpx_get_script',
@@ -26,7 +27,8 @@ EXPECTED = {
 
 
 def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
 class Client:
@@ -49,8 +51,9 @@ class Client:
     def request(self, method, params):
         self.request_id += 1
         self.send({'id': self.request_id, 'method': method, 'params': params})
+        deadline = time.monotonic() + 140
         while True:
-            line = self.incoming.get(timeout=140)
+            line = self.incoming.get(timeout=max(0, deadline - time.monotonic()))
             if line is None:
                 raise RuntimeError('MCP server exited before replying')
             message = json.loads(line)

@@ -28,8 +28,23 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: cargo test
-      - run: cargo build --release
+      - name: Regression harness unit tests
+        run: python -m unittest discover -s tests -p test_regression.py
+      - name: Resolve dependencies when no lockfile exists
+        shell: bash
+        run: |
+          if [ ! -f Cargo.lock ]; then
+            cargo generate-lockfile
+          fi
+      - name: Upload resolved lockfile for review
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cargo-lock
+          path: Cargo.lock
+          if-no-files-found: error
+      - run: cargo test --locked
+      - run: cargo build --release --locked
       - name: Install pinned upstream VPXTool
         run: cargo install --git https://github.com/francisdb/vpxtool --rev baf64e0c63affb31b5bba51554026efc4e7095a6 --locked vpxtool
       - name: Protocol smoke test (release binary)
@@ -39,11 +54,4 @@ jobs:
         with:
           name: vpx-mcp-${{ matrix.os }}
           path: target/release/${{ matrix.binary }}
-          if-no-files-found: error
-      - name: Upload resolved lockfile for review
-        if: matrix.os == 'ubuntu-latest'
-        uses: actions/upload-artifact@v4
-        with:
-          name: cargo-lock
-          path: Cargo.lock
           if-no-files-found: error

@@ -226,3 +226,17 @@ The smoke test generates two minimal VPX files using the selected upstream tool 
 - [Visual Pinball](https://github.com/vpinball/vpinball): game engine and editor.
 
 This is an independent project, not an official VPXTool or Visual Pinball product. MIT license proposed for this starter; upstream dependencies retain their own licenses.
+
+
+## Local real-table regression
+
+Use at least three distinct trusted, licensed or user-owned tables. No table files or report contents are uploaded. The harness copies each source to a temporary workspace, runs selected MCP catalog, script, graph, audit and object inspections, and checks both source and copy SHA-256 plus unexpected sidecars. Output contains fixture ordinals, aggregate counts, parse status, timings and pass/partial/fail, not table names, scripts or diagnostic messages. Use a new report path outside the table root.
+
+Example (PowerShell):
+
+```powershell
+cargo build --release
+python tests/regression.py --server target/release/vpx-mcp.exe --vpxtool C:/Tools/vpxtool.exe --tables-root D:/Tables --table "Table A.vpx" --table "Table B.vpx" --table "Table C.vpx" --max-pages 10 --report regression-result.json
+```
+
+Select a legacy-format table, a modern table with assets and complex geometry, and a script-heavy cabinet table. Confirm that you have permission to use the files. A completed run is an inspection regression, not a gameplay, security, or compatibility certification. Audit findings are reported as counts, not silently treated as successful runtime validation. Catalog scans that hit the page cap are partial and return nonzero. Increase the cap or investigate failures locally. Never commit commercial tables or reports containing private data. The CI workflow tests the harness using mocks and continues using synthetic VPX fixtures; licensed tables are never required in public CI.

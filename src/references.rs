@@ -506,22 +506,22 @@ mod tests {
         assert_eq!(first.total_edges, first.stored_edges + first.lexical_edges);
         assert!(first.matching_edges >= 3);
         assert_eq!(first.omitted_api_candidates, 1);
-        assert_eq!(first.entries[0].evidence, Evidence::Stored);
+        assert_eq!(first.edges[0].evidence, Evidence::Stored);
         let q = UnifiedQuery { target_name: Some("left".into()), ..Default::default() };
         let p = script_references(&path, q)?;
         assert_eq!(p.matching_edges, 2);
-        assert_eq!(p.entries[0].relation, "event_owner_candidate");
-        assert_eq!(p.entries[1].detail.as_deref(), Some("RotateToEnd"));
-        assert_eq!(p.entries[1].source_line, Some(2));
-        assert_eq!(p.entries[0].candidate_count, Some(1));
+        assert_eq!(p.edges[0].relation, "event_owner_candidate");
+        assert_eq!(p.edges[1].detail.as_deref(), Some("RotateToEnd"));
+        assert_eq!(p.edges[1].source_line, Some(2));
+        assert_eq!(p.edges[0].candidate_count, Some(1));
         let q = UnifiedQuery { target_kind: Some(UnifiedKind::Sound), ..Default::default() };
         let p = unified(&path, &q)?;
         assert_eq!(p.matching_edges, 1);
-        assert_eq!(p.entries[0].resolution, UnifiedResolution::NotFoundInCatalog);
+        assert_eq!(p.edges[0].resolution, UnifiedResolution::NotFoundInCatalog);
         let q = UnifiedQuery { target_kind: Some(UnifiedKind::DofEvent), ..Default::default() };
         let p = unified(&path, &q)?;
-        assert_eq!(p.entries[0].target_name, "101");
-        assert_eq!(p.entries[0].resolution, UnifiedResolution::ExternalNotChecked);
+        assert_eq!(p.edges[0].target_name, "101");
+        assert_eq!(p.edges[0].resolution, UnifiedResolution::ExternalNotChecked);
         assert_eq!(before, std::fs::read(&path)?);
         Ok(())
     }
