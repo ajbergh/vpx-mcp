@@ -81,6 +81,23 @@ fn material(s:&MaterialSpec)->Material {
         friction:s.friction, scatter_angle:s.scatter_angle,
     }
 }
+/// Return a complete expected-value specification only when all modern
+/// fields can be represented without loss by the authoring policy. Raw
+/// record eligibility is separately checked during preview.
+pub(crate) fn discover(m:&Material)->Option<MaterialSpec>{
+    let is_metal=match &m.type_ {
+        MaterialType::Basic=>false,MaterialType::Metal=>true,_=>return None,
+    };
+    let s=MaterialSpec{name:m.name.clone(),is_metal,
+        base_rgb:m.base_color.to_rgb(),glossy_rgb:m.glossy_color.to_rgb(),
+        clearcoat_rgb:m.clearcoat_color.to_rgb(),refraction_tint_rgb:m.refraction_tint.to_rgb(),
+        wrap_lighting:m.wrap_lighting,shininess:m.roughness,glossy_image_lerp:m.glossy_image_lerp,
+        thickness:m.thickness,edge:m.edge,edge_alpha:m.edge_alpha,opacity:m.opacity,
+        opacity_active:m.opacity_active,elasticity:m.elasticity,elasticity_falloff:m.elasticity_falloff,
+        friction:m.friction,scatter_angle:m.scatter_angle};
+    if validate_spec(&s).is_err()||&material(&s)!=m {return None;}
+    Some(s)
+}
 struct Rows { mate:Vec<u8>, phma:Vec<u8>, matr:Vec<u8> }
 fn rows(s:&MaterialSpec,version:&Version)->Result<Rows> {
     let m=material(s);
@@ -267,6 +284,14 @@ mod tests {
             refraction_tint_rgb:0x998877,is_metal:false,wrap_lighting:0.2,shininess:0.7,
             glossy_image_lerp:0.8,thickness:0.3,edge:0.5,edge_alpha:0.7,opacity:0.6,
             opacity_active:true,elasticity:0.8,elasticity_falloff:0.1,friction:0.3,scatter_angle:5.0}
+    }
+    #[test]
+    fn discovery_roundtrips_full_spec_and_refuses_unknown_type(){
+        let s=spec("Glass");
+        let mut m=material(&s);
+        assert_eq!(discover(&m),Some(s));
+        m.type_=MaterialType::Unknown;
+        assert!(discover(&m).is_none());
     }
     #[test]
     fn modern_append_and_replace_preserve_unrelated_bytes()->Result<()> {

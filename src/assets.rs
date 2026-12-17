@@ -77,6 +77,8 @@ pub struct MaterialRow {
     pub roughness: Option<f32>,
     pub wrap_lighting: Option<f32>,
     pub opacity: Option<f32>,
+    /// Losslessly representable modern expected-value spec, not a guarantee of raw edit eligibility.
+    pub modern_edit_spec: Option<crate::modern_material::MaterialSpec>,
     pub truncated: bool,
 }
 
@@ -226,14 +228,15 @@ fn material_page(data: &GameData, q: &AssetQuery) -> Result<AssetPage<MaterialRo
             let mut truncated = false;
             MaterialRow { index, name: bounded(&m.name, &mut truncated),
                 material_type: i32::from(&m.type_), roughness: finite(m.roughness),
-                wrap_lighting: finite(m.wrap_lighting), opacity: finite(m.opacity), truncated }
+                wrap_lighting: finite(m.wrap_lighting), opacity: finite(m.opacity),
+                modern_edit_spec: crate::modern_material::discover(m), truncated }
         });
     }
     page(&data.materials_old, q, "legacy_rendering", |m| &m.name, |index, m| {
         let mut truncated = false;
         MaterialRow { index, name: bounded(&m.name, &mut truncated),
             material_type: if m.is_metal { 1 } else { 0 }, roughness: finite(m.roughness),
-            wrap_lighting: finite(m.wrap_lighting), opacity: finite(m.opacity), truncated }
+            wrap_lighting: finite(m.wrap_lighting), opacity: finite(m.opacity), modern_edit_spec: None, truncated }
     })
 }
 

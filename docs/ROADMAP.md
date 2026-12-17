@@ -85,6 +85,8 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4: table-level assignment of eight image references and playfield material, additive stored table-settings discovery, exact unique target catalog check and canonical narrow-string replacement in GameData (including unsized CODE preservation). Two read-only tools (80 total, 77 read-only, three write-capable); existing reviewed transaction/recovery, generated copy and MCP source-edit/restore tests. CI pending; absent optional records and clearing references remain unsupported.
 
+- PR #4: added lossless modern_edit_spec discovery to existing material catalog rows, with policy and typed round-trip checks; no extra tool. Raw canonical-row eligibility is still verified separately at preview time. CI pending.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.
