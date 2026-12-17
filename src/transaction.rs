@@ -13,9 +13,9 @@ const MAX_TTL: u64 = 3600;
 /// Preserve the original script manifest JSON shape for existing approvals.
 /// Both variants deny unknown fields; a property preview cannot be treated as
 /// a script plan, and the selected validator checks the operation discriminator.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(untagged)]
-enum ReviewedPlan {
+pub(crate) enum ReviewedPlan {
     Script(Plan),
     Property(property_plan::Plan),
     Asset(asset_plan::Plan),
@@ -24,19 +24,19 @@ enum ReviewedPlan {
 }
 
 impl ReviewedPlan {
-    fn id(&self) -> &str {
+    pub(crate) fn id(&self) -> &str {
         match self { Self::Script(p) => &p.plan_id, Self::Property(p) => &p.plan_id, Self::Asset(p) => &p.plan_id, Self::Table(p) => &p.plan_id, Self::Batch(p) => &p.plan_id }
     }
-    fn path(&self) -> &str {
+    pub(crate) fn path(&self) -> &str {
         match self { Self::Script(p) => &p.source_path, Self::Property(p) => &p.source_path, Self::Asset(p) => &p.source_path, Self::Table(p) => &p.source_path, Self::Batch(p) => &p.source_path }
     }
-    fn source(&self) -> &Fingerprint {
+    pub(crate) fn source(&self) -> &Fingerprint {
         match self { Self::Script(p) => &p.source, Self::Property(p) => &p.source, Self::Asset(p) => &p.source, Self::Table(p) => &p.source, Self::Batch(p) => &p.source }
     }
-    fn needs_assets(&self) -> bool {
+    pub(crate) fn needs_assets(&self) -> bool {
         match self { Self::Asset(_) => true, Self::Batch(p) => p.needs_assets(), _ => false }
     }
-    fn validate(&self, source: &Path, assets: Option<&Path>) -> Result<()> {
+    pub(crate) fn validate(&self, source: &Path, assets: Option<&Path>) -> Result<()> {
         match self {
             Self::Script(p) => { change_plan::validate_plan(source, self.path(), p)?; }
             Self::Property(p) => { property_plan::validate_plan(source, self.path(), p)?; }
@@ -277,18 +277,7 @@ fn apply_with_assets(dir: &Path, a: &Approval, configured: Option<&Path>) -> Res
             transaction_id: a.transaction_id.clone(), plan_id: a.plan.id().to_owned(), output: output.clone() })?;
         check_time(a, now()?)
     };
-    let result = match &a.plan {
-        ReviewedPlan::Script(p) => apply_plan::apply(&a.source_root, &a.output_root, &a.output_name, p, before_publish)
-            .and_then(|r| Ok(serde_json::to_value(r)?)),
-        ReviewedPlan::Property(p) => apply_property::apply(&a.source_root, &a.output_root, &a.output_name, p, before_publish)
-            .and_then(|r| Ok(serde_json::to_value(r)?)),
-        ReviewedPlan::Asset(p) => apply_asset::apply(&a.source_root, &a.output_root, a.assets_root.as_deref().context("Approved asset root missing")?, &a.output_name, p, before_publish)
-            .and_then(|r| Ok(serde_json::to_value(r)?)),
-        ReviewedPlan::Table(p) => apply_table::apply(&a.source_root, &a.output_root, &a.output_name, p, before_publish)
-            .and_then(|r| Ok(serde_json::to_value(r)?)),
-        ReviewedPlan::Batch(p) => apply_batch::apply(&a.source_root, &a.output_root, a.assets_root.as_deref(), &a.output_name, p, before_publish)
-            .and_then(|r| Ok(serde_json::to_value(r)?)),
-    };
+    let result = apply_reviewed(&a.plan, &a.source_root, &a.output_root, a.assets_root.as_deref(), &a.output_name, before_publish);
     match result {
         Ok(receipt) => {
             persist_json(dir, "outcome.json", &Outcome { status: "published".into(),
@@ -302,6 +291,24 @@ fn apply_with_assets(dir: &Path, a: &Approval, configured: Option<&Path>) -> Res
                 .context("Apply failed and outcome could not be persisted; inspect transaction")?;
             Err(error)
         }
+    }
+}
+
+/// Shared copy-only publication engine. Source overwrite, if explicitly enabled,
+/// is a separate final publication operation and never performed here.
+pub(crate) fn apply_reviewed(plan: &ReviewedPlan, source_root: &Path, output_root: &Path,
+    assets: Option<&Path>, name: &str, before_publish: impl FnOnce(&Fingerprint) -> Result<()>) -> Result<serde_json::Value> {
+    match plan {
+        ReviewedPlan::Script(p) => apply_plan::apply(source_root, output_root, name, p, before_publish)
+            .and_then(|r| Ok(serde_json::to_value(r)?)),
+        ReviewedPlan::Property(p) => apply_property::apply(source_root, output_root, name, p, before_publish)
+            .and_then(|r| Ok(serde_json::to_value(r)?)),
+        ReviewedPlan::Asset(p) => apply_asset::apply(source_root, output_root, assets.context("Approved asset root missing")?, name, p, before_publish)
+            .and_then(|r| Ok(serde_json::to_value(r)?)),
+        ReviewedPlan::Table(p) => apply_table::apply(source_root, output_root, name, p, before_publish)
+            .and_then(|r| Ok(serde_json::to_value(r)?)),
+        ReviewedPlan::Batch(p) => apply_batch::apply(source_root, output_root, assets, name, p, before_publish)
+            .and_then(|r| Ok(serde_json::to_value(r)?)),
     }
 }
 
