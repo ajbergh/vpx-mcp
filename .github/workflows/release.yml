@@ -1,0 +1,153 @@
+name: Beta release validation
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'scripts/release_package.py'
+      - 'tests/test_release_package.py'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'src/**'
+      - 'about.*'
+      - 'docs/**'
+      - 'README.md'
+      - 'CHANGELOG.md'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the verified beta as a GitHub prerelease (main only)
+        type: boolean
+        default: false
+      acceptance_reviewed:
+        description: Real-table copy/inspection acceptance and release checklist reviewed
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: beta-release-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: always
+  VERSION: 0.1.0-beta.1
+jobs:
+  compliance:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p test_release_package.py
+      - run: cargo install cargo-audit --version 0.23.0 --locked
+      - run: cargo audit --deny warnings
+      - run: cargo install cargo-about --version 0.9.3 --locked --features cli
+      - run: cargo about generate about.hbs > THIRD_PARTY_LICENSES.html
+      - run: test -s THIRD_PARTY_LICENSES.html && git diff --exit-code -- Cargo.lock
+      - uses: actions/upload-artifact@v4
+        with:
+          name: third-party-notices
+          path: THIRD_PARTY_LICENSES.html
+          if-no-files-found: error
+  package:
+    needs: compliance
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            binary: vpx-mcp.exe
+            label: windows-x64
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            binary: vpx-mcp
+            label: linux-x64
+          - os: macos-15
+            target: aarch64-apple-darwin
+            binary: vpx-mcp
+            label: macos-arm64
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            binary: vpx-mcp
+            label: macos-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: third-party-notices
+      - name: Verify native target
+        shell: bash
+        run: test "$(rustc -vV | sed -n 's/^host: //p')" = "${{ matrix.target }}"
+      - run: cargo test --locked
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - run: cargo install --git https://github.com/francisdb/vpxtool --rev baf64e0c63affb31b5bba51554026efc4e7095a6 --locked vpxtool
+      - name: Package and verify extraction
+        run: python scripts/release_package.py --target ${{ matrix.target }} --version ${{ env.VERSION }} --revision ${{ github.sha }} --binary target/${{ matrix.target }}/release/${{ matrix.binary }} --notices THIRD_PARTY_LICENSES.html --out dist --extracted extracted
+      - name: Smoke test the extracted release binary
+        run: python tests/smoke.py --server extracted/${{ matrix.binary }}
+      - name: Generated performance evidence (Linux)
+        if: matrix.label == 'linux-x64'
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --release --locked benchmark_independent_append_vs_sequence -- --ignored --nocapture | tee benchmark-independent.txt
+          cargo test --release --locked benchmark_single_stage_vs_copy_sequence -- --ignored --nocapture | tee benchmark-sequence.txt
+      - uses: actions/upload-artifact@v4
+        if: matrix.label == 'linux-x64'
+        with:
+          name: benchmark-evidence
+          path: benchmark-*.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beta-${{ matrix.label }}
+          path: dist/*
+          if-no-files-found: error
+  publish:
+    needs: [compliance, package]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish && inputs.acceptance_reviewed
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: beta-*
+          path: dist
+          merge-multiple: true
+      - name: Verify all four release archives and checksums
+        shell: bash
+        run: |
+          cd dist
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 8
+          for name in windows-x64.zip linux-x64.tar.gz macos-arm64.tar.gz macos-x64.tar.gz; do
+            archive="vpx-mcp-$VERSION-$name"
+            test -f "$archive"
+            sha256sum --check "$archive.sha256"
+          done
+          cat *.sha256 > SHA256SUMS.txt
+      - name: Publish immutable-version prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Release already exists; refusing overwrite" >&2
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION"; then
+            echo "Tag already exists; refusing reuse" >&2
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 2
+          fi
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --prerelease --title "VPX MCP $VERSION" --notes-file docs/BETA_RELEASE_NOTES.md dist/*.zip dist/*.tar.gz dist/SHA256SUMS.txt
