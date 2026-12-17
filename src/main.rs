@@ -23,6 +23,7 @@ mod batch_plan;
 mod apply_batch;
 mod source_write;
 mod semantic_diff;
+mod backup;
 
 use anyhow::Result;
 use rmcp::{ServiceExt, transport::stdio};

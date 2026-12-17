@@ -65,15 +65,16 @@ pub struct Receipt {
 struct Evidence<'a> {
     schema_version:u32,
     source_path:&'a str,
+    source_root:&'a Path,
     plan_id:&'a str,
     original:&'a Fingerprint,
     candidate:&'a Fingerprint,
     copy_receipt:&'a Value,
 }
 
-struct SourceLock { path:PathBuf, file:Option<File> }
+pub(crate) struct SourceLock { path:PathBuf, file:Option<File> }
 impl SourceLock {
-    fn acquire(source:&Path)->Result<Self> {
+    pub(crate) fn acquire(source:&Path)->Result<Self> {
         let mut name=OsString::from(".");
         name.push(source.file_name().context("Missing source filename")?);
         name.push(".vpx-mcp-write.lock");
@@ -94,7 +95,7 @@ impl Drop for SourceLock {
     }
 }
 
-fn copy_sync(source:&Path,destination:&mut File)->Result<()> {
+pub(crate) fn copy_sync(source:&Path,destination:&mut File)->Result<()> {
     let mut input=File::open(source)?;
     io::copy(&mut input,destination)?;
     destination.flush()?;
@@ -146,7 +147,7 @@ fn apply(root:&Path,output:&Path,assets:Option<&Path>,relative:&str,req:&Request
     if change_plan::fingerprint(adjacent.path())?!=updated {bail!("Adjacent candidate differs");}
     adjacent.as_file().set_permissions(fs::metadata(&source)?.permissions())?;
     adjacent.as_file().sync_all()?;
-    let evidence=Evidence{schema_version:1,source_path:relative,plan_id:req.plan.id(),
+    let evidence=Evidence{schema_version:1,source_path:relative,source_root:&root,plan_id:req.plan.id(),
         original:&original,candidate:&updated,copy_receipt:&copy_receipt};
     {
         let mut file=OpenOptions::new().create_new(true).write(true).open(scratch.path().join("prepublication.json"))?;
