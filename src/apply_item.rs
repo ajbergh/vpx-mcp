@@ -28,16 +28,19 @@ pub struct Receipt{
     pub runtime_tested:bool,
 }
 pub(crate) fn matches_plan(path:&Path,p:&Plan)->Result<bool>{
+    matches_at(path,p,p.new_index,p.original_item_count+1)
+}
+pub(crate) fn matches_at(path:&Path,p:&Plan,index:usize,final_count:u32)->Result<bool>{
     let mut f=vpx::open(path)?;
-    if f.read_version()?.u32()!=p.version || f.read_gamedata()?.gameitems_size!=p.original_item_count+1{
+    if f.read_version()?.u32()!=p.version || f.read_gamedata()?.gameitems_size!=final_count{
         return Ok(false);
     }
     let items=f.read_gameitems()?;
-    if items.len()!=p.new_index+1||items.iter().filter(|i|i.name().eq_ignore_ascii_case(&p.item_name)).count()!=1{
+    if items.len()!=final_count as usize||items.iter().filter(|i|i.name().eq_ignore_ascii_case(&p.item_name)).count()!=1{
         return Ok(false);
     }
-    let item=items.get(p.new_index).context("Appended slot missing")?;
-    let raw=apply_property::read_item_at(path,p.new_index)?;
+    let item=items.get(index).context("Appended slot missing")?;
+    let raw=apply_property::read_item_at(path,index)?;
     let typed=if let Some(shape)=&p.geometry{shape.kind()==p.kind&&shape.matches(item,&p.item_name)}
         else{item_create::matches_item(item,p.kind,&p.item_name,p.x,p.y)};
     Ok(typed

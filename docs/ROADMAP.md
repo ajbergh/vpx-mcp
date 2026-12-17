@@ -115,12 +115,14 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4 CI run 50118185397: Linux compiled successfully, 97 tests passed, three failed and one ignored; geometry point editing, duplication and reference assignment failed due to tag-only DPNT nested framing. Added shared structural walker that recognizes tag-only and exactly sized DPNT children, verifies nested terminators, and excludes nested fields from top-level lookups; reused by numeric, reference and geometry patchers. Added malformed/truncated framing regression. Revalidation pending.
 
+- PR #4: multiple same-source reviewed item appends within existing 2–8 operation batches. Case-insensitive unique names, deterministic ordered count/index offset only on rebase, unchanged generated stream hashes and original identity, cumulative exact slot and final count checks; Rust and MCP multi-append/cancellation/rollback tests. Tail removal remains exclusive of other item structural operations. CI pending.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.
 - Broaden modern material compatibility, existing material editing and table reference coverage only with preservation evidence.
 - Broader control-point geometry editing (trigger center coupling, insertion/deletion), expanded geometry reference compatibility; broaden collection compatibility and dependency analysis before scripted-table edits.
-- Broader asset removal compatibility (non-tail, material and scripted-table dependency policy), additional trigger/light/primitive duplication, broader mixed structural transactions (multiple appends/removals, collections/assets), single-copy optimization and broader format compatibility.
+- Broader asset removal compatibility (non-tail, material and scripted-table dependency policy), additional trigger/light/primitive duplication, broader mixed structural transactions (multiple removals, collections/assets), single-copy optimization and broader format compatibility.
 
 ## Milestone 3 — Runtime and compatibility
 

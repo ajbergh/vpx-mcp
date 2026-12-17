@@ -49,7 +49,8 @@ impl Operation {
             Self::TypedProperty(p)=>format!("typed:{}:{:?}",p.index,p.field),
             Self::ObjectReference(p)=>format!("reference:{}:{:?}",p.index,p.field),
             Self::ControlPoints(p)=>format!("points:{}",p.index),
-            Self::ItemAppend(_)|Self::ItemRemove(_)=>"item_structure".into(),
+            Self::ItemAppend(p)=>format!("item_append:{}",p.item_name.to_ascii_lowercase()),
+            Self::ItemRemove(_)=>"item_remove".into(),
         }
     }
     // New byte-hash-bound object operations require exclusive ownership of
@@ -114,10 +115,13 @@ pub(crate) fn plan_at(path:&Path,relative:&str,operations:&[Operation],assets:Op
     let (mut min,mut max)=(data.angle_tilt_min,data.angle_tilt_max);
     let mut slope_edited=false;
     let mut slots=std::collections::BTreeMap::<usize,bool>::new();
-    let structural=operations.iter().filter(|o|matches!(o,Operation::ItemAppend(_)|Operation::ItemRemove(_))).count();
-    if structural>1{bail!("Initial structural batches permit only one item append or removal");}
+    let append_count=operations.iter().filter(|o|matches!(o,Operation::ItemAppend(_))).count();
+    let remove_count=operations.iter().filter(|o|matches!(o,Operation::ItemRemove(_))).count();
+    let structural=append_count+remove_count;
+    if remove_count>1||(remove_count>0&&append_count>0){bail!("Tail removal cannot be combined with other item structural operations");}
+    if append_count>0&&data.gameitems_size as usize+append_count>10000{bail!("Combined item count exceeds policy");}
     if structural>0&&operations.iter().any(|o|matches!(o,Operation::Script(_))){
-        bail!("Initial structural batches do not combine item changes with script edits");
+        bail!("Structural batches do not combine item changes with script edits");
     }
     for o in operations {
         if let Some((index,exclusive))=o.object_slot(){
