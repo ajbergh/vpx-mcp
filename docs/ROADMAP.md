@@ -131,6 +131,8 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4: control-point topology preview (one insert/delete), exact source/count/point guards, canonical deletion and adjacent framing-aware insertion, retained-point byte preservation, auto-texture/non-slingshot/lock checks, trigger center coupling, existing plan validation, batch and backup integration. Added Rust roundtrip and MCP insertion/restore tests. 89 tools (86 read-only, three write-capable). CI pending; complex manual texture/slingshot topology and multi-point topology changes deferred.
 
+- PR #4 follow-up: use public VPin minimal-table writer for isolated canonical point generation (upstream BIFF module is crate-private), verify the generated point before splicing, and exercise center-coupled trigger source edits/duplication/restore in MCP smoke. Updated older README restrictions. CI pending.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.

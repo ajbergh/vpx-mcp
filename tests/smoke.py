@@ -675,7 +675,7 @@ def check_structural_authoring(server, vpxtool):
                 assert page['next_start'] == 2 and page['points'][0]['x'] == shape['points'][0]['x']
                 tail = c.call('vpx_get_control_points', {'path': table.name, 'index': p['new_index'], 'start': 2})
                 assert tail['next_start'] is None
-                if shape['kind'] != 'trigger':
+                if shape['kind'] in ('wall', 'ramp', 'rubber', 'trigger'):
                     geometry_before = digest(table)
                     old = {k: page['points'][0][k] for k in ('x', 'y', 'z', 'smooth')}
                     new = {**old, 'x': old['x'] + 10.0, 'smooth': not old['smooth']}
@@ -715,7 +715,10 @@ def check_structural_authoring(server, vpxtool):
                     cloned = apply(duplicate)
                     clone_page = c.call('vpx_get_control_points', {'path': table.name, 'index': duplicate['new_index']})
                     assert clone_page['total_points'] == len(shape['points'])
-                    assert clone_page['points'][0]['x'] == 300.0 and clone_page['points'][0]['y'] == 400.0
+                    if shape['kind'] == 'trigger':
+                        assert clone_page['points'][0]['x'] == 250.0 and clone_page['points'][0]['y'] == 350.0
+                    else:
+                        assert clone_page['points'][0]['x'] == 300.0 and clone_page['points'][0]['y'] == 400.0
                     c.call('vpx_restore_backup', {'path': table.name, 'request': {
                         'backup_directory': cloned['backup_directory'], 'expected_current_sha256': digest(table),
                         'expected_backup_sha256': geometry_before, 'confirm_restore': True}})
