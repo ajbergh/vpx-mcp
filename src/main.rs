@@ -34,6 +34,8 @@ mod asset_create;
 mod apply_asset_create;
 mod item_patch;
 mod reference_edit;
+mod gamedata_records;
+mod material_create;
 
 use anyhow::Result;
 use rmcp::{ServiceExt, transport::stdio};
