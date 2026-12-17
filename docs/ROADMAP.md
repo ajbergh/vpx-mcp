@@ -99,11 +99,13 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4: conservative dependency-aware tail image/sound removal, format 1072/1080, empty script, known items/no linked images, exact unique asset identity, decoded table/object checks and supplementary ASCII/wide name scan of other streams, exact SIMG/SSND count and target stream removal with unrelated-stream verification and recovery. Expanded static table image reference graph. Two read-only tools (86 total, 83 read-only, three write-capable). Rust and MCP removal/restore tests added. CI pending; encoded/external/runtime dependency absence not certified; false-positive refusal intentional.
 
+- PR #4: expanded object reference allowlist from seven to nineteen, including wall top/side images and materials, slingshot material, ramp/rubber image and rendering material, and explicit wall/ramp/rubber physics material. Legacy physics targets resolve against the physics catalog, not rendering; modern uses the combined catalog. Exact canonical patch, nested-point preservation and reverse-patch tests; no tool count change. CI pending.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.
 - Broaden modern material compatibility, existing material editing and table reference coverage only with preservation evidence.
-- Existing control-point geometry editing, geometry rendering/physics reference assignment; broaden collection compatibility and dependency analysis before scripted-table edits.
+- Existing control-point geometry editing, expanded geometry reference compatibility; broaden collection compatibility and dependency analysis before scripted-table edits.
 - Broader asset removal compatibility (non-tail, material and scripted-table dependency policy), additional geometry-aware duplication, mixed structural transactions, single-copy optimization and broader format compatibility.
 
 ## Milestone 3 — Runtime and compatibility

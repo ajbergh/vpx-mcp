@@ -707,7 +707,7 @@ impl VpxServer {
         self.native_read(req.path, NativeOp::PlanItemDuplicate(req.edit)).await
     }
 
-    #[tool(description = "Preview assigning an existing uniquely named embedded image or rendering material to a supported explicit object field. Requires exact current value and source hash; absent BIFF tags are refused. Read-only.", annotations(read_only_hint = true))]
+    #[tool(description = "Preview assigning an existing uniquely named embedded image, rendering material or physics material to a supported explicit object field. Requires exact current value and source hash; absent BIFF tags are refused. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_plan_assign_reference(&self, Parameters(req): Parameters<AssignReferenceRequest>) -> Result<Json<reference_edit::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanReference(req.edit)).await
     }
