@@ -512,6 +512,11 @@ impl VpxServer {
         self.native_read(req.original, NativeOp::CompareNamed { modified: req.modified, assets: true, query: req.query.unwrap_or_default() }).await
     }
 
+    #[tool(description = "List finite stored numeric properties supported by the editor for one object, current values, policy bounds and exact BIFF record eligibility. Read-only; does not authorize writes.", annotations(read_only_hint = true))]
+    async fn vpx_get_editable_properties(&self, Parameters(req): Parameters<ItemIndexRequest>) -> Result<Json<property_plan::EditableFields>, ErrorData> {
+        self.native_read(req.path, NativeOp::EditableFields { index: req.index }).await
+    }
+
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]
     async fn vpx_get_table_info(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<CommandReport>, ErrorData> {
         self.inspect(Operation::Info, req.path).await
