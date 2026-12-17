@@ -59,7 +59,7 @@ jobs:
             target: aarch64-apple-darwin
             binary: vpx-mcp
             label: macos-arm64
-          - os: macos-15-intel
+          - os: macos-13
             target: x86_64-apple-darwin
             binary: vpx-mcp
             label: macos-x64
@@ -75,7 +75,8 @@ jobs:
           name: third-party-notices
       - name: Verify native target
         shell: bash
-        run: test "$(rustc -vV | sed -n 's/^host: //p')" = "${{ matrix.target }}"
+        run: |
+          test "$(rustc -vV | sed -n 's/^host: //p')" = "${{ matrix.target }}"
       - run: cargo test --locked
       - run: cargo build --release --locked --target ${{ matrix.target }}
       - run: cargo install --git https://github.com/francisdb/vpxtool --rev baf64e0c63affb31b5bba51554026efc4e7095a6 --locked vpxtool
