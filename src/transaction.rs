@@ -1,7 +1,7 @@
 //! Persistent, local-only operator approvals. Not authentication, not MCP IPC.
 //! Claim markers are intentionally never reused; interrupted work fails closed.
 use anyhow::{Context, Result, bail};
-use crate::{reference_edit, asset_create, apply_asset_create, item_remove, apply_item, item_create, apply_batch, batch_plan, apply_table, table_plan, apply_plan, apply_property, apply_asset, asset_plan, property_plan, change_plan::{self, Fingerprint, Plan}, workspace::Workspace};
+use crate::{material_create, reference_edit, asset_create, apply_asset_create, item_remove, apply_item, item_create, apply_batch, batch_plan, apply_table, table_plan, apply_plan, apply_property, apply_asset, asset_plan, property_plan, change_plan::{self, Fingerprint, Plan}, workspace::Workspace};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{env, ffi::{OsStr, OsString}, fs::{self, File, OpenOptions}, io::{Read, Write},
     path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
@@ -25,17 +25,18 @@ pub(crate) enum ReviewedPlan {
     ItemRemove(item_remove::Plan),
     AssetAppend(asset_create::Plan),
     Reference(reference_edit::Plan),
+    MaterialAppend(material_create::Plan),
 }
 
 impl ReviewedPlan {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::Script(p) => &p.plan_id, Self::Property(p) => &p.plan_id, Self::Asset(p) => &p.plan_id, Self::Table(p) => &p.plan_id, Self::Batch(p) => &p.plan_id, Self::ItemAppend(p) => &p.plan_id, Self::ItemRemove(p) => &p.plan_id, Self::AssetAppend(p) => &p.plan_id, Self::Reference(p) => &p.plan_id }
+        match self { Self::Script(p) => &p.plan_id, Self::Property(p) => &p.plan_id, Self::Asset(p) => &p.plan_id, Self::Table(p) => &p.plan_id, Self::Batch(p) => &p.plan_id, Self::ItemAppend(p) => &p.plan_id, Self::ItemRemove(p) => &p.plan_id, Self::AssetAppend(p) => &p.plan_id, Self::Reference(p) => &p.plan_id, Self::MaterialAppend(p) => &p.plan_id }
     }
     pub(crate) fn path(&self) -> &str {
-        match self { Self::Script(p) => &p.source_path, Self::Property(p) => &p.source_path, Self::Asset(p) => &p.source_path, Self::Table(p) => &p.source_path, Self::Batch(p) => &p.source_path, Self::ItemAppend(p) => &p.source_path, Self::ItemRemove(p) => &p.source_path, Self::AssetAppend(p) => &p.source_path, Self::Reference(p) => &p.source_path }
+        match self { Self::Script(p) => &p.source_path, Self::Property(p) => &p.source_path, Self::Asset(p) => &p.source_path, Self::Table(p) => &p.source_path, Self::Batch(p) => &p.source_path, Self::ItemAppend(p) => &p.source_path, Self::ItemRemove(p) => &p.source_path, Self::AssetAppend(p) => &p.source_path, Self::Reference(p) => &p.source_path, Self::MaterialAppend(p) => &p.source_path }
     }
     pub(crate) fn source(&self) -> &Fingerprint {
-        match self { Self::Script(p) => &p.source, Self::Property(p) => &p.source, Self::Asset(p) => &p.source, Self::Table(p) => &p.source, Self::Batch(p) => &p.source, Self::ItemAppend(p) => &p.source, Self::ItemRemove(p) => &p.source, Self::AssetAppend(p) => &p.source, Self::Reference(p) => &p.source }
+        match self { Self::Script(p) => &p.source, Self::Property(p) => &p.source, Self::Asset(p) => &p.source, Self::Table(p) => &p.source, Self::Batch(p) => &p.source, Self::ItemAppend(p) => &p.source, Self::ItemRemove(p) => &p.source, Self::AssetAppend(p) => &p.source, Self::Reference(p) => &p.source, Self::MaterialAppend(p) => &p.source }
     }
     pub(crate) fn needs_assets(&self) -> bool {
         match self { Self::Asset(_) | Self::AssetAppend(_) => true, Self::Batch(p) => p.needs_assets(), _ => false }
@@ -51,6 +52,7 @@ impl ReviewedPlan {
             Self::ItemRemove(p) => { item_remove::validate_plan(source,self.path(),p)?; }
             Self::AssetAppend(p) => { asset_create::validate_at(source,self.path(),assets.context("Asset root required")?,p)?; }
             Self::Reference(p) => { reference_edit::validate_plan(source,self.path(),p)?; }
+            Self::MaterialAppend(p) => { material_create::validate_plan(source,self.path(),p)?; }
         }
         Ok(())
     }
@@ -116,6 +118,7 @@ struct Inspection {
     item_remove_matches_plan: Option<bool>,
     asset_append_matches_plan: Option<bool>,
     reference_matches_plan: Option<bool>,
+    material_append_matches_plan: Option<bool>,
     advisory: String,
 }
 
@@ -326,6 +329,7 @@ pub(crate) fn apply_reviewed(plan: &ReviewedPlan, source_root: &Path, output_roo
         ReviewedPlan::ItemRemove(p) => item_remove::apply(source_root,output_root,name,p,before_publish),
         ReviewedPlan::AssetAppend(p) => apply_asset_create::apply(source_root,output_root,assets.context("Approved asset root missing")?,name,p,before_publish),
         ReviewedPlan::Reference(p) => reference_edit::apply(source_root,output_root,name,p,before_publish),
+        ReviewedPlan::MaterialAppend(p) => material_create::apply(source_root,output_root,name,p,before_publish),
     }
 }
 
@@ -356,7 +360,7 @@ fn inspect(dir: &Path, a: &Approval) -> Result<Inspection> {
         recorded_status: recorded.status, source_matches_approved: source_matches,
         output_status: "missing".into(), output: None,
         matches_prepublication_candidate: None, matches_recorded_receipt: None,
-        mac_verified: None, script_matches_plan: None, property_matches_plan: None, asset_matches_plan: None, table_property_matches_plan: None, batch_matches_plan: None, item_append_matches_plan: None, item_remove_matches_plan: None, asset_append_matches_plan: None, reference_matches_plan: None,
+        mac_verified: None, script_matches_plan: None, property_matches_plan: None, asset_matches_plan: None, table_property_matches_plan: None, batch_matches_plan: None, item_append_matches_plan: None, item_remove_matches_plan: None, asset_append_matches_plan: None, reference_matches_plan: None, material_append_matches_plan: None,
         advisory: "Inspection only; never replay a consumed transaction. Retain state records.".into() };
     match fs::symlink_metadata(&target) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(report),
@@ -393,6 +397,7 @@ fn inspect(dir: &Path, a: &Approval) -> Result<Inspection> {
         ReviewedPlan::ItemRemove(p) => { report.item_remove_matches_plan = item_remove::matches_plan(&resolved,p).ok(); }
         ReviewedPlan::AssetAppend(p) => { report.asset_append_matches_plan = apply_asset_create::matches_plan(&resolved,p).ok(); }
         ReviewedPlan::Reference(p) => { report.reference_matches_plan = reference_edit::matches_plan(&resolved,p).ok(); }
+        ReviewedPlan::MaterialAppend(p) => { report.material_append_matches_plan = material_create::matches_plan(&resolved,p).ok(); }
     }
     if change_plan::fingerprint(&resolved).ok().as_ref() != Some(&fp) {
         report.output_status = "changed_during_inspection".into();
@@ -408,12 +413,13 @@ fn inspect(dir: &Path, a: &Approval) -> Result<Inspection> {
         report.item_remove_matches_plan = None;
         report.asset_append_matches_plan = None;
         report.reference_matches_plan = None;
+        report.material_append_matches_plan = None;
         return Ok(report);
     }
     report.output_status = "present".into();
     report.output = Some(fp);
     if report.matches_prepublication_candidate == Some(true) && report.mac_verified == Some(true)
-        && (report.script_matches_plan == Some(true) || report.property_matches_plan == Some(true) || report.asset_matches_plan == Some(true) || report.table_property_matches_plan == Some(true) || report.batch_matches_plan == Some(true) || report.item_append_matches_plan == Some(true) || report.item_remove_matches_plan == Some(true) || report.asset_append_matches_plan == Some(true) || report.reference_matches_plan == Some(true)) {
+        && (report.script_matches_plan == Some(true) || report.property_matches_plan == Some(true) || report.asset_matches_plan == Some(true) || report.table_property_matches_plan == Some(true) || report.batch_matches_plan == Some(true) || report.item_append_matches_plan == Some(true) || report.item_remove_matches_plan == Some(true) || report.asset_append_matches_plan == Some(true) || report.reference_matches_plan == Some(true) || report.material_append_matches_plan == Some(true)) {
         report.advisory = "Destination matches prepublication candidate; this is evidence, not a recovered receipt or proof of publication by this transaction.".into();
     }
     Ok(report)
