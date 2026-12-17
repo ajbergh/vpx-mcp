@@ -4,12 +4,12 @@ use anyhow::{Context,Result,bail};
 use schemars::JsonSchema;
 use serde::{Deserialize,Serialize};
 use std::path::{Path,PathBuf};
-use vpin::vpx::{self,gameitem::{GameItemEnum,flipper::Flipper,bumper::Bumper,kicker::Kicker}};
+use vpin::vpx::{self,gameitem::{GameItemEnum,flipper::Flipper,bumper::Bumper,kicker::Kicker,light::Light,plunger::Plunger,spinner::Spinner,gate::Gate,primitive::Primitive}};
 use crate::{apply_plan,apply_property,change_plan::{self,Fingerprint,PlanValidation},table_plan};
 
 #[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize,JsonSchema)]
 #[serde(rename_all="snake_case")]
-pub enum Kind{Flipper,Bumper,Kicker}
+pub enum Kind{Flipper,Bumper,Kicker,Light,Plunger,Spinner,Gate,Primitive}
 #[derive(Debug,Clone,Serialize,Deserialize,JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Edit{
@@ -57,6 +57,11 @@ pub(crate) fn generate(kind:Kind,name:&str,x:f32,y:f32)->Result<(u32,String,Vec<
         Kind::Flipper=>{let mut v=Flipper::default();v.name=name.into();v.center.x=x;v.center.y=y;GameItemEnum::Flipper(v)}
         Kind::Bumper=>{let mut v=Bumper::default();v.name=name.into();v.center.x=x;v.center.y=y;GameItemEnum::Bumper(v)}
         Kind::Kicker=>{let mut v=Kicker::default();v.name=name.into();v.center.x=x;v.center.y=y;GameItemEnum::Kicker(v)}
+        Kind::Light=>{let mut v=Light::default();v.name=name.into();v.center.x=x;v.center.y=y;GameItemEnum::Light(v)}
+        Kind::Plunger=>{let mut v=Plunger::default();v.name=name.into();v.center.x=x;v.center.y=y;GameItemEnum::Plunger(v)}
+        Kind::Spinner=>{let mut v=Spinner::default();v.name=name.into();v.center.x=x;v.center.y=y;GameItemEnum::Spinner(v)}
+        Kind::Gate=>{let mut v=Gate::default();v.name=name.into();v.center.x=x;v.center.y=y;GameItemEnum::Gate(v)}
+        Kind::Primitive=>{let mut v=Primitive::default();v.name=name.into();v.position.x=x;v.position.y=y;GameItemEnum::Primitive(Box::new(v))}
     };
     let item_type=item.type_name();
     table.add_game_item(item);
@@ -68,13 +73,18 @@ pub(crate) fn generate(kind:Kind,name:&str,x:f32,y:f32)->Result<(u32,String,Vec<
 }
 pub(crate) fn matches_item(item:&GameItemEnum,kind:Kind,name:&str,x:f32,y:f32)->bool{
     if item.name()!=name||item.is_locked()!=Some(false){return false;}
-    let center=match (kind,item){
-        (Kind::Flipper,GameItemEnum::Flipper(v))=>v.center,
-        (Kind::Bumper,GameItemEnum::Bumper(v))=>v.center,
-        (Kind::Kicker,GameItemEnum::Kicker(v))=>v.center,
+    let (cx,cy)=match (kind,item){
+        (Kind::Flipper,GameItemEnum::Flipper(v))=>(v.center.x,v.center.y),
+        (Kind::Bumper,GameItemEnum::Bumper(v))=>(v.center.x,v.center.y),
+        (Kind::Kicker,GameItemEnum::Kicker(v))=>(v.center.x,v.center.y),
+        (Kind::Light,GameItemEnum::Light(v))=>(v.center.x,v.center.y),
+        (Kind::Plunger,GameItemEnum::Plunger(v))=>(v.center.x,v.center.y),
+        (Kind::Spinner,GameItemEnum::Spinner(v))=>(v.center.x,v.center.y),
+        (Kind::Gate,GameItemEnum::Gate(v))=>(v.center.x,v.center.y),
+        (Kind::Primitive,GameItemEnum::Primitive(v))=>(v.position.x,v.position.y),
         _=>return false,
     };
-    center.x.to_bits()==x.to_bits()&&center.y.to_bits()==y.to_bits()
+    cx.to_bits()==x.to_bits()&&cy.to_bits()==y.to_bits()
 }
 pub fn plan(path:&Path,relative:&str,edit:&Edit)->Result<Plan>{
     if !valid_name(&edit.name)||!edit.x.is_finite()||!edit.y.is_finite(){bail!("Invalid name or position");}
@@ -131,7 +141,7 @@ mod tests{
         let dir=tempfile::tempdir()?;
         let path=dir.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
         let source=change_plan::fingerprint(&path)?;
-        for kind in [Kind::Flipper,Kind::Bumper,Kind::Kicker]{
+        for kind in [Kind::Flipper,Kind::Bumper,Kind::Kicker,Kind::Light,Kind::Plunger,Kind::Spinner,Kind::Gate,Kind::Primitive]{
             let mut e=Edit{expected_source_sha256:source.sha256.clone(),kind,name:"NewItem".into(),x:100.0,y:200.0};
             let p=plan(&path,"source.vpx",&e)?;
             assert_eq!(validate_plan(&path,"source.vpx",&p)?.plan_id,p.plan_id);
