@@ -443,6 +443,74 @@ def check_source_write(server, vpxtool):
     print('PASS: source writes, backups, verified restore/redo, disabled writes, pagination and corrupt backup refusal')
 
 
+def check_structural_authoring(server, vpxtool):
+    """New table, multiple object kinds, source removal and reversible recovery."""
+    with tempfile.TemporaryDirectory(prefix='structural-smoke-') as directory:
+        base = pathlib.Path(directory)
+        root, backups = base / 'tables', base / 'backups'
+        root.mkdir()
+        backups.mkdir()
+        env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPX_OUTPUT_ROOT': str(backups),
+               'VPXTOOL_PATH': vpxtool}
+        for key in ('VPX_ENABLE_MCP_WRITES', 'VPX_ENABLE_SOURCE_WRITES'):
+            env.pop(key, None)
+        def connect(e):
+            c = Client(server, e)
+            init = c.request('initialize', {'protocolVersion': '2025-11-25', 'capabilities': {},
+                'clientInfo': {'name': 'structural-smoke', 'version': '1'}})
+            assert 'result' in init, init
+            c.send({'method': 'notifications/initialized'})
+            return c
+        req = {'path': 'Blank.vpx', 'request': {'confirm_create': True}}
+        c = connect(env)
+        try:
+            c.call('vpx_create_table', req, expect_error=True)
+            assert not list(root.iterdir())
+        finally:
+            c.close()
+        c = connect({**env, 'VPX_ENABLE_MCP_WRITES': '1', 'VPX_ENABLE_SOURCE_WRITES': '1'})
+        try:
+            c.call('vpx_create_table', {'path': '../escape.vpx', 'request': {'confirm_create': True}}, expect_error=True)
+            c.call('vpx_create_table', {'path': 'Blank.vpx', 'request': {'confirm_create': False}}, expect_error=True)
+            receipt = c.call('vpx_create_table', req)
+            table = root / 'Blank.vpx'
+            assert receipt['mac_verified'] and receipt['game_items'] == 0
+            assert receipt['output']['sha256'] == digest(table)
+            c.call('vpx_create_table', req, expect_error=True)
+            assert receipt['output']['sha256'] == digest(table)
+            assert not list(backups.iterdir())
+            def apply(plan):
+                return c.call('vpx_apply_source_edit', {'path': table.name, 'request': {
+                    'plan': plan, 'reviewed_plan_id': plan['plan_id'], 'confirm_source_write': True}})
+            for index, kind in enumerate(('light', 'plunger', 'spinner', 'gate', 'primitive')):
+                name = 'Item' + str(index)
+                p = c.call('vpx_plan_create_game_item', {'path': table.name, 'edit': {
+                    'expected_source_sha256': digest(table), 'kind': kind, 'name': name,
+                    'x': 100.0 + index * 20, 'y': 200.0}})
+                assert p['new_index'] == index
+                apply(p)
+                assert c.call('vpx_table_summary', {'path': table.name})['stored_game_items'] == index + 1
+            before = digest(table)
+            c.call('vpx_plan_remove_game_item', {'path': table.name, 'edit': {
+                'expected_source_sha256': before, 'index': 0, 'expected_name': 'Item0'}}, expect_error=True)
+            p = c.call('vpx_plan_remove_game_item', {'path': table.name, 'edit': {
+                'expected_source_sha256': before, 'index': 4, 'expected_name': 'Item4'}})
+            assert c.call('vpx_validate_remove_game_item_plan', {'path': table.name, 'plan': p})['plan_id'] == p['plan_id']
+            removed = apply(p)
+            assert c.call('vpx_table_summary', {'path': table.name})['stored_game_items'] == 4
+            c.call('vpx_apply_source_edit', {'path': table.name, 'request': {
+                'plan': p, 'reviewed_plan_id': p['plan_id'], 'confirm_source_write': True}}, expect_error=True)
+            restored = c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                'backup_directory': removed['backup_directory'], 'expected_current_sha256': digest(table),
+                'expected_backup_sha256': before, 'confirm_restore': True}})
+            assert restored['restored']['sha256'] == before == digest(table)
+            assert c.call('vpx_table_summary', {'path': table.name})['stored_game_items'] == 5
+            assert set(root.iterdir()) == {table}
+        finally:
+            c.close()
+    print('PASS: native new table, five new object types, tail removal, replay refusal and restore')
+
+
 def main():
     parser = argparse.ArgumentParser()
     binary = 'vpx-mcp.exe' if os.name == 'nt' else 'vpx-mcp'
@@ -635,6 +703,7 @@ def main():
     check_local_apply(server, vpxtool)
     check_external_asset_inspection(server, vpxtool)
     check_source_write(server, vpxtool)
+    check_structural_authoring(server, vpxtool)
     from copy_regression import global_copy_check
     with tempfile.TemporaryDirectory(prefix='global-copy-smoke-') as directory:
         fixture = pathlib.Path(directory) / 'source.vpx'
