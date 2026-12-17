@@ -24,7 +24,7 @@ pub struct Plan{
 fn contains_folded(raw:&[u8],needle:&[u8])->bool{
     !needle.is_empty()&&raw.windows(needle.len()).any(|w|w.eq_ignore_ascii_case(needle))
 }
-fn contains_name(raw:&[u8],name:&str)->bool{
+pub(crate) fn contains_name(raw:&[u8],name:&str)->bool{
     let wide:Vec<u8>=name.encode_utf16().flat_map(u16::to_le_bytes).collect();
     contains_folded(raw,name.as_bytes())||contains_folded(raw,&wide)
 }

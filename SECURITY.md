@@ -87,3 +87,5 @@ Geometry duplication is limited to known canonical wall/ramp/rubber records, emp
 Batch media insertion binds independent catalog slot offsets, exact reviewed external media fingerprints and generated stream hashes, rechecks inputs before publication, and preserves the same approved asset-root restrictions.
 
 Full GameData-hash-bound collection/material/reference/removal operations are exclusive of other GameData writers in a batch; asset removal also excludes reference assignment and replacement. Full original/proposed hash evidence is retained rather than ignored on rebase.
+
+Tail removal rejects decoded named surface references. Wall removal additionally refuses unknown item types and any narrow/wide name occurrence outside the target stream; conservative false positives and unmodeled runtime/encoded references remain possible.

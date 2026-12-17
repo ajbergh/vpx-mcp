@@ -201,6 +201,19 @@ pub fn graph(path: &Path, q: &ReferenceQuery) -> Result<ReferencePage> {
     Ok(c.result)
 }
 
+/// Explicit named surface fields exposed by the pinned VPin item types.
+/// These are stored relationships, not a runtime surface resolver.
+pub(crate) fn surface(item:&vpx::gameitem::GameItemEnum)->Option<&str>{
+    use vpx::gameitem::GameItemEnum as I;
+    let value=match item{
+        I::Bumper(v)=>&v.surface,I::Decal(v)=>&v.surface,I::Flipper(v)=>&v.surface,
+        I::Gate(v)=>&v.surface,I::Kicker(v)=>&v.surface,I::Light(v)=>&v.surface,
+        I::Plunger(v)=>&v.surface,I::Spinner(v)=>&v.surface,I::Trigger(v)=>&v.surface,
+        _=>return None,
+    };
+    (!value.is_empty()).then_some(value.as_str())
+}
+
 fn visit_stored(data: &GameData, items: &[vpx::gameitem::GameItemEnum], collections: &[vpx::collection::Collection],
     mut emit: impl FnMut(&str, Option<usize>, &str, &str, Kind, &str)) {
     // Explicit table references; no inferred defaults or runtime dependencies.
@@ -216,6 +229,9 @@ fn visit_stored(data: &GameData, items: &[vpx::gameitem::GameItemEnum], collecti
     emit("table", None, &data.name, "screen_shot", Kind::Image, &data.screen_shot);
     for (index, item) in items.iter().enumerate() {
         let name = item.name();
+        if let Some(surface)=surface(item){
+            emit("game_item",Some(index),name,"surface",Kind::GameItem,surface);
+        }
         for image in item.images() { emit("game_item", Some(index), name, "image", Kind::Image, image); }
         for material in item.materials() { emit("game_item", Some(index), name, "material", Kind::Material, material); }
         if let Some(material) = item.physics_material() {
