@@ -17,6 +17,7 @@ mod apply_property;
 mod asset_plan;
 mod asset_patch;
 mod apply_asset;
+mod table_plan;
 
 use anyhow::Result;
 use rmcp::{ServiceExt, transport::stdio};
