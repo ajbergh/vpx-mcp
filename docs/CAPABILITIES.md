@@ -46,11 +46,11 @@ Read-only inspection can parse other layouts supported by pinned VPin or VPXTool
 
 | Object | Numeric | Boolean/RGB/integer | References |
 | --- | ---: | ---: | ---: |
-| flipper | 9 | 3 | 4 |
-| bumper | 6 | 7 | 2 |
-| light | 9 | 5 | 1 |
-| kicker | 4 | 2 | 2 |
-| primitive | 18 | 5 | 2 |
+| flipper | 13 | 3 | 4 |
+| bumper | 8 | 7 | 2 |
+| light | 11 | 5 | 1 |
+| kicker | 5 | 2 | 2 |
+| primitive | 25 | 5 | 2 |
 | flasher | 8 | 3 | 2 |
 | plunger | 18 | 0 | 1 |
 | spinner | 5 | 0 | 1 |

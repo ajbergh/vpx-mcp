@@ -36,7 +36,7 @@ Local operator CLI --> transaction.rs --> same reviewed copy engines
 | Orchestration | batch_plan.rs, apply_batch.rs, sequence_plan.rs, transaction.rs |
 | Source write and recovery | source_write.rs, backup.rs, table_create.rs |
 
-The independent batch path may compose fixed-width numeric patches and append-only streams in one private copy. Dependent sequences simulate and replay each actual intermediate state. The private-stage engine reuses selective patches for supported operations and verifies the complete snapshot, MAC, typed readback and parser per step; unsupported steps use the existing verified copy engines. Final publication is no-clobber directly from the private stage. Both enforce original source and reviewed intent; optimization must preserve equivalent evidence. Native workers inherit host permissions: process isolation is crash containment, not a security sandbox.
+The independent batch path may compose fixed-width numeric patches and append-only streams in one private copy. Dependent sequences simulate and replay each actual intermediate state. The private-stage engine reuses selective patches for supported operations and verifies the complete snapshot, MAC, typed readback and parser per step; all 23 supported sequential step kinds have a private-stage implementation, with the copy engine retained for equivalence tests. Final publication is no-clobber directly from the private stage. Both enforce original source and reviewed intent; optimization must preserve equivalent evidence. Native workers inherit host permissions: process isolation is crash containment, not a security sandbox.
 
 ## Build and test
 
@@ -84,6 +84,14 @@ cargo test --release --locked benchmark_independent_append_vs_sequence -- --igno
 ```
 
 The opt-in benchmark compares eight equivalent independent appends (three generated 1024×1024 image assets and five kickers) through the optimized independent batch and the sequential path. It reports separate plan/apply elapsed milliseconds, file sizes and logical-state equality. Record OS, hardware, exact revision and repeated-run conditions if publishing results. No speed threshold or actual measured baseline is claimed in this documentation.
+
+For the dependent replay benchmark (three trials, alternating execution order, generated media, six objects and a final script):
+
+```sh
+cargo test --release --locked benchmark_single_stage_vs_copy_sequence -- --ignored --nocapture
+```
+
+This compares the single-stage preview against the original copy replay and measures reviewed publication separately. JSON lines include host OS/architecture, input/output sizes, per-trial durations and exact logical-state equivalence. The benchmark does not launch VPX or claim physical disk I/O savings; report actual results only.
 
 ## Implementing new tools
 

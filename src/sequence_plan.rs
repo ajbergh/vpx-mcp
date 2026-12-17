@@ -328,6 +328,56 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,nam
 mod tests{
     use super::*;
     use vpin::vpx;
+    /// Explicitly opt in: no real table, runtime, network or user files.
+    #[test]
+    #[ignore = "generated performance measurement"]
+    fn benchmark_single_stage_vs_copy_sequence()->Result<()>{
+        use std::time::Instant;
+        let src=tempfile::tempdir()?;let assets=tempfile::tempdir()?;let out=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let mut noise=image::RgbImage::new(1024,1024);
+        let mut rng=0x12345678u32;
+        for p in noise.pixels_mut(){
+            rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;
+            *p=image::Rgb([rng as u8,(rng>>8) as u8,(rng>>16) as u8]);
+        }
+        let asset=assets.path().join("generated.png");noise.save(&asset)?;
+        let before=change_plan::fingerprint(&path)?;
+        let mut steps=vec![Step::AssetAppend(asset_create::Edit{
+            expected_source_sha256:before.sha256.clone(),asset_name:"BenchImage".into(),
+            asset_path:"generated.png".into(),expected_asset_sha256:change_plan::fingerprint(&asset)?.sha256})];
+        for i in 0..6{
+            steps.push(Step::ItemAppend(item_create::Edit{expected_source_sha256:before.sha256.clone(),
+                kind:item_create::Kind::Kicker,name:format!("BenchKicker{i}"),x:100.0+50.0*i as f32,y:200.0}));
+        }
+        steps.push(Step::FullScript(change_plan::FullEdit{expected_source_sha256:before.sha256.clone(),
+            expected_script_sha256:change_plan::sha(b""),new_text:"Option Explicit\r\nConst BenchValue = 1\r\n".into()}));
+        let edit=Edit{expected_source_sha256:before.sha256.clone(),steps};
+        for trial in 0..3{
+            let measure=|optimize|->Result<(Simulation,u128)>{
+                let now=Instant::now();
+                let result=simulate_with_mode(&path,"source.vpx",&edit,Some(assets.path()),tempfile::tempdir()?,optimize)?;
+                Ok((result,now.elapsed().as_millis()))
+            };
+            let ((fast,fast_ms),(slow,slow_ms))=if trial%2==0{
+                let fast=measure(true)?;let slow=measure(false)?;(fast,slow)
+            }else{let slow=measure(false)?;let fast=measure(true)?;(fast,slow)};
+            compare(&fast.plan,&slow.plan)?;
+            assert_eq!(fast.in_place_steps,8);assert_eq!(slow.in_place_steps,0);
+            let name=format!("bench-{trial}.vpx");
+            let start=Instant::now();
+            let receipt=apply(src.path(),out.path(),Some(assets.path()),&name,&fast.plan,|_|Ok(()))?;
+            let apply_ms=start.elapsed().as_millis();
+            let output=out.path().join(&name);assert!(matches_plan(&output,&fast.plan)?);
+            assert_eq!(change_plan::fingerprint(&path)?,before);
+            println!("{}",serde_json::json!({"trial":trial+1,"os":std::env::consts::OS,"arch":std::env::consts::ARCH,
+                "source_bytes":before.bytes,"asset_bytes":fs::metadata(&asset)?.len(),
+                "fast_output_bytes":fs::metadata(&fast.final_path)?.len(),"copy_output_bytes":fs::metadata(&slow.final_path)?.len(),
+                "single_stage_preview_ms":fast_ms,"copy_preview_ms":slow_ms,"reviewed_apply_ms":apply_ms,
+                "in_place_steps":receipt["in_place_steps"],"logical_state_equal":true,"runtime_tested":false}));
+        }
+        Ok(())
+    }
     #[test]
     fn sequence_creates_primitive_and_installs_mesh_before_collection()->Result<()>{
         let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;let assets=tempfile::tempdir()?;
