@@ -21,13 +21,14 @@ fn read_item(path:&Path,index:usize,streams:&apply_plan::Streams)->Result<(PathB
 /// engine. Once an in-place step is started, any failure aborts the entire
 /// simulation; never retry against the partially changed private stage.
 pub(crate) fn apply(path:&Path,p:&ReviewedPlan,assets:Option<&Path>)->Result<bool>{
+    if let ReviewedPlan::Script(p)=p{apply_plan::apply_stage(path,p)?;return Ok(true);}
     if let ReviewedPlan::CatalogRemove(p)=p{crate::catalog_remove::apply_stage(path,p)?;return Ok(true);}
     if let ReviewedPlan::ItemRename(p)=p{crate::item_rename::apply_stage(path,p)?;return Ok(true);}
     if !matches!(p,ReviewedPlan::Property(_)|ReviewedPlan::Table(_)|ReviewedPlan::TypedProperty(_)
         |ReviewedPlan::Reference(_)|ReviewedPlan::GeometryEdit(_)|ReviewedPlan::TableReference(_)
         |ReviewedPlan::ItemAppend(_)|ReviewedPlan::ItemRemove(_)|ReviewedPlan::AssetAppend(_)
         |ReviewedPlan::AssetRemove(_)|ReviewedPlan::MaterialAppend(_)|ReviewedPlan::ModernMaterial(_)
-        |ReviewedPlan::Collection(_)|ReviewedPlan::MeshEdit(_)){return Ok(false);}
+        |ReviewedPlan::Collection(_)|ReviewedPlan::MeshEdit(_)|ReviewedPlan::Asset(_)){return Ok(false);}
     p.validate(path,assets)?;
     if &change_plan::fingerprint(path)?!=p.source(){bail!("Private stage revision changed");}
     apply_plan::require_mac(path)?;
@@ -35,6 +36,19 @@ pub(crate) fn apply(path:&Path,p:&ReviewedPlan,assets:Option<&Path>)->Result<boo
     let mut data=original.clone();
     let original_script=vpx::open(path)?.read_gamedata()?.code.string;
     let change=match p{
+        ReviewedPlan::Asset(s)=>{
+            let root=assets.context("Asset root required")?;
+            let replacement=apply_asset::reviewed_payload(root,&s.replacement)?;
+            let slot=apply_asset::stream_path(s);
+            let raw=apply_asset::read_stream(path,&slot)?;
+            if streams.get(&slot)!=Some(&hash(&raw)){bail!("Original asset stream mismatch");}
+            let old=apply_asset::payload(path,s,false)?;
+            let next=match s.asset_kind{
+                crate::asset_plan::Kind::Image=>crate::asset_patch::image(&raw,&old,&replacement)?,
+                crate::asset_plan::Kind::Sound=>crate::asset_patch::sound(&raw,&old,&replacement,vpx::open(path)?.read_version()?.u32()>=1031)?,
+            };
+            StreamChange::Replace(slot,next)
+        }
         ReviewedPlan::MeshEdit(s)=>{
             let root=assets.context("Asset root required")?;
             let mesh=crate::mesh_asset::load(root,&s.mesh.path)?;
@@ -154,6 +168,11 @@ pub(crate) fn apply(path:&Path,p:&ReviewedPlan,assets:Option<&Path>)->Result<boo
         if apply_asset::read_stream(path,slot)?!=*raw{bail!("Private stage stream readback mismatch");}
     }
     let verified=match p{
+        ReviewedPlan::Asset(s)=>{
+            let root=assets.context("Asset root required")?;
+            apply_asset::reviewed_payload(root,&s.replacement)?;
+            apply_asset::matches_plan(path,s)?
+        }
         ReviewedPlan::MeshEdit(s)=>{
             let root=assets.context("Asset root required")?;
             if crate::mesh_asset::load(root,&s.mesh.path)?.summary!=s.mesh{bail!("Reviewed mesh changed during stage edit");}
