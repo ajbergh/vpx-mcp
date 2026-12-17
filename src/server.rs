@@ -203,6 +203,13 @@ struct ValidateBatchRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct SequenceRequest {path:String,edit:crate::sequence_plan::Edit}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateSequenceRequest {path:String,plan:crate::sequence_plan::Plan}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SourceWriteRequest {
     path: String,
     request: source_write::Request,
@@ -594,6 +601,16 @@ impl VpxServer {
     #[tool(description = "Recompute an ordered batch preview against its current source and replacement assets. No writes or approval authorization.", annotations(read_only_hint = true))]
     async fn vpx_validate_batch_plan(&self, Parameters(req): Parameters<ValidateBatchRequest>) -> Result<Json<PlanValidation>, ErrorData> {
         self.native_read(req.path, NativeOp::ValidateBatch(req.plan)).await
+    }
+
+    #[tool(description = "Simulate 2–8 ordered typed authoring steps on private temporary VPX copies. Later steps can refer to objects or assets created earlier. Every step binds the original source SHA-256, exact expected values and complete intermediate stream-state evidence. No source or public output writes. Use reviewed apply only after approval.", annotations(read_only_hint = true))]
+    async fn vpx_plan_authoring_sequence(&self, Parameters(req): Parameters<SequenceRequest>) -> Result<Json<crate::sequence_plan::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanSequence(req.edit)).await
+    }
+
+    #[tool(description = "Repeat the private authoring simulation and verify all ordered reviewed evidence against the exact current source and media inputs. No public writes.", annotations(read_only_hint = true))]
+    async fn vpx_validate_authoring_sequence(&self, Parameters(req): Parameters<ValidateSequenceRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateSequence(req.plan)).await
     }
 
     #[tool(description = "Report whether opt-in MCP source writes are enabled and the required confirmation/backup policy. Does not modify files.", annotations(read_only_hint = true))]

@@ -20,6 +20,7 @@ mod apply_asset;
 mod table_plan;
 mod apply_table;
 mod batch_plan;
+mod sequence_plan;
 mod apply_batch;
 mod source_write;
 mod semantic_diff;

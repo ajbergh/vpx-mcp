@@ -4,7 +4,7 @@ Independent, general-purpose Model Context Protocol server for AI-assisted Visua
 
 ## Status
 
-The project implements 89 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+The project implements 91 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -618,3 +618,7 @@ Invisible polygon triggers (shape None, not visible) can now use existing point 
 `vpx_plan_control_point_topology` previews one insertion (`action: insert`, `before_index`, `expected_count`, `point`) or deletion (`action: delete`, `point_index`, `expected_count`, `expected`) on walls, ramps, rubbers and supported invisible triggers. Existing points must be unlocked, auto-textured and non-slingshot; removed point bytes must match VPin's canonical encoding. Retained records are not reserialized. Use existing validation, batch and backup workflows. Trigger centers remain coupled; runtime geometry is not certified. CI pending.
 
 Default item, custom geometry and embedded PNG/JPEG/PCM WAV append generation now select the exact source version (1072 or 1080) for the isolated template. The reviewed source version is bound to each manifest and rechecked during publication; no source conversion or unrelated stream rewrite. Other versions are refused. Generated 1080 object/geometry/image publication tests added; full format/runtime compatibility and 1080 sound regression remain unverified.
+
+### Dependency-aware authoring sequences (PR #5)
+
+`vpx_plan_authoring_sequence` accepts `{path, edit: {expected_source_sha256, steps: [{kind, edit}, ...]}}` with 2–8 ordered steps. Each step uses the same typed edit as its individual planner and binds the **original** SHA-256; expected old values and indices refer to the actual preceding state. The worker privately simulates every operation using the existing verified copy engines. The manifest includes normalized per-step reviewed intent, before/after stream-state hashes and final state hash. `vpx_validate_authoring_sequence` independently repeats simulation. Existing approved local or opt-in source apply repeats simulation and publishes only the final verified copy. Full script replacement is last-only; 48 KiB manifest and 512 MiB table limits apply. No runtime certification or public writes during preview. CI pending.

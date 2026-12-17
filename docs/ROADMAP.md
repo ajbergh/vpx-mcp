@@ -135,7 +135,16 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4: version-matched isolated template generation for default objects, custom geometry and embedded image/sound appends (1072/1080). Apply regenerates against reviewed version; source Version stream is preserved and unsupported versions fail closed. Rust 1080 object/geometry/image copy tests added; 1080 sound and licensed real-table/runtime compatibility still pending. CI pending.
 
-### PR #4 remaining authoring milestones
+### PR #4 merged baseline
+
+- PR #4 squash merged into main at d5a0cbf15236eb8d571fb6a8e39a9225bc765993; PR CI run 50124569922 succeeded. Main post-merge CI was queued at PR #5 branch creation. Historical pending notes above refer to earlier revisions.
+
+### PR #5 — dependency-aware autonomous authoring
+
+- Initial sequence planner: 2–8 ordered typed edits, original-source identity on every request, private intermediate planning and verified application, full stream-state chain and normalized reviewed intent, independent replay validation, one final approved publication and recovery evidence. Allows newly created object/asset/member references, cumulative GameData edits and ordered tail removals when individual policies pass. Full script replacement is last-only. 91 MCP tools (88 read-only, three write-capable); Rust sequence ordering, tamper, cancellation and no-clobber coverage. CI pending.
+- Next: end-to-end asset/material/object/collection and script regression, stronger intermediate resource budgets, single-copy structural optimization, broader light/topology/mesh support, licensed real-table regression and benchmarks.
+
+### Remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.
 - Broaden modern material compatibility, existing material editing and table reference coverage only with preservation evidence.

@@ -97,3 +97,5 @@ Invisible polygon trigger edits/duplication require an exact canonical stored ce
 Point topology changes require unlocked auto-textured non-slingshot points, exact reviewed source/count and canonical removed child bytes. Retained point records are never reserialized. Runtime geometry and texture interpolation are not certified.
 
 Object/geometry/media append generation is restricted to exact source format 1072 or 1080, using version-matched isolated templates. This is not source version conversion or a claim of runtime compatibility.
+
+Sequential preview simulates typed operations only on private temporary copies. Every step binds the original source hash and exact expected intermediate values; complete stream-state hashes (excluding MAC, separately verified) and normalized typed plans are replayed and compared before final publication. Existing per-operation dependency and parser gates are retained. Full script replacement is last-only, sequence is bounded, and no unknown scripts are executed. A worker timeout may leave private temporary files; it does not authorize any public source replacement. No runtime certification.
