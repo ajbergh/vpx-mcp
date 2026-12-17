@@ -108,6 +108,10 @@ Use the `typed_fields` array from editable-property discovery. The `vpx_plan_typ
 
 Validate with `vpx_validate_typed_property_plan`. Boolean edits follow the same shape with `true` or `false` rather than quoted strings. Do not assume that optional fields are stored on every table.
 
+### Configure a timer
+
+Use the same typed planner with `field: timer_interval`, integer `expected_value` (e.g. 100) and integer `new_value` (e.g. 250). The proposed interval must be 1–600000 ms. Use `timer_enabled` with Boolean values to enable or disable a timer in a separate plan or ordered sequence. No event code is created or executed.
+
 ### Adjust a global property
 
 Inspect `vpx_get_table_settings` first. Call `vpx_plan_table_property_edit`:

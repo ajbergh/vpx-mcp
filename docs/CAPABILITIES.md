@@ -42,7 +42,7 @@ Read-only inspection can parse other layouts supported by pinned VPin or VPXTool
 
 ## Editable object fields
 
-| Object | Numeric | Boolean/RGB | References |
+| Object | Numeric | Boolean/RGB/integer | References |
 | --- | ---: | ---: | ---: |
 | flipper | 9 | 3 | 4 |
 | bumper | 6 | 7 | 2 |
@@ -57,10 +57,12 @@ Read-only inspection can parse other layouts supported by pinned VPin or VPXTool
 | ramp | 13 | 0 | 3 |
 | rubber | 9 | 0 | 3 |
 | trigger | 1 | 0 | 1 |
-| decal | 0 | 0 | 1 |
-| **Total** | **114** | **25** | **30** |
+| hit target | 14 | 4 | 3 |
+| timer | 0 | 2 | 0 |
+| decal | 3 | 0 | 3 |
+| **Total** | **131** | **31** | **35** |
 
-169 combined object fields: 114 numeric (stored f32), 22 Boolean, three RGB and 30 references. Numeric/typed discovery: `vpx_get_editable_properties`. Reference eligibility: exact existing explicit record, matching type, name, source and catalog destination. Reference names use the schema enum rather than arbitrary property paths. Bounds are conservative tool policy and not runtime recommendations. RGB values are JSON triplets; material colors instead use packed 0xRRGGBB.
+197 combined object fields: 131 numeric (stored f32), 27 Boolean, three RGB, one signed integer and 35 references. Numeric/typed discovery: `vpx_get_editable_properties`. Reference eligibility: exact existing explicit record, matching type, name, source and catalog destination. Reference names use the schema enum rather than arbitrary property paths. Bounds are conservative tool policy and not runtime recommendations. RGB values are JSON triplets; material colors instead use packed 0xRRGGBB.
 
 ### Flipper
 
@@ -152,9 +154,23 @@ Numeric: `trigger_hit_height`.
 
 References: `trigger_surface`.
 
+### Hit target
+
+Numeric: `hit_target_rotation`, `hit_target_threshold`, `hit_target_elasticity`, `hit_target_elasticity_falloff`, `hit_target_friction`, `hit_target_scatter`, `hit_target_depth_bias`, `hit_target_drop_speed`, `hit_target_position_x`, `hit_target_position_y`, `hit_target_position_z`, `hit_target_size_x`, `hit_target_size_y`, `hit_target_size_z`.
+
+Boolean: `hit_target_visible`, `hit_target_hit_event`, `hit_target_collidable`, `hit_target_reflection_enabled`.
+
+References: `hit_target_image`, `hit_target_material`, `hit_target_physics_material`.
+
+### Timer
+
+Boolean: `timer_enabled`. Integer: `timer_interval` (1–600,000 ms; exact old signed i32 value).
+
 ### Decal
 
-References: `decal_surface`.
+Numeric: `decal_width`, `decal_height`, `decal_rotation`.
+
+References: `decal_surface`, `decal_image`, `decal_material`.
 
 
 ## Global fields and table references

@@ -11,23 +11,23 @@ use crate::{apply_plan,apply_property,item_create,item_patch,change_plan::{self,
 #[serde(rename_all="snake_case")]
 pub enum Field{PrimitiveImage,PrimitiveMaterial,FlipperImage,FlipperMaterial,FlipperRubberMaterial,KickerMaterial,BumperCapMaterial,
     WallTopImage,WallSideImage,WallTopMaterial,WallSideMaterial,WallSlingshotMaterial,RampImage,RampMaterial,RubberImage,RubberMaterial,WallPhysicsMaterial,RampPhysicsMaterial,RubberPhysicsMaterial,
-    FlasherImageA,FlasherImageB,BumperSurface,DecalSurface,FlipperSurface,GateSurface,KickerSurface,LightSurface,PlungerSurface,SpinnerSurface,TriggerSurface}
+    FlasherImageA,FlasherImageB,BumperSurface,DecalSurface,FlipperSurface,GateSurface,KickerSurface,LightSurface,PlungerSurface,SpinnerSurface,TriggerSurface,HitTargetImage,HitTargetMaterial,HitTargetPhysicsMaterial,DecalImage,DecalMaterial}
 impl Field{
     fn tag(self)->&'static [u8;4]{
         match self{
-            Self::PrimitiveImage|Self::FlipperImage|Self::WallTopImage|Self::RampImage|Self::RubberImage=>b"IMAG",
+            Self::PrimitiveImage|Self::FlipperImage|Self::WallTopImage|Self::RampImage|Self::RubberImage|Self::HitTargetImage|Self::DecalImage=>b"IMAG",
             Self::FlipperRubberMaterial=>b"RUMA",
             Self::FlasherImageA=>b"IMAG",Self::FlasherImageB=>b"IMAB",
             Self::BumperSurface|Self::DecalSurface|Self::FlipperSurface|Self::GateSurface|Self::KickerSurface|Self::LightSurface|Self::PlungerSurface|Self::SpinnerSurface|Self::TriggerSurface=>b"SURF",
             Self::WallSideImage=>b"SIMG",Self::WallTopMaterial=>b"TOMA",Self::WallSideMaterial=>b"SIMA",
             Self::WallSlingshotMaterial=>b"SLMA",
-            Self::WallPhysicsMaterial|Self::RampPhysicsMaterial|Self::RubberPhysicsMaterial=>b"MAPH",
+            Self::WallPhysicsMaterial|Self::RampPhysicsMaterial|Self::RubberPhysicsMaterial|Self::HitTargetPhysicsMaterial=>b"MAPH",
             _=>b"MATR"
         }
     }
-    fn image(self)->bool{matches!(self,Self::PrimitiveImage|Self::FlipperImage|Self::WallTopImage|Self::WallSideImage|Self::RampImage|Self::RubberImage|Self::FlasherImageA|Self::FlasherImageB)}
+    fn image(self)->bool{matches!(self,Self::PrimitiveImage|Self::FlipperImage|Self::WallTopImage|Self::WallSideImage|Self::RampImage|Self::RubberImage|Self::FlasherImageA|Self::FlasherImageB|Self::HitTargetImage|Self::DecalImage)}
     fn surface(self)->bool{matches!(self,Self::BumperSurface|Self::DecalSurface|Self::FlipperSurface|Self::GateSurface|Self::KickerSurface|Self::LightSurface|Self::PlungerSurface|Self::SpinnerSurface|Self::TriggerSurface)}
-    fn physics(self)->bool{matches!(self,Self::WallPhysicsMaterial|Self::RampPhysicsMaterial|Self::RubberPhysicsMaterial)}
+    fn physics(self)->bool{matches!(self,Self::WallPhysicsMaterial|Self::RampPhysicsMaterial|Self::RubberPhysicsMaterial|Self::HitTargetPhysicsMaterial)}
     fn read(self,item:&GameItemEnum)->Result<&str>{
         Ok(match (self,item){
             (Self::PrimitiveImage,GameItemEnum::Primitive(v))=>&v.image,
@@ -60,6 +60,11 @@ impl Field{
             (Self::PlungerSurface,GameItemEnum::Plunger(v))=>&v.surface,
             (Self::SpinnerSurface,GameItemEnum::Spinner(v))=>&v.surface,
             (Self::TriggerSurface,GameItemEnum::Trigger(v))=>&v.surface,
+            (Self::HitTargetImage,GameItemEnum::HitTarget(v))=>&v.image,
+            (Self::HitTargetMaterial,GameItemEnum::HitTarget(v))=>&v.material,
+            (Self::HitTargetPhysicsMaterial,GameItemEnum::HitTarget(v))=>v.physics_material.as_deref().context("Explicit physics material absent")?,
+            (Self::DecalImage,GameItemEnum::Decal(v))=>&v.image,
+            (Self::DecalMaterial,GameItemEnum::Decal(v))=>&v.material,
             _=>bail!("Reference field does not match object type"),
         })
     }

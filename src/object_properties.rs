@@ -30,6 +30,16 @@ pub(crate) fn properties(index: usize, item: &GameItemEnum) -> ObjectProperties 
     let mut truncated = false;
     let name = bounded(item.name(), &mut truncated);
     let props = match item {
+        GameItemEnum::HitTarget(v) => json!({
+            "geometry":{"position_vpu":[v.position.x,v.position.y,v.position.z],"size_vpu":[v.size.x,v.size.y,v.size.z],"rotation_z":v.rot_z},
+            "physics":{"threshold":v.threshold,"elasticity":v.elasticity,"elasticity_falloff":v.elasticity_falloff,"friction":v.friction,"scatter":v.scatter,"drop_speed":v.drop_speed},
+            "rendering":{"image":bounded(&v.image,&mut truncated),"material":bounded(&v.material,&mut truncated),"depth_bias":v.depth_bias},
+            "flags":{"is_visible":v.is_visible,"is_collidable":v.is_collidable,"use_hit_event":v.use_hit_event,"is_reflection_enabled":v.is_reflection_enabled}
+        }),
+        GameItemEnum::Timer(v) => json!({"geometry":{"center_vpu":[v.center.x,v.center.y],"backglass":v.backglass},
+            "timer":{"enabled":v.timer.is_enabled,"interval_ms":v.timer.interval}}),
+        GameItemEnum::Decal(v) => json!({"geometry":{"center_vpu":[v.center.x,v.center.y],"width":v.width,"height":v.height,"rotation":v.rotation,"backglass":v.backglass},
+            "rendering":{"image":bounded(&v.image,&mut truncated),"material":bounded(&v.material,&mut truncated),"surface":bounded(&v.surface,&mut truncated)}}),
         GameItemEnum::Flipper(v) => json!({
             "geometry": {"center_vpu": [v.center.x, v.center.y],
                 "base_radius": v.base_radius,
