@@ -27,7 +27,7 @@ pub(crate) fn apply(path:&Path,p:&ReviewedPlan,assets:Option<&Path>)->Result<boo
         |ReviewedPlan::Reference(_)|ReviewedPlan::GeometryEdit(_)|ReviewedPlan::TableReference(_)
         |ReviewedPlan::ItemAppend(_)|ReviewedPlan::ItemRemove(_)|ReviewedPlan::AssetAppend(_)
         |ReviewedPlan::AssetRemove(_)|ReviewedPlan::MaterialAppend(_)|ReviewedPlan::ModernMaterial(_)
-        |ReviewedPlan::Collection(_)){return Ok(false);}
+        |ReviewedPlan::Collection(_)|ReviewedPlan::MeshEdit(_)){return Ok(false);}
     p.validate(path,assets)?;
     if &change_plan::fingerprint(path)?!=p.source(){bail!("Private stage revision changed");}
     apply_plan::require_mac(path)?;
@@ -35,6 +35,17 @@ pub(crate) fn apply(path:&Path,p:&ReviewedPlan,assets:Option<&Path>)->Result<boo
     let mut data=original.clone();
     let original_script=vpx::open(path)?.read_gamedata()?.code.string;
     let change=match p{
+        ReviewedPlan::MeshEdit(s)=>{
+            let root=assets.context("Asset root required")?;
+            let mesh=crate::mesh_asset::load(root,&s.mesh.path)?;
+            if mesh.summary!=s.mesh{bail!("Reviewed mesh changed");}
+            let (slot,raw)=read_item(path,s.index,&streams)?;
+            check_hash(&raw,&s.original_stream_sha256)?;
+            let next=crate::mesh_edit::patch(&raw,&crate::mesh_edit::decoded(path,s.index)?,&mesh,s.version)?;
+            check_hash(&next,&s.proposed_stream_sha256)?;
+            if next.len()!=s.proposed_stream_bytes{bail!("Mesh patch size mismatch");}
+            StreamChange::Replace(slot,next)
+        }
         ReviewedPlan::Property(s)=>{
             let (slot,raw)=read_item(path,s.index,&streams)?;
             let next=apply_property::patched(&raw,s)?;
@@ -143,6 +154,11 @@ pub(crate) fn apply(path:&Path,p:&ReviewedPlan,assets:Option<&Path>)->Result<boo
         if apply_asset::read_stream(path,slot)?!=*raw{bail!("Private stage stream readback mismatch");}
     }
     let verified=match p{
+        ReviewedPlan::MeshEdit(s)=>{
+            let root=assets.context("Asset root required")?;
+            if crate::mesh_asset::load(root,&s.mesh.path)?.summary!=s.mesh{bail!("Reviewed mesh changed during stage edit");}
+            crate::mesh_edit::matches_plan(path,s)?
+        }
         ReviewedPlan::Property(s)=>apply_property::matches_plan(path,s)?,
         ReviewedPlan::Table(s)=>apply_table::matches_plan(path,s)?,
         ReviewedPlan::TypedProperty(s)=>typed_property::matches_plan(path,s)?,

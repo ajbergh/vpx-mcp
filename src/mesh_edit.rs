@@ -27,7 +27,7 @@ fn compress(bytes:&[u8])->Result<Vec<u8>>{
     let mut encoder=flate2::write::ZlibEncoder::new(Vec::new(),flate2::Compression::default());
     encoder.write_all(bytes)?;Ok(encoder.finish()?)
 }
-fn decoded(path:&Path,index:usize)->Result<Primitive>{
+pub(crate) fn decoded(path:&Path,index:usize)->Result<Primitive>{
     let GameItemEnum::Primitive(p)=vpx::gameitem::read(&apply_property::read_item_at(path,index)?)?
         else{bail!("Target is not a primitive");};
     Ok(*p)
@@ -73,7 +73,7 @@ fn template(mesh:&mesh_asset::Mesh,version:u32)->Result<Vec<u8>>{
     item_patch::walk(&raw,|tag,r|{if MESH_TAGS.contains(&tag){records.extend_from_slice(&raw[r]);}Ok(())})?;
     Ok(records)
 }
-fn patch(raw:&[u8],p:&Primitive,mesh:&mesh_asset::Mesh,version:u32)->Result<Vec<u8>>{
+pub(crate) fn patch(raw:&[u8],p:&Primitive,mesh:&mesh_asset::Mesh,version:u32)->Result<Vec<u8>>{
     if p.is_locked||p.is_playfield()||p.compressed_animation_vertices_data.is_some()
         ||p.compressed_animation_vertices_len.is_some()||p.min_aa_bound.is_some()||p.max_aa_bound.is_some(){
         bail!("Locked/playfield/animated or explicitly bounded primitive is outside mesh policy");

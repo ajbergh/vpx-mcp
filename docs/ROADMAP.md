@@ -22,7 +22,7 @@ PR #7 (`feature/comprehensive-authoring`) delivers initial implementations for p
 
 | Priority | Work | Acceptance criteria |
 | ---: | --- | --- |
-| 1 | Single-copy dependent sequential execution (18 of 23 step kinds; CI pending) | Preserve reviewed per-step intent and intermediate logical state evidence; one private stage, complete final snapshot, MAC and typed readback; equivalent-state and failure/cancellation tests; do not weaken replay or per-operation policy. |
+| 1 | Single-copy dependent sequential execution (19 of 23 step kinds; CI pending) | Preserve reviewed per-step intent and intermediate logical state evidence; one private stage, complete final snapshot, MAC and typed readback; equivalent-state and failure/cancellation tests; do not weaken replay or per-operation policy. |
 | 2 | Native shaped-light creation (implemented on PR #7; CI pending) | Explicit independent center and bounded polygon; version-matched template, exact generated record/readback tests. |
 | 3 | Hit targets (lifecycle, 14 numeric, four Boolean and three references implemented; CI pending) | Default creation, eligible duplication/removal and useful numeric/typed fields with exact record tests. |
 | 4 | Timers (lifecycle, Boolean enable and i32 interval implemented; CI pending) | Explicit timer settings, canonical creation and lifecycle; no automatic runtime/event execution. |
