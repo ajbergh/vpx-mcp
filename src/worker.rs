@@ -1,5 +1,5 @@
 //! One-shot native parser subprocess. A process boundary is not an OS sandbox.
-use crate::{typed_property, material_create, reference_edit, asset_create, table_create, item_remove, item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
+use crate::{modern_material, typed_property, material_create, reference_edit, asset_create, table_create, item_remove, item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
     references::{self, ReferenceQuery, UnifiedQuery}, script_analysis::{self, ScanQuery}, workspace::Workspace};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -43,6 +43,8 @@ pub enum NativeOp {
     ValidateReference(reference_edit::Plan),
     PlanTypedProperty(typed_property::Edit),
     ValidateTypedProperty(typed_property::Plan),
+    PlanModernMaterial(modern_material::Edit),
+    ValidateModernMaterial(modern_material::Plan),
     PlanMaterialAppend(material_create::Edit),
     ValidateMaterialAppend(material_create::Plan),
     ValidateItemAppend(item_create::Plan),
@@ -197,6 +199,8 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::ValidateReference(plan) => serde_json::to_value(reference_edit::validate_plan(&path,&request.path,&plan)?)?,
         NativeOp::PlanTypedProperty(edit) => serde_json::to_value(typed_property::plan(&path,&request.path,&edit)?)?,
         NativeOp::ValidateTypedProperty(plan) => serde_json::to_value(typed_property::validate_plan(&path,&request.path,&plan)?)?,
+        NativeOp::PlanModernMaterial(edit) => serde_json::to_value(modern_material::plan(&path,&request.path,&edit)?)?,
+        NativeOp::ValidateModernMaterial(plan) => serde_json::to_value(modern_material::validate_plan(&path,&request.path,&plan)?)?,
         NativeOp::PlanMaterialAppend(edit) => serde_json::to_value(material_create::plan(&path,&request.path,&edit)?)?,
         NativeOp::ValidateMaterialAppend(plan) => serde_json::to_value(material_create::validate_plan(&path,&request.path,&plan)?)?,
         NativeOp::ValidateItemAppend(plan) => serde_json::to_value(item_create::validate_plan(&path,&request.path,&plan)?)?,

@@ -81,10 +81,12 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4: extended existing editable-property discovery with a separate typed_fields array, including exact stored value and canonical-record eligibility without copying streams; executable smoke tests exercise numeric edits on plunger/spinner/gate and RGB source edits with wrong-type refusal. Existing numeric fields and tool count unchanged. CI pending.
 
+- PR #4: initial format-1080 modern material append and canonical full-spec replacement. Seventeen material settings plus name (colors, shininess, opacity, shading, physics), exact parallel MATR/MATE/PHMA rows and MASI update on append only, canonical old-row gate on replacement, no rename/upgrade, original/proposed GameData hashes, existing reviewed transactions and recovery. Two read-only tools (78 total; 75 read-only, three write-capable). Generated copy tests and MCP legacy refusal added. CI and real-table validation pending.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.
-- Modern material creation, material editing, table texture/material assignment.
+- Broaden modern material compatibility and existing material editing to noncanonical target layouts only with preservation evidence; table texture/material assignment.
 - Wall, ramp, rubber and trigger control-point geometry; collections and membership.
 - Dependency-aware asset removal, expanded duplication, mixed structural transactions, single-copy optimization and broader format compatibility.
 

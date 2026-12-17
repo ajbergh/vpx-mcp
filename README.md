@@ -4,7 +4,7 @@ Independent, general-purpose Model Context Protocol server for AI-assisted Visua
 
 ## Status
 
-The project implements 76 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+The project implements 78 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -109,6 +109,8 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_validate_reference_plan` | Recompute a reviewed reference assignment |
 | `vpx_plan_typed_property_edit` | Preview an existing boolean or RGB object field edit |
 | `vpx_validate_typed_property_plan` | Recompute a reviewed boolean/RGB edit |
+| `vpx_plan_modern_material_edit` | Preview modern material append or canonical replacement |
+| `vpx_validate_modern_material_plan` | Recompute a reviewed modern material edit |
 | `vpx_plan_create_material` | Preview appending a version-1072 legacy material |
 | `vpx_validate_material_plan` | Recompute a reviewed legacy material append |
 | `vpx_version` | `vpxtool --version` |
@@ -566,3 +568,7 @@ The planner generates the new fixed-size material rows using the pinned writer a
 Use `vpx_plan_typed_property_edit` with `path` and an `edit` containing `expected_source_sha256`, `index`, `expected_name`, `field`, `expected_value`, and `new_value`. For example, use `primitive_visible` with JSON `true` / `false`, or `light_color` with RGB arrays `[255,169,87]` / `[0,128,255]`. The allowlist covers 22 boolean fields and three RGB fields (light primary/secondary and flasher color). Field names are snake_case enum variants in the MCP schema. Use the additive `typed_fields` array in `vpx_get_editable_properties` to discover the stored value, explicit raw-record verification and preview eligibility; the original numeric `fields` array remains unchanged. Optional fields must already be stored. Validate with `vpx_validate_typed_property_plan`, then use the existing local approval or opt-in source-write workflow. Canonical four-byte records only; unsupported nested or malformed layouts are refused. Colors preserve the unused fourth byte, and all other streams and GameData remain unchanged except MAC. No runtime or gameplay verification is implied. CI pending.
 
 The numeric authoring expansion adds 18 plunger geometry/physics fields (including stroke, speed, park position and spring dimensions), five spinner fields (rotation, height, length, damping and elasticity), and seven gate fields (length, height, rotation, elasticity, friction, optional damping and gravity factor). Use the same numeric discovery, preview, validation and transaction APIs. Coupled angle limits are deliberately excluded pending cross-field validation. Bounds remain conservative tool policy, not runtime guarantees.
+
+## Modern material authoring (experimental)
+
+For format 1080 tables only, use `vpx_plan_modern_material_edit` with `path` and `edit` containing `expected_source_sha256`, `material` and optional `expected_material`. A material spec requires name, base_rgb, glossy_rgb, clearcoat_rgb, refraction_tint_rgb (packed 0xRRGGBB), is_metal, wrap_lighting, shininess (VPX stored roughness, 0 matte / 1 shiny), glossy_image_lerp, thickness, edge, edge_alpha, opacity, opacity_active, elasticity, elasticity_falloff, friction and scatter_angle. Append by omitting expected_material; replace by supplying the complete expected old spec with identical name. The first implementation requires complete, ordered, unique modern MATR and legacy MATE/PHMA catalogs (or an empty catalog), exact canonical target rows for replacement, and no version upgrade. Legacy-only nonempty tables, modern-only catalogs, unknown target records/padding and rename are refused. Legacy compatibility rows are generated using pinned VPin conversion, including quantization. All other rows, records and streams remain byte-identical except MAC; validate with `vpx_validate_modern_material_plan` then use the existing approved transaction or opt-in source edit. Runtime and cross-platform CI pending.
