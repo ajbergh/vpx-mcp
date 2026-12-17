@@ -1,4 +1,4 @@
-use crate::{named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -241,6 +241,15 @@ struct CompareNamedRequest {
     original: String,
     modified: String,
     query: Option<named_diff::Query>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CompareFieldsRequest {
+    original: String,
+    modified: String,
+    name: String,
+    query: Option<field_diff::Query>,
 }
 
 #[derive(Clone)]
@@ -515,6 +524,12 @@ impl VpxServer {
     #[tool(description = "List finite stored numeric properties supported by the editor for one object, current values, policy bounds and exact BIFF record eligibility. Read-only; does not authorize writes.", annotations(read_only_hint = true))]
     async fn vpx_get_editable_properties(&self, Parameters(req): Parameters<ItemIndexRequest>) -> Result<Json<property_plan::EditableFields>, ErrorData> {
         self.native_read(req.path, NativeOp::EditableFields { index: req.index }).await
+    }
+
+    #[tool(description = "Compare selected decoded geometry, physics, rendering, flags, mesh metadata and references for one uniquely named object in two VPX tables. Returns paginated changed fields and raw stream fingerprints. Duplicate names refused; unsupported, truncated or null fields limit coverage. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_compare_object_fields(&self, Parameters(req): Parameters<CompareFieldsRequest>) -> Result<Json<field_diff::Comparison>, ErrorData> {
+        self.workspace.resolve(&req.modified).map_err(invalid)?;
+        self.native_read(req.original, NativeOp::CompareFields { modified: req.modified, name: req.name, query: req.query.unwrap_or_default() }).await
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]
