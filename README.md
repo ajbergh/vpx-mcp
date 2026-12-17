@@ -4,7 +4,7 @@ Independent, general-purpose Model Context Protocol server for AI-assisted Visua
 
 ## Status
 
-The project implements 49 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+The project implements 51 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -84,6 +84,8 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_validate_asset_plan` | Recompute preview against both source and replacement |
 | `vpx_plan_table_property_edit` | Preview a source-bound global numeric table property edit |
 | `vpx_validate_table_property_plan` | Recompute the global property preview |
+| `vpx_plan_batch` | Compose ordered, nonconflicting source-bound previews |
+| `vpx_validate_batch_plan` | Recompute and validate a reviewed batch |
 | `vpx_version` | `vpxtool --version` |
 | `vpx_list_tables` | Bounded filesystem discovery |
 | `vpx_get_table_info` | `info show` |
@@ -356,3 +358,18 @@ python tests/copy_regression.py --allow-copy-edits --server target/release/vpx-m
 ```
 
 CI also exercises the runner against a synthetic minimal VPX through the release executable. Licensed fixtures are never uploaded or required by CI. PR #2's new asset and global physics editing paths require a fresh full CI pass and real-table compatibility validation.
+
+
+### Reviewed multi-operation transactions
+
+The read-only `vpx_plan_batch` tool accepts 2–8 individually generated script, object-property, global table-property or asset manifests for the same exact source path and SHA-256. For example, substitute the complete manifest objects for the placeholders:
+
+```json
+{"path":"MyTable.vpx","operations":[{"kind":"table_property","plan":"<complete global property manifest object>"},{"kind":"script","plan":"<complete script manifest object>"}]}
+```
+
+The four kind values are script, object_property, table_property and asset. The plan field must be a JSON object, not the placeholder string. Generate individual plans first, using the same source revision. Each is independently recomputed, duplicate operation targets (including multiple script edits) are rejected, and combined min/max slope ordering is checked. Operation order is preserved in the content fingerprint. Batch manifests are capped at 48 KiB before worker IPC. `vpx_validate_batch_plan` repeats these checks and rejects changed inputs, altered ordering or stale manifests.
+
+Save the full reviewed batch manifest and use the normal local approval/apply workflow. A batch containing assets binds the configured canonical asset root. The first implementation deliberately reuses the existing strict single-operation engines on alternating private temporary copies, rather than implementing an untested single-copy mutation engine. Each step is replanned against the preceding verified intermediate, allowing only source identity/path and derived plan ID to differ from the reviewed intent. All other fields must match. Every step retains its existing stream-preservation, MAC, typed readback and parser gates, so even a temporarily invalid intermediate is refused. At the end every operation is checked against the final output, original source and assets are revalidated, and a single final VPX is published without overwrite. No intermediate is publicly published at the requested destination.
+
+This approach trades extra I/O, temporary disk usage and repeated audits for preservation checks. Abnormal termination can leave scratch files; keep the output workspace private. A failing later step leaves no final output, and a consumed approval is never automatically retried. Expiry is enforced at claim and final publication, not as a hard per-step timeout. The batch receipt includes original reviewed IDs, ordered per-step receipts and final cumulative readback evidence. Intermediate fingerprints and rebased IDs are evidence of private steps, not separate approved/public transactions. Recovery inspection includes batch_matches_plan. All MCP tools remain read-only. CI uses generated script/global and image/sound/global batches; real-table batch compatibility and runtime behavior remain unvalidated.
