@@ -91,3 +91,5 @@ Full GameData-hash-bound collection/material/reference/removal operations are ex
 Tail removal rejects decoded named surface references. Wall removal additionally refuses unknown item types and any narrow/wide name occurrence outside the target stream; conservative false positives and unmodeled runtime/encoded references remain possible.
 
 Single-copy numeric batches are limited to validated fixed-width object/global properties. Cumulative expected bytes are built independently, every stream hash and full GameData are checked after mutation, and MAC, typed readback, parser, source freshness and no-clobber publication remain mandatory. No fallback on failed validation.
+
+Invisible polygon trigger edits/duplication require an exact canonical stored center equal to the point mean and patch that center together with nested points; other trigger shapes and rounding mismatches are refused.

@@ -127,12 +127,14 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4: extended exact duplication to primitives and lights without control points (eleven supported types). Primitive VPOS XY patch preserves Z/reserved bytes; point-free light uses VCEN; existing source, dependency and format gates retained. Generated reverse-byte tests. CI pending; custom mesh record compatibility and shaped lights not certified.
 
+- PR #4: initial invisible polygon trigger point edits and duplication with explicit center coupling, contiguous markerless DPNT handling, exact stored mean precondition, deterministic new center, bounds and reverse-byte tests. Twelve duplicatable types and four editable geometry types; other trigger layouts and float rounding mismatch refused. CI pending.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.
 - Broaden modern material compatibility, existing material editing and table reference coverage only with preservation evidence.
-- Broader control-point geometry editing (trigger center coupling, insertion/deletion), expanded geometry reference compatibility; broaden collection compatibility and dependency analysis before scripted-table edits.
-- Broader asset removal compatibility (non-tail, material and scripted-table dependency policy), additional trigger and shaped-light duplication, broader mixed structural transactions (multiple removals, collections/assets), single-copy optimization and broader format compatibility.
+- Broader control-point geometry editing (insertion/deletion, additional trigger layouts), expanded geometry reference compatibility; broaden collection compatibility and dependency analysis before scripted-table edits.
+- Broader asset removal compatibility (non-tail, material and scripted-table dependency policy), additional trigger layouts and shaped-light duplication, broader mixed structural transactions (multiple removals, collections/assets), single-copy optimization and broader format compatibility.
 
 ## Milestone 3 — Runtime and compatibility
 
