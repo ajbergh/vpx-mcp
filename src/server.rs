@@ -1,4 +1,4 @@
-use crate::{semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -214,6 +214,25 @@ struct CompareNativeRequest {
     original: String,
     modified: String,
     query: Option<semantic_diff::Query>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ListBackupsRequest {
+    path: String,
+    query: Option<backup::Query>,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct InspectBackupRequest {
+    path: String,
+    backup_directory: String,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RestoreBackupRequest {
+    path: String,
+    request: backup::RestoreRequest,
 }
 
 #[derive(Clone)]
@@ -452,6 +471,25 @@ impl VpxServer {
     async fn vpx_compare_native(&self, Parameters(req): Parameters<CompareNativeRequest>) -> Result<Json<semantic_diff::Comparison>, ErrorData> {
         self.workspace.resolve(&req.modified).map_err(invalid)?;
         self.native_read(req.original, NativeOp::CompareNative { modified: req.modified, query: req.query.unwrap_or_default() }).await
+    }
+
+    #[tool(description = "List source-write backup records for an exact relative VPX path in the configured backup root. Paginated metadata only; does not verify bytes or infer publication history. Read-only, available with writes disabled.", annotations(read_only_hint = true))]
+    async fn vpx_list_backups(&self, Parameters(req): Parameters<ListBackupsRequest>) -> Result<Json<backup::Page>, ErrorData> {
+        self.native_read(req.path, NativeOp::ListBackups(req.query.unwrap_or_default())).await
+    }
+
+    #[tool(description = "Inspect one source-write backup: verify original and candidate hashes/MAC, compare current source fingerprint and report restore eligibility. Read-only; not authenticated provenance.", annotations(read_only_hint = true))]
+    async fn vpx_inspect_backup(&self, Parameters(req): Parameters<InspectBackupRequest>) -> Result<Json<backup::Inspection>, ErrorData> {
+        self.native_read(req.path, NativeOp::InspectBackup { backup_directory: req.backup_directory }).await
+    }
+
+    #[tool(description = "DESTRUCTIVE: restore verified original bytes from a root-bound backup only if the current source still matches that backup's candidate. Both write flags, expected current and backup SHA-256, confirm_restore=true, and mandatory new recovery backup required. Close external editors; inspect before retrying interrupted calls.", annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false))]
+    async fn vpx_restore_backup(&self, Parameters(req): Parameters<RestoreBackupRequest>) -> Result<Json<backup::RestoreReceipt>, ErrorData> {
+        if !source_write::capabilities(&self.root).source_writes_enabled {
+            return Err(invalid(anyhow::anyhow!("MCP source writes disabled or backup root invalid")));
+        }
+        self.workspace.resolve_for_write(&req.path).map_err(invalid)?;
+        self.worker.run(req.path, NativeOp::RestoreBackup(req.request)).await.map(Json).map_err(internal)
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]

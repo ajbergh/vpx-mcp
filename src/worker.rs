@@ -1,5 +1,5 @@
 //! One-shot native parser subprocess. A process boundary is not an OS sandbox.
-use crate::{semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
+use crate::{backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
     references::{self, ReferenceQuery, UnifiedQuery}, script_analysis::{self, ScanQuery}, workspace::Workspace};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -30,6 +30,9 @@ pub enum NativeOp {
     PlanBatch(Vec<batch_plan::Operation>),
     ValidateBatch(batch_plan::Plan),
     ApplySource(source_write::Request),
+    ListBackups(backup::Query),
+    InspectBackup { backup_directory: String },
+    RestoreBackup(backup::RestoreRequest),
     CompareNative { modified: String, query: semantic_diff::Query },
     Script { start: usize, limit: usize, query: Option<String> },
     FindItems(ItemQuery),
@@ -73,7 +76,7 @@ impl Worker {
     }
 
     pub async fn run<T: DeserializeOwned>(&self, path: String, op: NativeOp) -> Result<T> {
-        let writing = matches!(&op, NativeOp::ApplySource(_));
+        let writing = matches!(&op, NativeOp::ApplySource(_) | NativeOp::RestoreBackup(_));
         let request = serde_json::to_vec(&Request { path, op })?;
         if request.len() > MAX_REQUEST { bail!("Native worker request exceeds limit"); }
         let _permit = self.slots.try_acquire().context("Native inspection busy; retry later")?;
@@ -161,6 +164,9 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::PlanBatch(ops) => serde_json::to_value(batch_plan::plan(&path, &request.path, &ops)?)?,
         NativeOp::ValidateBatch(plan) => serde_json::to_value(batch_plan::validate_plan(&path, &request.path, &plan)?)?,
         NativeOp::ApplySource(req) => serde_json::to_value(source_write::apply_from_env(&root, &request.path, &req)?)?,
+        NativeOp::ListBackups(q) => serde_json::to_value(backup::list(&root,&request.path,&q)?)?,
+        NativeOp::InspectBackup { backup_directory } => serde_json::to_value(backup::inspect(&root,&request.path,&backup_directory)?)?,
+        NativeOp::RestoreBackup(req) => serde_json::to_value(backup::restore(&root,&request.path,&req)?)?,
         NativeOp::CompareNative { modified, query } => serde_json::to_value(semantic_diff::compare(&path, &workspace.resolve(&modified)?, &query)?)?,
         NativeOp::Script { start, limit, query } => serde_json::to_value(native::script(&path, start, limit, query.as_deref())?)?,
         NativeOp::FindItems(q) => serde_json::to_value(catalog::find_items(&path, &q)?)?,
