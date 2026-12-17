@@ -268,7 +268,7 @@ pub(crate) mod tests{
     use super::*;
     pub(crate) const TRIANGLE:&str="v 0 0 1\nv 1 0 1\nv 0 1 1\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 1\nf 1/1/1 2/2/1 3/3/1\n";
 
-    fn glb_fixture()->Vec<u8>{
+    pub(crate) fn glb_fixture()->Vec<u8>{
         let mut bin=Vec::new();
         for f in [0f32,0.,1.,1.,0.,1.,0.,1.,1.,0.,0.,1.,0.,0.,1.,0.,0.,1.,0.,0.,1.,0.,0.,1.]{
             bin.extend(f.to_le_bytes());
@@ -303,6 +303,36 @@ pub(crate) mod tests{
         assert!(base64("data:application/octet-stream;base64,AB==").is_err());
         let mut malformed=bytes.clone();malformed[8]=0;std::fs::write(&path,malformed)?;
         assert!(load(d.path(),"triangle.glb").is_err());Ok(())
+    }
+    #[test]
+    fn gltf_embedded_buffer_matches_glb_and_rejects_external_resources()->Result<()>{
+        let d=tempfile::tempdir()?;let glb=glb_fixture();
+        let end=20+u32_at(&glb,12)? as usize;
+        let mut doc:serde_json::Value=serde_json::from_slice(&glb[20..end])?;
+        let n=integer(&doc["buffers"][0]["byteLength"])?;
+        let bin=&glb[end+8..end+8+n];
+        let alphabet=b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut encoded=String::from("data:application/octet-stream;base64,");
+        for c in bin.chunks(3){
+            let a=c[0];let b=*c.get(1).unwrap_or(&0);let z=*c.get(2).unwrap_or(&0);
+            encoded.push(alphabet[(a>>2) as usize] as char);
+            encoded.push(alphabet[((a&3)<<4|b>>4) as usize] as char);
+            encoded.push(if c.len()>1{alphabet[((b&15)<<2|z>>6) as usize] as char}else{'='});
+            encoded.push(if c.len()>2{alphabet[(z&63) as usize] as char}else{'='});
+        }
+        doc["buffers"][0]["uri"]=encoded.into();
+        std::fs::write(d.path().join("mesh.glb"),glb)?;
+        let path=d.path().join("mesh.gltf");std::fs::write(&path,serde_json::to_vec(&doc)?)?;
+        let a=load(d.path(),"mesh.glb")?;let b=load(d.path(),"mesh.gltf")?;
+        assert_eq!(a.vertex_bytes,b.vertex_bytes);assert_eq!(a.index_bytes,b.index_bytes);
+        for (key,value) in [("translation",serde_json::json!([1,0,0])),("scale",serde_json::json!([2,2,2]))]{
+            let mut bad=doc.clone();bad["nodes"][0][key]=value;
+            std::fs::write(&path,serde_json::to_vec(&bad)?)?;assert!(load(d.path(),"mesh.gltf").is_err());
+        }
+        let mut bad=doc.clone();bad["accessors"][0]["count"]=serde_json::json!(65536);
+        std::fs::write(&path,serde_json::to_vec(&bad)?)?;assert!(load(d.path(),"mesh.gltf").is_err());
+        doc["buffers"][0]["uri"]="mesh.bin".into();
+        std::fs::write(&path,serde_json::to_vec(&doc)?)?;assert!(load(d.path(),"mesh.gltf").is_err());Ok(())
     }
     #[test]
     fn strict_obj_ingestion_and_native_encoding()->Result<()>{
