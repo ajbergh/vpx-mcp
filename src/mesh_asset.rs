@@ -60,6 +60,9 @@ fn validate_triangle(a:[f32;3],b:[f32;3],c:[f32;3])->Result<()>{
     Ok(())
 }
 fn parse(relative:&str,fp:Fingerprint,bytes:&[u8])->Result<Mesh>{
+    parse_with_uv_policy(relative,fp,bytes,true)
+}
+fn parse_with_uv_policy(relative:&str,fp:Fingerprint,bytes:&[u8],flip_v:bool)->Result<Mesh>{
     let text=std::str::from_utf8(bytes).context("OBJ must be UTF-8")?;
     let mut positions=Vec::<[f32;3]>::new();let mut uv=Vec::<[f32;2]>::new();let mut normals=Vec::<[f32;3]>::new();
     let mut unique=BTreeMap::<(usize,usize,usize),u16>::new();
@@ -101,7 +104,7 @@ fn parse(relative:&str,fp:Fingerprint,bytes:&[u8])->Result<Mesh>{
                         let [x,y,z]=positions[c.0];let [nx,ny,nz]=normals[c.2];let [u,v]=uv[c.1];
                         let p=[x,y,-z];
                         for i in 0..3{min[i]=min[i].min(p[i]);max[i]=max[i].max(p[i]);}
-                        for f in [x,y,-z,nx,ny,-nz,u,1.0-v]{vertex_bytes.extend(f.to_le_bytes());}
+                        for f in [x,y,-z,nx,ny,-nz,u,if flip_v{1.0-v}else{v}]{vertex_bytes.extend(f.to_le_bytes());}
                         id
                     };
                     index_bytes.extend(id.to_le_bytes());
@@ -219,14 +222,13 @@ fn parse_gltf(relative:&str,fp:Fingerprint,bytes:&[u8])->Result<Mesh>{
     let (indices,count)=accessor(&doc,bin,id,"SCALAR",component,stride,MAX_FACES*3)?;
     if count%3!=0{bail!("Incomplete triangle");}
     // Normalize to the existing strictly validated OBJ corner pipeline.
-    // glTF UV origin is top-left, so compensate for the OBJ V flip.
+    // glTF UV origin is top-left; bypass the OBJ V flip to preserve exact f32 bits.
     let mut obj=String::new();
     for (data,width,tag) in [(positions,12,"v"),(uv,8,"vt"),(normals,12,"vn")]{
         for row in data.chunks_exact(width){
             write!(&mut obj,"{tag}")?;
-            for (i,b) in row.chunks_exact(4).enumerate(){
-                let mut f=f32::from_le_bytes(b.try_into()?);
-                if tag=="vt"&&i==1{f=1.0-f;}
+            for b in row.chunks_exact(4){
+                let f=f32::from_le_bytes(b.try_into()?);
                 if !f.is_finite()||f.abs()>MAX_COORD{bail!("Invalid glTF float");}
                 write!(&mut obj," {f}")?;
             }
@@ -241,7 +243,7 @@ fn parse_gltf(relative:&str,fp:Fingerprint,bytes:&[u8])->Result<Mesh>{
             write!(&mut obj," {i}/{i}/{i}")?;
         }obj.push('\n');
     }
-    let mut mesh=parse(relative,fp,obj.as_bytes())?;
+    let mut mesh=parse_with_uv_policy(relative,fp,obj.as_bytes(),false)?;
     mesh.summary.coordinate_policy="gltf_local_units_reflect_z_keep_top_left_uv_reverse_winding".into();
     Ok(mesh)
 }
@@ -253,7 +255,7 @@ pub(crate) fn load(root:&Path,relative:&str)->Result<Mesh>{
     let mut bytes=Vec::new();File::open(&path)?.take(MAX_BYTES+1).read_to_end(&mut bytes)?;
     if bytes.len() as u64!=len{bail!("Mesh changed or exceeds size policy");}
     let fp=change_plan::fingerprint(&path)?;
-    if fp.bytes!=len||fp.sha256!=change_plan::sha(&bytes){bail!("OBJ changed during read");}
+    if fp.bytes!=len||fp.sha256!=change_plan::sha(&bytes){bail!("Mesh changed during read");}
     if Path::new(relative).extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("obj")){
         parse(relative,fp,&bytes)
     }else{parse_gltf(relative,fp,&bytes)}
