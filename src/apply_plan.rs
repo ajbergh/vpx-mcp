@@ -25,6 +25,8 @@ pub struct Receipt {
     pub unchanged_other_streams: usize,
     pub mac_verified: bool,
     pub source_unchanged: bool,
+    pub script_parse_status: String,
+    pub audit_counts: crate::structured_audit::Counts,
     pub runtime_tested: bool,
 }
 
@@ -196,6 +198,18 @@ fn apply(source_root: &Path, output_root: &Path, name: &str, plan: &Plan) -> Res
             bail!("Script did not round-trip exactly");
         }
     }
+    // Run the pinned upstream AST-enabled audit on the staged file. A syntax
+    // finding prevents publication; other findings are reviewable diagnostics.
+    let audit = crate::structured_audit::audit(stage.path(), &crate::structured_audit::AuditQuery {
+        limit: Some(1), ..Default::default()
+    })?;
+    let parse_status = match audit.script_parse_status {
+        crate::structured_audit::ScriptParseStatus::ParserErrorReported => {
+            bail!("Proposed script has an upstream parser error; refusing publication");
+        }
+        crate::structured_audit::ScriptParseStatus::EmptyScript => "empty_script",
+        crate::structured_audit::ScriptParseStatus::NoParserErrorReported => "no_parser_error_reported",
+    };
     stage.as_file().sync_all()?;
     let output = change_plan::fingerprint(stage.path())?;
     if change_plan::fingerprint(&source)? != plan.source { bail!("Source changed before publication"); }
@@ -205,7 +219,8 @@ fn apply(source_root: &Path, output_root: &Path, name: &str, plan: &Plan) -> Res
     Ok(Receipt { schema_version: 1, plan_id: plan.plan_id.clone(), output_name: name.into(),
         source: plan.source.clone(), output, script_sha256: plan.proposed_script_sha256.clone(),
         unchanged_other_streams: before_streams.len(), mac_verified: true,
-        source_unchanged: true, runtime_tested: false })
+        source_unchanged: true, script_parse_status: parse_status.into(),
+        audit_counts: audit.total_counts, runtime_tested: false })
 }
 
 pub fn cli(mut args: impl Iterator<Item = OsString>) -> Result<()> {
@@ -281,6 +296,27 @@ mod tests {
         file.write_gamedata(&data)?;
         drop(file);
         assert!(apply(source.path(), output.path(), "new.vpx", &p).is_err());
+        assert_eq!(fs::read_dir(output.path())?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn syntax_error_prevents_publication() -> Result<()> {
+        let source = tempfile::tempdir()?;
+        let output = tempfile::tempdir()?;
+        let p = fixture(source.path())?;
+        let path = source.path().join("source.vpx");
+        let bad = change_plan::plan(&path, "source.vpx", &Edit {
+            expected_source_sha256: p.source.sha256.clone(),
+            old_text: "Const Value = 1".into(),
+            new_text: "Sub (".into(),
+        })?;
+        let error = match apply(source.path(), output.path(), "invalid.vpx", &bad) {
+            Err(error) => error,
+            Ok(_) => panic!("Invalid script was published"),
+        };
+        assert!(error.to_string().contains("parser error"), "{error}");
+        assert_eq!(change_plan::fingerprint(&path)?, p.source);
         assert_eq!(fs::read_dir(output.path())?.count(), 0);
         Ok(())
     }

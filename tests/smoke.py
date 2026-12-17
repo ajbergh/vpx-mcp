@@ -83,6 +83,80 @@ class Client:
         self.process.stdout.close()
 
 
+def check_local_apply(server, vpxtool):
+    """Exercise the actual release executable, not only internal Rust functions."""
+    with tempfile.TemporaryDirectory(prefix='vpx-edit-smoke-') as directory:
+        base = pathlib.Path(directory)
+        root = base / 'source'
+        output = base / 'output'
+        root.mkdir()
+        output.mkdir()
+        table = root / 'Fixture.vpx'
+        script = table.with_suffix('.vbs')
+        subprocess.run([vpxtool, 'new', str(table)], check=True, timeout=120)
+        script.write_bytes(b'Option Explicit\r\nConst TestValue = 1\r\n')
+        subprocess.run([vpxtool, 'importvbs', str(table)], check=True, timeout=120)
+        script.unlink()
+        before = digest(table)
+        env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPX_OUTPUT_ROOT': str(output),
+               'VPXTOOL_PATH': vpxtool}
+        env.pop('VPX_ENABLE_WRITES', None)
+        client = Client(server, env)
+        try:
+            init = client.request('initialize', {'protocolVersion': '2025-11-25',
+                'capabilities': {}, 'clientInfo': {'name': 'apply-smoke', 'version': '1'}})
+            assert 'result' in init
+            client.send({'method': 'notifications/initialized'})
+            plan = client.call('vpx_plan_script_edit', {'path': table.name,
+                'edit': {'expected_source_sha256': before,
+                         'old_text': 'TestValue = 1', 'new_text': 'TestValue = 2'}})
+            assert client.call('vpx_validate_change_plan', {'path': table.name,
+                'plan': plan})['plan_id'] == plan['plan_id']
+            bad = client.call('vpx_plan_script_edit', {'path': table.name,
+                'edit': {'expected_source_sha256': before,
+                         'old_text': 'Const TestValue = 1', 'new_text': 'Sub ('}})
+        finally:
+            client.close()
+        manifest = base / 'reviewed.json'
+        manifest.write_text(json.dumps(plan), encoding='utf-8')
+        cmd = [server, '--apply-reviewed-plan', str(manifest), 'Edited.vpx', plan['plan_id']]
+        def run(command, environment):
+            return subprocess.run(command, env=environment, capture_output=True,
+                                  text=True, encoding='utf-8', timeout=140)
+        denied = run(cmd, env)
+        assert denied.returncode != 0 and not list(output.iterdir()), denied
+        allowed = {**env, 'VPX_ENABLE_WRITES': '1'}
+        wrong_id = run([*cmd[:-1], '0' * 64], allowed)
+        assert wrong_id.returncode != 0 and not list(output.iterdir()), wrong_id
+        successful = run(cmd, allowed)
+        assert successful.returncode == 0, successful.stderr
+        receipt = json.loads(successful.stdout)
+        target = output / 'Edited.vpx'
+        assert receipt['source']['sha256'] == before and receipt['output']['sha256'] == digest(target)
+        assert receipt['mac_verified'] and receipt['source_unchanged'] and not receipt['runtime_tested']
+        assert receipt['script_parse_status'] == 'no_parser_error_reported'
+        assert receipt['script_sha256'] == plan['proposed_script_sha256']
+        collision = run(cmd, allowed)
+        assert collision.returncode != 0 and digest(target) == receipt['output']['sha256'], collision
+        manifest.write_text(json.dumps(bad), encoding='utf-8')
+        syntax = run([server, '--apply-reviewed-plan', str(manifest), 'Invalid.vpx', bad['plan_id']], allowed)
+        assert syntax.returncode != 0 and 'parser error' in syntax.stderr, syntax
+        assert set(output.iterdir()) == {target}
+        assert digest(table) == before and set(root.iterdir()) == {table}
+        # Independently read the published script over the unchanged read-only MCP interface.
+        verifier = Client(server, {**env, 'VPX_TABLES_ROOT': str(output)})
+        try:
+            init = verifier.request('initialize', {'protocolVersion': '2025-11-25',
+                'capabilities': {}, 'clientInfo': {'name': 'verify-smoke', 'version': '1'}})
+            assert 'result' in init
+            verifier.send({'method': 'notifications/initialized'})
+            result = verifier.call('vpx_read_script_page', {'path': target.name})
+            assert any(row['text'] == 'Const TestValue = 2' for row in result['lines']), result
+        finally:
+            verifier.close()
+    print('PASS: operator opt-in, reviewed ID, verified copy, syntax rejection and no-clobber')
+
+
 def main():
     parser = argparse.ArgumentParser()
     binary = 'vpx-mcp.exe' if os.name == 'nt' else 'vpx-mcp'
@@ -224,6 +298,7 @@ def main():
         finally:
             client.close()
     print('PASS: MCP handshake, 41 tools, path checks, worker failure recovery, and unchanged fixture hashes')
+    check_local_apply(server, vpxtool)
 
 
 if __name__ == '__main__':

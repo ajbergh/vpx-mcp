@@ -18,8 +18,8 @@ The server uses no Python, Node, Docker or WSL at runtime. Python is used only b
 ## Build
 
 ```sh
-cargo build --release
-cargo test
+cargo build --release --locked
+cargo test --locked
 ```
 
 For a reproducible build, commit the generated `Cargo.lock` after the first successful dependency resolution, and switch CI to `--locked`. The initial archive does not include an unverified lockfile.
@@ -214,12 +214,12 @@ This is a local, single-user tool, **not an OS sandbox**: a malicious executable
 ## Tests
 
 ```sh
-cargo test
-cargo build
+cargo test --locked
+cargo build --locked
 python tests/smoke.py --server /absolute/path/to/vpx-mcp --vpxtool /absolute/path/to/vpxtool
 ```
 
-The smoke test generates two minimal VPX files using the selected upstream tool and verifies MCP initialization, tool discovery, all CLI mappings (with special handling for valid diagnostic nonzero exits), traversal rejection, direct worker request validation, malformed-file recovery and SHA-256 preservation after the calls. CI runs on Windows, Linux and macOS. The initial GitHub CI exposed a dependency mismatch. This branch pins matching rmcp/macro releases (3.15.0), adds a direct schemars dependency, and uploads release-mode binaries only after successful smoke tests. The 23-tool revision passed the complete cross-platform workflow. The subsequent asset-catalog test initially failed because a VPin fixture used struct update syntax with a private field; the current branch fixes that fixture. The 41-tool isolated-worker revision requires its own successful CI checks. PR workflows cancel superseded runs to reduce duplicated builds.
+The smoke test generates two minimal VPX files using the selected upstream tool and verifies MCP initialization, tool discovery, all CLI mappings (with special handling for valid diagnostic nonzero exits), traversal rejection, direct worker request validation, malformed-file recovery and SHA-256 preservation after the calls. CI runs on Windows, Linux and macOS. The initial GitHub CI exposed a dependency mismatch. This branch pins matching rmcp/macro releases (3.15.0), adds a direct schemars dependency, and uploads release-mode binaries only after successful smoke tests. The 23-tool revision passed the complete cross-platform workflow. The subsequent asset-catalog test initially failed because a VPin fixture used struct update syntax with a private field; the current branch fixes that fixture. The 38-tool baseline passed complete cross-platform CI. The subsequent 41-tool copy-editing revision passed the complete Linux and Windows jobs, including generated copy-edit tests; macOS was still queued when inspected. Cargo.lock is now committed from that successful Linux run, with an independently verified SHA-256; CI enforces locked builds. The latest syntax-gated release-executable smoke tests require fresh CI. PR workflows cancel superseded runs to reduce duplicated builds.
 
 ## Upstream projects
 
@@ -238,7 +238,7 @@ Use at least three distinct trusted, licensed or user-owned tables. No table fil
 Example (PowerShell):
 
 ```powershell
-cargo build --release
+cargo build --release --locked
 python tests/regression.py --server target/release/vpx-mcp.exe --vpxtool C:/Tools/vpxtool.exe --tables-root D:/Tables --table "Table A.vpx" --table "Table B.vpx" --table "Table C.vpx" --max-pages 10 --report regression-result.json
 ```
 
@@ -247,7 +247,7 @@ Select a legacy-format table, a modern table with assets and complex geometry, a
 
 ## Read-only change planning (Milestone 2 foundation)
 
-No write operation is exposed. First call `vpx_get_table_fingerprint` for the source, then `vpx_plan_script_edit` with the exact expected SHA-256 and one uniquely occurring decoded VBScript fragment. For example:
+No write operation is exposed through MCP. First call `vpx_get_table_fingerprint` for the source, then `vpx_plan_script_edit` with the exact expected SHA-256 and one uniquely occurring decoded VBScript fragment. For example:
 
 ```json
 {"path":"MyTable.vpx","edit":{"expected_source_sha256":"<lowercase SHA-256 from fingerprint tool>","old_text":"Const Value = 1","new_text":"Const Value = 2"}}
@@ -255,7 +255,7 @@ No write operation is exposed. First call `vpx_get_table_fingerprint` for the so
 
 This generates a deterministic versioned manifest with the source path, full-file SHA-256, original and proposed decoded script hashes and lengths, byte offset, line, and exact before/after fragments. Both fragments are capped at 4096 UTF-8 bytes. It rejects ambiguous or overlapping matches, missing fragments, no-op changes, stale hashes, editor-locked tables, NUL bytes and oversized scripts. Source bytes are hashed again after preview generation to detect ordinary concurrent edits.
 
-Pass the unchanged manifest back as `{"path":"MyTable.vpx","plan":<manifest>}` to `vpx_validate_change_plan`. The worker regenerates it and requires equality. Plan IDs are deterministic content fingerprints, not signed approval tokens, persistent server-side transactions or authorization to modify a table. Every response has `apply_enabled: false`. This stage does not verify syntax, encoding round trips, MACs, runtime behavior, or transitive dependencies of proposed code. There is no apply endpoint, output workspace, expiry or approval state yet; those will be designed before writes are introduced.
+Pass the unchanged manifest back as `{"path":"MyTable.vpx","plan":<manifest>}` to `vpx_validate_change_plan`. The worker regenerates it and requires equality. Plan IDs are deterministic content fingerprints, not signed approval tokens, persistent server-side transactions or authorization to modify a table. Every response has `apply_enabled: false`. This stage does not verify syntax, encoding round trips, MACs, runtime behavior, or transitive dependencies of proposed code. There is no MCP apply endpoint, expiry or server-side approval state. The separate local operator CLI below supports a disjoint output workspace.
 
 
 ## Experimental local operator-only script copy editing
@@ -274,6 +274,8 @@ $env:VPX_ENABLE_WRITES = '1'
 Remove-Item Env:VPX_ENABLE_WRITES
 ```
 
-Replace the plan-ID placeholder with the actual value. The command revalidates the plan and source MAC, copies the source into a temporary file in the output directory, applies the unique edit using VPin's GameData writer, then verifies the output MAC and decoded script hash. It compares all other stream names, byte lengths and SHA-256 hashes, and checks that the GameData bytes outside its CODE length/payload are unchanged. Unsupported layouts, writer normalization or any unrelated byte change fail closed. The original source is never opened read-write. Existing targets are refused and publication uses no-clobber persistence. A receipt reports hashes and verification status, not gameplay validation.
+Replace the plan-ID placeholder with the actual value. The command revalidates the plan and source MAC, copies the source into a temporary file in the output directory, applies the unique edit using VPin's GameData writer, then verifies the output MAC and decoded script hash. It compares all other stream names, byte lengths and SHA-256 hashes, and checks that the GameData bytes outside its CODE length/payload are unchanged. Unsupported layouts, writer normalization or any unrelated byte change fail closed. The original source is never opened read-write. Existing targets are refused and publication uses no-clobber persistence. Before publication it runs the pinned VPin full-table audit, refuses reported script parser errors, and includes aggregate severity counts and parser status in the receipt. Other audit findings are informational for review and do not by themselves block publication. A receipt reports hashes and verification status, not gameplay validation.
 
-This mode does not provide a trusted approval UI, server-side transaction store, expiry, script syntax certification, OS sandbox, process-level timeout, full compound-container metadata comparison or crash-proof filesystem durability. Local operators must review scripts and use private trusted directories. No script is run and no MCP apply endpoint is registered. A valid MAC is a format integrity check, not a security signature or guarantee that a table will play. The direct CLI process runs under the operator's permissions. Temporary stage cleanup is best effort after abnormal termination.
+This mode does not provide a trusted approval UI, server-side transaction store, expiry, runtime VBScript compilation certification, OS sandbox, process-level timeout, full compound-container metadata comparison or crash-proof filesystem durability. Local operators must review scripts and use private trusted directories. No script is run and no MCP apply endpoint is registered. A valid MAC is a format integrity check, not a security signature or guarantee that a table will play. The direct CLI process runs under the operator's permissions. Temporary stage cleanup is best effort after abnormal termination.
+
+The protocol smoke test now also exercises the local apply command with a generated VPX/script fixture: disabled-write rejection, mismatched reviewed ID, successful reviewed copy, output collision, syntax-error refusal, and source preservation. It verifies the published script through a second read-only MCP session. No licensed or user-owned table is modified by CI.
