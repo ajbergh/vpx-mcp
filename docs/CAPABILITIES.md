@@ -1,6 +1,6 @@
 # Capabilities and compatibility
 
-Baseline: merged PR #5 (1be370b), with 102 MCP tools, 99 read-only and three write-capable. Counts are allowlist sizes, not promises that all fields are present or editable in every table. Use the live MCP schema and preview eligibility; unsupported, missing or noncanonical raw records fail closed.
+Implementation: PR #7 (CI pending), based on merged PR #5 (1be370b), with 102 MCP tools, 99 read-only and three write-capable. Counts are allowlist sizes, not promises that all fields are present or editable in every table. Use the live MCP schema and preview eligibility; unsupported, missing or noncanonical raw records fail closed.
 
 ## Object lifecycle
 

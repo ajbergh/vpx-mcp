@@ -1,6 +1,6 @@
 # VPX MCP documentation
 
-This documentation describes the merged PR #5 implementation. The public tool schemas exposed by MCP and the Rust implementation are authoritative when details change.
+This documentation describes the PR #7 implementation (CI pending), based on merged PR #5. The public tool schemas exposed by MCP and the Rust implementation are authoritative when details change.
 
 ## Choose your workflow
 

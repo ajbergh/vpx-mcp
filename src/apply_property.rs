@@ -157,12 +157,6 @@ fn tag(p: Property) -> &'static [u8; 4] {
         Property::HitTargetScatter => b"RSCT",
         Property::HitTargetDepthBias => b"PIDB",
         Property::HitTargetDropSpeed => b"DRSP",
-        Property::HitTargetPositionX => b"VPOS",
-        Property::HitTargetPositionY => b"VPOS",
-        Property::HitTargetPositionZ => b"VPOS",
-        Property::HitTargetSizeX => b"VSIZ",
-        Property::HitTargetSizeY => b"VSIZ",
-        Property::HitTargetSizeZ => b"VSIZ",
         Property::DecalWidth => b"WDTH",
         Property::DecalHeight => b"HIGH",
         Property::DecalRotation => b"ROTA",
@@ -180,12 +174,12 @@ fn u32_at(data: &[u8], at: usize) -> Result<u32> {
 /// contain identical bytes. Refuse noncanonical layouts rather than guessing.
 fn component_layout(p: Property) -> (usize, usize) {
     match p {
-        Property::PrimitivePositionX => (16, 0),
-        Property::PrimitivePositionY => (16, 4),
-        Property::PrimitivePositionZ => (16, 8),
-        Property::PrimitiveSizeX => (16, 0),
-        Property::PrimitiveSizeY => (16, 4),
-        Property::PrimitiveSizeZ => (16, 8),
+        Property::PrimitivePositionX | Property::HitTargetPositionX => (16, 0),
+        Property::PrimitivePositionY | Property::HitTargetPositionY => (16, 4),
+        Property::PrimitivePositionZ | Property::HitTargetPositionZ => (16, 8),
+        Property::PrimitiveSizeX | Property::HitTargetSizeX => (16, 0),
+        Property::PrimitiveSizeY | Property::HitTargetSizeY => (16, 4),
+        Property::PrimitiveSizeZ | Property::HitTargetSizeZ => (16, 8),
         _ => (4, 0),
     }
 }
@@ -353,9 +347,11 @@ mod tests {
         let mut ramp=vpin::vpx::gameitem::ramp::Ramp::default();ramp.name="Ramp1".into();ramp.threshold=Some(1.0);
         let mut rubber=vpin::vpx::gameitem::rubber::Rubber::default();rubber.name="Rubber1".into();rubber.hit_height=Some(25.0);
         let mut trigger=vpin::vpx::gameitem::trigger::Trigger::default();trigger.name="Trigger1".into();
+        let mut target=vpin::vpx::gameitem::hittarget::HitTarget::default();target.name="Target1".into();
+        let mut decal=vpin::vpx::gameitem::decal::Decal::default();decal.name="Decal1".into();
         for item in [GameItemEnum::Flipper(flipper), GameItemEnum::Bumper(bumper),
                      GameItemEnum::Light(light), GameItemEnum::Kicker(kicker), GameItemEnum::Primitive(Box::new(primitive)), GameItemEnum::Flasher(flasher),
-                     GameItemEnum::Plunger(plunger), GameItemEnum::Spinner(spinner), GameItemEnum::Gate(gate), GameItemEnum::Wall(wall), GameItemEnum::Ramp(ramp), GameItemEnum::Rubber(rubber), GameItemEnum::Trigger(trigger)] {
+                     GameItemEnum::Plunger(plunger), GameItemEnum::Spinner(spinner), GameItemEnum::Gate(gate), GameItemEnum::Wall(wall), GameItemEnum::Ramp(ramp), GameItemEnum::Rubber(rubber), GameItemEnum::Trigger(trigger), GameItemEnum::HitTarget(target), GameItemEnum::Decal(decal)] {
             table.add_game_item(item);
         }
         table.set_script("Option Explicit\r\nConst Value = 1\r\n".into());
@@ -383,6 +379,8 @@ mod tests {
             (10, vec![Property::RampHeightBottom, Property::RampHeightTop, Property::RampWidthBottom, Property::RampWidthTop, Property::RampLeftWallHeight, Property::RampRightWallHeight, Property::RampLeftWallHeightVisible, Property::RampRightWallHeightVisible, Property::RampThreshold, Property::RampElasticity, Property::RampFriction, Property::RampScatter, Property::RampDepthBias]),
             (11, vec![Property::RubberHeight, Property::RubberHitHeight, Property::RubberElasticity, Property::RubberElasticityFalloff, Property::RubberFriction, Property::RubberScatter, Property::RubberRotationX, Property::RubberRotationY, Property::RubberRotationZ]),
             (12, vec![Property::TriggerHitHeight]),
+            (13, vec![Property::HitTargetRotation, Property::HitTargetThreshold, Property::HitTargetElasticity, Property::HitTargetElasticityFalloff, Property::HitTargetFriction, Property::HitTargetScatter, Property::HitTargetDepthBias, Property::HitTargetDropSpeed, Property::HitTargetPositionX, Property::HitTargetPositionY, Property::HitTargetPositionZ, Property::HitTargetSizeX, Property::HitTargetSizeY, Property::HitTargetSizeZ]),
+            (14, vec![Property::DecalWidth, Property::DecalHeight, Property::DecalRotation]),
         ] {
             for property in props {
                 let old = property.read(&items[index])?;

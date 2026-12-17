@@ -1,6 +1,6 @@
 # MCP tool reference
 
-All **102 tools** registered in `src/server.rs` at the merged PR #5 baseline. Descriptions below are based on the registered tool annotations, with outdated scope wording reconciled to the current implementation. The live MCP `tools/list` input schemas are authoritative, including exact nested fields and enum values. See [How-to](HOW_TO.md) for concrete requests and [Capabilities](CAPABILITIES.md) for allowlists and limits.
+All **102 tools** registered in `src/server.rs` in the PR #7 implementation (CI pending). Descriptions below are based on the registered tool annotations, with outdated scope wording reconciled to the current implementation. The live MCP `tools/list` input schemas are authoritative, including exact nested fields and enum values. See [How-to](HOW_TO.md) for concrete requests and [Capabilities](CAPABILITIES.md) for allowlists and limits.
 
 ## Request conventions
 

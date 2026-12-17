@@ -872,6 +872,16 @@ def check_structural_authoring(server, vpxtool):
             members = c.call('vpx_get_collection_members', {'path': table.name, 'collection_index': plan['index']})
             assert [m['name'] for m in members['members']] == updated['items']
             assert members['collection']['fire_events']
+            updated_hash = digest(table)
+            removed = c.call('vpx_plan_remove_catalog_entry', {'path': table.name, 'edit': {
+                'expected_source_sha256': updated_hash, 'kind': 'collection', 'index': plan['index'], 'expected_name': spec['name']}})
+            assert c.call('vpx_validate_remove_catalog_entry_plan', {'path': table.name, 'plan': removed})['plan_id'] == removed['plan_id']
+            deletion = apply(removed)
+            c.call('vpx_get_collection_members', {'path': table.name, 'collection_index': plan['index']}, expect_error=True)
+            c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                'backup_directory': deletion['backup_directory'], 'expected_current_sha256': digest(table),
+                'expected_backup_sha256': updated_hash, 'confirm_restore': True}})
+            assert digest(table) == updated_hash
             for receipt, expected in [(changed, first), (added, before)]:
                 c.call('vpx_restore_backup', {'path': table.name, 'request': {
                     'backup_directory': receipt['backup_directory'], 'expected_current_sha256': digest(table),
