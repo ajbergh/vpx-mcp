@@ -163,6 +163,43 @@ mod tests{
     use super::*;
     use vpin::vpx::{gameitem::primitive::Primitive,image::ImageData,pinbinary::PinBinary};
     #[test]
+    fn material_assignments_cover_supported_fields_and_refuse_ambiguous_catalog()->Result<()>{
+        use vpin::vpx::{material::Material,gameitem::{flipper::Flipper,kicker::Kicker,bumper::Bumper}};
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let mut t=vpx::read(&path)?;
+        let mut material=Material::default();material.name="NewMaterial".into();
+        t.gamedata.materials=Some(vec![material.clone()]);
+        let mut primitive=Primitive::default();primitive.name="PrimitiveObject".into();
+        let mut flipper=Flipper::default();flipper.name="FlipperObject".into();
+        let mut kicker=Kicker::default();kicker.name="KickerObject".into();
+        let mut bumper=Bumper::default();bumper.name="BumperObject".into();
+        for item in [GameItemEnum::Primitive(Box::new(primitive)),GameItemEnum::Flipper(flipper),
+            GameItemEnum::Kicker(kicker),GameItemEnum::Bumper(bumper)]{t.add_game_item(item);}
+        vpx::write(&path,&t)?;
+        let before=change_plan::fingerprint(&path)?;
+        let items=vpx::open(&path)?.read_gameitems()?;
+        for (n,(index,field)) in [(0,Field::PrimitiveMaterial),(1,Field::FlipperMaterial),
+            (1,Field::FlipperRubberMaterial),(2,Field::KickerMaterial),(3,Field::BumperCapMaterial)].into_iter().enumerate(){
+            let e=Edit{expected_source_sha256:before.sha256.clone(),index,expected_name:items[index].name().into(),
+                field,expected_value:field.read(&items[index])?.into(),new_value:"NewMaterial".into()};
+            let p=plan(&path,"source.vpx",&e)?;
+            let name=format!("material{n}.vpx");
+            apply(src.path(),out.path(),&name,&p,|_|Ok(()))?;
+            assert!(matches_plan(&out.path().join(name),&p)?);
+        }
+        assert_eq!(change_plan::fingerprint(&path)?,before);
+        material.name="NEWMATERIAL".into();
+        t.gamedata.materials.as_mut().unwrap().push(material);
+        vpx::write(&path,&t)?;
+        let e=Edit{expected_source_sha256:change_plan::fingerprint(&path)?.sha256,index:0,
+            expected_name:"PrimitiveObject".into(),field:Field::PrimitiveMaterial,
+            expected_value:Field::PrimitiveMaterial.read(&items[0])?.into(),new_value:"NewMaterial".into()};
+        assert!(plan(&path,"source.vpx",&e).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn image_reference_assignment_preserves_unrelated_streams()->Result<()>{
         let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;
         let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
