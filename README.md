@@ -538,7 +538,7 @@ For an empty decoded script, the SHA-256 is e3b0c44298fc1c149afbf4c8996fb92427ae
 
 ### Duplicate configured game items
 
-`vpx_plan_duplicate_game_item` is initially restricted to flippers, bumpers and kickers in empty-script tables. Example:
+`vpx_plan_duplicate_game_item` supports flippers, bumpers, kickers, plungers, spinners and gates in empty-script tables. Example:
 
 ```json
 {"path":"NewTable.vpx","edit":{"expected_source_sha256":"<table SHA-256>","index":0,"expected_name":"OriginalFlipper","name":"ClonedFlipper","x":400.0,"y":350.0}}

@@ -187,7 +187,10 @@ fn duplicate_stream(path:&Path,index:usize,expected_name:&str,name:&str,x:f32,y:
         GameItemEnum::Flipper(v)=>(Kind::Flipper,(v.center.x,v.center.y)),
         GameItemEnum::Bumper(v)=>(Kind::Bumper,(v.center.x,v.center.y)),
         GameItemEnum::Kicker(v)=>(Kind::Kicker,(v.center.x,v.center.y)),
-        _=>bail!("Initial duplication supports flipper, bumper and kicker only"),
+        GameItemEnum::Plunger(v)=>(Kind::Plunger,(v.center.x,v.center.y)),
+        GameItemEnum::Spinner(v)=>(Kind::Spinner,(v.center.x,v.center.y)),
+        GameItemEnum::Gate(v)=>(Kind::Gate,(v.center.x,v.center.y)),
+        _=>bail!("Duplication supports flipper, bumper, kicker, plunger, spinner and gate only"),
     };
     if !center.0.is_finite()||!center.1.is_finite(){bail!("Nonfinite original center");}
     let raw=apply_property::read_item_at(path,index)?;
@@ -268,6 +271,33 @@ mod tests{
         Ok(())
     }
 
+    #[test]
+    fn expanded_duplicate_preserves_all_nonidentity_records()->Result<()>{
+        let dir=tempfile::tempdir()?;let path=dir.path().join("source.vpx");
+        vpx::new_minimal_vpx(&path)?;let mut t=vpx::read(&path)?;
+        let mut a=Plunger::default();a.name="OriginalPlunger".into();a.stroke=77.0;
+        let mut b=Spinner::default();b.name="OriginalSpinner".into();b.length=55.0;
+        let mut c=Gate::default();c.name="OriginalGate".into();c.length=66.0;
+        for item in [GameItemEnum::Plunger(a),GameItemEnum::Spinner(b),GameItemEnum::Gate(c)]{t.add_game_item(item);}
+        vpx::write(&path,&t)?;let before=change_plan::fingerprint(&path)?;
+        for (index,name) in ["OriginalPlunger","OriginalSpinner","OriginalGate"].iter().enumerate(){
+            let e=DuplicateEdit{expected_source_sha256:before.sha256.clone(),index,expected_name:(*name).into(),
+                name:"ClonedItem".into(),x:150.0,y:250.0};
+            let p=plan_duplicate(&path,"source.vpx",&e)?;
+            let (_,_,raw)=generate_for_plan(&path,&p)?;
+            let original=apply_property::read_item_at(&path,index)?;
+            let (x,y)=match vpx::gameitem::read(&original)?{
+                GameItemEnum::Plunger(v)=>(v.center.x,v.center.y),
+                GameItemEnum::Spinner(v)=>(v.center.x,v.center.y),
+                GameItemEnum::Gate(v)=>(v.center.x,v.center.y),
+                _=>bail!("Unexpected source type"),
+            };
+            let renamed=crate::item_patch::wide_string(&raw,b"NAME","ClonedItem",name)?;
+            assert_eq!(crate::item_patch::center(&renamed,(150.0,250.0),(x,y))?,original);
+            assert_eq!(validate_plan(&path,"source.vpx",&p)?.plan_id,p.plan_id);
+        }
+        assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
+    }
     #[test]
     fn deterministic_append_preview_for_each_kind()->Result<()>{
         let dir=tempfile::tempdir()?;

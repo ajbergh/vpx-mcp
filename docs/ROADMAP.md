@@ -95,12 +95,14 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4: native collection append and canonical in-place membership/order/event/group replacement for 1072/1080 with empty script; explicit expected old spec, unique names, exact unlocked member identity, bounded catalog, SCOL and selected CollectionN stream verification, existing transactions and recovery. Two read-only tools (84 total, 81 read-only, three write-capable). Rust and MCP copy/source/rollback tests added. Also corrected two malformed executable smoke calls introduced by previous tool-list substitutions. CI pending; scripted tables, rename, deletion and unknown target records refused.
 
+- PR #4: expanded byte-preserving simple-object duplication from three to six types (plunger, spinner, gate added); exact NAME/VCEN changes only, original lock/group/collection/empty-script and source checks retained. Reverse-patch tests verify every other byte and MCP source-edit/restore tests added. No tool count change. CI pending.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.
 - Broaden modern material compatibility, existing material editing and table reference coverage only with preservation evidence.
 - Existing control-point geometry editing, geometry rendering/physics reference assignment; broaden collection compatibility and dependency analysis before scripted-table edits.
-- Dependency-aware asset removal, expanded duplication, mixed structural transactions, single-copy optimization and broader format compatibility.
+- Dependency-aware asset removal, additional geometry-aware duplication, mixed structural transactions, single-copy optimization and broader format compatibility.
 
 ## Milestone 3 — Runtime and compatibility
 

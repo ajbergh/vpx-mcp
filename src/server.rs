@@ -685,7 +685,7 @@ impl VpxServer {
         self.native_read(req.path, NativeOp::PlanFullScript(req.edit)).await
     }
 
-    #[tool(description = "Preview duplicating a configured flipper, bumper or kicker in an empty-script table. Changes only the clone's explicit name and XY center; original stream and other bytes preserved. Grouped or collected originals refused. Use existing item-plan validation and reviewed apply workflow.", annotations(read_only_hint = true))]
+    #[tool(description = "Preview duplicating a configured flipper, bumper, kicker, plunger, spinner or gate in an empty-script table. Changes only the clone's explicit name and XY center; original stream and other bytes preserved. Grouped or collected originals refused. Use existing item-plan validation and reviewed apply workflow.", annotations(read_only_hint = true))]
     async fn vpx_plan_duplicate_game_item(&self, Parameters(req): Parameters<DuplicateItemRequest>) -> Result<Json<item_create::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanItemDuplicate(req.edit)).await
     }

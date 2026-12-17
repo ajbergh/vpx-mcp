@@ -676,6 +676,20 @@ def check_structural_authoring(server, vpxtool):
                     'backup_directory': receipt['backup_directory'], 'expected_current_sha256': digest(table),
                     'expected_backup_sha256': expected, 'confirm_restore': True}})
                 assert digest(table) == expected
+            # Expanded duplication retains the configured original and supports rollback.
+            for index, kind in [(1, 'plunger'), (2, 'spinner'), (3, 'gate')]:
+                before = digest(table)
+                p = c.call('vpx_plan_duplicate_game_item', {'path': table.name, 'edit': {
+                    'expected_source_sha256': before, 'index': index, 'expected_name': 'Item' + str(index),
+                    'name': 'Clone' + kind, 'x': 250.0, 'y': 300.0}})
+                assert p['kind'] == kind and p['duplicate_origin']['index'] == index
+                assert c.call('vpx_validate_game_item_plan', {'path': table.name, 'plan': p})['plan_id'] == p['plan_id']
+                changed = apply(p)
+                assert c.call('vpx_table_summary', {'path': table.name})['stored_game_items'] == p['new_index'] + 1
+                c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                    'backup_directory': changed['backup_directory'], 'expected_current_sha256': digest(table),
+                    'expected_backup_sha256': before, 'confirm_restore': True}})
+                assert digest(table) == before
             # Clone a configured item while the script is still empty.
             count = c.call('vpx_table_summary', {'path': table.name})['stored_game_items']
             original = c.call('vpx_plan_create_game_item', {'path': table.name, 'edit': {
