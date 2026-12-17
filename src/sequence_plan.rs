@@ -13,6 +13,8 @@ use crate::{apply_plan,apply_asset,asset_plan,asset_create,change_plan::{self,Fi
 const MAX_STEPS:usize=8;
 const MAX_MANIFEST:usize=48*1024;
 const MAX_TABLE_BYTES:u64=512*1024*1024;
+const MAX_CUMULATIVE_TABLE_BYTES:u64=2*1024*1024*1024;
+const MAX_MEDIA_BYTES:u64=32*1024*1024;
 const STAGE:&str="stage.vpx";
 
 #[derive(Debug,Clone,Serialize,Deserialize,JsonSchema)]
@@ -131,13 +133,54 @@ fn intent(plan:&ReviewedPlan)->Result<Value>{
     if let Some(e)=o.get_mut("edit").and_then(Value::as_object_mut){e.remove("expected_source_sha256");}
     Ok(v)
 }
+fn check_media(root:&Path,relative:&str,expected:&str)->Result<()>{
+    let path=asset_plan::resolve(root,relative)?;
+    let len=fs::metadata(&path)?.len();
+    if len==0||len>MAX_MEDIA_BYTES{bail!("Reviewed media size outside sequence policy");}
+    let fp=change_plan::fingerprint(&path)?;
+    if fp.bytes!=len||fp.sha256!=expected{bail!("Reviewed asset changed");}
+    Ok(())
+}
 fn check_inputs(edit:&Edit,assets:Option<&Path>)->Result<()>{
     for step in &edit.steps{
         if let Step::AssetAppend(e)=step{
-            let path=asset_plan::resolve(assets.context("Asset root required")?,&e.asset_path)?;
-            if change_plan::fingerprint(&path)?.sha256!=e.expected_asset_sha256{bail!("Reviewed asset changed");}
+            check_media(assets.context("Asset root required")?,&e.asset_path,&e.expected_asset_sha256)?;
         }
     }
+    Ok(())
+}
+fn table_fingerprint(path:&Path)->Result<Fingerprint>{
+    let len=fs::metadata(path)?.len();
+    if len==0||len>MAX_TABLE_BYTES{bail!("Table size outside sequence policy");}
+    let fp=change_plan::fingerprint(path)?;
+    if fp.bytes!=len{bail!("Table changed during fingerprinting");}
+    Ok(fp)
+}
+fn plan_id(p:&Plan)->Result<String>{
+    let mut unsigned=p.clone();unsigned.plan_id.clear();
+    let mut bytes=b"vpx-mcp-sequence-v1\0".to_vec();
+    bytes.extend(serde_json::to_vec(&unsigned)?);Ok(change_plan::sha(&bytes))
+}
+fn hash_shape(s:&str)->bool{
+    s.len()==64&&s.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))
+}
+/// Cheap rejection of malformed, inconsistent or stale manifests before
+/// allocating a simulation directory or hashing private intermediates.
+fn validate_header(path:&Path,relative:&str,p:&Plan)->Result<()>{
+    if p.schema_version!=1||p.operation!="preview_sequential_authoring"||p.apply_enabled
+        ||p.source_path!=relative||p.source.schema_version!=1||p.source.sha256!=p.edit.expected_source_sha256
+        ||!(2..=MAX_STEPS).contains(&p.edit.steps.len())||p.evidence.len()!=p.edit.steps.len()
+        ||serde_json::to_vec(p)?.len()>MAX_MANIFEST{
+        bail!("Unsupported or oversized sequence manifest");
+    }
+    if !hash_shape(&p.source.sha256)||!hash_shape(&p.final_state_sha256)||!hash_shape(&p.plan_id)
+        ||p.evidence.iter().any(|e|!hash_shape(&e.before_state_sha256)||!hash_shape(&e.after_state_sha256)||!e.reviewed_intent.is_object())
+        ||p.evidence.windows(2).any(|w|w[0].after_state_sha256!=w[1].before_state_sha256)
+        ||p.evidence.last().is_none_or(|e|e.after_state_sha256!=p.final_state_sha256)
+        ||plan_id(p)?!=p.plan_id{
+        bail!("Malformed or inconsistent sequence evidence");
+    }
+    if table_fingerprint(path)?!=p.source{bail!("Reviewed sequence source changed");}
     Ok(())
 }
 struct Simulation{
@@ -153,8 +196,8 @@ fn simulate(source:&Path,relative:&str,edit:&Edit,assets:Option<&Path>,scratch:t
     if edit.steps.iter().enumerate().any(|(i,s)|matches!(s,Step::FullScript(_))&&i+1!=edit.steps.len()){
         bail!("Full script replacement must be the last step");
     }
-    let source_fp=change_plan::fingerprint(source)?;
-    if source_fp.sha256!=edit.expected_source_sha256||source_fp.bytes>MAX_TABLE_BYTES{bail!("Source revision or size outside sequence policy");}
+    let source_fp=table_fingerprint(source)?;
+    if source_fp.sha256!=edit.expected_source_sha256{bail!("Source revision or size outside sequence policy");}
     let original_state=state(source)?;
     check_inputs(edit,assets)?;
     let mut current=scratch.path().join("a");let mut next=scratch.path().join("b");
@@ -166,9 +209,10 @@ fn simulate(source:&Path,relative:&str,edit:&Edit,assets:Option<&Path>,scratch:t
     if change_plan::fingerprint(&current.join(STAGE))?!=source_fp{bail!("Private source copy mismatch");}
     let mut before=original_state;
     let mut evidence=Vec::new();
+    let mut cumulative=source_fp.bytes;
     for (i,step) in edit.steps.iter().enumerate(){
         let path=current.join(STAGE);
-        let fp=change_plan::fingerprint(&path)?;
+        let fp=table_fingerprint(&path)?;
         if state(&path)?!=before{bail!("Intermediate state mismatch");}
         let plan=step.prepare(&path,&source_fp.sha256,&fp.sha256,assets)
             .with_context(||format!("Sequence step {} planning failed",i+1))?;
@@ -178,9 +222,11 @@ fn simulate(source:&Path,relative:&str,edit:&Edit,assets:Option<&Path>,scratch:t
         transaction::apply_reviewed(&plan,&current,&next,assets,STAGE,|_|Ok(()))
             .with_context(||format!("Sequence step {} verification failed",i+1))?;
         let after_path=next.join(STAGE);
-        if change_plan::fingerprint(&after_path)?.bytes>MAX_TABLE_BYTES{bail!("Intermediate table exceeds sequence size policy");}
+        cumulative=cumulative.checked_add(table_fingerprint(&after_path)?.bytes).context("Sequence size overflow")?;
+        if cumulative>MAX_CUMULATIVE_TABLE_BYTES{bail!("Cumulative intermediate table sizes exceed sequence policy");}
         let after=state(&after_path)?;
         evidence.push(Evidence{before_state_sha256:before,after_state_sha256:after.clone(),reviewed_intent});
+        if serde_json::to_vec(&evidence)?.len()>MAX_MANIFEST{bail!("Intermediate evidence exceeds sequence manifest policy");}
         before=after;
         fs::remove_file(path)?;
         std::mem::swap(&mut current,&mut next);
@@ -189,8 +235,7 @@ fn simulate(source:&Path,relative:&str,edit:&Edit,assets:Option<&Path>,scratch:t
     check_inputs(edit,assets)?;
     let mut plan=Plan{schema_version:1,operation:"preview_sequential_authoring".into(),plan_id:String::new(),
         source_path:relative.into(),source:source_fp,edit:edit.clone(),evidence,final_state_sha256:before,apply_enabled:false};
-    let mut bytes=b"vpx-mcp-sequence-v1\0".to_vec();bytes.extend(serde_json::to_vec(&plan)?);
-    plan.plan_id=change_plan::sha(&bytes);
+    plan.plan_id=plan_id(&plan)?;
     if serde_json::to_vec(&plan)?.len()>MAX_MANIFEST{bail!("Reviewed sequence exceeds 48 KiB manifest policy");}
     Ok(Simulation{plan,_scratch:scratch,final_path:current.join(STAGE)})
 }
@@ -205,6 +250,7 @@ pub fn plan(path:&Path,relative:&str,edit:&Edit)->Result<Plan>{
     plan_at(path,relative,edit,configured(edit)?.as_deref())
 }
 pub(crate) fn validate_at(path:&Path,relative:&str,p:&Plan,assets:Option<&Path>)->Result<PlanValidation>{
+    validate_header(path,relative,p)?;
     let rebuilt=plan_at(path,relative,&p.edit,assets)?;
     compare(p,&rebuilt)?;
     Ok(PlanValidation{schema_version:1,plan_id:rebuilt.plan_id,source:rebuilt.source,
@@ -219,6 +265,7 @@ pub(crate) fn matches_plan(path:&Path,p:&Plan)->Result<bool>{
 pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,name:&str,p:&Plan,
     before_publish:impl FnOnce(&Fingerprint)->Result<()>)->Result<Value>{
     let source=Workspace::new(source_root)?.resolve(&p.source_path)?;
+    validate_header(&source,&p.source_path,p)?;
     let root=apply_plan::output_directory(source_root,output_root)?;
     let target=apply_plan::output_path(&root,name)?;
     let assets=if p.needs_assets(){Some(apply_asset::asset_root(source_root,output_root,assets.context("Asset root required")?)?)}else{None};
@@ -313,6 +360,10 @@ mod tests{
         let p=plan_at(&path,"source.vpx",&edit,None)?;
         assert_eq!(p.evidence.len(),4);assert_eq!(p.evidence[0].after_state_sha256,p.evidence[1].before_state_sha256);
         assert_eq!(validate_at(&path,"source.vpx",&p,None)?.plan_id,p.plan_id);
+        let mut broken=p.clone();broken.evidence[1].before_state_sha256="0".repeat(64);
+        broken.plan_id=plan_id(&broken)?;
+        assert!(validate_header(&path,"source.vpx",&broken).is_err());
+        assert!(validate_header(&path,"wrong.vpx",&p).is_err());
         edit.steps.swap(0,3);assert!(plan_at(&path,"source.vpx",&edit,None).is_err());
         let mut tampered=p.clone();tampered.evidence[0].after_state_sha256.clear();
         assert!(apply(src.path(),out.path(),None,"tampered.vpx",&tampered,|_|Ok(())).is_err());
