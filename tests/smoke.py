@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 import threading
 import time
+import struct
+import zlib
 
 EXPECTED = {
     'vpx_version', 'vpx_list_tables', 'vpx_get_table_info', 'vpx_get_script',
@@ -191,6 +193,64 @@ def check_local_apply(server, vpxtool):
     print('PASS: local approval, single-use transaction, status, discard, verified copy, syntax rejection and no-clobber')
 
 
+def check_external_asset_inspection(server, vpxtool):
+    """Exercise the real worker with valid, malformed and out-of-root media."""
+    with tempfile.TemporaryDirectory(prefix='vpx-asset-smoke-') as directory:
+        base = pathlib.Path(directory)
+        tables = base / 'tables'
+        assets = base / 'assets'
+        tables.mkdir()
+        assets.mkdir()
+        def chunk(tag, data):
+            return (struct.pack('>I', len(data)) + tag + data
+                    + struct.pack('>I', zlib.crc32(tag + data)))
+        png = (b'\x89PNG\r\n\x1a\n'
+               + chunk(b'IHDR', struct.pack('>IIBBBBB', 2, 1, 8, 2, 0, 0, 0))
+               + chunk(b'IDAT', zlib.compress(b'\x00\xff\x00\x00\x00\xff\x00'))
+               + chunk(b'IEND', b''))
+        samples = b'\x01\x00\x02\x00'
+        wav = (b'RIFF' + struct.pack('<I', 36 + len(samples)) + b'WAVEfmt '
+               + struct.pack('<IHHIIHH', 16, 1, 1, 44100, 88200, 2, 16)
+               + b'data' + struct.pack('<I', len(samples)) + samples)
+        files = {'image.png': png, 'sound.wav': wav,
+                 'bad.png': png[:-5], 'wrong.jpg': png, 'bad.wav': wav[:-1]}
+        for name, data in files.items():
+            (assets / name).write_bytes(data)
+        (base / 'outside.png').write_bytes(png)
+        env = {**os.environ, 'VPX_TABLES_ROOT': str(tables), 'VPX_ASSETS_ROOT': str(assets),
+               'VPXTOOL_PATH': vpxtool}
+        client = Client(server, env)
+        try:
+            init = client.request('initialize', {'protocolVersion': '2025-11-25',
+                'capabilities': {}, 'clientInfo': {'name': 'asset-smoke', 'version': '1'}})
+            assert 'result' in init, init
+            client.send({'method': 'notifications/initialized'})
+            image = client.call('vpx_inspect_replacement_asset', {'path': 'image.png'})
+            assert image['fingerprint']['sha256'] == hashlib.sha256(png).hexdigest()
+            assert image['media']['width'] == 2 and image['media']['height'] == 1
+            assert image['media']['format'] == 'png' and not image['media']['transparent_pixels']
+            sound = client.call('vpx_inspect_replacement_asset', {'path': 'sound.wav'})
+            assert sound['payload_sha256'] == hashlib.sha256(samples).hexdigest()
+            assert sound['media']['format'] == 'pcm_wav' and sound['media']['sample_frames'] == 2
+            for path in ('bad.png', 'wrong.jpg', 'bad.wav', '../outside.png', str(base / 'outside.png')):
+                client.call('vpx_inspect_replacement_asset', {'path': path}, expect_error=True)
+            assert {p.name: p.read_bytes() for p in assets.iterdir()} == files
+            assert not list(tables.iterdir())
+        finally:
+            client.close()
+        env.pop('VPX_ASSETS_ROOT')
+        client = Client(server, env)
+        try:
+            init = client.request('initialize', {'protocolVersion': '2025-11-25',
+                'capabilities': {}, 'clientInfo': {'name': 'asset-disabled', 'version': '1'}})
+            assert 'result' in init
+            client.send({'method': 'notifications/initialized'})
+            client.call('vpx_inspect_replacement_asset', {'path': 'image.png'}, expect_error=True)
+        finally:
+            client.close()
+    print('PASS: asset inspection, media validation, root confinement and unchanged files')
+
+
 def main():
     parser = argparse.ArgumentParser()
     binary = 'vpx-mcp.exe' if os.name == 'nt' else 'vpx-mcp'
@@ -344,6 +404,7 @@ def main():
             client.close()
     print('PASS: MCP handshake, 47 tools, path checks, worker failure recovery, and unchanged fixture hashes')
     check_local_apply(server, vpxtool)
+    check_external_asset_inspection(server, vpxtool)
 
 
 if __name__ == '__main__':
