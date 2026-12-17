@@ -699,7 +699,7 @@ impl VpxServer {
         self.native_read(req.original, NativeOp::CompareFields { modified: req.modified, name: req.name, query: req.query.unwrap_or_default() }).await
     }
 
-    #[tool(description = "Preview appending a new default flipper, bumper, kicker, light, plunger, spinner, gate or primitive at a finite playfield position. Requires a unique script-friendly stored name and matching source fingerprint; supported format version and canonical item slots only. No automatic script wiring, materials, collection membership or gameplay certification. Read-only source preview.", annotations(read_only_hint = true))]
+    #[tool(description = "Preview appending a new default flipper, bumper, kicker, light, plunger, spinner, gate, primitive, hit target, timer or decal at a finite playfield position. Requires a unique script-friendly stored name and matching source fingerprint; supported format version and canonical item slots only. No automatic script wiring, materials, collection membership or gameplay certification. Read-only source preview.", annotations(read_only_hint = true))]
     async fn vpx_plan_create_game_item(&self, Parameters(req): Parameters<ItemAppendRequest>) -> Result<Json<item_create::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanItemAppend(req.edit)).await
     }
@@ -778,7 +778,7 @@ impl VpxServer {
         self.native_read(req.path, NativeOp::PlanFullScript(req.edit)).await
     }
 
-    #[tool(description = "Preview duplicating a configured flipper, bumper, kicker, plunger, spinner, gate, playfield light (including supported shaped lights), primitive, wall, ramp, rubber, ordinary playfield flasher or invisible polygon trigger in an empty-script table. Changes only clone name and XY center or translates every geometry point from the first-point anchor (or stored trigger/light center); original stream and other bytes preserved. Grouped or collected originals refused. Use existing item-plan validation and reviewed apply workflow.", annotations(read_only_hint = true))]
+    #[tool(description = "Preview duplicating a configured flipper, bumper, kicker, plunger, spinner, gate, playfield light (including supported shaped lights), primitive, hit target, playfield timer, playfield decal, wall, ramp, rubber, ordinary playfield flasher or invisible polygon trigger in an empty-script table. Changes only clone name and XY center or translates every geometry point from the first-point anchor (or stored trigger/light center); original stream and other bytes preserved. Grouped or collected originals refused. Use existing item-plan validation and reviewed apply workflow.", annotations(read_only_hint = true))]
     async fn vpx_plan_duplicate_game_item(&self, Parameters(req): Parameters<DuplicateItemRequest>) -> Result<Json<item_create::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanItemDuplicate(req.edit)).await
     }

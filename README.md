@@ -16,7 +16,7 @@ Written in Rust, it combines native [VPin](https://github.com/francisdb/vpin) pa
 | Diagnose problems | Find missing or ambiguous stored references, inspect event-handler candidates, run static/AST audits and check MAC integrity. |
 | Compare revisions | Compare raw streams, named objects/assets, selected object fields and script fingerprints. |
 | Tune a table | Preview 114 numeric object properties, 22 Boolean flags, three RGB colors, seven global properties and 30 object reference fields. |
-| Build table components | Create 13 supported object types, duplicate configured objects, edit six kinds of control-point geometry, and insert/delete points. |
+| Build table components | Create 16 supported object types, duplicate configured objects, edit six kinds of control-point geometry, and insert/delete points. |
 | Manage assets | Insert and replace PNG/JPEG/PCM WAV media, assign textures/materials/surfaces, create legacy or modern materials, and edit collections. |
 | Work with 3D models | Inspect and import static OBJ geometry, install or replace primitive meshes, diagnose mesh topology and export paginated OBJ text. |
 | Automate larger changes | Review independent batches or dependency-aware sequences of 2–8 operations; publish one verified result. |

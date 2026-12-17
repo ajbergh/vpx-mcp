@@ -46,7 +46,7 @@ pub fn plan(path:&Path,relative:&str,e:&Edit)->Result<Plan>{
         ||item.is_locked()!=Some(false) {bail!("Item identity ambiguous or locked");}
     if !matches!(item,GameItemEnum::Flipper(_)|GameItemEnum::Bumper(_)|GameItemEnum::Kicker(_)
         |GameItemEnum::Light(_)|GameItemEnum::Plunger(_)|GameItemEnum::Spinner(_)|GameItemEnum::Gate(_)|GameItemEnum::Primitive(_)
-        |GameItemEnum::Ramp(_)|GameItemEnum::Rubber(_)|GameItemEnum::Trigger(_)|GameItemEnum::Wall(_)|GameItemEnum::Flasher(_)){
+        |GameItemEnum::Ramp(_)|GameItemEnum::Rubber(_)|GameItemEnum::Trigger(_)|GameItemEnum::Wall(_)|GameItemEnum::Flasher(_)|GameItemEnum::HitTarget(_)|GameItemEnum::Timer(_)|GameItemEnum::Decal(_)){
         bail!("Item type outside initial removal policy");
     }
     if item.part_group_name().is_some_and(|n|!n.is_empty()){bail!("Grouped item removal unsupported");}

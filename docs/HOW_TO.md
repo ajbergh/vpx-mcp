@@ -174,7 +174,7 @@ Call `vpx_plan_create_game_item` with a unique name, supported kind and XY posit
 {"path":"Development.vpx","edit":{"expected_source_sha256":"<current table SHA-256>","kind":"flipper","name":"NewFlipper","x":100.0,"y":200.0}}
 ```
 
-The eight standard kinds are flipper, bumper, kicker, light, plunger, spinner, gate and primitive. The remaining properties are pinned VPin defaults. Validate with `vpx_validate_game_item_plan`. For custom polygons/paths use the geometry planner below.
+The eleven standard kinds are flipper, bumper, kicker, light, plunger, spinner, gate, primitive, hit_target, timer and decal. Timers start disabled with a 100 ms interval. Decals start as image/manual-size playfield decals. The remaining properties are pinned VPin defaults. Validate with `vpx_validate_game_item_plan`. For custom polygons/paths use the geometry planner below.
 
 ### Create a custom wall or ramp
 

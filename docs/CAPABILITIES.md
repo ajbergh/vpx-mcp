@@ -19,9 +19,11 @@ Baseline: merged PR #5 (1be370b), with 96 MCP tools, 93 read-only and three writ
 | Rubber | Closed loop | First point | Yes | Yes |
 | Trigger | Invisible polygon | Canonical center | Yes | Supported invisible polygon |
 | Flasher | Ordinary playfield polygon | First point | Yes, extra dependency checks | Supported ordinary playfield |
-| Decal | Not implemented | Not implemented | Not implemented | — |
+| Hit target | Default | XY, preserves Z | Yes | — |
+| Timer | Default disabled, 100 ms | Playfield center | Yes | — |
+| Decal | Default image/manual-size | Playfield center, canonical FONT only | Yes | — |
 
-Creation/duplication names follow the identifier policy (1–31 ASCII characters, starting with a letter). Appends use canonical final slots. Duplication requires an empty/whitespace script, unique unlocked ungrouped origin outside collections; cloned objects retain their other stored configuration but not event wiring. Removal is tail-only, empty-script, unique and dependency-gated; no slot reindexing. Wall/flasher checks include conservative scans for name occurrences in unrelated streams. Specialized light, trigger, primitive and flasher layouts may be refused. Decal surface references are editable when present, despite no decal creation support.
+Creation/duplication names follow the identifier policy (1–31 ASCII characters, starting with a letter). Appends use canonical final slots. Duplication requires an empty/whitespace script, unique unlocked ungrouped origin outside collections; cloned objects retain their other stored configuration but not event wiring. Removal is tail-only, empty-script, unique and dependency-gated; no slot reindexing. Wall/flasher checks include conservative scans for name occurrences in unrelated streams. Specialized light, trigger, primitive and flasher layouts may be refused. Decal FONT descriptors are preserved exactly; only supported version-1 tag-only framing is accepted for selective edits.
 
 ## Format policy
 

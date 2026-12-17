@@ -34,11 +34,21 @@ fn point_end(raw:&[u8],start:usize,declared_end:usize)->Result<usize>{
 /// Walk an item stream with bounded nested DPNT handling. Other records
 /// remain opaque, and malformed/unsupported framing fails closed.
 pub(crate) fn walk(raw:&[u8],mut visit:impl FnMut([u8;4],Range<usize>)->Result<()>)->Result<()>{
-    u32_at(raw,0)?;
+    let item_type=u32_at(raw,0)?;
     let mut at=4;
     while at<raw.len(){
         let (tag,mut r)=sized(raw,at)?;
         if &tag==b"DPNT"{r.end=point_end(raw,r.start+8,r.end)?;}
+        // VPin 0.42 decal FONT is a tag-only OLE font descriptor:
+        // version, charset, attributes, weight, size, one-byte name length.
+        // Preserve all bytes and reject unknown versions or framing.
+        if &tag==b"FONT"{
+            if item_type!=9||r.len()!=8{bail!("Unsupported FONT framing");}
+            let at=r.end;let header=raw.get(at..at+11).context("Truncated font descriptor")?;
+            if header[0]!=1{bail!("Unsupported font descriptor version");}
+            r.end=at.checked_add(11+header[10] as usize).context("Font descriptor overflow")?;
+            if r.end>raw.len(){bail!("Truncated font name");}
+        }
         if &tag==b"ENDB"{
             if r.len()!=8||r.end!=raw.len(){bail!("Noncanonical ENDB");}
             return Ok(());

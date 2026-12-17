@@ -24,9 +24,9 @@ The following are proposed priorities for the next implementation branch. They a
 | ---: | --- | --- |
 | 1 | Single-copy dependent sequential execution | Preserve reviewed per-step intent and intermediate logical state evidence; one private stage, complete final snapshot, MAC and typed readback; equivalent-state and failure/cancellation tests; do not weaken replay or per-operation policy. |
 | 2 | Native shaped-light creation (implemented on PR #7; CI pending) | Explicit independent center and bounded polygon; version-matched template, exact generated record/readback tests. |
-| 3 | Hit targets | Default creation, eligible duplication/removal and useful numeric/typed fields with exact record tests. |
-| 4 | Timers | Explicit timer settings, canonical creation and lifecycle; no automatic runtime/event execution. |
-| 5 | Decals | Native creation, supported rendering fields and image/surface references, conservative dependency checks. |
+| 3 | Hit targets (initial lifecycle implemented; CI pending) | Default creation, eligible duplication/removal and useful numeric/typed fields with exact record tests. |
+| 4 | Timers (initial lifecycle implemented; CI pending) | Explicit timer settings, canonical creation and lifecycle; no automatic runtime/event execution. |
+| 5 | Decals (initial lifecycle implemented; CI pending) | Native creation, supported rendering fields and image/surface references, conservative dependency checks. |
 | 6 | Material and collection removal | Exact dependency analysis, canonical catalog/count edits, refusal of unresolved/scripted/ambiguous cases; no unsafe cascade. |
 | 7 | Dependency-aware object rename | Review stored references, collections and script evidence; refuse unmodeled/dynamic cases; preserve unrelated records and prove final identity. |
 | 8 | Table-wide mesh complexity audit | Bounded per-object metrics, aggregate counts/size and prioritized diagnostics; separate index topology from spatial welding and collision validity. |
