@@ -4,7 +4,7 @@ Independent, general-purpose Model Context Protocol server for AI-assisted Visua
 
 ## Status
 
-The project implements 69 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+The project implements 72 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -104,6 +104,9 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_plan_insert_asset` | Preview appending a reviewed PNG/JPEG or PCM WAV |
 | `vpx_validate_insert_asset_plan` | Recompute an insertion manifest against the source and media |
 | `vpx_plan_full_script` | Preview initializing or replacing the entire bounded script |
+| `vpx_plan_duplicate_game_item` | Preview cloning a configured simple object with a new name and center |
+| `vpx_plan_assign_reference` | Preview assigning an existing image or rendering material |
+| `vpx_validate_reference_plan` | Recompute a reviewed reference assignment |
 | `vpx_version` | `vpxtool --version` |
 | `vpx_list_tables` | Bounded filesystem discovery |
 | `vpx_get_table_info` | `info show` |
@@ -519,3 +522,24 @@ Validate with vpx_validate_insert_asset_plan. Apply the reviewed manifest via lo
 ```
 
 For an empty decoded script, the SHA-256 is e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855. Both old and new text are capped at 8192 UTF-8 bytes each, and the serialized manifest at 48 KiB. This uses a distinct exact_full_script_replace operation, while preserving the existing fragment planner's nonempty unique-match rules and manifest compatibility. Use vpx_validate_change_plan and the existing reviewed apply workflow (including nonstructural mixed batches). The entire existing script is bound into the manifest; exact readback, encoding preservation, unrelated stream checks and the upstream AST parser gate remain mandatory. A script with parser errors is not published; no VBScript execution or runtime correctness guarantee. A nonempty script makes the conservative tail removal policy ineligible until the script is cleared through a separate reviewed operation. Current CI and real-table/runtime validation remain outstanding.
+
+
+### Duplicate configured game items
+
+`vpx_plan_duplicate_game_item` is initially restricted to flippers, bumpers and kickers in empty-script tables. Example:
+
+```json
+{"path":"NewTable.vpx","edit":{"expected_source_sha256":"<table SHA-256>","index":0,"expected_name":"OriginalFlipper","name":"ClonedFlipper","x":400.0,"y":350.0}}
+```
+
+The original must be unlocked, uniquely named and not grouped or in a collection. The new name and center are subject to existing append constraints. The planner clones the exact canonical stored item stream, changing only NAME (wide string) and VCEN (two floats), rather than rebuilding the configured object from defaults. The source stream fingerprint and origin index/name are bound into the manifest. This preserves other stored object bytes, including physics and existing material references. It does not duplicate collection membership, script handlers or external dependencies. The original append-manifest JSON shape remains unchanged when duplicate_origin is absent. Use vpx_validate_game_item_plan and the existing local copy or source-write workflow. The receipt distinguishes item_duplicate from item_append.
+
+### Assign existing textures and materials
+
+`vpx_plan_assign_reference` supports seven explicit string fields: primitive_image, primitive_material, flipper_image (only when already stored), flipper_material, flipper_rubber_material, kicker_material and bumper_cap_material.
+
+```json
+{"path":"NewTable.vpx","edit":{"expected_source_sha256":"<table SHA-256>","index":4,"expected_name":"PlayfieldPrimitive","field":"primitive_image","expected_value":"","new_value":"PlayfieldTexture"}}
+```
+
+The destination reference must match exactly one existing catalog entry, ignoring ASCII case for uniqueness but requiring exact spelling in the request. The existing stored field must have a canonical explicit BIFF record. Reference strings are limited to 256 ASCII bytes; absent tags and empty destination references are refused. The planner checks source fingerprint, unique unlocked object identity, expected field value and target catalog. It binds the original and proposed stream hashes. Use vpx_validate_reference_plan, then the existing copy or source transaction engine. Only the exact reference record (including its length) and regenerated MAC may change. GameData, all other streams and typed object readback are checked, with the AST gate and mandatory source-write backups retained. This assigns existing rendering materials; it does not create materials or change their properties. Mixed batches, arbitrary reference paths and runtime verification are not supported for these new operations. Current 72-tool CI is pending.
