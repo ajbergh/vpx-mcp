@@ -92,7 +92,7 @@ fn valid_hash(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn extension(s: &str) -> Result<Format> {
+pub(crate) fn extension(s: &str) -> Result<Format> {
     match s.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).as_deref() {
         Some("png") => Ok(Format::Png),
         Some("jpg" | "jpeg") => Ok(Format::Jpeg),
@@ -101,7 +101,7 @@ fn extension(s: &str) -> Result<Format> {
     }
 }
 
-fn resolve(root: &Path, input: &str) -> Result<PathBuf> {
+pub(crate) fn resolve(root: &Path, input: &str) -> Result<PathBuf> {
     let p = Path::new(input);
     if input.is_empty() || input.len() > 512
         || input.contains(['\\', ':', '*', '?', '[', ']', '<', '>', '|', '"'])
@@ -119,7 +119,7 @@ fn resolve(root: &Path, input: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn configured_root() -> Result<PathBuf> {
+pub(crate) fn configured_root() -> Result<PathBuf> {
     Ok(PathBuf::from(env::var_os("VPX_ASSETS_ROOT").context("Set VPX_ASSETS_ROOT explicitly to enable replacement planning")?))
 }
 
@@ -141,7 +141,7 @@ fn pcm(channels: u16, rate: u32, bits: u16, align: u16, average: u32, bytes: usi
         bits_per_sample: bits, block_align: align, sample_frames: (bytes / usize::from(align)) as u64 })
 }
 
-fn wav(data: &[u8]) -> Result<(Media, &[u8])> {
+pub(crate) fn wav(data: &[u8]) -> Result<(Media, &[u8])> {
     // Intentionally restricted to a canonical 44-byte PCM header, with no
     // metadata/extra chunks or odd-sized payload requiring a RIFF padding byte.
     if data.len() < 44 || &data[..4] != b"RIFF" || &data[8..16] != b"WAVEfmt "
@@ -155,7 +155,7 @@ fn wav(data: &[u8]) -> Result<(Media, &[u8])> {
         u16_at(data, 32)?, u32_at(data, 28)?, data.len()-44)?, &data[44..]))
 }
 
-fn stored_pcm(sound: &SoundData) -> Result<Media> {
+pub(crate) fn stored_pcm(sound: &SoundData) -> Result<Media> {
     let w = &sound.wave_form;
     if w.format_tag != 1 || w.cb_size != 0 { bail!("Existing WAV is not supported plain PCM"); }
     pcm(w.channels, w.samples_per_sec, w.bits_per_sample, w.block_align, w.avg_bytes_per_sec, sound.data.len())
@@ -179,7 +179,7 @@ fn reject_apng(data: &[u8]) -> Result<()> {
     bail!("PNG lacks IEND")
 }
 
-fn image_media(data: &[u8], format: Format) -> Result<Media> {
+pub(crate) fn image_media(data: &[u8], format: Format) -> Result<Media> {
     if data.is_empty() || data.len() > MAX_BYTES { bail!("Encoded image exceeds size policy or is empty"); }
     let expected = match format {
         Format::Png => ImageFormat::Png, Format::Jpeg => ImageFormat::Jpeg,
@@ -233,7 +233,7 @@ fn load(root: &Path, input: &str) -> Result<Replacement> {
 
 pub fn inspect(input: &str) -> Result<Replacement> { load(&configured_root()?, input) }
 
-fn compatible(old: &Media, new: &Media) -> bool {
+pub(crate) fn compatible(old: &Media, new: &Media) -> bool {
     match (old, new) {
         // Preserve exact dimensions, decoded color type and transparency class.
         (Media::Image { .. }, Media::Image { .. }) => old == new,
@@ -244,7 +244,7 @@ fn compatible(old: &Media, new: &Media) -> bool {
     }
 }
 
-fn plan_at(path: &Path, relative: &str, assets_root: &Path, kind: Kind, edit: &Edit) -> Result<Plan> {
+pub(crate) fn plan_at(path: &Path, relative: &str, assets_root: &Path, kind: Kind, edit: &Edit) -> Result<Plan> {
     if !valid_hash(&edit.expected_source_sha256) || !valid_hash(&edit.expected_replacement_sha256) {
         bail!("Expected lowercase SHA-256 fingerprints");
     }
@@ -265,7 +265,7 @@ fn plan_at(path: &Path, relative: &str, assets_root: &Path, kind: Kind, edit: &E
             if item.name != edit.expected_name || images.iter().filter(|i| i.name.eq_ignore_ascii_case(&item.name)).count() != 1 {
                 bail!("Image name mismatch or ambiguous catalog name");
             }
-            if item.link.is_some() || item.bits.is_some() { bail!("Linked or LZW bitmap image not supported"); }
+            if item.link.is_some() || item.bits.is_some() || item.md5_hash.is_some() { bail!("Linked, hashed or LZW bitmap image not supported"); }
             let binary = item.jpeg.as_ref().context("Image has no inline encoded payload")?;
             let format = extension(&item.path)?;
             if format != extension(&binary.path)? { bail!("Stored image paths disagree on format"); }
@@ -313,7 +313,7 @@ pub fn plan(path: &Path, relative: &str, kind: Kind, edit: &Edit) -> Result<Plan
     plan_at(path, relative, &configured_root()?, kind, edit)
 }
 
-fn validate_at(path: &Path, relative: &str, root: &Path, supplied: &Plan) -> Result<PlanValidation> {
+pub(crate) fn validate_at(path: &Path, relative: &str, root: &Path, supplied: &Plan) -> Result<PlanValidation> {
     if supplied.schema_version != 1 || supplied.operation != "preview_asset_replacement"
         || supplied.source_path != relative || supplied.apply_enabled { bail!("Unsupported asset plan"); }
     let regenerated = plan_at(path, relative, root, supplied.asset_kind, &Edit {
