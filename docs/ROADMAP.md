@@ -105,6 +105,8 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4: expanded numeric allowlist from 84 to 114 fields across thirteen types, including seven wall physics/slingshot, thirteen ramp dimensions/physics, nine rubber physics/rotation and trigger hit height. Explicit optional records required; wall coupled heights and integer thickness deferred. Generated exact four-byte tests for each field, no new tool. Also corrected a borrow-sensitive reverse-patch test. CI pending.
 
+- PR #4: expanded tail removal to ramps, rubbers and triggers (eleven types), retained empty-script, canonical slot, collection/group gates and additionally refused grouped target objects. Wall removal deferred because surfaces may be referenced by other objects. Generated ramp copy-removal test and wall refusal. CI pending.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.
