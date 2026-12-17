@@ -207,7 +207,7 @@ pub(crate) fn image_media(data: &[u8], format: Format) -> Result<Media> {
     Ok(Media::Image { format, width, height, color_type: format!("{color:?}"), transparent_pixels })
 }
 
-fn load(root: &Path, input: &str) -> Result<Replacement> {
+pub(crate) fn load(root: &Path, input: &str) -> Result<Replacement> {
     let path = resolve(root, input)?;
     let mut file = File::open(&path)?;
     let expected_size = file.metadata()?.len();

@@ -92,8 +92,7 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,nam
         let hash=fingerprint.sha256;
         let (operation,receipt)=match o {
             Operation::Script(s)=>{
-                let b=change_plan::plan(&path,relative,&change_plan::Edit {
-                    expected_source_sha256:hash,old_text:s.old_text.clone(),new_text:s.new_text.clone()})?;
+                let b=change_plan::rebase(&path,relative,hash,s)?;
                 equal_intent(s,&b)?;
                 ("script",serde_json::to_value(apply_plan::apply(&current,&next,relative,&b,|_|Ok(()))?)?)
             }

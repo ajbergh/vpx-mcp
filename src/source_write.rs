@@ -33,7 +33,7 @@ pub(crate) fn capabilities(root:&Path)->Capabilities {
     let active=enabled() && output_root(root).is_ok();
     Capabilities {schema_version:1,source_writes_enabled:active,backup_required:true,
         requires_reviewed_plan_id:true,requires_explicit_confirmation:true,worker_deadline_seconds:600,
-        modes:if active {vec!["replace_source_with_backup".into(),"restore_backup".into()]} else {vec![]}}
+        modes:if active {vec!["replace_source_with_backup".into(),"restore_backup".into(),"create_minimal_table".into()]} else {vec![]}}
 }
 
 #[derive(Debug,Serialize,Deserialize,JsonSchema)]

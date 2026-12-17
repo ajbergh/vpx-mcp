@@ -28,6 +28,14 @@ pub struct Edit {
     pub new_text: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FullEdit {
+    pub expected_source_sha256: String,
+    pub expected_script_sha256: String,
+    pub new_text: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
@@ -161,14 +169,51 @@ pub fn plan(path: &Path, relative: &str, edit: &Edit) -> Result<Plan> {
     Ok(result)
 }
 
+/// Whole-script initialization or replacement, with a separate operation
+/// discriminator and exact current script hash. Existing fragment semantics
+/// remain unchanged, including refusal of an empty match.
+pub fn plan_full(path:&Path,relative:&str,edit:&FullEdit)->Result<Plan>{
+    const MAX_FULL:usize=8192;
+    if !hash_format(&edit.expected_source_sha256)||!hash_format(&edit.expected_script_sha256)
+        ||edit.new_text.len()>MAX_FULL||edit.new_text.contains('\0'){
+        bail!("Expected source/script SHA-256 and at most 8192 UTF-8 bytes");
+    }
+    let source=fingerprint(path)?;
+    if source.sha256!=edit.expected_source_sha256{bail!("Source fingerprint mismatch");}
+    let d=vpx::open(path)?.read_gamedata()?;
+    if d.locked.unwrap_or(0)&1!=0{bail!("Table is editor-locked");}
+    let old=d.code.string;
+    if old.len()>MAX_FULL||old.contains('\0')||sha(old.as_bytes())!=edit.expected_script_sha256||old==edit.new_text{
+        bail!("Existing script exceeds policy, differs from expected hash, or proposed edit is a no-op");
+    }
+    let mut p=Plan{schema_version:1,plan_id:String::new(),source_path:relative.into(),source,
+        operation:"exact_full_script_replace".into(),original_script_sha256:sha(old.as_bytes()),
+        proposed_script_sha256:sha(edit.new_text.as_bytes()),original_script_bytes:old.len(),
+        proposed_script_bytes:edit.new_text.len(),match_byte_offset:0,match_line:1,
+        old_text:old,new_text:edit.new_text.clone(),apply_enabled:false};
+    let mut bytes=b"vpx-mcp-full-script-v1\0".to_vec();bytes.extend(serde_json::to_vec(&p)?);
+    p.plan_id=sha(&bytes);
+    if serde_json::to_vec(&p)?.len()>48*1024{bail!("Full script manifest exceeds IPC policy");}
+    if fingerprint(path)?!=p.source{bail!("Source changed during planning");}
+    Ok(p)
+}
+
+pub(crate) fn rebase(path:&Path,relative:&str,hash:String,p:&Plan)->Result<Plan>{
+    match p.operation.as_str(){
+        "exact_full_script_replace"=>plan_full(path,relative,&FullEdit{expected_source_sha256:hash,
+            expected_script_sha256:p.original_script_sha256.clone(),new_text:p.new_text.clone()}),
+        "exact_script_fragment_replace"=>plan(path,relative,&Edit{expected_source_sha256:hash,
+            old_text:p.old_text.clone(),new_text:p.new_text.clone()}),
+        _=>bail!("Unsupported script operation"),
+    }
+}
+
 pub fn validate_plan(path: &Path, relative: &str, supplied: &Plan) -> Result<PlanValidation> {
     if supplied.schema_version != 1 || supplied.source_path != relative || supplied.apply_enabled
-        || !hash_format(&supplied.plan_id) || supplied.operation != "exact_script_fragment_replace" {
+        || !hash_format(&supplied.plan_id) || !matches!(supplied.operation.as_str(),"exact_script_fragment_replace"|"exact_full_script_replace") {
         bail!("Unsupported or mismatched plan manifest");
     }
-    let edit = Edit { expected_source_sha256: supplied.source.sha256.clone(),
-        old_text: supplied.old_text.clone(), new_text: supplied.new_text.clone() };
-    let regenerated = plan(path, relative, &edit)?;
+    let regenerated = rebase(path,relative,supplied.source.sha256.clone(),supplied)?;
     if &regenerated != supplied { bail!("Plan manifest differs from recomputed preview"); }
     Ok(PlanValidation { schema_version: 1, plan_id: regenerated.plan_id,
         status: "matches_current_source_preview_only".into(), source: regenerated.source,
@@ -178,6 +223,25 @@ pub fn validate_plan(path: &Path, relative: &str, supplied: &Plan) -> Result<Pla
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_script_initialization_is_hash_bound_and_replay_safe()->Result<()>{
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let before=fingerprint(&path)?;
+        let e=FullEdit{expected_source_sha256:before.sha256.clone(),expected_script_sha256:sha(b""),
+            new_text:"Option Explicit\r\nConst Value = 1\r\n".into()};
+        let p=plan_full(&path,"source.vpx",&e)?;
+        assert!(p.old_text.is_empty());
+        assert_eq!(validate_plan(&path,"source.vpx",&p)?.plan_id,p.plan_id);
+        let mut tampered=p.clone();tampered.match_byte_offset=1;
+        assert!(validate_plan(&path,"source.vpx",&tampered).is_err());
+        let r=crate::apply_plan::apply(src.path(),out.path(),"new.vpx",&p,|_|Ok(()))?;
+        assert_eq!(r.script_sha256,p.proposed_script_sha256);
+        assert_eq!(fingerprint(&path)?,before);
+        assert!(validate_plan(&out.path().join("new.vpx"),"source.vpx",&p).is_err());
+        Ok(())
+    }
 
     #[test]
     fn fingerprint_matches_known_sha256() -> Result<()> {

@@ -4,7 +4,7 @@ Independent, general-purpose Model Context Protocol server for AI-assisted Visua
 
 ## Status
 
-The project implements 63 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+The project implements 74 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -98,6 +98,17 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_compare_object_fields` | Compare selected fields of one uniquely named object |
 | `vpx_plan_create_game_item` | Preview appending a default flipper, bumper or kicker |
 | `vpx_validate_game_item_plan` | Recompute append-only object creation preview |
+| `vpx_plan_remove_game_item` | Preview dependency-gated removal of the last item |
+| `vpx_validate_remove_game_item_plan` | Recompute a reviewed tail-item removal manifest |
+| `vpx_create_table` | Opt-in creation of a new empty VPX, without overwrite |
+| `vpx_plan_insert_asset` | Preview appending a reviewed PNG/JPEG or PCM WAV |
+| `vpx_validate_insert_asset_plan` | Recompute an insertion manifest against the source and media |
+| `vpx_plan_full_script` | Preview initializing or replacing the entire bounded script |
+| `vpx_plan_duplicate_game_item` | Preview cloning a configured simple object with a new name and center |
+| `vpx_plan_assign_reference` | Preview assigning an existing image or rendering material |
+| `vpx_validate_reference_plan` | Recompute a reviewed reference assignment |
+| `vpx_plan_create_material` | Preview appending a version-1072 legacy material |
+| `vpx_validate_material_plan` | Recompute a reviewed legacy material append |
 | `vpx_version` | `vpxtool --version` |
 | `vpx_list_tables` | Bounded filesystem discovery |
 | `vpx_get_table_info` | `info show` |
@@ -458,7 +469,7 @@ Use `vpx_compare_object_fields` with original, modified, name, and optional quer
 
 ### Append-only game-item authoring
 
-`vpx_plan_create_game_item` supports three initial default item types, flipper, bumper and kicker. Example:
+`vpx_plan_create_game_item` supports eight default item types: flipper, bumper, kicker, light, plunger, spinner, gate and primitive. Example:
 
 ```json
 {"path":"MyTable.vpx","edit":{"expected_source_sha256":"<source SHA-256>","kind":"flipper","name":"NewFlipper","x":100.0,"y":200.0}}
@@ -468,4 +479,82 @@ Positions are in stored VP units and the center must lie within the playfield bo
 
 Apply the reviewed manifest with the existing local copy transaction CLI or opt-in vpx_apply_source_edit. Only the exact SEDT count field, appended GameItemN stream and recalculated MAC may change. Existing object streams, other GameData bytes including CODE, and unrelated streams are verified unchanged. Typed readback, AST parser gate, staging and source hash checks remain in force. Direct source writes retain mandatory backups and are reversible through vpx_restore_backup. Local transaction recovery includes item_append_matches_plan.
 
-This is initial append-only authoring, not a fully wired playable table generator: no material assignment, collection membership, event handler generation, object removal or automatic collision avoidance. Append plans are not yet supported in mixed batches; generate a fresh plan after each successful append. Current 63-tool CI and licensed real-table validation remain outstanding.
+This is initial append-only authoring, not a fully wired playable table generator: no material assignment, collection membership, event handler generation or automatic collision avoidance. Structural append/removal plans are not yet supported in mixed batches; generate a fresh plan after each successful append. Current 63-tool CI and licensed real-table validation remain outstanding.
+
+
+### Create a standalone table and remove an item
+
+The independent authoring phase adds a native no-overwrite `vpx_create_table` command. Both existing MCP write flags and a valid separate backup/output root must be configured. Use a single safe .vpx filename at the table root:
+
+```json
+{"path":"NewTable.vpx","request":{"confirm_create":true}}
+```
+
+The tool generates a version-1072 minimal VPin table in a private temporary directory, verifies the stored item count, empty script and MAC, and publishes an adjacent staged copy without overwriting any existing file. It returns the new file SHA-256 and version. Since no existing file is replaced, no original backup is made. The template is not a playable table; populate it using subsequent independently reviewed item and property plans. The tool is marked write-capable but non-destructive.
+
+The append planner now also supports light, plunger, spinner, gate and primitive. XY sets the stored center, or primitive position; the remaining settings are pinned VPin defaults. Default light shapes or primitive geometry may require further configuration. No automatic wiring or placement/collision checks.
+
+For conservative removal, call `vpx_plan_remove_game_item`:
+
+```json
+{"path":"NewTable.vpx","edit":{"expected_source_sha256":"<current SHA-256>","index":4,"expected_name":"Item4"}}
+```
+
+Only the final canonical game-item slot is eligible, and only for the eight supported item types. The table and item must be unlocked, the stored name must be unique, the table script must be empty or whitespace, and collection membership/name and stored part-group references must not block the removal. This intentionally refuses scripted tables rather than claiming complete dependency detection. It is not proof that every external or unknown reference is absent. Validate with `vpx_validate_remove_game_item_plan`, then apply through the existing local copy workflow or enabled source editor. The engine decrements the exact SEDT count, removes only the last GameItemN stream, recalculates MAC, verifies all remaining streams and GameData bytes, and checks typed readback and parser status. Source edits retain reversible backups. No object reindexing, cascading removal, automatic script rewriting, missing-source restore or mixed structural batches. Latest PR #3 CI and real-table testing remain outstanding.
+
+
+### Insert new embedded assets
+
+`vpx_plan_insert_asset` appends a new PNG/JPEG image or canonical PCM WAV sound, rather than replacing an existing catalog entry. Set VPX_ASSETS_ROOT to a trusted local directory and use vpx_inspect_replacement_asset to obtain the external file fingerprint. Example:
+
+```json
+{"path":"NewTable.vpx","edit":{"expected_source_sha256":"<table SHA-256>","asset_name":"PlayfieldTexture","asset_path":"textures/playfield.png","expected_asset_sha256":"<media SHA-256>"}}
+```
+
+Asset names must be 1–64 ASCII letters, digits or underscores, starting with a letter, unique case-insensitively within the image or sound catalog. Source format must match the pinned version-1072 template. The existing bounded media policy applies (32 MiB encoded file maximum, decoded 8-bit PNG/JPEG up to 4096 pixels per dimension, or canonical mono/stereo 8/16-bit PCM WAV). The generated asset stream uses a synthesized import filename based on the asset name and format; original host paths are not embedded. Image dimensions and opacity reflect the decoded media. Sound uses table/playfield output with neutral volume, balance and fade offsets. No automatic assignment, resampling, transcoding or import of arbitrary file types.
+
+Validate with vpx_validate_insert_asset_plan. Apply the reviewed manifest via local copy approval or explicitly enabled vpx_apply_source_edit. The engine increments only the corresponding SIMG or SSND GameData count, appends exactly one ImageN/SoundN stream and recalculates MAC. All pre-existing streams and remaining GameData bytes are checked unchanged. Typed readback verifies name, media metadata, payload hash and routing; the generated raw stream is bound to the manifest. Both source and external file fingerprints are checked again before publication. Copy approvals bind the canonical media root, and source editing retains the original and candidate backup. Recovery inspection includes asset_append_matches_plan. Mixed structural batches and asset removal are not implemented.
+
+### Initialize or replace a bounded whole script
+
+`vpx_plan_full_script` permits initializing an empty script or replacing an existing short script as a whole. Use the current complete VPX SHA-256 and decoded script SHA-256:
+
+```json
+{"path":"NewTable.vpx","edit":{"expected_source_sha256":"<table SHA-256>","expected_script_sha256":"<decoded script SHA-256>","new_text":"Option Explicit\r\nConst NewValue = 7\r\n"}}
+```
+
+For an empty decoded script, the SHA-256 is e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855. Both old and new text are capped at 8192 UTF-8 bytes each, and the serialized manifest at 48 KiB. This uses a distinct exact_full_script_replace operation, while preserving the existing fragment planner's nonempty unique-match rules and manifest compatibility. Use vpx_validate_change_plan and the existing reviewed apply workflow (including nonstructural mixed batches). The entire existing script is bound into the manifest; exact readback, encoding preservation, unrelated stream checks and the upstream AST parser gate remain mandatory. A script with parser errors is not published; no VBScript execution or runtime correctness guarantee. A nonempty script makes the conservative tail removal policy ineligible until the script is cleared through a separate reviewed operation. Current CI and real-table/runtime validation remain outstanding.
+
+
+### Duplicate configured game items
+
+`vpx_plan_duplicate_game_item` is initially restricted to flippers, bumpers and kickers in empty-script tables. Example:
+
+```json
+{"path":"NewTable.vpx","edit":{"expected_source_sha256":"<table SHA-256>","index":0,"expected_name":"OriginalFlipper","name":"ClonedFlipper","x":400.0,"y":350.0}}
+```
+
+The original must be unlocked, uniquely named and not grouped or in a collection. The new name and center are subject to existing append constraints. The planner clones the exact canonical stored item stream, changing only NAME (wide string) and VCEN (two floats), rather than rebuilding the configured object from defaults. The source stream fingerprint and origin index/name are bound into the manifest. This preserves other stored object bytes, including physics and existing material references. It does not duplicate collection membership, script handlers or external dependencies. The original append-manifest JSON shape remains unchanged when duplicate_origin is absent. Use vpx_validate_game_item_plan and the existing local copy or source-write workflow. The receipt distinguishes item_duplicate from item_append.
+
+### Assign existing textures and materials
+
+`vpx_plan_assign_reference` supports seven explicit string fields: primitive_image, primitive_material, flipper_image (only when already stored), flipper_material, flipper_rubber_material, kicker_material and bumper_cap_material.
+
+```json
+{"path":"NewTable.vpx","edit":{"expected_source_sha256":"<table SHA-256>","index":4,"expected_name":"PlayfieldPrimitive","field":"primitive_image","expected_value":"","new_value":"PlayfieldTexture"}}
+```
+
+The destination reference must match exactly one existing catalog entry, ignoring ASCII case for uniqueness but requiring exact spelling in the request. The existing stored field must have a canonical explicit BIFF record. Reference strings are limited to 256 ASCII bytes; absent tags and empty destination references are refused. The planner checks source fingerprint, unique unlocked object identity, expected field value and target catalog. It binds the original and proposed stream hashes. Use vpx_validate_reference_plan, then the existing copy or source transaction engine. Only the exact reference record (including its length) and regenerated MAC may change. GameData, all other streams and typed object readback are checked, with the AST gate and mandatory source-write backups retained. This assigns existing rendering materials; create a supported legacy material separately using vpx_plan_create_material. It does not edit existing material properties. Mixed batches, arbitrary reference paths and runtime verification are not supported for these new operations. Current 72-tool CI is pending.
+
+
+### Native legacy material creation
+
+Create rendering and physics material rows together, then assign the new material to a supported game item using vpx_plan_assign_reference:
+
+```json
+{"path":"NewTable.vpx","edit":{"expected_source_sha256":"<table SHA-256>","material":{"name":"PlayfieldMaterial","base_rgb":3359829,"is_metal":false,"shininess":0.5,"friction":0.3,"elasticity":0.8}}}
+```
+
+Use vpx_plan_create_material, vpx_validate_material_plan and the existing reviewed copy/source apply workflow. The initial policy is version 1072 and canonical legacy MATE/PHMA arrays only; a nonempty existing rendering catalog must have a complete parallel physics array with matching names. Modern MATR or mixed catalogs are refused. The name must be unique case-insensitively, 1–31 ASCII identifier characters beginning with a letter. base_rgb is an integer in 0xRRGGBB order (not COLORREF); shininess and friction range from 0 to 1, elasticity from 0 to 2. VPX shininess is the stored roughness field, inverted relative to standard PBR roughness. Other material properties use pinned VPin defaults.
+
+The planner generates the new fixed-size material rows using the pinned writer and binds exact original and proposed GameData hashes. It appends only the new rendering/physics rows (or creates the two records in an empty catalog), updates MASI and regenerates MAC. Existing array bytes and all unrelated GameData records, including unsized CODE, are preserved. Publication verifies every other stream and typed material readback; source edits retain mandatory backups. No existing material editing, modern material creation, mixed structural batches or runtime validation yet. Current 74-tool CI pending.

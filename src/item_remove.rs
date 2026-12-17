@@ -1,0 +1,159 @@
+//! Conservative tail-only item removal. No reindexing or script rewriting.
+use anyhow::{Context,Result,bail};
+use serde::{Deserialize,Serialize};
+use schemars::JsonSchema;
+use std::{path::{Path,PathBuf},fs::File,io::{self,Write}};
+use crate::{apply_plan,apply_property,item_create,table_plan,change_plan::{self,Fingerprint,PlanValidation},
+    structured_audit::{self,AuditQuery,ScriptParseStatus},workspace::Workspace};
+use vpin::vpx::{self,gameitem::GameItemEnum};
+
+#[derive(Debug,Clone,Serialize,Deserialize,JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Edit {
+    pub expected_source_sha256:String,
+    pub index:usize,
+    pub expected_name:String,
+}
+#[derive(Debug,Clone,PartialEq,Serialize,Deserialize,JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Plan {
+    pub schema_version:u32,
+    pub plan_id:String,
+    pub operation:String,
+    pub source_path:String,
+    pub source:Fingerprint,
+    pub index:usize,
+    pub item_name:String,
+    pub item_type:String,
+    pub original_item_count:u32,
+    pub removed_stream_sha256:String,
+    pub removed_stream_bytes:usize,
+    pub dependency_policy:String,
+    pub apply_enabled:bool,
+}
+pub fn plan(path:&Path,relative:&str,e:&Edit)->Result<Plan>{
+    let source=change_plan::fingerprint(path)?;
+    if source.sha256!=e.expected_source_sha256 {bail!("Source fingerprint mismatch");}
+    if e.expected_name.is_empty()||e.expected_name.len()>256||e.expected_name.contains('\0'){bail!("Invalid expected name");}
+    let mut f=vpx::open(path)?;
+    let d=f.read_gamedata()?;
+    if d.locked.unwrap_or(0)&1!=0 {bail!("Table editor-locked");}
+    let items=f.read_gameitems()?;
+    if items.len()!=d.gameitems_size as usize||items.is_empty()||items.len()>10000
+        ||e.index!=items.len()-1 {bail!("Only the final canonical game-item slot can be removed");}
+    let item=items.get(e.index).context("Item missing")?;
+    if item.name()!=e.expected_name||items.iter().filter(|i|i.name().eq_ignore_ascii_case(item.name())).count()!=1
+        ||item.is_locked()!=Some(false) {bail!("Item identity ambiguous or locked");}
+    if !matches!(item,GameItemEnum::Flipper(_)|GameItemEnum::Bumper(_)|GameItemEnum::Kicker(_)
+        |GameItemEnum::Light(_)|GameItemEnum::Plunger(_)|GameItemEnum::Spinner(_)|GameItemEnum::Gate(_)|GameItemEnum::Primitive(_)){
+        bail!("Item type outside initial removal policy");
+    }
+    // An empty/whitespace script is required, rather than claiming dynamic
+    // VBScript references can be proven absent. Also reject collection membership
+    // and same-name collections, and any item group-name reference.
+    if !d.code.string.trim().is_empty(){bail!("Initial removal policy requires an empty table script");}
+    if f.read_collections()?.iter().any(|c|c.name.eq_ignore_ascii_case(item.name())
+        ||c.items.iter().any(|n|n.eq_ignore_ascii_case(item.name()))){
+        bail!("Collection dependency blocks removal");
+    }
+    if items.iter().any(|i|i.part_group_name().is_some_and(|n|n.eq_ignore_ascii_case(item.name()))){
+        bail!("Stored group dependency blocks removal");
+    }
+    let (raw,streams)=apply_plan::snapshot(path)?;
+    let prefix=PathBuf::from(std::path::MAIN_SEPARATOR_STR).join("GameStg");
+    let n=streams.keys().filter(|p|p.parent()==Some(prefix.as_path())&&p.file_name().and_then(|s|s.to_str())
+        .is_some_and(|s|s.to_ascii_lowercase().starts_with("gameitem"))).count();
+    if n!=items.len()||(0..items.len()).any(|i|!streams.contains_key(&item_create::item_path(i))){
+        bail!("Noncanonical game-item slots");
+    }
+    table_plan::patch_u32(&raw,b"SEDT",d.gameitems_size,d.gameitems_size-1)?;
+    let removed=apply_property::read_item_at(path,e.index)?;
+    let mut p=Plan{schema_version:1,plan_id:String::new(),operation:"preview_item_remove_tail".into(),
+        source_path:relative.into(),source,index:e.index,item_name:e.expected_name.clone(),item_type:item.type_name(),
+        original_item_count:d.gameitems_size,removed_stream_sha256:change_plan::sha(&removed),
+        removed_stream_bytes:removed.len(),dependency_policy:"empty_script_no_collection_or_group_reference_tail_only".into(),apply_enabled:false};
+    if change_plan::fingerprint(path)?!=p.source {bail!("Source changed during planning");}
+    let mut bytes=b"vpx-mcp-item-remove-v1\0".to_vec();bytes.extend(serde_json::to_vec(&p)?);
+    p.plan_id=change_plan::sha(&bytes);Ok(p)
+}
+pub fn validate_plan(path:&Path,relative:&str,p:&Plan)->Result<PlanValidation>{
+    let rebuilt=plan(path,relative,&Edit{expected_source_sha256:p.source.sha256.clone(),index:p.index,expected_name:p.item_name.clone()})?;
+    if &rebuilt!=p {bail!("Removal manifest differs from recomputed preview");}
+    Ok(PlanValidation{schema_version:1,plan_id:rebuilt.plan_id,source:rebuilt.source,status:"matches_current_source_preview_only".into(),apply_enabled:false})
+}
+pub(crate) fn matches_plan(path:&Path,p:&Plan)->Result<bool>{
+    let mut f=vpx::open(path)?;
+    let d=f.read_gamedata()?;
+    let items=f.read_gameitems()?;
+    let (_,streams)=apply_plan::snapshot(path)?;
+    Ok(d.gameitems_size.checked_add(1)==Some(p.original_item_count)
+        &&items.len()==p.index && !items.iter().any(|i|i.name().eq_ignore_ascii_case(&p.item_name))
+        && !streams.contains_key(&item_create::item_path(p.index)))
+}
+pub(crate) fn apply(source_root:&Path,output_root:&Path,name:&str,p:&Plan,
+    before_publish:impl FnOnce(&Fingerprint)->Result<()>)->Result<serde_json::Value>{
+    let source=Workspace::new(source_root)?.resolve(&p.source_path)?;
+    let root=apply_plan::output_directory(source_root,output_root)?;
+    let target=apply_plan::output_path(&root,name)?;
+    validate_plan(&source,&p.source_path,p)?;
+    apply_plan::require_mac(&source)?;
+    let mut stage=tempfile::Builder::new().prefix(".vpx-mcp-stage-").suffix(".vpx").tempfile_in(&root)?;
+    {let mut input=File::open(&source)?;io::copy(&mut input,stage.as_file_mut())?;stage.as_file_mut().flush()?;}
+    if change_plan::fingerprint(stage.path())?!=p.source {bail!("Staging source mismatch");}
+    let (raw,mut streams)=apply_plan::snapshot(stage.path())?;
+    let expected=table_plan::patch_u32(&raw,b"SEDT",p.original_item_count,p.original_item_count-1)?;
+    let slot=item_create::item_path(p.index);
+    if streams.remove(&slot)!=Some((p.removed_stream_bytes as u64,p.removed_stream_sha256.clone())){
+        bail!("Removed stream fingerprint mismatch");
+    }
+    {
+        let mut c=cfb::open_rw(stage.path())?;
+        c.open_stream("/GameStg/GameData")?.write_all(&expected)?;
+        c.remove_stream(&slot)?;c.flush()?;
+    }
+    let mac=vpx::open(stage.path())?.compute_mac()?;
+    {let mut c=cfb::open_rw(stage.path())?;c.create_stream("/GameStg/MAC")?.write_all(&mac)?;c.flush()?;}
+    apply_plan::require_mac(stage.path())?;
+    let (after,after_streams)=apply_plan::snapshot(stage.path())?;
+    if after!=expected||after_streams!=streams||!matches_plan(stage.path(),p)?{bail!("Unexpected removal side effects");}
+    let audit=structured_audit::audit(stage.path(),&AuditQuery{limit:Some(1),..Default::default()})?;
+    if audit.script_parse_status==ScriptParseStatus::ParserErrorReported {bail!("Staged parser error");}
+    stage.as_file().sync_all()?;
+    let output=change_plan::fingerprint(stage.path())?;
+    if change_plan::fingerprint(&source)?!=p.source{bail!("Source changed before publication");}
+    before_publish(&output)?;
+    stage.persist_noclobber(&target).map_err(|e|e.error).context("Cannot publish removal without overwrite")?;
+    Ok(serde_json::json!({"schema_version":1,"operation":"item_remove_tail","plan_id":p.plan_id,
+        "output_name":name,"source":p.source,"output":output,"removed_index":p.index,"item_name":p.item_name,
+        "new_item_count":p.original_item_count-1,"removed_stream_sha256":p.removed_stream_sha256,
+        "unchanged_other_streams":streams.len(),"script_unchanged":true,"source_unchanged":true,"mac_verified":true,"runtime_tested":false}))
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use vpin::vpx::gameitem::flipper::Flipper;
+    #[test]
+    fn tail_removal_preserves_previous_slot_and_blocks_script()->Result<()>{
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let mut table=vpx::read(&path)?;
+        for name in ["First","Last"]{let mut f=Flipper::default();f.name=name.into();table.add_game_item(GameItemEnum::Flipper(f));}
+        table.set_script("".into());vpx::write(&path,&table)?;
+        let before=change_plan::fingerprint(&path)?;
+        let first=apply_property::read_item_at(&path,0)?;
+        let mut e=Edit{expected_source_sha256:before.sha256.clone(),index:0,expected_name:"First".into()};
+        assert!(plan(&path,"source.vpx",&e).is_err());
+        e.index=1;e.expected_name="Last".into();
+        let p=plan(&path,"source.vpx",&e)?;
+        assert_eq!(validate_plan(&path,"source.vpx",&p)?.plan_id,p.plan_id);
+        apply(src.path(),out.path(),"removed.vpx",&p,|_|Ok(()))?;
+        assert!(matches_plan(&out.path().join("removed.vpx"),&p)?);
+        assert_eq!(apply_property::read_item_at(&out.path().join("removed.vpx"),0)?,first);
+        assert_eq!(change_plan::fingerprint(&path)?,before);
+        table.set_script("Option Explicit".into());vpx::write(&path,&table)?;
+        e.expected_source_sha256=change_plan::fingerprint(&path)?.sha256;
+        assert!(plan(&path,"source.vpx",&e).is_err());
+        Ok(())
+    }
+}

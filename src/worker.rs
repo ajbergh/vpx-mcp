@@ -1,5 +1,5 @@
 //! One-shot native parser subprocess. A process boundary is not an OS sandbox.
-use crate::{item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
+use crate::{material_create, reference_edit, asset_create, table_create, item_remove, item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
     references::{self, ReferenceQuery, UnifiedQuery}, script_analysis::{self, ScanQuery}, workspace::Workspace};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -19,6 +19,7 @@ pub enum NativeOp {
     Summary,
     Fingerprint,
     PlanScriptEdit(Edit),
+    PlanFullScript(change_plan::FullEdit),
     ValidateChangePlan(Plan),
     PlanPropertyEdit(property_plan::Edit),
     ValidatePropertyPlan(property_plan::Plan),
@@ -37,7 +38,17 @@ pub enum NativeOp {
     CompareNamed { modified: String, assets: bool, query: named_diff::Query },
     CompareFields { modified: String, name: String, query: field_diff::Query },
     PlanItemAppend(item_create::Edit),
+    PlanItemDuplicate(item_create::DuplicateEdit),
+    PlanReference(reference_edit::Edit),
+    ValidateReference(reference_edit::Plan),
+    PlanMaterialAppend(material_create::Edit),
+    ValidateMaterialAppend(material_create::Plan),
     ValidateItemAppend(item_create::Plan),
+    PlanItemRemove(item_remove::Edit),
+    ValidateItemRemove(item_remove::Plan),
+    CreateTable(table_create::Request),
+    PlanAssetAppend(asset_create::Edit),
+    ValidateAssetAppend(asset_create::Plan),
     Script { start: usize, limit: usize, query: Option<String> },
     FindItems(ItemQuery),
     GetItem { index: usize },
@@ -81,7 +92,7 @@ impl Worker {
     }
 
     pub async fn run<T: DeserializeOwned>(&self, path: String, op: NativeOp) -> Result<T> {
-        let writing = matches!(&op, NativeOp::ApplySource(_) | NativeOp::RestoreBackup(_));
+        let writing = matches!(&op, NativeOp::ApplySource(_) | NativeOp::RestoreBackup(_) | NativeOp::CreateTable(_));
         let request = serde_json::to_vec(&Request { path, op })?;
         if request.len() > MAX_REQUEST { bail!("Native worker request exceeds limit"); }
         let _permit = self.slots.try_acquire().context("Native inspection busy; retry later")?;
@@ -152,16 +163,20 @@ fn execute(request: Request) -> Result<Value> {
     }
     // Revalidate in the worker; never trust a caller-supplied absolute path.
     let root = PathBuf::from(env::var_os("VPX_TABLES_ROOT").context("Set VPX_TABLES_ROOT")?);
+    if let NativeOp::CreateTable(ref req) = request.op {
+        return Ok(serde_json::to_value(table_create::create(&root,&request.path,req)?)?);
+    }
     let workspace = Workspace::new(&root)?;
     let path = workspace.resolve(&request.path)?;
     let value = match request.op {
         NativeOp::Summary => serde_json::to_value(native::summary(&path)?)?,
         NativeOp::Fingerprint => serde_json::to_value(change_plan::fingerprint(&path)?)?,
         NativeOp::PlanScriptEdit(edit) => serde_json::to_value(change_plan::plan(&path, &request.path, &edit)?)?,
+        NativeOp::PlanFullScript(edit) => serde_json::to_value(change_plan::plan_full(&path,&request.path,&edit)?)?,
         NativeOp::ValidateChangePlan(plan) => serde_json::to_value(change_plan::validate_plan(&path, &request.path, &plan)?)?,
         NativeOp::PlanPropertyEdit(edit) => serde_json::to_value(property_plan::plan(&path, &request.path, &edit)?)?,
         NativeOp::ValidatePropertyPlan(plan) => serde_json::to_value(property_plan::validate_plan(&path, &request.path, &plan)?)?,
-        NativeOp::InspectReplacement => unreachable!(),
+        NativeOp::InspectReplacement | NativeOp::CreateTable(_) => unreachable!(),
         NativeOp::PlanAsset { kind, edit } => serde_json::to_value(asset_plan::plan(&path, &request.path, kind, &edit)?)?,
         NativeOp::ValidateAssetPlan(plan) => serde_json::to_value(asset_plan::validate_plan(&path, &request.path, &plan)?)?,
         NativeOp::PlanTableProperty(edit) => serde_json::to_value(table_plan::plan(&path, &request.path, &edit)?)?,
@@ -175,7 +190,16 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::CompareNative { modified, query } => serde_json::to_value(semantic_diff::compare(&path, &workspace.resolve(&modified)?, &query)?)?,
         NativeOp::CompareFields { modified, name, query } => serde_json::to_value(field_diff::compare(&path, &workspace.resolve(&modified)?, &name, &query)?)?,
         NativeOp::PlanItemAppend(edit) => serde_json::to_value(item_create::plan(&path,&request.path,&edit)?)?,
+        NativeOp::PlanItemDuplicate(edit) => serde_json::to_value(item_create::plan_duplicate(&path,&request.path,&edit)?)?,
+        NativeOp::PlanReference(edit) => serde_json::to_value(reference_edit::plan(&path,&request.path,&edit)?)?,
+        NativeOp::ValidateReference(plan) => serde_json::to_value(reference_edit::validate_plan(&path,&request.path,&plan)?)?,
+        NativeOp::PlanMaterialAppend(edit) => serde_json::to_value(material_create::plan(&path,&request.path,&edit)?)?,
+        NativeOp::ValidateMaterialAppend(plan) => serde_json::to_value(material_create::validate_plan(&path,&request.path,&plan)?)?,
         NativeOp::ValidateItemAppend(plan) => serde_json::to_value(item_create::validate_plan(&path,&request.path,&plan)?)?,
+        NativeOp::PlanItemRemove(edit) => serde_json::to_value(item_remove::plan(&path,&request.path,&edit)?)?,
+        NativeOp::ValidateItemRemove(plan) => serde_json::to_value(item_remove::validate_plan(&path,&request.path,&plan)?)?,
+        NativeOp::PlanAssetAppend(edit) => serde_json::to_value(asset_create::plan(&path,&request.path,&edit)?)?,
+        NativeOp::ValidateAssetAppend(plan) => serde_json::to_value(asset_create::validate_plan(&path,&request.path,&plan)?)?,
         NativeOp::CompareNamed { modified, assets, query } => {
             let kinds: &[named_diff::Kind] = if assets { &[named_diff::Kind::Image, named_diff::Kind::Sound] }
                 else { &[named_diff::Kind::Object] };

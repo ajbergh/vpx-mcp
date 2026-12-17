@@ -1,4 +1,4 @@
-use crate::{item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{material_create, reference_edit, asset_create, table_create, item_remove, item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -265,6 +265,46 @@ struct ValidateItemAppendRequest {
     plan: item_create::Plan,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ItemRemoveRequest { path: String, edit: item_remove::Edit }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateItemRemoveRequest { path: String, plan: item_remove::Plan }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CreateTableRequest { path: String, request: table_create::Request }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AssetAppendRequest { path: String, edit: asset_create::Edit }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateAssetAppendRequest { path: String, plan: asset_create::Plan }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FullScriptRequest { path: String, edit: crate::change_plan::FullEdit }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DuplicateItemRequest { path: String, edit: item_create::DuplicateEdit }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AssignReferenceRequest { path: String, edit: reference_edit::Edit }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateReferenceRequest { path: String, plan: reference_edit::Plan }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CreateLegacyMaterialRequest { path: String, edit: material_create::Edit }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateLegacyMaterialRequest { path: String, plan: material_create::Plan }
+
 #[derive(Clone)]
 pub struct VpxServer {
     workspace: Workspace,
@@ -488,7 +528,7 @@ impl VpxServer {
         Ok(Json(source_write::capabilities(&self.root)))
     }
 
-    #[tool(description = "DESTRUCTIVE: replace the existing source VPX at its current path with a verified reviewed script, object, global property, asset, item append or batch edit. Requires explicit host enablement, matching reviewed_plan_id, confirm_source_write=true, current source fingerprint and mandatory retained backup. Close Visual Pinball/editor first. Never executes scripts. An interrupted call may have changed the file; inspect before retrying.", annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false))]
+    #[tool(description = "DESTRUCTIVE: replace the existing source VPX at its current path with a verified reviewed script, object, global property, asset replacement/insertion, item append/removal or batch edit. Requires explicit host enablement, matching reviewed_plan_id, confirm_source_write=true, current source fingerprint and mandatory retained backup. Close Visual Pinball/editor first. Never executes scripts. An interrupted call may have changed the file; inspect before retrying.", annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false))]
     async fn vpx_apply_source_edit(&self, Parameters(req): Parameters<SourceWriteRequest>) -> Result<Json<source_write::Receipt>, ErrorData> {
         if !source_write::capabilities(&self.root).source_writes_enabled {
             return Err(invalid(anyhow::anyhow!("MCP source writes disabled or backup root invalid")));
@@ -545,7 +585,7 @@ impl VpxServer {
         self.native_read(req.original, NativeOp::CompareFields { modified: req.modified, name: req.name, query: req.query.unwrap_or_default() }).await
     }
 
-    #[tool(description = "Preview appending a new default flipper, bumper or kicker at a finite playfield position. Requires a unique script-friendly stored name and matching source fingerprint; supported format version and canonical item slots only. No automatic script wiring, materials, collection membership or gameplay certification. Read-only source preview.", annotations(read_only_hint = true))]
+    #[tool(description = "Preview appending a new default flipper, bumper, kicker, light, plunger, spinner, gate or primitive at a finite playfield position. Requires a unique script-friendly stored name and matching source fingerprint; supported format version and canonical item slots only. No automatic script wiring, materials, collection membership or gameplay certification. Read-only source preview.", annotations(read_only_hint = true))]
     async fn vpx_plan_create_game_item(&self, Parameters(req): Parameters<ItemAppendRequest>) -> Result<Json<item_create::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanItemAppend(req.edit)).await
     }
@@ -553,6 +593,65 @@ impl VpxServer {
     #[tool(description = "Recompute a reviewed append-only object creation manifest. Checks exact source, generated stream fingerprint, count and name uniqueness. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_validate_game_item_plan(&self, Parameters(req): Parameters<ValidateItemAppendRequest>) -> Result<Json<PlanValidation>, ErrorData> {
         self.native_read(req.path, NativeOp::ValidateItemAppend(req.plan)).await
+    }
+
+    #[tool(description = "Preview removing only the last canonical game-item slot. Requires an empty script, unique unlocked supported object, and no detected collection or group dependency. No reindexing. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_remove_game_item(&self, Parameters(req): Parameters<ItemRemoveRequest>) -> Result<Json<item_remove::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanItemRemove(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a conservative tail-item removal manifest against the current source. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_validate_remove_game_item_plan(&self, Parameters(req): Parameters<ValidateItemRemoveRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateItemRemove(req.plan)).await
+    }
+
+    #[tool(description = "Create a new empty native VPX in the table root, using the pinned VPin default template. Requires both write flags, valid backup root and confirm_create=true. Single safe filename only, never overwrites any file; no existing source to back up. No runtime execution.", annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
+    async fn vpx_create_table(&self, Parameters(req): Parameters<CreateTableRequest>) -> Result<Json<table_create::Receipt>, ErrorData> {
+        if !source_write::capabilities(&self.root).source_writes_enabled {
+            return Err(invalid(anyhow::anyhow!("MCP source writes disabled or backup root invalid")));
+        }
+        crate::apply_plan::validate_output_name(&req.path).map_err(invalid)?;
+        self.worker.run(req.path, NativeOp::CreateTable(req.request)).await.map(Json).map_err(internal)
+    }
+
+    #[tool(description = "Preview inserting a unique named PNG/JPEG image or canonical PCM WAV sound from the configured asset root. Binds exact source and media fingerprints and generated stream. Format 1072 only; no automatic assignment. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_insert_asset(&self, Parameters(req): Parameters<AssetAppendRequest>) -> Result<Json<asset_create::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanAssetAppend(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a source-bound image or PCM sound insertion manifest, including input and generated stream hashes. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_validate_insert_asset_plan(&self, Parameters(req): Parameters<ValidateAssetAppendRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateAssetAppend(req.plan)).await
+    }
+
+    #[tool(description = "Preview initialization of an empty script or exact whole-script replacement. Requires current source SHA-256 and decoded script SHA-256. Old and new scripts limited to 8192 UTF-8 bytes each, bounded manifest. Never executes script; use vpx_validate_change_plan and reviewed apply workflow.", annotations(read_only_hint = true))]
+    async fn vpx_plan_full_script(&self, Parameters(req): Parameters<FullScriptRequest>) -> Result<Json<Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanFullScript(req.edit)).await
+    }
+
+    #[tool(description = "Preview duplicating a configured flipper, bumper or kicker in an empty-script table. Changes only the clone's explicit name and XY center; original stream and other bytes preserved. Grouped or collected originals refused. Use existing item-plan validation and reviewed apply workflow.", annotations(read_only_hint = true))]
+    async fn vpx_plan_duplicate_game_item(&self, Parameters(req): Parameters<DuplicateItemRequest>) -> Result<Json<item_create::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanItemDuplicate(req.edit)).await
+    }
+
+    #[tool(description = "Preview assigning an existing uniquely named embedded image or rendering material to a supported explicit object field. Requires exact current value and source hash; absent BIFF tags are refused. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_assign_reference(&self, Parameters(req): Parameters<AssignReferenceRequest>) -> Result<Json<reference_edit::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanReference(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a reviewed image/material reference assignment against current source and catalog. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_validate_reference_plan(&self, Parameters(req): Parameters<ValidateReferenceRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateReference(req.plan)).await
+    }
+
+    #[tool(description = "Preview creating a new legacy rendering/physics material in a version-1072 table with canonical legacy material arrays. Binds source and exact GameData changes. Modern/mixed material catalogs refused. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_create_material(&self, Parameters(req): Parameters<CreateLegacyMaterialRequest>) -> Result<Json<material_create::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanMaterialAppend(req.edit)).await
+    }
+
+    #[tool(description = "Validate a reviewed legacy material append plan by recomputing exact GameData changes. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_validate_material_plan(&self, Parameters(req): Parameters<ValidateLegacyMaterialRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateMaterialAppend(req.plan)).await
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]
