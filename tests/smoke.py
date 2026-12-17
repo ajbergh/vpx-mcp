@@ -580,6 +580,11 @@ def check_structural_authoring(server, vpxtool):
             assert native['next_start'] == 2 and len(native['vertices']) == 2
             mesh_audit = c.call('vpx_audit_meshes', {'path': table.name, 'query': {'start_index': 4, 'limit': 1, 'expected_source_sha256': digest(table)}})
             assert mesh_audit['page_totals']['inspected_meshes'] == 1 and mesh_audit['page_totals']['mesh_vertices'] == 3
+            consistency = c.call('vpx_audit_table_consistency', {'path': table.name, 'query': {'mesh_start': 4, 'expected_source_sha256': digest(table)}})
+            assert consistency['source']['sha256'] == digest(table)
+            assert consistency['mesh']['page_totals']['inspected_meshes'] >= 1
+            assert consistency['mac_verified'] and not consistency['runtime_tested']
+            assert 'geometry' in consistency and 'references' in consistency and 'findings' in consistency
             optimization = c.call('vpx_preview_mesh_optimization', {'path': table.name, 'query': {'index': 4, 'expected_name': 'Item4', 'expected_source_sha256': digest(table)}})
             assert optimization['candidate_vertices'] == 3 and optimization['potential_decoded_bytes_saved'] == 0 and not optimization['apply_enabled']
             query = {'index': 4, 'expected_name': 'Item4', 'expected_source_sha256': digest(table), 'part': 'vertices', 'limit': 2}
