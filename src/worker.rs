@@ -1,5 +1,5 @@
 //! One-shot native parser subprocess. A process boundary is not an OS sandbox.
-use crate::{batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
+use crate::{source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
     references::{self, ReferenceQuery, UnifiedQuery}, script_analysis::{self, ScanQuery}, workspace::Workspace};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -29,6 +29,7 @@ pub enum NativeOp {
     ValidateTableProperty(table_plan::Plan),
     PlanBatch(Vec<batch_plan::Operation>),
     ValidateBatch(batch_plan::Plan),
+    ApplySource(source_write::Request),
     Script { start: usize, limit: usize, query: Option<String> },
     FindItems(ItemQuery),
     GetItem { index: usize },
@@ -71,12 +72,16 @@ impl Worker {
     }
 
     pub async fn run<T: DeserializeOwned>(&self, path: String, op: NativeOp) -> Result<T> {
+        let writing = matches!(&op, NativeOp::ApplySource(_));
         let request = serde_json::to_vec(&Request { path, op })?;
         if request.len() > MAX_REQUEST { bail!("Native worker request exceeds limit"); }
         let _permit = self.slots.try_acquire().context("Native inspection busy; retry later")?;
         let mut command = Command::new(&self.exe);
         command.arg("--native-worker");
-        let output = run_child(command, request, DEADLINE).await?;
+        let deadline = if writing { Duration::from_secs(600) } else { DEADLINE };
+        let output = run_child(command, request, deadline).await.map_err(|e| {
+            if writing { e.context("Source-write outcome may be unknown after interruption; inspect source and retained backups before any retry") } else { e }
+        })?;
         serde_json::from_slice(&output).context("Invalid native worker response")
     }
 }
@@ -154,6 +159,7 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::ValidateTableProperty(plan) => serde_json::to_value(table_plan::validate_plan(&path, &request.path, &plan)?)?,
         NativeOp::PlanBatch(ops) => serde_json::to_value(batch_plan::plan(&path, &request.path, &ops)?)?,
         NativeOp::ValidateBatch(plan) => serde_json::to_value(batch_plan::validate_plan(&path, &request.path, &plan)?)?,
+        NativeOp::ApplySource(req) => serde_json::to_value(source_write::apply_from_env(&root, &request.path, &req)?)?,
         NativeOp::Script { start, limit, query } => serde_json::to_value(native::script(&path, start, limit, query.as_deref())?)?,
         NativeOp::FindItems(q) => serde_json::to_value(catalog::find_items(&path, &q)?)?,
         NativeOp::GetItem { index } => serde_json::to_value(catalog::get_item(&path, index)?)?,
