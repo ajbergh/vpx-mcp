@@ -4,7 +4,7 @@ Independent, general-purpose Model Context Protocol server for AI-assisted Visua
 
 ## Status
 
-The project implements 54 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+The project implements 59 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -89,6 +89,11 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_get_write_capabilities` | Report opt-in source-write availability and backup policy |
 | `vpx_apply_source_edit` | **Destructive**, explicitly enabled source-file replacement using a reviewed manifest and mandatory backup |
 | `vpx_compare_native` | Paginated exact non-MAC stream hashes, decoded script and selected table-setting differences |
+| `vpx_list_backups` | List recorded source revisions for an exact table path |
+| `vpx_inspect_backup` | Verify backup and candidate hashes/MAC and current source relation |
+| `vpx_restore_backup` | **Destructive**, opt-in restore with a new recovery backup |
+| `vpx_compare_objects` | Compare named game items, flag ambiguous names and moved slots |
+| `vpx_compare_assets` | Compare named images and sounds by exact stored stream hashes |
 | `vpx_version` | `vpxtool --version` |
 | `vpx_list_tables` | Bounded filesystem discovery |
 | `vpx_get_table_info` | `info show` |
@@ -409,8 +414,25 @@ The plan field must be an object. The tool has destructiveHint=true, readOnlyHin
 
 The source writer obtains a cooperating per-file exclusive marker, refuses symlink/reparse-point source paths, Unix hard-linked sources and readonly files, revalidates the manifest and source hash, copies the original into a unique backup directory, runs the existing verified copy engine, then verifies the candidate fingerprint and MAC. It stages an adjacent temporary file and uses same-directory replacement (never truncate/write fallback). It rechecks source and replacement inputs immediately before replacement. It retains original.vpx, candidate.vpx and prepublication.json under the returned backup_directory in VPX_OUTPUT_ROOT. A successful response includes original/updated fingerprints. Replays against the changed source fail validation.
 
-This is experimental: the marker coordinates cooperating tool writes, not external editors; there is no filesystem-independent compare-and-swap, full metadata/ACL preservation guarantee, hostile-local-filesystem defense or crash-proof durability. It preserves basic file permissions but may change other filesystem metadata. Backup and candidate each require disk space. A crash/timeout can leave a stale marker or temporary files, and the outcome can be unknown if the source was replaced just before the response was lost. Inspect the source fingerprint and backup evidence before any retry; never blindly remove a live lock. Worker timeout is 600 seconds for source writes. No scripts are executed, no runtime testing is claimed, and no automatic restoration is attempted. Real-table validation and current cross-platform CI are required before production use.
+This is experimental: the marker coordinates cooperating tool writes, not external editors; there is no filesystem-independent compare-and-swap, full metadata/ACL preservation guarantee, hostile-local-filesystem defense or crash-proof durability. It preserves basic file permissions but may change other filesystem metadata. Backup and candidate each require disk space. A crash/timeout can leave a stale marker or temporary files, and the outcome can be unknown if the source was replaced just before the response was lost. Inspect the source fingerprint and backup evidence before any retry; never blindly remove a live lock. Worker timeout is 600 seconds for source writes. No scripts are executed, no runtime testing is claimed, and restoration requires a separate explicit MCP call. Real-table validation and current cross-platform CI are required before production use.
 
 ### Native structured comparison
 
 `vpx_compare_native` accepts `{"original":"Before.vpx","modified":"After.vpx","query":{"limit":25}}`. It returns file SHA-256 fingerprints, format versions, script hashes/lengths/first differing line, selected decoded setting changes, and paginated added/removed/modified stream slots with byte lengths and SHA-256. Use next_index with start_index to continue. MAC is excluded from stream comparison (file fingerprints still cover the entire file). Slot names are not stable object identities; reordering may appear as stream modifications. This is not a full object/asset semantic diff, nor a comparison of all compound-container metadata. Truncated strings and non-finite stored values limit decoded settings comparison. No source is changed, and both file fingerprints are rechecked after comparison.
+
+
+### Source backup history and verified restore
+
+`vpx_list_backups` accepts a relative table path and optional query (start_index, limit 1–100). The catalog is bounded to 10,000 directory entries and reads only small evidence records, not VPX bytes. Entries are sorted by recorded creation time descending, then ID; older records without timestamps appear last. This is prepublication evidence history, not a guarantee that each source replacement succeeded. Malformed records are counted as skipped. The backup directory must be configured even when writes are disabled.
+
+`vpx_inspect_backup` accepts path and backup_directory. It checks original/candidate fingerprints and VPX MAC, reports whether the current source matches the original, candidate or a different revision, and reports byte-level restore eligibility. It does not change state. Records made before source-root binding was added remain inspectable but cannot be restored automatically. The current source must exist; restoring missing files is not supported.
+
+```json
+{"path":"MyTable.vpx","request":{"backup_directory":"source-write-ABC123","expected_current_sha256":"<current candidate hash>","expected_backup_sha256":"<original backup hash>","confirm_restore":true}}
+```
+
+Use this request with `vpx_restore_backup` after reviewing inspection. Both source-write enablement flags are required. Restore refuses older backups whose candidate does not match the current source, wrong root/path, stale fingerprints, corrupt/missing backup bytes, invalid MAC, or missing confirmation. It uses the same cooperating source lock and adjacent staged replacement, makes a fresh verified backup of the current revision, retains the restore candidate and prepublication record, and rechecks inputs before replacement. The new record can be used to redo the change by restoring it. It does not delete historical backups or perform unattended rollback. No authenticated provenance, external-editor coordination, race-free CAS, crash-atomic history, runtime guarantee or complete filesystem metadata preservation.
+
+### Named object and asset comparison
+
+Use `vpx_compare_objects` or `vpx_compare_assets` with `{"original":"Before.vpx","modified":"After.vpx","query":{"limit":25,"include_unchanged":false}}`. These tools match unique ASCII-case-insensitive stored names within each catalog kind (game item, image, sound). Rows distinguish added, removed, modified, moved_only, unchanged and ambiguous name groups. Moved-only means the same stored stream bytes appear at another slot. Modified means the stream fingerprint or object type changed; it is not proof of a gameplay change. Duplicate/empty names are never paired and report group counts. Renames ordinarily appear as removal plus addition. Names are bounded for display, counts are name groups, and matching is based on complete names internally. Use next_index to continue. No media bytes or script text are returned. Selected property-level semantic diffs are still planned; current tests cover generated object and asset fixtures.

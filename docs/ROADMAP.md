@@ -60,6 +60,9 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - Added native structured comparison (54 total tools): paginated exact non-MAC stream differences, selected decoded stored settings and script hashes/first differing line, input rehash. Slot-level evidence rather than stable semantic object identities; full named-object/asset diff remains planned. Generated fixture and MCP tests pending CI.
 
+- Added bounded backup catalog, root-bound evidence and timestamped history, original/candidate SHA-256 and MAC verification, source relation and guarded restore/redo via three MCP tools. Restore requires both write flags, explicit confirmation and exact current/candidate and original backup fingerprints, retains a new recovery record, and refuses legacy unbound or corrupted records. Missing-source recovery and arbitrary historical overwrite are not supported. Generated restore/redo, stale and corrupt backup tests; CI pending.
+- Added named object and image/sound comparisons using unique ASCII-case-insensitive catalog names and raw stream hashes. Added/removed/modified/moved-only/unchanged/ambiguous groups, bounded pagination, source rehash and duplicate refusal. 59 total MCP tools (57 read-only, two opt-in destructive). Field-level semantic changes and expanded property allowlist remain next. Latest CI and licensed real-table testing pending.
+
 ## Milestone 3 — Runtime and compatibility
 
 - Explicit permission for launching trusted Visual Pinball executables and capturing playfield images; use a controlled runtime, never auto-launch unknown scripts.
