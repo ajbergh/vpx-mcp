@@ -73,6 +73,8 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #3: configured simple-object duplication for flipper, bumper and kicker, raw NAME/VCEN-only patch, original stream identity and hash, empty script and no collection/group membership, same append publication and restore workflow. Seven explicit image/material reference fields across four types, canonical narrow-string replacement, exact unique target catalog entry and original/proposed stream hash, unchanged GameData/other streams, MAC/AST/readback gates. Three MCP tools (72 total: 69 read-only, three write-capable). Generated and executable tests added; latest CI pending. No mixed structural batches, material creation, arbitrary reference fields or gameplay certification.
 
+- PR #3: version-1072 legacy material append with paired MATE/PHMA rows and exact MASI increment; bounded record scanner preserves unsized CODE and all unrelated bytes, source and proposed GameData hashes, typed readback and existing reviewed copy/source transaction and recovery integration. Name, RGB, metal flag, shininess, friction and elasticity supported. Two tools (74 total, 71 read-only, three write-capable); generated and executable create/assign tests. Modern/mixed material catalogs refused; material editing and typed color/boolean object edits remain next. Fixed reported request-type collision and non-Clone Material fixture compilation errors; final CI pending.
+
 ## Milestone 3 — Runtime and compatibility
 
 - Explicit permission for launching trusted Visual Pinball executables and capturing playfield images; use a controlled runtime, never auto-launch unknown scripts.
