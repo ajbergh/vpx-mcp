@@ -1,10 +1,10 @@
 # VPX MCP
 
-Independent, general-purpose Model Context Protocol server for AI-assisted Visual Pinball table inspection, diagnostics and development. All MCP tools are read-only; experimental script, numeric object-property, global table-property and supported asset editing is available separately through explicit local operator transactions. No dependency on any particular table generator or asset extraction project.
+Independent, general-purpose Model Context Protocol server for AI-assisted Visual Pinball table inspection, diagnostics and development. Read-only by default; optional source-file editing is available through an explicitly enabled destructive MCP tool. Experimental script, numeric object-property, global table-property and supported asset editing also remain available through local copy-only operator transactions. No dependency on any particular table generator or asset extraction project.
 
 ## Status
 
-The project implements 51 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+The project implements 53 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -86,6 +86,8 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_validate_table_property_plan` | Recompute the global property preview |
 | `vpx_plan_batch` | Compose ordered, nonconflicting source-bound previews |
 | `vpx_validate_batch_plan` | Recompute and validate a reviewed batch |
+| `vpx_get_write_capabilities` | Report opt-in source-write availability and backup policy |
+| `vpx_apply_source_edit` | **Destructive**, explicitly enabled source-file replacement using a reviewed manifest and mandatory backup |
 | `vpx_version` | `vpxtool --version` |
 | `vpx_list_tables` | Bounded filesystem discovery |
 | `vpx_get_table_info` | `info show` |
@@ -257,7 +259,7 @@ Select a legacy-format table, a modern table with assets and complex geometry, a
 
 ## Read-only change planning (Milestone 2 foundation)
 
-No write operation is exposed through MCP. First call `vpx_get_table_fingerprint` for the source, then `vpx_plan_script_edit` with the exact expected SHA-256 and one uniquely occurring decoded VBScript fragment. For example:
+Planning is read-only. First call `vpx_get_table_fingerprint` for the source, then `vpx_plan_script_edit` with the exact expected SHA-256 and one uniquely occurring decoded VBScript fragment. For example:
 
 ```json
 {"path":"MyTable.vpx","edit":{"expected_source_sha256":"<lowercase SHA-256 from fingerprint tool>","old_text":"Const Value = 1","new_text":"Const Value = 2"}}
@@ -265,12 +267,12 @@ No write operation is exposed through MCP. First call `vpx_get_table_fingerprint
 
 This generates a deterministic versioned manifest with the source path, full-file SHA-256, original and proposed decoded script hashes and lengths, byte offset, line, and exact before/after fragments. Both fragments are capped at 4096 UTF-8 bytes. It rejects ambiguous or overlapping matches, missing fragments, no-op changes, stale hashes, editor-locked tables, NUL bytes and oversized scripts. Source bytes are hashed again after preview generation to detect ordinary concurrent edits.
 
-Pass the unchanged manifest back as `{"path":"MyTable.vpx","plan":<manifest>}` to `vpx_validate_change_plan`. The worker regenerates it and requires equality. Plan IDs are deterministic content fingerprints, not signed approval tokens, persistent server-side transactions or authorization to modify a table. Every response has `apply_enabled: false`. This stage does not verify syntax, encoding round trips, MACs, runtime behavior, or transitive dependencies of proposed code. There is no MCP apply endpoint, expiry or server-side approval state. The separate local operator CLI below supports a disjoint output workspace.
+Pass the unchanged manifest back as `{"path":"MyTable.vpx","plan":<manifest>}` to `vpx_validate_change_plan`. The worker regenerates it and requires equality. Plan IDs are deterministic content fingerprints, not signed approval tokens, persistent server-side transactions or authorization to modify a table. Every response has `apply_enabled: false`. This stage does not verify syntax, encoding round trips, MACs, runtime behavior, or transitive dependencies of proposed code. The preview has no implicit authorization or expiry; the separate opt-in MCP source editor accepts reviewed manifests. The separate local operator CLI below supports a disjoint output workspace.
 
 
 ## Experimental local operator-only script copy editing
 
-The MCP server and worker remain read-only. Local copy editing now requires a separate destination-bound approval followed by a single-use transaction. The former experimental `--apply-reviewed-plan` command is intentionally retired; it cannot bypass approval. Review the exact manifest from the MCP planning tools first.
+The local copy-only workflow remains separate from the optional MCP source-write workflow. Local copy editing now requires a separate destination-bound approval followed by a single-use transaction. The former experimental `--apply-reviewed-plan` command is intentionally retired; it cannot bypass approval. Review the exact manifest from the MCP planning tools first.
 
 ```powershell
 $env:VPX_TABLES_ROOT = 'D:/Tables'
@@ -318,7 +320,7 @@ Set `VPX_ASSETS_ROOT` explicitly to an existing trusted directory containing rep
 
 The first-generation image policy permits only existing inline PNG/JPEG, with matching actual format, stored/decoded dimensions, decoded 8-bit color type and transparency class. Images must be at most 4096x4096 and 32 MiB encoded; animated PNG, hashed (MD5H), linked and LZW assets, inconsistent stored opacity/dimensions, and ambiguous names are rejected. The decoder uses bounded dimensions and allocation limits where supported. The WAV policy requires canonical 44-byte-header PCM WAV input, mono/stereo, 8/16-bit, 8–192 kHz and consistent lengths/alignment; no extra chunks or odd-byte payload. Match existing sample rate/channels/bit depth and record the existing cabinet routing and offsets. Duration may differ. These are deliberately restrictive preview policies, not a Visual Pinball engine compatibility guarantee.
 
-The deterministic manifest binds both exact input fingerprints and payload hashes. `vpx_validate_asset_plan` recomputes the preview and rejects stale or altered inputs. MCP never applies asset manifests or exposes binary payloads. The separate operator transaction CLI can approve and apply supported asset manifests to a new VPX copy. MCP parsing runs in the existing bounded worker process, which is not an OS memory or privilege sandbox. Media can be large and existing full asset catalogs are parsed in memory. Use trusted files and private roots.
+The deterministic manifest binds both exact input fingerprints and payload hashes. `vpx_validate_asset_plan` recomputes the preview and rejects stale or altered inputs. Asset planning never writes or exposes binary payloads. The separate operator transaction CLI can approve and apply supported asset manifests to a new VPX copy. MCP parsing runs in the existing bounded worker process, which is not an OS memory or privilege sandbox. Media can be large and existing full asset catalogs are parsed in memory. Use trusted files and private roots.
 
 
 #### Publish a reviewed asset replacement
@@ -336,7 +338,7 @@ Remove-Item Env:VPX_ENABLE_WRITES
 
 Approval binds the canonical asset root as well as source/output roots, destination, plan and expiration. Apply revalidates both input files, reads the exact fingerprinted replacement payload, and patches only the selected ImageN or SoundN stream in a private copy. For supported inline images the nested PinBinary SIZE and DATA records are adjusted; for PCM WAV the raw sample length and sample bytes are adjusted. Existing asset names, import paths, image flags, WAV header and all routing/offset bytes are retained. Hashed images (MD5H), unsupported layouts, inconsistent record lengths or ambiguous payloads are rejected rather than normalized. A future revision may support hash recomputation. The engine compares the complete expected target stream, unchanged GameData and all unrelated stream hashes, verifies the recalculated MAC, typed asset readback and script parser status, then publishes without overwrite. Both source and replacement fingerprints are rechecked before publication.
 
-The receipt records source/replacement/output fingerprints, asset identity, old/new payload hashes and lengths, unchanged-stream count and audit status. Recovery inspection exposes asset_matches_plan. Existing script/property approvals remain compatible. Local asset publication is experimental, has no hard process deadline and cannot guarantee runtime/gameplay compatibility, crash-atomic state logging or security against hostile local filesystem changes. All MCP tools remain read-only. Latest asset-write CI must pass before relying on the new workflow; licensed table testing remains outstanding.
+The receipt records source/replacement/output fingerprints, asset identity, old/new payload hashes and lengths, unchanged-stream count and audit status. Recovery inspection exposes asset_matches_plan. Existing script/property approvals remain compatible. Local asset publication is experimental, has no hard process deadline and cannot guarantee runtime/gameplay compatibility, crash-atomic state logging or security against hostile local filesystem changes. Planning and inspection tools remain read-only; source writes require the separate explicit opt-in described below. Latest asset-write CI must pass before relying on the new workflow; licensed table testing remains outstanding.
 
 
 ### Global table physics editing
@@ -347,7 +349,7 @@ Two read-only tools prepare and validate a single global stored property change.
 {"path":"MyTable.vpx","edit":{"expected_source_sha256":"<table SHA-256>","property":"friction","expected_value":0.3,"new_value":0.5}}
 ```
 
-Supported properties: gravity_internal, friction, elasticity, elastic_falloff, slope_min_deg, slope_max_deg and global_difficulty. The expected value must match the stored f32 bits; the proposed value must be finite, different and within policy bounds. Slope proposals must preserve the stored min/max ordering. These values are illustrative, not recommended physics settings. Runtime overrides are not evaluated. Planning rejects locked tables, absent/duplicate records and unsupported GameData layouts. The operator CLI accepts the reviewed manifest via the same expiring local transaction workflow. The implementation patches only one explicit four-byte GameData field (plus recalculated MAC), preserves all other GameData bytes including CODE and unrelated stream hashes, and verifies typed readback, parser status and no-clobber publication. Recovery reports table_property_matches_plan. No MCP writes or script execution.
+Supported properties: gravity_internal, friction, elasticity, elastic_falloff, slope_min_deg, slope_max_deg and global_difficulty. The expected value must match the stored f32 bits; the proposed value must be finite, different and within policy bounds. Slope proposals must preserve the stored min/max ordering. These values are illustrative, not recommended physics settings. Runtime overrides are not evaluated. Planning rejects locked tables, absent/duplicate records and unsupported GameData layouts. The operator CLI accepts the reviewed manifest via the same expiring local transaction workflow. The implementation patches only one explicit four-byte GameData field (plus recalculated MAC), preserves all other GameData bytes including CODE and unrelated stream hashes, and verifies typed readback, parser status and no-clobber publication. Recovery reports table_property_matches_plan. The preview itself never writes or executes script.
 
 ### Local copy-edit regression
 
@@ -372,4 +374,38 @@ The four kind values are script, object_property, table_property and asset. The 
 
 Save the full reviewed batch manifest and use the normal local approval/apply workflow. A batch containing assets binds the configured canonical asset root. The first implementation deliberately reuses the existing strict single-operation engines on alternating private temporary copies, rather than implementing an untested single-copy mutation engine. Each step is replanned against the preceding verified intermediate, allowing only source identity/path and derived plan ID to differ from the reviewed intent. All other fields must match. Every step retains its existing stream-preservation, MAC, typed readback and parser gates, so even a temporarily invalid intermediate is refused. At the end every operation is checked against the final output, original source and assets are revalidated, and a single final VPX is published without overwrite. No intermediate is publicly published at the requested destination.
 
-This approach trades extra I/O, temporary disk usage and repeated audits for preservation checks. Abnormal termination can leave scratch files; keep the output workspace private. A failing later step leaves no final output, and a consumed approval is never automatically retried. Expiry is enforced at claim and final publication, not as a hard per-step timeout. The batch receipt includes original reviewed IDs, ordered per-step receipts and final cumulative readback evidence. Intermediate fingerprints and rebased IDs are evidence of private steps, not separate approved/public transactions. Recovery inspection includes batch_matches_plan. All MCP tools remain read-only. CI uses generated script/global and image/sound/global batches; real-table batch compatibility and runtime behavior remain unvalidated.
+This approach trades extra I/O, temporary disk usage and repeated audits for preservation checks. Abnormal termination can leave scratch files; keep the output workspace private. A failing later step leaves no final output, and a consumed approval is never automatically retried. Expiry is enforced at claim and final publication, not as a hard per-step timeout. The batch receipt includes original reviewed IDs, ordered per-step receipts and final cumulative readback evidence. Intermediate fingerprints and rebased IDs are evidence of private steps, not separate approved/public transactions. Recovery inspection includes batch_matches_plan. Planning and inspection tools remain read-only; source writes require the separate explicit opt-in described below. CI uses generated script/global and image/sound/global batches; real-table batch compatibility and runtime behavior remain unvalidated.
+
+
+## Enable direct MCP source editing (opt-in)
+
+By default MCP is read-only in behavior: the destructive source tool is discoverable but rejects calls. To let a trusted MCP client edit the actual source VPX, configure **both** flags and an existing separate backup/output directory. Restart the MCP server after changing its environment. Example Codex configuration:
+
+```toml
+[mcp_servers.vpx]
+command = 'C:\Tools\vpx-mcp\target\release\vpx-mcp.exe'
+[mcp_servers.vpx.env]
+VPX_TABLES_ROOT = 'D:\VPX-Development\Tables'
+VPXTOOL_PATH = 'C:\Tools\vpxtool.exe'
+VPX_OUTPUT_ROOT = 'D:\VPX-Development\Backups'
+VPX_ENABLE_MCP_WRITES = '1'
+VPX_ENABLE_SOURCE_WRITES = '1'
+# Optional for asset replacement:
+VPX_ASSETS_ROOT = 'D:\VPX-Development\Media'
+```
+
+Keep the roots private and disjoint (output must not overlap tables or assets). Close Visual Pinball and any external editors before edits. A dedicated development copy/library is recommended. The original read-only sample configurations are unchanged; an additional opt-in example is provided at examples/codex.source-write.toml.
+
+1. Call `vpx_get_write_capabilities` and verify source_writes_enabled.
+2. Inspect the source, generate the appropriate single-operation or batch plan, and review the exact manifest and intended changes.
+3. Call `vpx_apply_source_edit` with the source path, the full manifest object, matching reviewed ID and explicit confirmation. Example shape (replace placeholders with the real object/ID):
+
+```json
+{"path":"MyTable.vpx","request":{"plan":"<complete reviewed manifest object>","reviewed_plan_id":"<exact plan ID>","confirm_source_write":true}}
+```
+
+The plan field must be an object. The tool has destructiveHint=true, readOnlyHint=false and is not idempotent. These hints and confirmation fields do **not** establish independent human authorization or authentication. Only enable this for a trusted client with suitable permission/approval settings. A manifest's apply_enabled=false denotes preview-only generation, not a prohibition on separately authorized application. The local copy-only approval CLI remains available and does not require either MCP write flag.
+
+The source writer obtains a cooperating per-file exclusive marker, refuses symlink/reparse-point source paths, Unix hard-linked sources and readonly files, revalidates the manifest and source hash, copies the original into a unique backup directory, runs the existing verified copy engine, then verifies the candidate fingerprint and MAC. It stages an adjacent temporary file and uses same-directory replacement (never truncate/write fallback). It rechecks source and replacement inputs immediately before replacement. It retains original.vpx, candidate.vpx and prepublication.json under the returned backup_directory in VPX_OUTPUT_ROOT. A successful response includes original/updated fingerprints. Replays against the changed source fail validation.
+
+This is experimental: the marker coordinates cooperating tool writes, not external editors; there is no filesystem-independent compare-and-swap, full metadata/ACL preservation guarantee, hostile-local-filesystem defense or crash-proof durability. It preserves basic file permissions but may change other filesystem metadata. Backup and candidate each require disk space. A crash/timeout can leave a stale marker or temporary files, and the outcome can be unknown if the source was replaced just before the response was lost. Inspect the source fingerprint and backup evidence before any retry; never blindly remove a live lock. Worker timeout is 600 seconds for source writes. No scripts are executed, no runtime testing is claimed, and no automatic restoration is attempted. Real-table validation and current cross-platform CI are required before production use.

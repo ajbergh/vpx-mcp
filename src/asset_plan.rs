@@ -1,5 +1,5 @@
-//! Read-only replacement previews. Replacement bytes are never returned,
-//! copied into a table, executed, or opened from arbitrary host paths.
+//! Read-only replacement previews. This module never applies payloads,
+//! executes them, or opens arbitrary host paths.
 use anyhow::{Context, Result, bail};
 use image::{ColorType, ImageFormat, ImageReader, Limits};
 use schemars::JsonSchema;
