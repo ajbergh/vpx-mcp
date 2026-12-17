@@ -737,6 +737,11 @@ impl VpxServer {
         self.native_read(req.path, NativeOp::AuditMeshes(req.query)).await
     }
 
+    #[tool(description = "Preview exact full-vertex deduplication and unused-vertex removal for a source-bound static primitive. Preserves every triangle corner attribute and order; reports potential decoded-byte savings and candidate hashes, not runtime equivalence. No apply operation. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_preview_mesh_optimization(&self, Parameters(req): Parameters<PrimitiveMeshQueryRequest>) -> Result<Json<crate::mesh_inspect::OptimizationPreview>, ErrorData> {
+        self.native_read(req.path, NativeOp::MeshOptimizationPreview(req.query)).await
+    }
+
     #[tool(description = "Return a bounded read-only OBJ text page for a static primitive base mesh. Requires exact source SHA-256 and part vertices or triangles; concatenate all vertex pages then triangle pages. No filesystem output, material library, animation or runtime execution.", annotations(read_only_hint = true))]
     async fn vpx_get_primitive_obj_page(&self, Parameters(req): Parameters<PrimitiveMeshQueryRequest>) -> Result<Json<crate::mesh_inspect::ObjPage>, ErrorData> {
         self.native_read(req.path, NativeOp::PrimitiveObjPage(req.query)).await

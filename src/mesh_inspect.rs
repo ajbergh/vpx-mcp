@@ -84,15 +84,12 @@ pub fn inspect(path:&Path,q:&Query)->Result<Page>{
     if change_plan::fingerprint(path)?!=page.source{bail!("Source changed during inspection");}
     Ok(page)
 }
-fn inspect_decoded(p:&vpx::gameitem::primitive::Primitive,q:&Query,source:Fingerprint,limit:usize,start:usize)->Result<Page>{
-    if p.name!=q.expected_name{bail!("Primitive name mismatch");}
-    let mut page=Page{schema_version:1,source,index:q.index,item_name:p.name.clone(),
-        use_3d_mesh:p.use_3d_mesh,summary:None,part:q.part,start,next_start:None,vertices:vec![],triangles:vec![]};
+struct NativeBuffers{vbytes:Vec<u8>,ibytes:Vec<u8>,n:usize,i:usize,stride:usize,storage:&'static str,frames:usize}
+fn native_buffers(p:&vpx::gameitem::primitive::Primitive)->Result<Option<NativeBuffers>>{
     let storage=match (&p.compressed_vertices_data,&p.compressed_indices_data,&p.vertices_data,&p.indices_data){
         (None,None,None,None) if !p.use_3d_mesh&&p.num_vertices.is_none()&&p.num_indices.is_none()
             &&p.compressed_vertices_len.is_none()&&p.compressed_indices_len.is_none()=>{
-            if start!=0{bail!("Built-in primitive has no embedded mesh");}
-            return Ok(page)
+            return Ok(None)
         }
         (Some(_),Some(_),None,None)=>"zlib",
         (None,None,Some(_),Some(_)) if p.compressed_vertices_len.is_none()&&p.compressed_indices_len.is_none()=>"uncompressed",
@@ -116,6 +113,17 @@ fn inspect_decoded(p:&vpx::gameitem::primitive::Primitive,q:&Query,source:Finger
         (Some(a),Some(b)) if a.len()==b.len()=>a.len(),
         _=>bail!("Incomplete animation frame metadata"),
     };
+    Ok(Some(NativeBuffers{vbytes,ibytes,n,i,stride,storage,frames}))
+}
+fn inspect_decoded(p:&vpx::gameitem::primitive::Primitive,q:&Query,source:Fingerprint,limit:usize,start:usize)->Result<Page>{
+    if p.name!=q.expected_name{bail!("Primitive name mismatch");}
+    let mut page=Page{schema_version:1,source,index:q.index,item_name:p.name.clone(),
+        use_3d_mesh:p.use_3d_mesh,summary:None,part:q.part,start,next_start:None,vertices:vec![],triangles:vec![]};
+    let Some(buffers)=native_buffers(p)? else{
+        if start!=0{bail!("Built-in primitive has no embedded mesh");}
+        return Ok(page);
+    };
+    let NativeBuffers{vbytes,ibytes,n,i,stride,storage,frames}=buffers;
     let mut verts=Vec::with_capacity(n);let mut min=[f32::INFINITY;3];let mut max=[f32::NEG_INFINITY;3];
     let mut nonunit=0;
     for k in 0..n{
@@ -152,6 +160,81 @@ fn inspect_decoded(p:&vpx::gameitem::primitive::Primitive,q:&Query,source:Finger
         page.next_start=(end<count).then_some(end);
     }
     Ok(page)
+}
+/// Read-only candidate analysis. Merge only identical full native vertex
+/// records, discard only unreferenced vertices, keep all triangle corners
+/// in order. This is not a reviewed edit or a collision-equivalence claim.
+#[derive(Debug,Serialize,Deserialize,JsonSchema)]
+pub struct OptimizationPreview{
+    pub schema_version:u32,pub source:Fingerprint,pub index:usize,pub item_name:String,
+    pub original_vertices:usize,pub candidate_vertices:usize,pub triangles:usize,
+    pub unused_vertices_removed:usize,pub identical_referenced_vertices_merged:usize,
+    pub original_index_bytes_per_element:usize,pub candidate_index_bytes_per_element:usize,
+    pub original_decoded_bytes:usize,pub candidate_decoded_bytes:usize,pub potential_decoded_bytes_saved:usize,
+    pub original_vertex_bytes_sha256:String,pub original_index_bytes_sha256:String,
+    pub candidate_vertex_bytes_sha256:String,pub candidate_index_bytes_sha256:String,
+    pub candidate_collapsed_index_triangles:usize,pub candidate_duplicate_index_triangles:usize,
+    pub policy:String,pub apply_enabled:bool,
+}
+pub fn optimize_preview(path:&Path,q:&Query)->Result<OptimizationPreview>{
+    if q.part.is_some()||q.start.is_some()||q.limit.is_some()||q.expected_name.is_empty()||q.expected_name.len()>256{
+        bail!("Optimization preview requires an exact primitive identity without paging");
+    }
+    let source=change_plan::fingerprint(path)?;
+    if q.expected_source_sha256.as_deref()!=Some(&source.sha256){bail!("Optimization preview requires exact source SHA-256");}
+    if q.index>=vpx::open(path)?.read_gamedata()?.gameitems_size as usize{bail!("Item index out of range");}
+    let raw=apply_property::read_item_at(path,q.index)?;
+    let GameItemEnum::Primitive(p)=vpx::gameitem::read(&raw)? else{bail!("Target is not a primitive");};
+    if p.name!=q.expected_name||!p.use_3d_mesh{bail!("Expected active custom mesh and exact name");}
+    let b=native_buffers(&p)?.context("Missing embedded mesh")?;
+    if b.frames!=0{bail!("Animated mesh optimization preview unsupported");}
+    let mut used=vec![false;b.n];let mut old_triangles=Vec::with_capacity(b.i/3);
+    for k in 0..b.n{vertex(&b.vbytes,k)?;}
+    for k in 0..b.i/3{
+        let t=triangle(&b.ibytes,b.stride,k,b.n)?;
+        for i in t.vertices{used[i as usize]=true;}
+        old_triangles.push(t.vertices);
+    }
+    let mut unique=BTreeMap::<[u8;32],u32>::new();
+    let mut remap=vec![None;b.n];let mut new_v=Vec::new();
+    let mut unused=0;let mut merged=0;
+    for (k,chunk) in b.vbytes.chunks_exact(32).enumerate(){
+        if !used[k]{unused+=1;continue;}
+        let key:[u8;32]=chunk.try_into()?;
+        let id=if let Some(id)=unique.get(&key){merged+=1;*id}else{
+            let id=u32::try_from(unique.len())?;unique.insert(key,id);new_v.extend_from_slice(chunk);id
+        };
+        remap[k]=Some(id);
+    }
+    let n=unique.len();
+    let stride=if n>65535{4}else{2};
+    let mut new_i=Vec::with_capacity(b.i*stride);let mut collapsed=0;let mut duplicates=0;
+    let mut faces=BTreeSet::new();
+    for old in old_triangles{
+        let mut mapped=[0u32;3];
+        for (corner,i) in old.into_iter().enumerate(){
+            let j=remap[i as usize].context("Referenced vertex missing from remap")?;
+            // Exact per-corner attribute equality preserves positions, UVs,
+            // normals and reserved bytes; no face removal or winding change.
+            if b.vbytes[i as usize*32..i as usize*32+32]!=new_v[j as usize*32..j as usize*32+32]{
+                bail!("Optimization candidate changes vertex attributes");
+            }
+            mapped[corner]=j;
+            if stride==2{new_i.extend(u16::try_from(j)?.to_le_bytes());}else{new_i.extend(j.to_le_bytes());}
+        }
+        if mapped[0]==mapped[1]||mapped[1]==mapped[2]||mapped[0]==mapped[2]{collapsed+=1;}
+        mapped.sort_unstable();if !faces.insert(mapped){duplicates+=1;}
+    }
+    let original_bytes=b.vbytes.len()+b.ibytes.len();let candidate_bytes=new_v.len()+new_i.len();
+    if candidate_bytes>original_bytes||change_plan::fingerprint(path)?!=source{bail!("Candidate size or source mismatch");}
+    Ok(OptimizationPreview{schema_version:1,source,index:q.index,item_name:p.name.clone(),
+        original_vertices:b.n,candidate_vertices:n,triangles:b.i/3,unused_vertices_removed:unused,
+        identical_referenced_vertices_merged:merged,original_index_bytes_per_element:b.stride,candidate_index_bytes_per_element:stride,
+        original_decoded_bytes:original_bytes,candidate_decoded_bytes:candidate_bytes,potential_decoded_bytes_saved:original_bytes-candidate_bytes,
+        original_vertex_bytes_sha256:change_plan::sha(&b.vbytes),original_index_bytes_sha256:change_plan::sha(&b.ibytes),
+        candidate_vertex_bytes_sha256:change_plan::sha(&new_v),candidate_index_bytes_sha256:change_plan::sha(&new_i),
+        candidate_collapsed_index_triangles:collapsed,candidate_duplicate_index_triangles:duplicates,
+        policy:"exact_full_vertex_bytes_only_preserve_corner_order_no_face_removal_not_collision_equivalence".into(),apply_enabled:false})
 }
 /// Bounded audit across stored item slots. Totals describe this page only,
 /// so clients may aggregate without double counting or implying full coverage.
@@ -279,6 +362,28 @@ pub fn obj_page(path:&Path,q:&Query)->Result<ObjPage>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn optimization_preview_preserves_corner_attributes_and_distinct_uvs()->Result<()>{
+        let dir=tempfile::tempdir()?;let path=dir.path().join("source.vpx");
+        vpx::new_minimal_vpx(&path)?;let mut t=vpx::read(&path)?;
+        let mut p=vpx::gameitem::primitive::Primitive::default();p.name="Mesh".into();
+        p.use_3d_mesh=true;p.num_vertices=Some(7);p.num_indices=Some(9);
+        let mut bytes=Vec::new();
+        for (x,y,u) in [(0f32,0f32,0f32),(1.,0.,0.),(0.,1.,0.),(0.,0.,0.),(1.,1.,0.),(2.,2.,0.),(0.,0.,1.)]{
+            for f in [x,y,0.,0.,0.,1.,u,0.]{bytes.extend(f.to_le_bytes());}
+        }
+        p.vertices_data=Some(bytes);p.indices_data=Some([0u16,1,2,3,2,4,6,1,4].into_iter().flat_map(u16::to_le_bytes).collect());
+        t.add_game_item(GameItemEnum::Primitive(Box::new(p)));vpx::write(&path,&t)?;
+        let before=change_plan::fingerprint(&path)?;
+        let mut q=Query{index:0,expected_name:"Mesh".into(),expected_source_sha256:Some(before.sha256.clone()),part:None,start:None,limit:None};
+        let plan=optimize_preview(&path,&q)?;
+        assert_eq!(plan.original_vertices,7);assert_eq!(plan.candidate_vertices,5);
+        assert_eq!(plan.unused_vertices_removed,1);assert_eq!(plan.identical_referenced_vertices_merged,1);
+        assert_eq!(plan.potential_decoded_bytes_saved,64);assert_eq!(plan.triangles,3);assert!(!plan.apply_enabled);
+        assert_eq!(optimize_preview(&path,&q)?.candidate_index_bytes_sha256,plan.candidate_index_bytes_sha256);
+        q.expected_source_sha256=None;assert!(optimize_preview(&path,&q).is_err());
+        assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
+    }
     #[test]
     fn native_mesh_summary_and_pages_are_bounded_and_source_bound()->Result<()>{
         let dir=tempfile::tempdir()?;let path=dir.path().join("source.vpx");

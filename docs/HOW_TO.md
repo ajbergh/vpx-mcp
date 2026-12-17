@@ -417,6 +417,10 @@ Omit part for summary, or choose vertices/triangles. Continue with next_start, k
 
 Call `vpx_audit_meshes` with `{path, query: {expected_source_sha256, start_index: 0, limit: 8}}`. Continue at `next_index` with the same hash. Sum only disjoint `page_totals`, retain failed slot counts, and prioritize large vertex/triangle counts or explicit degeneracy and unused-vertex diagnostics. Do not equate an index boundary with a physical hole or count it as a collision failure.
 
+### Preview mesh optimization
+
+Call `vpx_preview_mesh_optimization` with `{path, query: {index, expected_name, expected_source_sha256}}` and no page fields. It compares original and candidate decoded buffer sizes and hashes. Exact duplicate full vertex records can be merged, unused records discarded, and triangle corner attributes are verified unchanged. Distinct UVs/normals remain distinct. No faces are removed; changed index topology is not a collision-equivalence guarantee. This tool has no apply endpoint; do not treat a candidate hash as a reviewed edit.
+
 ### Export an OBJ for external editing
 
 Call `vpx_get_primitive_obj_page` with the same query shape and mandatory source hash. Fetch all vertex pages followed by all triangle pages. Concatenate the returned `obj_text` chunks in order and save the result yourself as a trusted OBJ file. The tool itself writes no files.

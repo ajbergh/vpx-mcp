@@ -1,6 +1,6 @@
 # Capabilities and compatibility
 
-Baseline: merged PR #5 (1be370b), with 97 MCP tools, 94 read-only and three write-capable. Counts are allowlist sizes, not promises that all fields are present or editable in every table. Use the live MCP schema and preview eligibility; unsupported, missing or noncanonical raw records fail closed.
+Baseline: merged PR #5 (1be370b), with 98 MCP tools, 95 read-only and three write-capable. Counts are allowlist sizes, not promises that all fields are present or editable in every table. Use the live MCP schema and preview eligibility; unsupported, missing or noncanonical raw records fail closed.
 
 ## Object lifecycle
 
@@ -219,7 +219,7 @@ Media insertion uses generated names/metadata and neutral sound routing offsets.
 | Existing native mesh inspection | 131,072 vertices, 100,000 triangles, compressed/uncompressed base mesh, 16/32-bit indices; bounded inflation, 1–256 rows per page. |
 | OBJ text export | Exact source hash, vertex pages then triangle pages; local base geometry, inverse coordinate conversion, no files written, no animation/material/transform export. |
 
-Diagnostics are index topology, not welded topology or runtime collision proof. Export may not reimport byte-identically; imported vertex order and deduplication can differ. GLTF/GLB, FBX, animated mesh import and automated optimization are not implemented.
+Diagnostics are index topology, not welded topology or runtime collision proof. Export may not reimport byte-identically; imported vertex order and deduplication can differ. GLTF/GLB, FBX, animated mesh import and automated optimization application are not implemented. The read-only optimization preview merges only byte-identical complete referenced vertices and discards unused vertices, retaining every triangle corner attribute/order; it reports native candidate hashes and decoded-byte savings, not compressed size or gameplay gains.
 
 Table mesh audit (`vpx_audit_meshes`) scans 1–16 stored slots per page, with a 10,000-slot cap and bounded raw item reads. Returns per-primitive status, summary and page-only totals (mesh vertices/triangles, decoded/stream sizes and quality diagnostics); failures remain visible. Aggregate disjoint pages at the same source hash for table totals. These counts do not predict runtime rendering cost.
 

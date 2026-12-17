@@ -30,7 +30,7 @@ The following are proposed priorities for the next implementation branch. They a
 | 6 | Material and collection removal | Exact dependency analysis, canonical catalog/count edits, refusal of unresolved/scripted/ambiguous cases; no unsafe cascade. |
 | 7 | Dependency-aware object rename | Review stored references, collections and script evidence; refuse unmodeled/dynamic cases; preserve unrelated records and prove final identity. |
 | 8 | Table-wide mesh complexity audit (implemented as paginated scan; CI pending) | Bounded per-object metrics, aggregate counts/size and prioritized diagnostics; separate index topology from spatial welding and collision validity. |
-| 9 | Mesh optimization previews | Deterministic, reviewable deduplication/repair estimates; preserve UV/normal seams, winding, material and geometry semantics; no unapproved modification. |
+| 9 | Mesh optimization previews (exact dedup/unused candidate; CI pending) | Deterministic, reviewable deduplication/repair estimates; preserve UV/normal seams, winding, material and geometry semantics; no unapproved modification. |
 | 10 | GLTF/GLB import | Bounded self-contained static subset, explicit coordinate/material policy, no implicit external fetch; deterministic native encoding and preservation tests. |
 | 11 | Broader rendering/physics fields (partial: targets, decals, timer; CI pending) | Typed allowlists, explicit record layout, coupled-value validation, exact byte preservation. |
 | 12 | Table-wide consistency audit | Combine stored geometry, catalog/reference and script evidence without claiming runtime equivalence; actionable diagnostics with source identity. |

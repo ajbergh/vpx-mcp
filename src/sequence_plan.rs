@@ -306,7 +306,7 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,nam
     // Publish its verified final stage directly, without another file copy.
     let stage=tempfile::TempPath::try_from_path(simulation.final_path.clone())?;
     if !matches_plan(&stage,p)?{bail!("Final sequence state mismatch");}
-    File::open(&stage)?.sync_all()?;
+    std::fs::OpenOptions::new().write(true).open(&stage)?.sync_all()?;
     let output=change_plan::fingerprint(&stage)?;
     if change_plan::fingerprint(&source)?!=p.source{bail!("Source changed before publication");}
     check_inputs(&p.edit,assets.as_deref())?;

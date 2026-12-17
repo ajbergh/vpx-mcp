@@ -1,7 +1,7 @@
 //! Apply supported reviewed steps in place to a sequence-owned private stage.
 //! No caller-supplied public path or publication operation is exposed here.
 use anyhow::{Context,Result,bail};
-use std::{fs::File,io::Write,path::{Path,PathBuf}};
+use std::{io::Write,path::{Path,PathBuf}};
 use vpin::vpx;
 use crate::{apply_plan,apply_property,apply_asset,apply_item,apply_table,apply_asset_create,
     asset_create,asset_remove,item_create,item_remove,typed_property,reference_edit,geometry_edit,
@@ -165,6 +165,6 @@ pub(crate) fn apply(path:&Path,p:&ReviewedPlan,assets:Option<&Path>)->Result<boo
     if !verified||vpx::open(path)?.read_gamedata()?.code.string!=original_script{bail!("Private stage typed/script readback mismatch");}
     let audit=structured_audit::audit(path,&AuditQuery{limit:Some(1),..Default::default()})?;
     if audit.script_parse_status==ScriptParseStatus::ParserErrorReported{bail!("Private stage parser error");}
-    File::open(path)?.sync_all()?;
+    std::fs::OpenOptions::new().write(true).open(path)?.sync_all()?;
     Ok(true)
 }
