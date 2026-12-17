@@ -1,4 +1,4 @@
-use crate::{reference_edit, asset_create, table_create, item_remove, item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{material_create, reference_edit, asset_create, table_create, item_remove, item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -297,6 +297,13 @@ struct AssignReferenceRequest { path: String, edit: reference_edit::Edit }
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ValidateReferenceRequest { path: String, plan: reference_edit::Plan }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CreateLegacyMaterialRequest { path: String, edit: material_create::Edit }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateLegacyMaterialRequest { path: String, plan: material_create::Plan }
 
 #[derive(Clone)]
 pub struct VpxServer {
@@ -635,6 +642,16 @@ impl VpxServer {
     #[tool(description = "Recompute a reviewed image/material reference assignment against current source and catalog. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_validate_reference_plan(&self, Parameters(req): Parameters<ValidateReferenceRequest>) -> Result<Json<PlanValidation>, ErrorData> {
         self.native_read(req.path, NativeOp::ValidateReference(req.plan)).await
+    }
+
+    #[tool(description = "Preview creating a new legacy rendering/physics material in a version-1072 table with canonical legacy material arrays. Binds source and exact GameData changes. Modern/mixed material catalogs refused. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_create_material(&self, Parameters(req): Parameters<CreateLegacyMaterialRequest>) -> Result<Json<material_create::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanMaterialAppend(req.edit)).await
+    }
+
+    #[tool(description = "Validate a reviewed legacy material append plan by recomputing exact GameData changes. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_validate_material_plan(&self, Parameters(req): Parameters<ValidateLegacyMaterialRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateMaterialAppend(req.plan)).await
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]
