@@ -52,17 +52,21 @@ fn read_limited(mut r: impl Read, limit: u64) -> Result<Vec<u8>> {
 }
 
 fn input_bytes(root: &Path, p: &Plan) -> Result<Vec<u8>> {
-    let resolved = asset_plan::resolve(root, &p.replacement.path)?;
+    reviewed_payload(root, &p.replacement)
+}
+
+pub(crate) fn reviewed_payload(root: &Path, replacement: &asset_plan::Replacement) -> Result<Vec<u8>> {
+    let resolved = asset_plan::resolve(root, &replacement.path)?;
     let bytes = read_limited(File::open(&resolved)?, MAX_PAYLOAD)?;
-    if bytes.len() as u64 != p.replacement.fingerprint.bytes
-        || change_plan::sha(&bytes) != p.replacement.fingerprint.sha256 {
+    if bytes.len() as u64 != replacement.fingerprint.bytes
+        || change_plan::sha(&bytes) != replacement.fingerprint.sha256 {
         bail!("Replacement no longer matches reviewed fingerprint");
     }
-    let payload = match asset_plan::extension(&p.replacement.path)? {
+    let payload = match asset_plan::extension(&replacement.path)? {
         Format::PcmWav => asset_plan::wav(&bytes)?.1.to_vec(),
         _ => bytes,
     };
-    if payload.len() != p.replacement.payload_bytes || change_plan::sha(&payload) != p.replacement.payload_sha256 {
+    if payload.len() != replacement.payload_bytes || change_plan::sha(&payload) != replacement.payload_sha256 {
         bail!("Replacement payload mismatch");
     }
     Ok(payload)
@@ -73,7 +77,7 @@ fn stream_path(p: &Plan) -> PathBuf {
     Path::new(std::path::MAIN_SEPARATOR_STR).join("GameStg").join(format!("{prefix}{}",p.index))
 }
 
-fn read_stream(path: &Path, stream: &Path) -> Result<Vec<u8>> {
+pub(crate) fn read_stream(path: &Path, stream: &Path) -> Result<Vec<u8>> {
     let mut c = cfb::open(path)?;
     read_limited(c.open_stream(stream)?, MAX_STREAM)
 }
