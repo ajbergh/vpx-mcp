@@ -58,6 +58,8 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - Added explicit opt-in direct MCP source replacement (53 tools: 52 read-only, one destructive). Separate VPX_ENABLE_MCP_WRITES and VPX_ENABLE_SOURCE_WRITES flags, disjoint backup root, matching reviewed plan ID and explicit source-write confirmation. Source lock, path/alias policy, verified original backup, reuse of strict copy engines for all single-operation/batch plans, adjacent staged replacement, prepublication evidence and fingerprint rechecks. Read-only default and local copy CLI retained. Worker deadline 600s; unknown outcome/stale lock/manual recovery and filesystem race/metadata limitations documented. Generated source-write unit and release protocol tests. Latest CI and real-table tests pending.
 
+- Added native structured comparison (54 total tools): paginated exact non-MAC stream differences, selected decoded stored settings and script hashes/first differing line, input rehash. Slot-level evidence rather than stable semantic object identities; full named-object/asset diff remains planned. Generated fixture and MCP tests pending CI.
+
 ## Milestone 3 — Runtime and compatibility
 
 - Explicit permission for launching trusted Visual Pinball executables and capturing playfield images; use a controlled runtime, never auto-launch unknown scripts.

@@ -4,7 +4,7 @@ Independent, general-purpose Model Context Protocol server for AI-assisted Visua
 
 ## Status
 
-The project implements 53 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+The project implements 54 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -88,6 +88,7 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_validate_batch_plan` | Recompute and validate a reviewed batch |
 | `vpx_get_write_capabilities` | Report opt-in source-write availability and backup policy |
 | `vpx_apply_source_edit` | **Destructive**, explicitly enabled source-file replacement using a reviewed manifest and mandatory backup |
+| `vpx_compare_native` | Paginated exact non-MAC stream hashes, decoded script and selected table-setting differences |
 | `vpx_version` | `vpxtool --version` |
 | `vpx_list_tables` | Bounded filesystem discovery |
 | `vpx_get_table_info` | `info show` |
@@ -409,3 +410,7 @@ The plan field must be an object. The tool has destructiveHint=true, readOnlyHin
 The source writer obtains a cooperating per-file exclusive marker, refuses symlink/reparse-point source paths, Unix hard-linked sources and readonly files, revalidates the manifest and source hash, copies the original into a unique backup directory, runs the existing verified copy engine, then verifies the candidate fingerprint and MAC. It stages an adjacent temporary file and uses same-directory replacement (never truncate/write fallback). It rechecks source and replacement inputs immediately before replacement. It retains original.vpx, candidate.vpx and prepublication.json under the returned backup_directory in VPX_OUTPUT_ROOT. A successful response includes original/updated fingerprints. Replays against the changed source fail validation.
 
 This is experimental: the marker coordinates cooperating tool writes, not external editors; there is no filesystem-independent compare-and-swap, full metadata/ACL preservation guarantee, hostile-local-filesystem defense or crash-proof durability. It preserves basic file permissions but may change other filesystem metadata. Backup and candidate each require disk space. A crash/timeout can leave a stale marker or temporary files, and the outcome can be unknown if the source was replaced just before the response was lost. Inspect the source fingerprint and backup evidence before any retry; never blindly remove a live lock. Worker timeout is 600 seconds for source writes. No scripts are executed, no runtime testing is claimed, and no automatic restoration is attempted. Real-table validation and current cross-platform CI are required before production use.
+
+### Native structured comparison
+
+`vpx_compare_native` accepts `{"original":"Before.vpx","modified":"After.vpx","query":{"limit":25}}`. It returns file SHA-256 fingerprints, format versions, script hashes/lengths/first differing line, selected decoded setting changes, and paginated added/removed/modified stream slots with byte lengths and SHA-256. Use next_index with start_index to continue. MAC is excluded from stream comparison (file fingerprints still cover the entire file). Slot names are not stable object identities; reordering may appear as stream modifications. This is not a full object/asset semantic diff, nor a comparison of all compound-container metadata. Truncated strings and non-finite stored values limit decoded settings comparison. No source is changed, and both file fingerprints are rechecked after comparison.

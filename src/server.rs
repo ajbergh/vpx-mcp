@@ -1,4 +1,4 @@
-use crate::{source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -206,6 +206,14 @@ struct ValidateBatchRequest {
 struct SourceWriteRequest {
     path: String,
     request: source_write::Request,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CompareNativeRequest {
+    original: String,
+    modified: String,
+    query: Option<semantic_diff::Query>,
 }
 
 #[derive(Clone)]
@@ -438,6 +446,12 @@ impl VpxServer {
         }
         self.workspace.resolve_for_write(&req.path).map_err(invalid)?;
         self.worker.run(req.path, NativeOp::ApplySource(req.request)).await.map(Json).map_err(internal)
+    }
+
+    #[tool(description = "Compare two VPX files by exact non-MAC stream hashes, decoded script fingerprints/first differing line and selected stored table settings. Paginated changed stream slots, not stable object identity or a full semantic diff. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_compare_native(&self, Parameters(req): Parameters<CompareNativeRequest>) -> Result<Json<semantic_diff::Comparison>, ErrorData> {
+        self.workspace.resolve(&req.modified).map_err(invalid)?;
+        self.native_read(req.original, NativeOp::CompareNative { modified: req.modified, query: req.query.unwrap_or_default() }).await
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]

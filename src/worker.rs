@@ -1,5 +1,5 @@
 //! One-shot native parser subprocess. A process boundary is not an OS sandbox.
-use crate::{source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
+use crate::{semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
     references::{self, ReferenceQuery, UnifiedQuery}, script_analysis::{self, ScanQuery}, workspace::Workspace};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -30,6 +30,7 @@ pub enum NativeOp {
     PlanBatch(Vec<batch_plan::Operation>),
     ValidateBatch(batch_plan::Plan),
     ApplySource(source_write::Request),
+    CompareNative { modified: String, query: semantic_diff::Query },
     Script { start: usize, limit: usize, query: Option<String> },
     FindItems(ItemQuery),
     GetItem { index: usize },
@@ -160,6 +161,7 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::PlanBatch(ops) => serde_json::to_value(batch_plan::plan(&path, &request.path, &ops)?)?,
         NativeOp::ValidateBatch(plan) => serde_json::to_value(batch_plan::validate_plan(&path, &request.path, &plan)?)?,
         NativeOp::ApplySource(req) => serde_json::to_value(source_write::apply_from_env(&root, &request.path, &req)?)?,
+        NativeOp::CompareNative { modified, query } => serde_json::to_value(semantic_diff::compare(&path, &workspace.resolve(&modified)?, &query)?)?,
         NativeOp::Script { start, limit, query } => serde_json::to_value(native::script(&path, start, limit, query.as_deref())?)?,
         NativeOp::FindItems(q) => serde_json::to_value(catalog::find_items(&path, &q)?)?,
         NativeOp::GetItem { index } => serde_json::to_value(catalog::get_item(&path, index)?)?,
