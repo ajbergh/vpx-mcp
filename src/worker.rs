@@ -1,5 +1,5 @@
 //! One-shot native parser subprocess. A process boundary is not an OS sandbox.
-use crate::{backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
+use crate::{named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
     references::{self, ReferenceQuery, UnifiedQuery}, script_analysis::{self, ScanQuery}, workspace::Workspace};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -34,6 +34,7 @@ pub enum NativeOp {
     InspectBackup { backup_directory: String },
     RestoreBackup(backup::RestoreRequest),
     CompareNative { modified: String, query: semantic_diff::Query },
+    CompareNamed { modified: String, assets: bool, query: named_diff::Query },
     Script { start: usize, limit: usize, query: Option<String> },
     FindItems(ItemQuery),
     GetItem { index: usize },
@@ -168,6 +169,11 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::InspectBackup { backup_directory } => serde_json::to_value(backup::inspect(&root,&request.path,&backup_directory)?)?,
         NativeOp::RestoreBackup(req) => serde_json::to_value(backup::restore(&root,&request.path,&req)?)?,
         NativeOp::CompareNative { modified, query } => serde_json::to_value(semantic_diff::compare(&path, &workspace.resolve(&modified)?, &query)?)?,
+        NativeOp::CompareNamed { modified, assets, query } => {
+            let kinds: &[named_diff::Kind] = if assets { &[named_diff::Kind::Image, named_diff::Kind::Sound] }
+                else { &[named_diff::Kind::Object] };
+            serde_json::to_value(named_diff::compare(&path, &workspace.resolve(&modified)?, kinds, &query)?)?
+        },
         NativeOp::Script { start, limit, query } => serde_json::to_value(native::script(&path, start, limit, query.as_deref())?)?,
         NativeOp::FindItems(q) => serde_json::to_value(catalog::find_items(&path, &q)?)?,
         NativeOp::GetItem { index } => serde_json::to_value(catalog::get_item(&path, index)?)?,

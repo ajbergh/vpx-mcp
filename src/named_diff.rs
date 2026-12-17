@@ -33,6 +33,8 @@ pub struct Row{
     pub index:usize,
     pub kind:Kind,
     pub status:String,
+    pub match_name:String,
+    pub match_name_truncated:bool,
     pub before_count:usize,
     pub after_count:usize,
     pub before:Option<Slot>,
@@ -128,7 +130,10 @@ pub fn compare(original:&Path,modified:&Path,kinds:&[Kind],q:&Query)->Result<Pag
         if index<start{continue;}
         if rows.len()>=limit{if next_index.is_none(){next_index=Some(index);}continue;}
         let kind=kinds.iter().copied().find(|k|kind_key(*k)==key.0).context("Unknown catalog kind")?;
-        rows.push(Row{index,kind,status:status.into(),before_count:l.len(),after_count:r.len(),
+        let mut name_end=key.1.len().min(256);
+        while !key.1.is_char_boundary(name_end){name_end-=1;}
+        rows.push(Row{index,kind,status:status.into(),match_name:key.1[..name_end].into(),
+            match_name_truncated:name_end<key.1.len(),before_count:l.len(),after_count:r.len(),
             before:left.map(slot),after:right.map(slot),slot_changed,type_changed});
     }
     if change_plan::fingerprint(original)?!=before||change_plan::fingerprint(modified)?!=after{

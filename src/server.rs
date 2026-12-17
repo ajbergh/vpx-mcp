@@ -1,4 +1,4 @@
-use crate::{backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -233,6 +233,14 @@ struct InspectBackupRequest {
 struct RestoreBackupRequest {
     path: String,
     request: backup::RestoreRequest,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CompareNamedRequest {
+    original: String,
+    modified: String,
+    query: Option<named_diff::Query>,
 }
 
 #[derive(Clone)]
@@ -490,6 +498,18 @@ impl VpxServer {
         }
         self.workspace.resolve_for_write(&req.path).map_err(invalid)?;
         self.worker.run(req.path, NativeOp::RestoreBackup(req.request)).await.map(Json).map_err(internal)
+    }
+
+    #[tool(description = "Compare game items by unique ASCII-case-insensitive stored name and exact stream fingerprints. Reports added, removed, modified, moved-only, ambiguous and optionally unchanged groups; duplicate names are never paired. Not a runtime or field-level semantic diff.", annotations(read_only_hint = true))]
+    async fn vpx_compare_objects(&self, Parameters(req): Parameters<CompareNamedRequest>) -> Result<Json<named_diff::Page>, ErrorData> {
+        self.workspace.resolve(&req.modified).map_err(invalid)?;
+        self.native_read(req.original, NativeOp::CompareNamed { modified: req.modified, assets: false, query: req.query.unwrap_or_default() }).await
+    }
+
+    #[tool(description = "Compare named images and sounds in two tables, using unique case-insensitive names within each kind and exact stored stream fingerprints. Duplicate names remain ambiguous. No payloads returned.", annotations(read_only_hint = true))]
+    async fn vpx_compare_assets(&self, Parameters(req): Parameters<CompareNamedRequest>) -> Result<Json<named_diff::Page>, ErrorData> {
+        self.workspace.resolve(&req.modified).map_err(invalid)?;
+        self.native_read(req.original, NativeOp::CompareNamed { modified: req.modified, assets: true, query: req.query.unwrap_or_default() }).await
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]
