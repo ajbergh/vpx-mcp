@@ -19,6 +19,25 @@ pub struct Edit{
     pub x:f32,
     pub y:f32,
 }
+#[derive(Debug,Clone,Serialize,Deserialize,JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DuplicateEdit {
+    pub expected_source_sha256:String,
+    pub index:usize,
+    pub expected_name:String,
+    pub name:String,
+    pub x:f32,
+    pub y:f32,
+}
+
+#[derive(Debug,Clone,PartialEq,Serialize,Deserialize,JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DuplicateOrigin {
+    pub index:usize,
+    pub name:String,
+    pub stream_sha256:String,
+}
+
 #[derive(Debug,Clone,PartialEq,Serialize,Deserialize,JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Plan{
@@ -38,6 +57,8 @@ pub struct Plan{
     pub new_stream_sha256:String,
     pub new_stream_bytes:usize,
     pub apply_enabled:bool,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub duplicate_origin:Option<DuplicateOrigin>,
 }
 pub(crate) fn item_path(index:usize)->PathBuf{
     PathBuf::from(std::path::MAIN_SEPARATOR_STR).join("GameStg").join(format!("GameItem{index}"))
@@ -117,17 +138,85 @@ pub fn plan(path:&Path,relative:&str,edit:&Edit)->Result<Plan>{
     let mut p=Plan{schema_version:1,plan_id:String::new(),operation:"preview_item_append".into(),
         source_path:relative.into(),source,kind:edit.kind,item_name:edit.name.clone(),item_type,
         x:edit.x,y:edit.y,new_index:items.len(),original_item_count:data.gameitems_size,version,
-        new_stream_sha256:change_plan::sha(&generated),new_stream_bytes:generated.len(),apply_enabled:false};
+        new_stream_sha256:change_plan::sha(&generated),new_stream_bytes:generated.len(),apply_enabled:false,duplicate_origin:None};
     let mut bytes=b"vpx-mcp-item-append-v1\0".to_vec();bytes.extend(serde_json::to_vec(&p)?);
     p.plan_id=change_plan::sha(&bytes);
     Ok(p)
 }
+/// Clone the exact stored simple item, changing only its explicit name and
+/// center. Refuse scripted or grouped sources until dependency analysis can
+/// establish stronger guarantees.
+fn duplicate_stream(path:&Path,index:usize,expected_name:&str,name:&str,x:f32,y:f32)
+    ->Result<(Kind,String,Vec<u8>,String)>{
+    if !valid_name(expected_name)||!valid_name(name)||!x.is_finite()||!y.is_finite(){
+        bail!("Invalid duplicate identity or position");
+    }
+    let mut f=vpx::open(path)?;
+    if !f.read_gamedata()?.code.string.trim().is_empty(){bail!("Initial duplication requires an empty script");}
+    let items=f.read_gameitems()?;
+    let item=items.get(index).context("Original item index out of range")?;
+    if item.name()!=expected_name||item.is_locked()!=Some(false)
+        ||items.iter().filter(|i|i.name().eq_ignore_ascii_case(expected_name)).count()!=1{
+        bail!("Original item identity ambiguous or locked");
+    }
+    if item.part_group_name().is_some_and(|n|!n.is_empty())
+        ||f.read_collections()?.iter().any(|c|c.items.iter().any(|n|n.eq_ignore_ascii_case(expected_name))){
+        bail!("Grouped or collected item duplication is unsupported");
+    }
+    let (kind,center)=match item{
+        GameItemEnum::Flipper(v)=>(Kind::Flipper,(v.center.x,v.center.y)),
+        GameItemEnum::Bumper(v)=>(Kind::Bumper,(v.center.x,v.center.y)),
+        GameItemEnum::Kicker(v)=>(Kind::Kicker,(v.center.x,v.center.y)),
+        _=>bail!("Initial duplication supports flipper, bumper and kicker only"),
+    };
+    if !center.0.is_finite()||!center.1.is_finite(){bail!("Nonfinite original center");}
+    let raw=apply_property::read_item_at(path,index)?;
+    let hash=change_plan::sha(&raw);
+    let renamed=crate::item_patch::wide_string(&raw,b"NAME",expected_name,name)?;
+    let result=crate::item_patch::center(&renamed,center,(x,y))?;
+    if !matches_item(&vpx::gameitem::read(&result)?,kind,name,x,y){bail!("Duplicate typed readback failed");}
+    Ok((kind,item.type_name(),result,hash))
+}
+pub fn plan_duplicate(path:&Path,relative:&str,e:&DuplicateEdit)->Result<Plan>{
+    let before=change_plan::fingerprint(path)?;
+    if before.sha256!=e.expected_source_sha256{bail!("Source fingerprint mismatch");}
+    let (kind,item_type,raw,hash)=duplicate_stream(path,e.index,&e.expected_name,&e.name,e.x,e.y)?;
+    let mut p=plan(path,relative,&Edit{expected_source_sha256:e.expected_source_sha256.clone(),
+        kind,name:e.name.clone(),x:e.x,y:e.y})?;
+    if p.source!=before||p.item_type!=item_type{bail!("Source or item type changed");}
+    p.operation="preview_item_duplicate".into();
+    p.duplicate_origin=Some(DuplicateOrigin{index:e.index,name:e.expected_name.clone(),stream_sha256:hash});
+    p.new_stream_sha256=change_plan::sha(&raw);
+    p.new_stream_bytes=raw.len();
+    p.plan_id.clear();
+    let mut bytes=b"vpx-mcp-item-duplicate-v1\0".to_vec();bytes.extend(serde_json::to_vec(&p)?);
+    p.plan_id=change_plan::sha(&bytes);
+    if change_plan::fingerprint(path)?!=before{bail!("Source changed during duplication preview");}
+    Ok(p)
+}
+pub(crate) fn generate_for_plan(path:&Path,p:&Plan)->Result<(u32,String,Vec<u8>)>{
+    match &p.duplicate_origin{
+        None=>generate(p.kind,&p.item_name,p.x,p.y),
+        Some(origin)=>{
+            let (kind,item_type,raw,hash)=duplicate_stream(path,origin.index,&origin.name,&p.item_name,p.x,p.y)?;
+            if kind!=p.kind||hash!=origin.stream_sha256{bail!("Original duplicate stream changed");}
+            Ok((vpx::open(path)?.read_version()?.u32(),item_type,raw))
+        }
+    }
+}
+
 pub fn validate_plan(path:&Path,relative:&str,p:&Plan)->Result<PlanValidation>{
-    if p.schema_version!=1||p.operation!="preview_item_append"||p.source_path!=relative||p.apply_enabled{
+    if p.schema_version!=1||p.source_path!=relative||p.apply_enabled{
         bail!("Unsupported item append plan");
     }
-    let rebuilt=plan(path,relative,&Edit{expected_source_sha256:p.source.sha256.clone(),
-        kind:p.kind,name:p.item_name.clone(),x:p.x,y:p.y})?;
+    let rebuilt=match (p.operation.as_str(),&p.duplicate_origin){
+        ("preview_item_append",None)=>plan(path,relative,&Edit{expected_source_sha256:p.source.sha256.clone(),
+            kind:p.kind,name:p.item_name.clone(),x:p.x,y:p.y})?,
+        ("preview_item_duplicate",Some(origin))=>plan_duplicate(path,relative,&DuplicateEdit{
+            expected_source_sha256:p.source.sha256.clone(),index:origin.index,expected_name:origin.name.clone(),
+            name:p.item_name.clone(),x:p.x,y:p.y})?,
+        _=>bail!("Unsupported item append operation"),
+    };
     if serde_json::to_vec(&rebuilt)?!=serde_json::to_vec(p)?{bail!("Item append plan differs from recomputed preview");}
     Ok(PlanValidation{schema_version:1,plan_id:rebuilt.plan_id,source:rebuilt.source,
         status:"matches_current_source_preview_only".into(),apply_enabled:false})
@@ -136,6 +225,26 @@ pub fn validate_plan(path:&Path,relative:&str,p:&Plan)->Result<PlanValidation>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn duplicate_preserves_original_stream_and_nondefault_physics()->Result<()>{
+        let dir=tempfile::tempdir()?;
+        let path=dir.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let mut t=vpx::read(&path)?;
+        let mut f=Flipper::default();f.name="Original".into();f.strength=2700.0;
+        t.add_game_item(GameItemEnum::Flipper(f));vpx::write(&path,&t)?;
+        let source=change_plan::fingerprint(&path)?;
+        let e=DuplicateEdit{expected_source_sha256:source.sha256.clone(),index:0,expected_name:"Original".into(),
+            name:"CopyOfOriginal".into(),x:100.0,y:200.0};
+        let p=plan_duplicate(&path,"source.vpx",&e)?;
+        assert_eq!(validate_plan(&path,"source.vpx",&p)?.plan_id,p.plan_id);
+        let (_,_,raw)=generate_for_plan(&path,&p)?;
+        let GameItemEnum::Flipper(copy)=vpx::gameitem::read(&raw)? else {bail!("Wrong type")};
+        assert_eq!(copy.strength,2700.0);
+        assert_eq!(copy.name,"CopyOfOriginal");
+        assert_eq!(change_plan::fingerprint(&path)?,source);
+        Ok(())
+    }
+
     #[test]
     fn deterministic_append_preview_for_each_kind()->Result<()>{
         let dir=tempfile::tempdir()?;
