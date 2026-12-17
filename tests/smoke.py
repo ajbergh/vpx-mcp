@@ -418,6 +418,13 @@ def main():
     print('PASS: MCP handshake, 49 tools, path checks, worker failure recovery, and unchanged fixture hashes')
     check_local_apply(server, vpxtool)
     check_external_asset_inspection(server, vpxtool)
+    from copy_regression import global_copy_check
+    with tempfile.TemporaryDirectory(prefix='global-copy-smoke-') as directory:
+        fixture = pathlib.Path(directory) / 'source.vpx'
+        subprocess.run([vpxtool, 'new', str(fixture)], check=True, timeout=120)
+        result = global_copy_check(server, vpxtool, fixture)
+        assert result['status'] == 'passed', result
+    print('PASS: global property copy regression, independent readback and replay rejection')
 
 
 if __name__ == '__main__':
