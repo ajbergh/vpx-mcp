@@ -1,0 +1,96 @@
+# Development, architecture and testing
+
+Use this guide when building, testing or extending VPX MCP. For user setup see [Getting started](GETTING_STARTED.md); for current feature support see [Capabilities](CAPABILITIES.md).
+
+## Architecture
+
+```text
+MCP client (local stdio)
+        |
+        v
+src/server.rs + workspace.rs (typed tools, rooted paths)
+        |
+        +--> backend.rs: fixed VPXTool command allowlist
+        |
+        +--> worker.rs: bounded one-shot native subprocess
+                  |
+                  +--> VPin catalog / script / audit / comparison
+                  +--> Typed planners and reviewed manifests
+                  +--> Native selective patch / verified copy engines
+                  +--> Batch and sequential orchestration
+                  +--> Opt-in source replacement and retained backups
+
+Local operator CLI --> transaction.rs --> same reviewed copy engines
+```
+
+| Component | Key files and responsibility |
+| --- | --- |
+| Entry and transport | main.rs, server.rs: stdio MCP; explicit local transaction CLI and internal worker mode |
+| Trust boundary | workspace.rs, backend.rs, worker.rs: relative paths, allowlisted commands, subprocess limits |
+| Inspection | native.rs, catalog.rs, assets.rs, object_properties.rs, references.rs, script_analysis.rs, structured_audit.rs |
+| Comparison | semantic_diff.rs, named_diff.rs, field_diff.rs |
+| Plans | change_plan.rs, property_plan.rs, typed_property.rs, table_plan.rs, reference_edit.rs, table_reference.rs |
+| Native structural operations | item_create.rs, item_remove.rs, geometry.rs, geometry_edit.rs, collection_edit.rs, material_create.rs, modern_material.rs, asset_create.rs, asset_remove.rs |
+| Meshes | mesh_asset.rs, mesh_edit.rs, mesh_inspect.rs |
+| Byte patch and publication | item_patch.rs, gamedata_records.rs, apply_plan.rs, apply_property.rs, apply_item.rs, apply_asset*.rs, apply_table.rs |
+| Orchestration | batch_plan.rs, apply_batch.rs, sequence_plan.rs, transaction.rs |
+| Source write and recovery | source_write.rs, backup.rs, table_create.rs |
+
+The independent batch path may compose fixed-width numeric patches and append-only streams in one private copy. Dependent sequences simulate and replay each actual intermediate state using existing verified copy engines. Both enforce original source and reviewed intent; optimization must preserve equivalent evidence. Native workers inherit host permissions: process isolation is crash containment, not a security sandbox.
+
+## Build and test
+
+Install stable Rust, Python 3 (CI uses 3.12) and the pinned VPXTool described in [Getting started](GETTING_STARTED.md). From the repository root:
+
+```sh
+cargo test --locked
+cargo build --release --locked
+python -m unittest discover -s tests -p test_regression.py
+python tests/smoke.py --server target/release/vpx-mcp --vpxtool /absolute/path/to/vpxtool
+```
+
+On Windows use `target/release/vpx-mcp.exe` and the actual VPXTool EXE. If running formatting on changed Rust files, avoid unrelated repository-wide churn. The repository pins VPin 0.42.0 (script-audit enabled) and rmcp 3.15.0; keep compatible dependencies and the lockfile.
+
+The [CI workflow](../.github/workflows/ci.yml) runs harness unit tests, locked Rust tests, release build, pinned VPXTool installation and release-executable protocol smoke on Ubuntu, Windows and macOS. Validated binaries are uploaded as workflow artifacts; that is not a public versioned release. Superseded PR runs may be cancelled. Verify the workflow belongs to the reviewed head.
+
+The smoke suite creates generated minimal tables/media, exercises typed tools, traversal/refusal, read-only fingerprints, approval/application, source backups and restoration. Do not substitute production or commercial tables in CI.
+
+## Local real-table inspection regression
+
+Use at least three distinct trusted licensed/user-owned tables, for example a legacy layout, a modern geometry/media-heavy layout and a script-heavy cabinet layout. Keep the report outside the table root. The harness copies tables into temporary workspaces and reports sanitized fixture ordinals, counts, timings and pass/partial/fail.
+
+PowerShell example:
+
+```powershell
+python tests/regression.py --server target/release/vpx-mcp.exe --vpxtool C:/Tools/vpxtool.exe --tables-root D:/Tables --table "Table A.vpx" --table "Table B.vpx" --table "Table C.vpx" --max-pages 10 --report regression-result.json
+```
+
+Use actual licensed file names and a new report path. The harness does not upload tables or reports. A page-capped scan is partial and nonpassing; increase max pages or investigate. Static findings are evidence, not gameplay certification.
+
+## Local copy-edit regression
+
+The opt-in copy regression exercises global friction edits on private temporary copies, checks approval/receipt, candidate and source hashes, MAC, script preservation, readback and replay refusal. It is not a comprehensive multi-edit or runtime compatibility suite.
+
+```powershell
+python tests/copy_regression.py --allow-copy-edits --server target/release/vpx-mcp.exe --vpxtool C:/Tools/vpxtool.exe --tables-root D:/Tables --table "Table A.vpx" --table "Table B.vpx" --table "Table C.vpx" --report copy-regression.json
+```
+
+Do not commit proprietary tables, ROMs, extracted media or private reports. Prefer generated fixtures and assets with explicit redistribution rights.
+
+## Performance benchmark
+
+```sh
+cargo test --release --locked benchmark_independent_append_vs_sequence -- --ignored --nocapture
+```
+
+The opt-in benchmark compares eight equivalent independent appends (three generated 1024×1024 image assets and five kickers) through the optimized independent batch and the sequential path. It reports separate plan/apply elapsed milliseconds, file sizes and logical-state equality. Record OS, hardware, exact revision and repeated-run conditions if publishing results. No speed threshold or actual measured baseline is claimed in this documentation.
+
+## Implementing new tools
+
+1. Add a typed request and bounded output; favor structured native responses over scraping CLI text.
+2. Keep table and asset paths rooted, validate inside the worker, and never accept arbitrary shell/BIFF paths.
+3. For mutations, first define the exact supported layout, expected values, dependencies, original/proposed hash evidence and deterministic validation. Refuse absent/ambiguous/unsupported records.
+4. Reuse the reviewed plan, copy and opt-in source-write pipeline rather than introducing a bypass. Test stale source/assets, tampering, lock/format refusal, no-clobber, cancellation and unchanged unrelated streams.
+5. Extend generated Rust tests and release MCP smoke expectations; update [tool reference](TOOL_REFERENCE.md), [capabilities](CAPABILITIES.md), [how-to](HOW_TO.md) and [roadmap](ROADMAP.md). Keep historical implementation logs separate from operational guidance.
+
+Submit a narrow branch and PR with the exact test results, limitations, and any upstream dependency changes. See [CONTRIBUTING.md](../CONTRIBUTING.md) and [security policy](../SECURITY.md).

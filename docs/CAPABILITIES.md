@@ -1,0 +1,231 @@
+# Capabilities and compatibility
+
+Baseline: merged PR #5 (1be370b), with 96 MCP tools, 93 read-only and three write-capable. Counts are allowlist sizes, not promises that all fields are present or editable in every table. Use the live MCP schema and preview eligibility; unsupported, missing or noncanonical raw records fail closed.
+
+## Object lifecycle
+
+| Type | Creation | Duplication | Tail removal | Control-point editing |
+| --- | --- | --- | --- | --- |
+| Flipper | Default | Center | Yes | — |
+| Bumper | Default | Center | Yes | — |
+| Kicker | Default | Center | Yes | — |
+| Light | Default | Center, including supported shaped playfield lights | Yes | Shaped playfield |
+| Plunger | Default | Center | Yes | — |
+| Spinner | Default | Center | Yes | — |
+| Gate | Default | Center | Yes | — |
+| Primitive | Default + static OBJ install | XY, preserves Z | Yes | Mesh tools instead |
+| Wall | Polygon | First point | Yes, extra dependency checks | Yes |
+| Ramp | Path | First point | Yes | Yes, including Z |
+| Rubber | Closed loop | First point | Yes | Yes |
+| Trigger | Invisible polygon | Canonical center | Yes | Supported invisible polygon |
+| Flasher | Ordinary playfield polygon | First point | Yes, extra dependency checks | Supported ordinary playfield |
+| Decal | Not implemented | Not implemented | Not implemented | — |
+
+Creation/duplication names follow the identifier policy (1–31 ASCII characters, starting with a letter). Appends use canonical final slots. Duplication requires an empty/whitespace script, unique unlocked ungrouped origin outside collections; cloned objects retain their other stored configuration but not event wiring. Removal is tail-only, empty-script, unique and dependency-gated; no slot reindexing. Wall/flasher checks include conservative scans for name occurrences in unrelated streams. Specialized light, trigger, primitive and flasher layouts may be refused. Decal surface references are editable when present, despite no decal creation support.
+
+## Format policy
+
+| Operation | 1072 | 1080 | Notes |
+| --- | --- | --- | --- |
+| New minimal table | Yes | No | Version 1072 template only |
+| Default item / geometry / embedded media append | Yes | Yes | Version-matched isolated template; no conversion |
+| Supported duplication and tail removal | Yes | Yes | Exact canonical layout and dependency checks |
+| Legacy material append | Yes | No | Complete canonical MATE/PHMA or empty catalog |
+| Modern material append / replace | No | Yes | Aligned MATR/MATE/PHMA or empty catalog; exact old canonical rows |
+| Collection append / replace | Yes | Yes | Empty script, exact members |
+| Static primitive mesh install / replace | Yes | Yes | Restricted canonical static layout |
+| Other property / reference / script edits | Layout-dependent | Layout-dependent | Each planner verifies exact applicable records and source |
+
+Read-only inspection can parse other layouts supported by pinned VPin or VPXTool; there is no claim of blanket compatibility with all Visual Pinball releases, standalone/mobile or cabinet configurations. Stored format numbers are not a certification of a particular Visual Pinball runtime version.
+
+## Editable object fields
+
+| Object | Numeric | Boolean/RGB | References |
+| --- | ---: | ---: | ---: |
+| flipper | 9 | 3 | 4 |
+| bumper | 6 | 7 | 2 |
+| light | 9 | 5 | 1 |
+| kicker | 4 | 2 | 2 |
+| primitive | 18 | 5 | 2 |
+| flasher | 8 | 3 | 2 |
+| plunger | 18 | 0 | 1 |
+| spinner | 5 | 0 | 1 |
+| gate | 7 | 0 | 1 |
+| wall | 7 | 0 | 6 |
+| ramp | 13 | 0 | 3 |
+| rubber | 9 | 0 | 3 |
+| trigger | 1 | 0 | 1 |
+| decal | 0 | 0 | 1 |
+| **Total** | **114** | **25** | **30** |
+
+169 combined object fields: 114 numeric (stored f32), 22 Boolean, three RGB and 30 references. Numeric/typed discovery: `vpx_get_editable_properties`. Reference eligibility: exact existing explicit record, matching type, name, source and catalog destination. Reference names use the schema enum rather than arbitrary property paths. Bounds are conservative tool policy and not runtime recommendations. RGB values are JSON triplets; material colors instead use packed 0xRRGGBB.
+
+### Flipper
+
+Numeric: `flipper_strength`, `flipper_mass`, `flipper_elasticity`, `flipper_friction`, `flipper_start_angle`, `flipper_end_angle`, `flipper_height`, `flipper_return`, `flipper_ramp_up`.
+
+Boolean/RGB: `flipper_visible`, `flipper_enabled`, `flipper_reflection_enabled`.
+
+References: `flipper_image`, `flipper_material`, `flipper_rubber_material`, `flipper_surface`.
+
+### Bumper
+
+Numeric: `bumper_force`, `bumper_radius`, `bumper_threshold`, `bumper_height_scale`, `bumper_orientation`, `bumper_ring_speed`.
+
+Boolean/RGB: `bumper_cap_visible`, `bumper_base_visible`, `bumper_ring_visible`, `bumper_socket_visible`, `bumper_hit_event`, `bumper_collidable`, `bumper_reflection_enabled`.
+
+References: `bumper_cap_material`, `bumper_surface`.
+
+### Light
+
+Numeric: `light_intensity`, `light_fade_speed_up`, `light_fade_speed_down`, `light_falloff_radius`, `light_falloff_power`, `light_transmission_scale`, `light_depth_bias`, `light_mesh_radius`, `light_bulb_halo_height`.
+
+Boolean/RGB: `light_visible`, `light_show_bulb_mesh`, `light_reflection_on_ball`, `light_color`, `light_color2`.
+
+References: `light_surface`.
+
+### Kicker
+
+Numeric: `kicker_radius`, `kicker_orientation`, `kicker_scatter`, `kicker_hit_accuracy`.
+
+Boolean/RGB: `kicker_enabled`, `kicker_fall_through`.
+
+References: `kicker_material`, `kicker_surface`.
+
+### Primitive
+
+Numeric: `primitive_rotation_x`, `primitive_rotation_y`, `primitive_rotation_z`, `primitive_translation_x`, `primitive_translation_y`, `primitive_translation_z`, `primitive_object_rotation_x`, `primitive_object_rotation_y`, `primitive_object_rotation_z`, `primitive_elasticity`, `primitive_friction`, `primitive_depth_bias`, `primitive_position_x`, `primitive_position_y`, `primitive_position_z`, `primitive_size_x`, `primitive_size_y`, `primitive_size_z`.
+
+Boolean/RGB: `primitive_visible`, `primitive_hit_event`, `primitive_collidable`, `primitive_reflection_enabled`, `primitive_backfaces_enabled`.
+
+References: `primitive_image`, `primitive_material`.
+
+### Flasher
+
+Numeric: `flasher_height`, `flasher_rotation_x`, `flasher_rotation_y`, `flasher_rotation_z`, `flasher_modulate_vs_add`, `flasher_depth_bias`, `flasher_position_x`, `flasher_position_y`.
+
+Boolean/RGB: `flasher_visible`, `flasher_display_texture`, `flasher_color`.
+
+References: `flasher_image_a`, `flasher_image_b`.
+
+### Plunger
+
+Numeric: `plunger_width`, `plunger_height`, `plunger_z_adjust`, `plunger_stroke`, `plunger_speed_pull`, `plunger_speed_fire`, `plunger_mech_strength`, `plunger_park_position`, `plunger_scatter_velocity`, `plunger_momentum_xfer`, `plunger_rod_diam`, `plunger_ring_gap`, `plunger_ring_diam`, `plunger_ring_width`, `plunger_spring_diam`, `plunger_spring_gauge`, `plunger_spring_loops`, `plunger_spring_end_loops`.
+
+References: `plunger_surface`.
+
+### Spinner
+
+Numeric: `spinner_rotation`, `spinner_height`, `spinner_length`, `spinner_damping`, `spinner_elasticity`.
+
+References: `spinner_surface`.
+
+### Gate
+
+Numeric: `gate_length`, `gate_height`, `gate_rotation`, `gate_elasticity`, `gate_friction`, `gate_damping`, `gate_gravity_factor`.
+
+References: `gate_surface`.
+
+### Wall
+
+Numeric: `wall_threshold`, `wall_slingshot_force`, `wall_slingshot_threshold`, `wall_elasticity`, `wall_elasticity_falloff`, `wall_friction`, `wall_scatter`.
+
+References: `wall_top_image`, `wall_side_image`, `wall_top_material`, `wall_side_material`, `wall_slingshot_material`, `wall_physics_material`.
+
+### Ramp
+
+Numeric: `ramp_height_bottom`, `ramp_height_top`, `ramp_width_bottom`, `ramp_width_top`, `ramp_left_wall_height`, `ramp_right_wall_height`, `ramp_left_wall_height_visible`, `ramp_right_wall_height_visible`, `ramp_threshold`, `ramp_elasticity`, `ramp_friction`, `ramp_scatter`, `ramp_depth_bias`.
+
+References: `ramp_image`, `ramp_material`, `ramp_physics_material`.
+
+### Rubber
+
+Numeric: `rubber_height`, `rubber_hit_height`, `rubber_elasticity`, `rubber_elasticity_falloff`, `rubber_friction`, `rubber_scatter`, `rubber_rotation_x`, `rubber_rotation_y`, `rubber_rotation_z`.
+
+References: `rubber_image`, `rubber_material`, `rubber_physics_material`.
+
+### Trigger
+
+Numeric: `trigger_hit_height`.
+
+References: `trigger_surface`.
+
+### Decal
+
+References: `decal_surface`.
+
+
+## Global fields and table references
+
+Seven global numeric fields: `gravity_internal`, `friction`, `elasticity`, `elastic_falloff`, `slope_min_deg`, `slope_max_deg`, `global_difficulty`.
+
+Nine table-level image/material reference fields: `playfield_image`, `backglass_desktop_image`, `backglass_fullscreen_image`, `backglass_single_screen_image`, `color_grade_image`, `ball_image`, `ball_front_image`, `environment_image`, `playfield_material`.
+
+Slope ordering must remain valid; nonempty unique destinations and existing explicit records are required for table references. Only the nine object surface fields support clearing a reference. Surface targets must be uniquely named unlocked walls with stored points and finite top height; no runtime height or containment inference.
+
+## Geometry authoring
+
+`vpx_plan_create_geometry` accepts `geometry.kind` and the required fields below, in addition to a list of XY points. Coordinates are in stored playfield units.
+
+| Kind | Points | Other fields |
+| --- | --- | --- |
+| wall | 3–128 closed | height_bottom, height_top, collidable |
+| ramp | 2–128 open | height_bottom, height_top, width_bottom, width_top, left_wall_height, right_wall_height, smooth, collidable |
+| rubber | 3–128 closed | height, thickness (integer), smooth, collidable |
+| trigger | 3–128 closed | hit_height, enabled |
+| flasher | 3–128 closed | height, alpha (integer 0–100), visible, smooth |
+
+No repeated closing point. Degenerate/duplicate/intersecting control geometry is refused. This does not certify smooth interpolated shapes, mesh collision or clearance.
+
+Existing wall, ramp, rubber, invisible polygon trigger, shaped playfield light and ordinary playfield flasher points can be inspected, edited and have topology changed under their specific policy. Ramp Z edits are supported. Trigger center must equal the point mean and is coupled to edits; light center is independent. Backglass/linked/display flasher layouts and unsupported trigger shapes are refused. Single insert/delete or batch of 2–16 topology actions; final cap 128 points. Topology requires auto-textured, non-slingshot, unlocked points and canonical deleted records.
+
+## Media and materials
+
+| Asset | Supported operations | Restrictions |
+| --- | --- | --- |
+| PNG/JPEG | Inspect external, insert, compatible replace, tail remove | 32 MiB encoded; 8-bit supported image types; up to 4096 pixels per dimension. Replacement requires matching actual format, dimensions, decoded color and transparency class; linked, hashed (MD5H), animated PNG and LZW layouts excluded. |
+| PCM WAV | Inspect external, insert, compatible replace, tail remove | Canonical 44-byte header; mono/stereo; 8/16-bit; 8–192 kHz; consistent alignment/length, no extra chunks or odd-byte payload. Replacement matches rate/channels/bit depth; routing preserved. |
+| Legacy material | Append | Name plus five settings; rendering and physics rows created together, version 1072. |
+| Modern material | Append, same-name replace | Name plus 17 settings; version 1080, canonical aligned catalogs; use catalog modern_edit_spec for old values. |
+| Collection | Append, same-name ordered membership/event/group edit | 1024 members maximum, empty script, exact unique unlocked members; single-event suppression requires collection events. |
+
+Media insertion uses generated names/metadata and neutral sound routing offsets. No automatic transcoding, resampling, or assignment. Asset removal requires empty script, known item catalog, no linked images and no detected stored or narrow/wide name references; conservative false positives are possible. Material and collection removal are not implemented.
+
+## Mesh authoring and inspection
+
+| Capability | Policy |
+| --- | --- |
+| External OBJ inspection/import | Self-contained UTF-8, 8 MiB, 65,535 expanded vertices, 100,000 triangle faces, 4096-byte lines, bounded finite components, explicit positive declared v/vt/vn, unit normals; no external directives, duplicate/degenerate triangles or implicit triangulation. |
+| Static primitive replacement | Exact source and OBJ hashes, target identity and expected mesh flag; known canonical records, bounded zlib, preserve all nonmesh records. Animated, locked, playfield, explicitly bounded and mixed/incomplete meshes excluded. |
+| Existing native mesh inspection | 131,072 vertices, 100,000 triangles, compressed/uncompressed base mesh, 16/32-bit indices; bounded inflation, 1–256 rows per page. |
+| OBJ text export | Exact source hash, vertex pages then triangle pages; local base geometry, inverse coordinate conversion, no files written, no animation/material/transform export. |
+
+Diagnostics are index topology, not welded topology or runtime collision proof. Export may not reimport byte-identically; imported vertex order and deduplication can differ. GLTF/GLB, FBX, animated mesh import and automated optimization are not implemented.
+
+## Transactions
+
+Both orchestration modes accept 2–8 operations and a 48 KiB manifest policy.
+
+Independent batch kinds (15): `script`, `object_property`, `table_property`, `asset`, `asset_append`, `collection`, `material_append`, `modern_material`, `table_reference`, `asset_remove`, `typed_property`, `object_reference`, `control_points`, `item_append`, `item_remove`.
+
+All plans bind one original revision; conflicting targets and overlapping hash-bound streams are refused. Item appends may share a batch or one tail item removal may occur, not both. Structural appends exclude scripts. Collection/material/table-reference/asset-removal plans are exclusive GameData writers; asset removal additionally excludes object references and asset replacement. Numeric/append-only batches can use one staging copy; other independent batches use private intermediate copies.
+
+Dependent sequence kinds (21): `item_append`, `geometry_append`, `item_duplicate`, `item_remove`, `asset_append`, `image_replacement`, `sound_replacement`, `asset_remove`, `material_append`, `modern_material`, `collection`, `object_property`, `typed_property`, `object_reference`, `table_property`, `table_reference`, `control_points`, `point_topology`, `primitive_mesh`, `full_script`, `script_fragment`.
+
+All step edits use the original source hash but expected indices/values refer to the actual previous private state. The complete state chain and reviewed intent are recomputed; script edits must be last. This permits referencing newly created objects/assets, repeated GameData changes and multiple descending tail removals when every individual policy passes. Dependent sequences still use intermediate copies, capped at 512 MiB per table stage and 2 GiB cumulative stage sizes; media input 32 MiB, OBJ 8 MiB. Limits are not measured I/O or memory ceilings.
+
+## Inspection and transport limits
+
+| Area | Limit / behavior |
+| --- | --- |
+| Table discovery | Depth 1–20, up to 1000 returned tables; bounded directory traversal |
+| Native object pages | Up to 25 items |
+| Collections, assets, graph pages | Up to 100 rows |
+| Script page | Up to 200 lines, 1024 UTF-8 bytes per displayed line |
+| Script lexical analysis | 8 MiB decoded script, 4096 tokens per statement, up to 100 rows |
+| Script edits | 4096 bytes per fragment, 8192 per full old/new script |
+| Control-point pages | 1–128 rows |
+| Native worker | Two concurrent workers, 64 KiB request, 4 MiB stdout, 16 KiB stderr, 120 s read deadline, 600 s write deadline |
+| VPXTool adapter | Two concurrent commands, 512 KiB per output stream, 120 s deadline |
+
+Paging bounds responses, not all parser allocations; use trusted files. No OS memory sandbox. See [security](../SECURITY.md), [how-to](HOW_TO.md) and [tool reference](TOOL_REFERENCE.md).

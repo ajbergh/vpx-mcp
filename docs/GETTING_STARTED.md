@@ -1,0 +1,156 @@
+# Getting started
+
+This guide starts with a read-only local MCP connection. You do not need to know Rust to use the compiled server.
+
+## 1. Prepare the environment
+
+Install Git and the current stable Rust toolchain using [rustup](https://rustup.rs/). On Windows use the MSVC Rust toolchain and Visual Studio Build Tools with C++ build support if the linker is missing. On macOS install the Xcode Command Line Tools if required; Linux needs a native linker/build toolchain. Use a current stdio-capable MCP client.
+
+Create separate private directories. For example:
+
+| Purpose | Windows example | Linux/macOS example |
+| --- | --- | --- |
+| Source tables | `D:/VPX-Development/Tables` | `~/vpx-dev/tables` |
+| Optional imported media | `D:/VPX-Development/Media` | `~/vpx-dev/media` |
+| Optional output/backups | `D:/VPX-Development/Backups` | `~/vpx-dev/backups` |
+
+Use absolute expanded paths in configuration; do not rely on shell expansion of `~` or environment variables in client JSON/TOML. Create the directories yourself. Copy a trusted table to the table directory and name it `Development.vpx` for the examples. Do not point the server at your entire drive or a production cabinet library.
+
+## 2. Build from source
+
+```sh
+git clone https://github.com/ajbergh/vpx-mcp.git
+cd vpx-mcp
+rustup update stable
+cargo build --release --locked
+cargo test --locked
+cargo install --git https://github.com/francisdb/vpxtool --rev baf64e0c63affb31b5bba51554026efc4e7095a6 --locked vpxtool
+```
+
+The last command installs the VPXTool CLI tested by the repository (upstream package 0.40.5). A compatible installed executable can be used instead. Both the native backend and CLI adapter are available, but a valid VPXTool path is currently required at server startup, even for native-only use.
+
+Locate the installed tools:
+
+```powershell
+# PowerShell (from the cloned repo)
+(Get-Item .\target\release\vpx-mcp.exe).FullName
+(Get-Command vpxtool).Source
+vpxtool --version
+```
+
+```sh
+# Linux/macOS (from the cloned repo)
+pwd
+ls -l target/release/vpx-mcp
+command -v vpxtool
+vpxtool --version
+```
+
+A default Cargo install normally places VPXTool in the user's `.cargo/bin`. Use the resolved absolute executable path, not a batch wrapper, shell alias or command name. On Windows use native `.exe` files.
+
+The server is a stdio MCP service; running it directly in a terminal without an MCP handshake does not present an interactive UI. It does not serve an HTTP port.
+
+## 3. Configure a client
+
+The samples below assume Windows; substitute real paths. On Linux/macOS use e.g. `/home/alex/vpx-mcp/target/release/vpx-mcp` (macOS typically `/Users/alex/...`) and your installed VPXTool path. JSON needs escaped backslashes; TOML single-quoted literal strings do not.
+
+### Codex
+
+Add to the applicable Codex `config.toml` (typically `~/.codex/config.toml`, or the configured Codex home). Merge into the existing configuration rather than overwriting unrelated entries.
+
+```toml
+[mcp_servers.vpx]
+command = 'C:\Tools\vpx-mcp\target\release\vpx-mcp.exe'
+[mcp_servers.vpx.env]
+VPX_TABLES_ROOT = 'D:\VPX-Development\Tables'
+VPXTOOL_PATH = 'C:\Tools\vpxtool.exe'
+```
+
+See [examples/codex.toml](../examples/codex.toml). Reconnect Codex and check its MCP server list. For clients exposing a configurable tool-call timeout, allow sufficient time for longer private simulations; the server enforces its own deadlines.
+
+### VS Code
+
+Use a workspace `.vscode/mcp.json` or the supported user-level MCP configuration. Start the server from the MCP controls in VS Code.
+
+```json
+{
+  "servers": {
+    "vpx": {
+      "type": "stdio",
+      "command": "C:\\Tools\\vpx-mcp\\target\\release\\vpx-mcp.exe",
+      "env": {
+        "VPX_TABLES_ROOT": "D:\\VPX-Development\\Tables",
+        "VPXTOOL_PATH": "C:\\Tools\\vpxtool.exe"
+      }
+    }
+  }
+}
+```
+
+See [examples/vscode.mcp.json](../examples/vscode.mcp.json).
+
+### Claude Desktop
+
+Use the desktop app's local MCP configuration (`claude_desktop_config.json` where supported); add the server alongside existing entries. Restart the app.
+
+```json
+{
+  "mcpServers": {
+    "vpx": {
+      "command": "C:\\Tools\\vpx-mcp\\target\\release\\vpx-mcp.exe",
+      "env": {
+        "VPX_TABLES_ROOT": "D:\\VPX-Development\\Tables",
+        "VPXTOOL_PATH": "C:\\Tools\\vpxtool.exe"
+      }
+    }
+  }
+}
+```
+
+See [examples/claude_desktop.json](../examples/claude_desktop.json). Other clients must support locally launched stdio servers and typed tool calls. Client versions and UI labels vary.
+
+## 4. Configuration reference
+
+| Environment variable | Required? | Meaning |
+| --- | --- | --- |
+| `VPX_TABLES_ROOT` | Yes | Existing local table directory; all table requests are rooted here. |
+| `VPXTOOL_PATH` | Yes for MCP | Absolute trusted executable path. |
+| `VPX_ASSETS_ROOT` | For external media/OBJ | Existing local directory for reviewed external files. |
+| `VPX_OUTPUT_ROOT` | For writes or backup inspection | Existing directory disjoint from tables and assets. Holds copy outputs, approval records or source backups. |
+| `VPX_ENABLE_WRITES` | Local CLI apply only | Set to the exact string `1` for approval/apply/discard. Not the MCP source-write flag. |
+| `VPX_ENABLE_MCP_WRITES` | MCP writes only | Must be `1` together with the next flag. |
+| `VPX_ENABLE_SOURCE_WRITES` | MCP writes only | Must be `1` together with the previous flag. |
+
+Leave all write flags unset for initial inspection. Providing an asset or output root does not enable writes by itself. Restart the client/server after configuration changes. Use forward-slash relative paths in requests, e.g. `projects/Development.vpx`; no drive letters, absolute paths, traversal or wildcard paths.
+
+## 5. Verify the connection
+
+Ask the client to call these tools in order. The JSON below shows tool arguments, not shell commands.
+
+| Tool | Arguments | Expected result |
+| --- | --- | --- |
+| `vpx_version` | `{}` | VPXTool version command report |
+| `vpx_list_tables` | `{"limit":20}` | Relative paths and file sizes |
+| `vpx_get_write_capabilities` | `{}` | Source writes disabled by default |
+| `vpx_table_summary` | `{"path":"Development.vpx"}` | Stored format, counts and metadata |
+| `vpx_get_table_fingerprint` | `{"path":"Development.vpx"}` | Exact file SHA-256 and size |
+| `vpx_verify_table` | `{"path":"Development.vpx"}` | Integrity report; not a gameplay test |
+
+If tools are missing, inspect the client connection status and confirm it launched the new executable, not an old copy. The merged PR #5 tool inventory contains 96 names.
+
+## 6. Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Server exits on startup | Existing tables root, absolute VPXTool path, correct executable architecture and permissions; on Windows use a native EXE. |
+| No tables listed | File extension, folder permissions and discovery depth/result limits. |
+| Table not found | Use the exact relative path from discovery, not a full path. Check that the canonical target is inside the root. |
+| CLI report has nonzero exit | Audit, verify and comparison may report a diagnostic nonzero exit; inspect status, stdout and stderr. |
+| Tool busy or timed out | Reduce page size or workload, wait for active workers to complete, check client timeout and try a smaller trusted table. Do not blindly retry writes. |
+| Media/OBJ rejected | Set the asset root and inspect the input; format, size, extension and layout restrictions apply. |
+| Write is disabled | Expected by default. Follow [reviewed writes](WRITES_AND_RECOVERY.md) only when you deliberately want to enable editing. |
+| Plan stale or record unsupported | Re-read the source, refresh the expected values and regenerate. Do not edit hashes or bypass canonical-record guards. |
+
+The MCP server must run on a host with filesystem access to the tables. A cloud-only client cannot reach a local PinCab by default. Do not expose the server or its write permissions to untrusted remote clients.
+
+Continue to the [how-to guide](HOW_TO.md).

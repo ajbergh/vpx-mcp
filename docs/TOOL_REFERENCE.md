@@ -1,0 +1,161 @@
+# MCP tool reference
+
+All **96 tools** registered in `src/server.rs` at the merged PR #5 baseline. Descriptions below are based on the registered tool annotations, with outdated scope wording reconciled to the current implementation. The live MCP `tools/list` input schemas are authoritative, including exact nested fields and enum values. See [How-to](HOW_TO.md) for concrete requests and [Capabilities](CAPABILITIES.md) for allowlists and limits.
+
+## Request conventions
+
+- Tool arguments are JSON objects. A question mark in this reference denotes an optional field, not a literal key suffix.
+- Table paths are relative to VPX_TABLES_ROOT; external media and OBJ paths are relative to VPX_ASSETS_ROOT.
+- Object and asset indices are zero-based and revision-local; script lines start at 1. Pagination uses returned cursors and the same unchanged source/filters.
+- Planners return complete review manifests; validators take the exact object as `plan`. Only the three named publication tools below can write user tables when enabled.
+- Native calls return typed structured JSON; VPXTool adapter calls return a command report (command, exit_code, exit_success, status, stdout, stderr, truncated, json). Diagnostic nonzero exit codes require interpretation; parsed JSON can be null.
+- `vpx_create_table` is write-capable/non-overwriting; `vpx_apply_source_edit` and `vpx_restore_backup` are destructive. All other tools are read-only with respect to user tables, although sequence previews use private temporary files.
+
+## Discovery and core inspection
+
+| Tool | Arguments | Purpose |
+| --- | --- | --- |
+| `vpx_version` | `{}` | Check the configured VPXTool executable version. |
+| `vpx_list_tables` | `max_depth?, limit?` | Discover VPX files in the configured local table root; returns relative paths and file sizes. |
+| `vpx_table_summary` | `path` | Structured native table summary: metadata, stored counts, lock state and script size. No media decoding. |
+| `vpx_get_table_fingerprint` | `path` | Compute streaming SHA-256 and size of a source VPX for read-only change planning. Does not verify VPX integrity. |
+| `vpx_get_table_info` | `path` | Read embedded table metadata. |
+| `vpx_get_game_data` | `path` | Inspect global table settings. |
+| `vpx_get_rom_name` | `path` | Identify the table ROM name when available. |
+| `vpx_list_contents` | `path` | List paths in the extracted-table representation without extracting files. |
+| `vpx_verify_table` | `path` | Check VPX signature or MAC integrity. Does not prove runtime compatibility. |
+| `vpx_audit_table` | `path` | Report consistency and script findings; inspect exit status and output. |
+| `vpx_optimize_preview` | `path` | Preview optimization via forced dry-run; does not rewrite the table. |
+
+## Objects, geometry and meshes
+
+| Tool | Arguments | Purpose |
+| --- | --- | --- |
+| `vpx_find_game_items` | `path, query?` | Find game items by name, type or exact asset reference, with structured metadata and file-order pagination. No media payloads returned. |
+| `vpx_get_game_item` | `path, index` | Read one game item's structured metadata and image/material/group references by zero-based file index. |
+| `vpx_get_object_properties` | `path, index` | Inspect selected type-specific stored geometry, physics, rendering, flags and asset names of a game item by file index. Supported: flipper, bumper, light, flasher, primitive, kicker, ramp, wall, plunger and trigger. Never returns meshes or full drag-point arrays. |
+| `vpx_get_editable_properties` | `path, index` | List finite stored numeric properties supported by the editor for one object, current values, policy bounds and exact BIFF record eligibility. Read-only; does not authorize writes. |
+| `vpx_get_control_points` | `path, index, start?, limit?` | Read a bounded page of stored control points for walls, ramps, rubbers, triggers, lights or flashers. Returns coordinates, smoothing, texture/slingshot flags and source fingerprint; no generated mesh. Read-only. |
+| `vpx_get_primitive_mesh` | `path, query` | Inspect an existing primitive base mesh by index and exact name; optional source hash and bounded vertex/triangle pages. Returns native bounds, hashes and index topology diagnostics. No animation decoding, export files or runtime validation. Read-only. |
+| `vpx_get_primitive_obj_page` | `path, query` | Return a bounded read-only OBJ text page for a static primitive base mesh. Requires exact source SHA-256 and part vertices or triangles; concatenate all vertex pages then triangle pages. No filesystem output, material library, animation or runtime execution. |
+| `vpx_list_game_items` | `path` | List table elements and their references. |
+
+## Assets, materials, collections and settings
+
+| Tool | Arguments | Purpose |
+| --- | --- | --- |
+| `vpx_collection_catalog` | `path, start_index?, limit?` | List collections with member counts and event/group flags; follow next_index for more rows. |
+| `vpx_get_collection_members` | `path, collection_index, start_index?, limit?` | Read ordered collection members by collection index, with pagination. Member names are stored references, not validated objects. |
+| `vpx_image_catalog` | `path, query?` | Structured embedded image metadata: stored dimensions, import extension, linked state and inline payload sizes. No image bytes returned. |
+| `vpx_sound_catalog` | `path, query?` | Structured sound metadata: payload sizes, stored routing, offsets and WAV headers when applicable. No audio bytes returned. |
+| `vpx_material_catalog` | `path, query?` | Paginated native rendering material catalog. Reports modern or legacy storage, not runtime rendering behavior. |
+| `vpx_physics_material_catalog` | `path, query?` | Paginated physics material catalog: stored elasticity, falloff, friction and scatter. Reports modern or legacy storage. |
+| `vpx_get_table_settings` | `path` | Structured stored playfield dimensions, physics profile and global settings. Does not resolve runtime INI overrides. |
+| `vpx_inspect_replacement_asset` | `path (asset-relative)` | Inspect a replacement PNG, JPEG or canonical PCM WAV under explicitly configured VPX_ASSETS_ROOT. Returns format metadata and SHA-256, not media bytes. No table write. |
+| `vpx_inspect_mesh_asset` | `path (asset-relative)` | Inspect a bounded self-contained triangulated OBJ under VPX_ASSETS_ROOT. Requires positive v/vt/vn indices and finite unit normals. Returns native vertex/index hashes, counts and bounds; never follows material libraries or external files. Read-only. |
+| `vpx_list_images` | `path` | List embedded image assets. |
+| `vpx_list_sounds` | `path` | List embedded sound assets. |
+| `vpx_list_materials` | `path` | List table materials. |
+| `vpx_list_collections` | `path` | List object collections. |
+
+## Script and dependency analysis
+
+| Tool | Arguments | Purpose |
+| --- | --- | --- |
+| `vpx_read_script_page` | `path, start_line?, limit?` | Read embedded VBScript by numbered page; continue with next_line. Does not execute scripts. |
+| `vpx_search_script` | `path, query (string), start_line?, limit?` | Search script text using ASCII case-insensitive literal matching. May match comments and strings; follow next_line. |
+| `vpx_get_script` | `path` | Read embedded VBScript as text. Never executes the script. |
+| `vpx_list_script_functions` | `path, query?` | Inventory lexical VBScript Sub, Function and Property declarations with source lines. Not a semantic parser. |
+| `vpx_analyze_event_handlers` | `path, query?` | Identify lexical VBScript event-handler candidates and correlate owner prefixes with stored table, object and collection names. No runtime binding validation. |
+| `vpx_analyze_script_dependencies` | `path, query?` | Find lexical dependency hints in VBScript: COM activation, sound/music, DOF, LoadVPM, external scripts and dynamic code. Reports only simple literal arguments when recognized; not a semantic analysis. |
+| `vpx_audit_structured` | `path, query?` | Run the pinned VPin structured consistency audit, including AST-based VBScript diagnostics. Filter by scope, severity and code. Findings are not proof of runtime correctness; never executes script. |
+| `vpx_get_dependency_graph` | `path, query?` | Paginated static graph of selected table, object and collection stored-name references. Not a complete script or runtime dependency graph. |
+| `vpx_get_unified_dependency_graph` | `path, query?` | Combine stored table references and lexical VBScript event, explicit member receiver, literal sound, COM, music/file and DOF evidence. Filter related_name for one-hop impact review. Not a runtime resolver. |
+| `vpx_find_asset_references` | `path, query?` | Reverse lookup of stored references by exact target_name in query; optionally filter target_kind. ASCII case-insensitive. |
+| `vpx_find_missing_references` | `path, query?` | Find explicit stored references with no match in the selected catalog. Candidates for review, not proof of runtime failures; excludes unavailable catalogs. |
+| `vpx_find_script_references` | `path, query?` | Find lexical script reference candidates for an exact target_name; includes event-owner, receiver and selected literal API evidence. Not exhaustive semantic references. |
+
+## Revision comparisons
+
+| Tool | Arguments | Purpose |
+| --- | --- | --- |
+| `vpx_compare_native` | `original, modified, query?` | Compare two VPX files by exact non-MAC stream hashes, decoded script fingerprints/first differing line and selected stored table settings. Paginated changed stream slots, not stable object identity or a full semantic diff. Read-only. |
+| `vpx_compare_objects` | `original, modified, query?` | Compare game items by unique ASCII-case-insensitive stored name and exact stream fingerprints. Reports added, removed, modified, moved-only, ambiguous and optionally unchanged groups; duplicate names are never paired. Not a runtime or field-level semantic diff. |
+| `vpx_compare_assets` | `original, modified, query?` | Compare named images and sounds in two tables, using unique case-insensitive names within each kind and exact stored stream fingerprints. Duplicate names remain ambiguous. No payloads returned. |
+| `vpx_compare_object_fields` | `original, modified, name, query?` | Compare selected decoded geometry, physics, rendering, flags, mesh metadata and references for one uniquely named object in two VPX tables. Returns paginated changed fields and raw stream fingerprints. Duplicate names refused; unsupported, truncated or null fields limit coverage. Read-only. |
+| `vpx_compare_tables` | `original, modified` | Compare two VPX tables semantically. A nonzero exit may indicate differences; review the report. |
+
+## Property, script and reference planning
+
+| Tool | Arguments | Purpose |
+| --- | --- | --- |
+| `vpx_plan_script_edit` | `path, edit` | Preview one exact unique VBScript fragment replacement, bound to an expected source SHA-256. Returns a stateless manifest; no files modified, no apply authorization or runtime validation. |
+| `vpx_plan_full_script` | `path, edit` | Preview initialization of an empty script or exact whole-script replacement. Requires current source SHA-256 and decoded script SHA-256. Old and new scripts limited to 8192 UTF-8 bytes each, bounded manifest. Never executes script; use vpx_validate_change_plan and reviewed apply workflow. |
+| `vpx_validate_change_plan` | `path, plan` | Recompute a read-only script change manifest against the current source; reject stale or modified previews. Does not apply changes or approve execution. |
+| `vpx_plan_property_edit` | `path, edit` | Preview one of 114 allowlisted numeric fields across 13 object types. Requires exact source SHA-256, object index/name and expected stored value. Read-only preview; apply separately through reviewed copy or opt-in source publication. |
+| `vpx_validate_property_plan` | `path, plan` | Recompute a property preview against its source, detecting stale or modified manifests. No property writes or apply authorization. |
+| `vpx_plan_typed_property_edit` | `path, edit` | Preview changing an explicit stored boolean or RGB object field. Values must be JSON booleans or arrays of three bytes. Exact source hash, old value and unique unlocked object required; noncanonical or absent records refused. Read-only. |
+| `vpx_validate_typed_property_plan` | `path, plan` | Recompute a reviewed typed boolean or RGB object property plan against the current source. Read-only. |
+| `vpx_plan_table_property_edit` | `path, edit` | Preview a single global stored physics property change: gravity_internal, friction, elasticity, elastic_falloff, slope_min_deg, slope_max_deg or global_difficulty. Requires exact source SHA-256 and expected f32 value. Read-only. |
+| `vpx_validate_table_property_plan` | `path, plan` | Recompute a global table property preview against the current source. Reject stale or changed manifests. No write or approval authorization. |
+| `vpx_plan_assign_reference` | `path, edit` | Preview assigning an existing uniquely named embedded image, rendering/physics material or named unlocked wall surface to a supported explicit object field (empty surface clears assignment). Requires exact current value and source hash; absent BIFF tags are refused. Read-only. |
+| `vpx_validate_reference_plan` | `path, plan` | Recompute a reviewed image/material reference assignment against current source and catalog. Read-only. |
+| `vpx_plan_table_reference_edit` | `path, edit` | Preview assigning an existing embedded image or rendering material to an explicit table-level reference. Requires exact old reference and source hash, unique exact catalog name, and canonical stored record. Read-only. |
+| `vpx_validate_table_reference_plan` | `path, plan` | Recompute a reviewed table reference assignment against current source and catalog. Read-only. |
+
+## Object and geometry planning
+
+| Tool | Arguments | Purpose |
+| --- | --- | --- |
+| `vpx_plan_create_game_item` | `path, edit` | Preview appending a new default flipper, bumper, kicker, light, plunger, spinner, gate or primitive at a finite playfield position. Requires a unique script-friendly stored name and matching source fingerprint; supported format version and canonical item slots only. No automatic script wiring, materials, collection membership or gameplay certification. Read-only source preview. |
+| `vpx_plan_create_geometry` | `path, edit` | Preview creating a wall polygon, flat ramp path, rubber loop, ordinary flasher polygon or invisible trigger polygon from bounded XY control points. Checks dimensions, playfield bounds and control segment intersections; no runtime mesh or gameplay certification. Validate with vpx_validate_game_item_plan. Read-only. |
+| `vpx_plan_duplicate_game_item` | `path, edit` | Preview duplicating a configured flipper, bumper, kicker, plunger, spinner, gate, playfield light (including supported shaped lights), primitive, wall, ramp, rubber, ordinary playfield flasher or invisible polygon trigger in an empty-script table. Changes only clone name and XY center or translates every geometry point from the first-point anchor (or stored trigger/light center); original stream and other bytes preserved. Grouped or collected originals refused. Use existing item-plan validation and reviewed apply workflow. |
+| `vpx_validate_game_item_plan` | `path, plan` | Recompute a reviewed append-only object creation manifest. Checks exact source, generated stream fingerprint, count and name uniqueness. Read-only. |
+| `vpx_plan_remove_game_item` | `path, edit` | Preview removing only the last canonical game-item slot. Requires an empty script, unique unlocked supported object, and no detected collection, group or named surface dependency; walls and flashers have additional name scans. No reindexing. Read-only. |
+| `vpx_validate_remove_game_item_plan` | `path, plan` | Recompute a conservative tail-item removal manifest against the current source. Read-only. |
+| `vpx_plan_control_point_edit` | `path, edit` | Preview selective XY and smoothing changes to existing wall/ramp/rubber/invisible polygon trigger/shaped playfield light/ordinary playfield flasher points, plus ramp Z. Requires canonical nested point records, exact source and point values, unlocked points and valid proposed control geometry. Read-only. |
+| `vpx_plan_control_point_topology` | `path, edit` | Preview inserting or deleting one point, or a batch of 2–16 insert/delete actions with original-list indices, on a supported control polygon/path. Validate the final polygon atomically. Requires unlocked auto-textured non-slingshot points and canonical deleted records. Use existing point-plan validation and reviewed apply. Read-only. |
+| `vpx_validate_control_point_plan` | `path, plan` | Recompute a reviewed control point edit against current source. Read-only. |
+| `vpx_plan_primitive_mesh` | `path, edit` | Preview installation or replacement of a static primitive mesh using a reviewed OBJ under VPX_ASSETS_ROOT. Requires exact source and mesh hashes, target name/index and expected use-mesh flag. Preserves nonmesh records. Animated/playfield/bounded primitives refused. Read-only. |
+| `vpx_validate_primitive_mesh_plan` | `path, plan` | Recompute a reviewed primitive mesh plan against exact source and OBJ input. Read-only. |
+
+## Media, materials and collection planning
+
+| Tool | Arguments | Purpose |
+| --- | --- | --- |
+| `vpx_plan_image_replacement` | `path, edit` | Preview replacement of an existing uniquely named inline PNG/JPEG image by catalog index, with exact source and replacement SHA-256, matching format/dimensions/color/transparency. Read-only MCP preview; a separate reviewed local transaction can apply supported assets. |
+| `vpx_plan_sound_replacement` | `path, edit` | Preview replacement of an existing uniquely named PCM WAV sound by catalog index and source/replacement hashes. Requires matching audio format parameters, records routing; duration may differ. Read-only MCP preview; a separate reviewed local transaction can apply supported assets. |
+| `vpx_validate_asset_plan` | `path, plan` | Recompute a read-only image/sound replacement preview against both current inputs. Rejects stale or modified manifests; no apply authorization. |
+| `vpx_plan_insert_asset` | `path, edit` | Preview inserting a unique named PNG/JPEG image or canonical PCM WAV sound from the configured asset root. Binds exact source and media fingerprints and generated stream. Format 1072 only; no automatic assignment. Read-only. |
+| `vpx_validate_insert_asset_plan` | `path, plan` | Recompute a source-bound image or PCM sound insertion manifest, including input and generated stream hashes. Read-only. |
+| `vpx_plan_remove_asset` | `path, edit` | Preview removing only the last embedded image or sound. Requires empty script, unique exact name, no linked images or unknown items, and no detected stored reference or name occurrence in other streams. Conservative refusal, not proof of runtime dependency absence. Read-only. |
+| `vpx_validate_remove_asset_plan` | `path, plan` | Recompute a reviewed tail asset removal against current source and dependency policy. Read-only. |
+| `vpx_plan_create_material` | `path, edit` | Preview creating a new legacy rendering/physics material in a version-1072 table with canonical legacy material arrays. Binds source and exact GameData changes. Modern/mixed material catalogs refused. Read-only. |
+| `vpx_validate_material_plan` | `path, plan` | Validate a reviewed legacy material append plan by recomputing exact GameData changes. Read-only. |
+| `vpx_plan_modern_material_edit` | `path, edit` | Preview appending or replacing a modern material in a format-1080 table with complete parallel compatibility rows. Omit expected_material to append; supply the complete expected original material to replace without renaming. Noncanonical target records refused. Read-only. |
+| `vpx_validate_modern_material_plan` | `path, plan` | Recompute a reviewed modern material append or replacement against exact source bytes. Read-only. |
+| `vpx_plan_collection_edit` | `path, edit` | Preview appending a collection or replacing its exact ordered membership and event/group flags without renaming. Requires empty script, exact source and canonical target, unique unlocked member objects. Read-only. |
+| `vpx_validate_collection_plan` | `path, plan` | Recompute a reviewed collection edit against the exact current source. Read-only. |
+
+## Transactions, publication and recovery
+
+| Tool | Arguments | Purpose |
+| --- | --- | --- |
+| `vpx_plan_batch` | `path, operations` | Compose 2–8 validated same-source previews into an ordered batch, including typed, reference, point, multiple item/media appends, one tail item removal, or an exclusive GameData-bound collection/material/table-reference/asset-removal operation. Reject duplicate/exclusive stream conflicts and structural plus script combinations. Each operation has kind and plan. Read-only. |
+| `vpx_validate_batch_plan` | `path, plan` | Recompute an ordered batch preview against its current source and replacement assets. No writes or approval authorization. |
+| `vpx_plan_authoring_sequence` | `path, edit` | Simulate 2–8 ordered typed authoring steps on private temporary VPX copies. Later steps can refer to objects or assets created earlier. Every step binds the original source SHA-256, exact expected values and complete intermediate stream-state evidence. No source or public output writes. Use reviewed apply only after approval. |
+| `vpx_validate_authoring_sequence` | `path, plan` | Repeat the private authoring simulation and verify all ordered reviewed evidence against the exact current source and media inputs. No public writes. |
+| `vpx_get_write_capabilities` | `{}` | Report whether opt-in MCP source writes are enabled and the required confirmation/backup policy. Does not modify files. |
+| `vpx_apply_source_edit` | `path, request` | DESTRUCTIVE: replace the existing source VPX at its current path with a verified reviewed single-operation, independent batch or dependent sequence manifest. Requires explicit host enablement, matching reviewed_plan_id, confirm_source_write=true, current source fingerprint and mandatory retained backup. Close Visual Pinball/editor first. Never executes scripts. An interrupted call may have changed the file; inspect before retrying. |
+| `vpx_create_table` | `path, request` | Create a new empty native VPX in the table root, using the pinned VPin default template. Requires both write flags, valid backup root and confirm_create=true. Single safe filename only, never overwrites any file; no existing source to back up. No runtime execution. |
+| `vpx_list_backups` | `path, query?` | List source-write backup records for an exact relative VPX path in the configured backup root. Paginated metadata only; does not verify bytes or infer publication history. Read-only, available with writes disabled. |
+| `vpx_inspect_backup` | `path, backup_directory` | Inspect one source-write backup: verify original and candidate hashes/MAC, compare current source fingerprint and report restore eligibility. Read-only; not authenticated provenance. |
+| `vpx_restore_backup` | `path, request` | DESTRUCTIVE: restore verified original bytes from a root-bound backup only if the current source still matches that backup's candidate. Both write flags, expected current and backup SHA-256, confirm_restore=true, and mandatory new recovery backup required. Close external editors; inspect before retrying interrupted calls. |
+
+## Planner / validator pairing
+
+Shared validators: both script planners use `vpx_validate_change_plan`; image/sound replacement use `vpx_validate_asset_plan`; default item/geometry creation and duplication use `vpx_validate_game_item_plan`; point value/topology edits use `vpx_validate_control_point_plan`. All other plan families have their corresponding named validator above. Save the full manifest, not a summary or reconstructed JSON.
+
+Apply through [reviewed writes and recovery](WRITES_AND_RECOVERY.md). Do not interpret a plan ID as an approval credential.
+
+[Documentation index](README.md)

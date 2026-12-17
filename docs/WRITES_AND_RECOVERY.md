@@ -1,0 +1,181 @@
+# Reviewed writes, backups and recovery
+
+VPX MCP is read-only by default. There are two separate publication modes: a local operator-controlled copy workflow and an explicitly enabled MCP source-write workflow. The latter replaces the selected VPX. Begin with a disposable table and close Visual Pinball and other editors before modifying it.
+
+## Choose the right publication mode
+
+| Mode | Source modified? | Enablement | Destination |
+| --- | --- | --- | --- |
+| Inspect / plan / validate | No | None | No public output; sequences can simulate privately |
+| Local copy approval | No | VPX_ENABLE_WRITES=1 | New filename under disjoint VPX_OUTPUT_ROOT |
+| MCP source replacement | Yes | Both MCP write flags + disjoint VPX_OUTPUT_ROOT | Original path with mandatory retained backup |
+| MCP create table | Creates a new file only | Both MCP write flags + disjoint VPX_OUTPUT_ROOT | New safe filename at table root |
+| MCP restore | Yes | Both MCP write flags + disjoint VPX_OUTPUT_ROOT | Existing source; retains a recovery backup |
+
+Use the copy workflow first. Enable source replacement only for trusted clients with suitable permission settings. MCP hints and request confirmation are **not an authenticated human approval system**.
+
+## Common planning and review
+
+1. Obtain the current source SHA-256 with `vpx_get_table_fingerprint`. Inspect actual object/asset indices, exact names, values and eligibility.
+2. Generate the appropriate planner request. Do not guess old values or reuse indices from another revision.
+3. Review the entire returned manifest: source path/fingerprint, target, exact old/new values, external inputs, ordered evidence and plan ID. Ask the assistant to summarize the proposed change, but save the original JSON object, not its summary or a wrapper around it.
+4. Recompute using the matching validator from the [tool reference](TOOL_REFERENCE.md). A validation error blocks publication. Regenerate against the new source if stale.
+5. Explicitly approve the chosen publication mode. The field `apply_enabled:false` is normal in preview manifests; it does not mean that a separate, explicitly authorized apply is impossible.
+6. After publication verify the receipt, inspect target values, compare revisions and run integrity/static diagnostics. Keep backups and receipts private.
+
+Plan IDs are deterministic content fingerprints, not signatures, credentials or persistent approvals. Preview is not a runtime check.
+
+## A. Publish a separate edited VPX copy (recommended first)
+
+This uses the local CLI, **not** an MCP tool. Keep the source, destination and optional media roots disjoint and existing. Save the exact reviewed manifest as `reviewed-plan.json` outside the source folder. Use a new destination filename with .vpx extension.
+
+### Windows PowerShell
+
+Run from the cloned repository:
+
+```powershell
+$env:VPX_TABLES_ROOT = 'D:/VPX-Development/Tables'
+$env:VPX_OUTPUT_ROOT = 'D:/VPX-Development/EditedTables'
+# Only if the plan uses external media or OBJ:
+$env:VPX_ASSETS_ROOT = 'D:/VPX-Development/Media'
+$env:VPX_ENABLE_WRITES = '1'
+
+$plan = Get-Content .\reviewed-plan.json -Raw | ConvertFrom-Json
+$approval = .\target\release\vpx-mcp.exe --approve-reviewed-plan .\reviewed-plan.json Development-edited.vpx $plan.plan_id 600 | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or -not $approval.transaction_id) { throw 'Approval failed' }
+
+# Review approval before running:
+.\target\release\vpx-mcp.exe --apply-transaction $approval.transaction_id
+Remove-Item Env:VPX_ENABLE_WRITES
+
+.\target\release\vpx-mcp.exe --transaction-status $approval.transaction_id
+.\target\release\vpx-mcp.exe --inspect-transaction $approval.transaction_id
+```
+
+### Linux/macOS shell
+
+Run from the cloned repository; supply the exact reviewed plan ID manually (no additional JSON CLI dependency required):
+
+```sh
+export VPX_TABLES_ROOT="/absolute/path/to/tables"
+export VPX_OUTPUT_ROOT="/absolute/path/to/edited-tables"
+# Optional, for external media/OBJ:
+export VPX_ASSETS_ROOT="/absolute/path/to/media"
+export VPX_ENABLE_WRITES=1
+
+./target/release/vpx-mcp --approve-reviewed-plan reviewed-plan.json Development-edited.vpx ACTUAL_REVIEWED_PLAN_ID 600
+
+# Read the returned transaction_id and review the approval:
+./target/release/vpx-mcp --apply-transaction ACTUAL_TRANSACTION_ID
+unset VPX_ENABLE_WRITES
+
+./target/release/vpx-mcp --transaction-status ACTUAL_TRANSACTION_ID
+./target/release/vpx-mcp --inspect-transaction ACTUAL_TRANSACTION_ID
+```
+
+Replace placeholders and stop if any command fails. The output directory must already exist. Approval TTL is 1–3600 seconds, checked before claim and final publication. Approvals bind canonical roots, destination and exact manifest; asset-containing plans bind the asset root. No overwrite of an existing output is allowed. The old `--apply-reviewed-plan` option is retired.
+
+### Persistent transactions and cancellation
+
+The CLI stores records under `VPX_OUTPUT_ROOT/.vpx-mcp-transactions`. Records may include scripts or source identifiers. Keep them private and retain them to prevent replay.
+
+- `--transaction-status ID` reports recorded state (no write opt-in required).
+- `--inspect-transaction ID` checks source/destination and available candidate/receipt evidence (no write opt-in required).
+- `--discard-transaction ID` consumes an unclaimed approval; requires VPX_ENABLE_WRITES=1.
+- `--apply-transaction ID` consumes one approval. A failed, discarded or interrupted claim must not be automatically retried.
+
+A cooperating create-new claim file permits one consumer. The local CLI has no hard process deadline. Publication and status logging are not crash-atomic; a claim without outcome is `claimed_outcome_unknown`. Inspect the destination and its fingerprints rather than assuming a missing receipt means no publication.
+
+## B. Enable MCP source editing (optional)
+
+Configure your MCP client to launch the server with both write flags and a disjoint, existing backup root. Example Codex configuration:
+
+```toml
+[mcp_servers.vpx]
+command = 'C:\Tools\vpx-mcp\target\release\vpx-mcp.exe'
+[mcp_servers.vpx.env]
+VPX_TABLES_ROOT = 'D:\VPX-Development\Tables'
+VPXTOOL_PATH = 'C:\Tools\vpxtool.exe'
+VPX_OUTPUT_ROOT = 'D:\VPX-Development\Backups'
+VPX_ENABLE_MCP_WRITES = '1'
+VPX_ENABLE_SOURCE_WRITES = '1'
+VPX_ASSETS_ROOT = 'D:\VPX-Development\Media'
+```
+
+Omit VPX_ASSETS_ROOT if not using external inputs. Adjust paths and restart the client. Check `vpx_get_write_capabilities` and confirm `source_writes_enabled:true`. Do not set the local CLI write flag as a substitute for the two MCP flags.
+
+### Apply one reviewed manifest
+
+After review/validation and your explicit approval, call `vpx_apply_source_edit`. Example request shape:
+
+```json
+{
+  "path":"Development.vpx",
+  "request":{
+    "plan":{},
+    "reviewed_plan_id":"<exact returned plan_id>",
+    "confirm_source_write":true
+  }
+}
+```
+
+**Replace the empty plan object with the entire actual returned manifest**. This is a template, not a valid plan as written. Do not hand-edit the contents or supply a quoted JSON string. Single operations, eligible independent batches and dependent sequences use the same endpoint.
+
+On success, retain the receipt including `backup_directory`, original and updated fingerprints. Re-read the changed file and compare to the intended result. A later plan must use the new SHA-256. Do not blindly replay.
+
+### What happens internally?
+
+The source writer uses a cooperating per-file exclusive marker, refuses unsupported aliases/read-only source paths, validates the exact manifest, and retains original and candidate copies with prepublication evidence under the output root. The underlying copy engine verifies selective byte changes, expected unrelated streams, typed readback, MAC and AST parser status as appropriate to the operation. It then stages an adjacent replacement file and publishes at the source path without a truncate fallback.
+
+Source replacement is experimental and does not provide race-free compare-and-swap, full metadata/ACL preservation, hostile-local-filesystem defense or crash-proof durability. Backups, candidates and temporary stages need disk space. Keep external editors closed, and do not enable this for untrusted clients or files.
+
+## C. Create a new empty table
+
+With the MCP flags and backup root enabled, call `vpx_create_table`:
+
+```json
+{"path":"NewTable.vpx","request":{"confirm_create":true}}
+```
+
+Use a single safe root filename. It creates a minimal version-1072 table without overwrite and verifies it. No existing file is replaced, so there is no original backup. This is not a playable game by itself. Use the [authoring guide](HOW_TO.md) to populate it.
+
+## D. Inspect and restore a source backup
+
+Backup inspection is read-only and works with the output root configured even if write flags are disabled.
+
+1. `vpx_list_backups` with `{"path":"Development.vpx","query":{"limit":20}}` lists recorded source revisions.
+2. `vpx_inspect_backup` with `{"path":"Development.vpx","backup_directory":"<returned backup directory>"}` checks original/candidate SHA-256, MAC, current source relation and eligibility.
+3. Review evidence. A record is prepublication evidence, not a guarantee that the write completed. The current file must exist and match the candidate for automated restore.
+4. Enable both MCP write flags only if you explicitly want to restore. Call `vpx_restore_backup`:
+
+```json
+{
+  "path":"Development.vpx",
+  "request":{
+    "backup_directory":"<returned backup directory>",
+    "expected_current_sha256":"<current candidate SHA-256>",
+    "expected_backup_sha256":"<verified original SHA-256>",
+    "confirm_restore":true
+  }
+}
+```
+
+Restore refuses a stale, mismatched, corrupt or unbound backup. It stages a verified replacement and creates a fresh backup of the revision being replaced. This new record can support a deliberate redo when eligible. Verify the resulting source fingerprint; keep both records. No arbitrary historical overwrite, missing-source restore or automatic deletion is provided.
+
+Backup directories contain at least the retained original/candidate VPX copies and prepublication evidence. Do not store them in a public directory or commit them. Preserve your independent offline backups as well.
+
+## E. Handle interruptions and failures
+
+| Situation | Safe response |
+| --- | --- |
+| Validation rejects a stale source | Inspect again, regenerate and review; do not alter fingerprints. |
+| Source write times out or connection drops | Treat outcome as unknown; get current fingerprint, list and inspect backups, compare original/candidate/current. |
+| Source lock remains | Check for an active process or external editor; inspect evidence before any manual lock cleanup. Never remove a live marker. |
+| CLI approval claimed, no outcome | Run status and inspect. Verify candidate/destination evidence; do not retry the consumed transaction. |
+| Output already exists | Choose a new filename and fresh approval. Do not overwrite it. |
+| Backup does not match current revision | Do not force a restore; preserve all revisions and inspect manually. |
+| AST parser error or unsupported record | Investigate the original and proposed data. Do not bypass validation to get a write through. |
+
+Disable the two MCP write flags and restart when you no longer need source editing. Keep the backup root configured for read-only history inspection if desired.
+
+See [security policy](../SECURITY.md) for trust assumptions and [development/testing](DEVELOPMENT.md) for regression coverage.
