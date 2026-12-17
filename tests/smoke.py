@@ -293,6 +293,80 @@ def check_external_asset_inspection(server, vpxtool):
     print('PASS: asset inspection, media validation, root confinement and unchanged files')
 
 
+def check_source_write(server, vpxtool):
+    """Exercise disabled-by-default and explicitly enabled source writes."""
+    with tempfile.TemporaryDirectory(prefix='source-write-smoke-') as directory:
+        base = pathlib.Path(directory)
+        root = base / 'source'
+        backups = base / 'backups'
+        root.mkdir()
+        backups.mkdir()
+        table = root / 'Source.vpx'
+        subprocess.run([vpxtool, 'new', str(table)], check=True, timeout=120)
+        before = digest(table)
+        env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPX_OUTPUT_ROOT': str(backups),
+               'VPXTOOL_PATH': vpxtool}
+        for key in ('VPX_ENABLE_MCP_WRITES', 'VPX_ENABLE_SOURCE_WRITES'):
+            env.pop(key, None)
+        def connect(environment):
+            c = Client(server, environment)
+            init = c.request('initialize', {'protocolVersion': '2025-11-25',
+                'capabilities': {}, 'clientInfo': {'name': 'source-write-smoke', 'version': '1'}})
+            assert 'result' in init, init
+            c.send({'method': 'notifications/initialized'})
+            return c
+        client = connect(env)
+        try:
+            assert not client.call('vpx_get_write_capabilities', {})['source_writes_enabled']
+            tools = client.request('tools/list', {})['result']['tools']
+            writer = next(t for t in tools if t['name'] == 'vpx_apply_source_edit')
+            assert writer['annotations']['readOnlyHint'] is False
+            assert writer['annotations']['destructiveHint'] is True
+            old = client.call('vpx_get_table_settings', {'path': table.name})['friction']
+            new = 0.25 if old != 0.25 else 0.5
+            plan = client.call('vpx_plan_table_property_edit', {'path': table.name, 'edit': {
+                'expected_source_sha256': before, 'property': 'friction',
+                'expected_value': old, 'new_value': new}})
+            request = {'path': table.name, 'request': {'plan': plan,
+                'reviewed_plan_id': plan['plan_id'], 'confirm_source_write': True}}
+            client.call('vpx_apply_source_edit', request, expect_error=True)
+            assert digest(table) == before and not list(backups.iterdir())
+        finally:
+            client.close()
+        half_enabled = {**env, 'VPX_ENABLE_MCP_WRITES': '1'}
+        client = connect(half_enabled)
+        try:
+            assert not client.call('vpx_get_write_capabilities', {})['source_writes_enabled']
+            client.call('vpx_apply_source_edit', request, expect_error=True)
+        finally:
+            client.close()
+        enabled = {**half_enabled, 'VPX_ENABLE_SOURCE_WRITES': '1'}
+        client = connect(enabled)
+        try:
+            caps = client.call('vpx_get_write_capabilities', {})
+            assert caps['source_writes_enabled'] and caps['backup_required']
+            denied = {**request, 'request': {**request['request'], 'confirm_source_write': False}}
+            client.call('vpx_apply_source_edit', denied, expect_error=True)
+            wrong = {**request, 'request': {**request['request'], 'reviewed_plan_id': '0' * 64}}
+            client.call('vpx_apply_source_edit', wrong, expect_error=True)
+            assert digest(table) == before and not list(backups.iterdir())
+            receipt = client.call('vpx_apply_source_edit', request)
+            assert receipt['source_replaced'] and receipt['candidate_verified']
+            assert receipt['original']['sha256'] == before and receipt['updated']['sha256'] == digest(table)
+            backup = backups / receipt['backup_directory']
+            assert digest(backup / 'original.vpx') == before
+            assert digest(backup / 'candidate.vpx') == digest(table)
+            assert (backup / 'prepublication.json').is_file()
+            assert client.call('vpx_get_table_settings', {'path': table.name})['friction'] == new
+            client.call('vpx_apply_source_edit', request, expect_error=True)
+            assert digest(table) == receipt['updated']['sha256']
+            assert set(root.iterdir()) == {table}
+            assert set(backups.iterdir()) == {backup}
+        finally:
+            client.close()
+    print('PASS: source write opt-in, destructive annotation, mandatory backup, readback and stale-plan refusal')
+
+
 def main():
     parser = argparse.ArgumentParser()
     binary = 'vpx-mcp.exe' if os.name == 'nt' else 'vpx-mcp'
@@ -461,6 +535,7 @@ def main():
     print('PASS: MCP handshake, 53 tools, path checks, worker failure recovery, and unchanged fixture hashes')
     check_local_apply(server, vpxtool)
     check_external_asset_inspection(server, vpxtool)
+    check_source_write(server, vpxtool)
     from copy_regression import global_copy_check
     with tempfile.TemporaryDirectory(prefix='global-copy-smoke-') as directory:
         fixture = pathlib.Path(directory) / 'source.vpx'
