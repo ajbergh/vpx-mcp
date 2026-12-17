@@ -196,6 +196,8 @@ fn duplicate_stream(path:&Path,index:usize,expected_name:&str,name:&str,x:f32,y:
         GameItemEnum::Plunger(v)=>(Kind::Plunger,(v.center.x,v.center.y)),
         GameItemEnum::Spinner(v)=>(Kind::Spinner,(v.center.x,v.center.y)),
         GameItemEnum::Gate(v)=>(Kind::Gate,(v.center.x,v.center.y)),
+        GameItemEnum::Light(v) if v.drag_points.is_empty()=>(Kind::Light,(v.center.x,v.center.y)),
+        GameItemEnum::Primitive(v)=>(Kind::Primitive,(v.position.x,v.position.y)),
         GameItemEnum::Wall(v) if !v.drag_points.is_empty()=>(Kind::Wall,(v.drag_points[0].x,v.drag_points[0].y)),
         GameItemEnum::Ramp(v) if !v.drag_points.is_empty()=>(Kind::Ramp,(v.drag_points[0].x,v.drag_points[0].y)),
         GameItemEnum::Rubber(v) if !v.drag_points.is_empty()=>(Kind::Rubber,(v.drag_points[0].x,v.drag_points[0].y)),
@@ -207,6 +209,8 @@ fn duplicate_stream(path:&Path,index:usize,expected_name:&str,name:&str,x:f32,y:
     let renamed=crate::item_patch::wide_string(&raw,b"NAME",expected_name,name)?;
     let result=if matches!(kind,Kind::Wall|Kind::Ramp|Kind::Rubber){
         crate::geometry_edit::translate(&renamed,x,y,(data.left,data.right,data.top,data.bottom))?
+    }else if let GameItemEnum::Primitive(v)=item{
+        crate::item_patch::position_xy(&renamed,(v.position.x,v.position.y,v.position.z),(x,y))?
     }else{crate::item_patch::center(&renamed,center,(x,y))?};
     if !matches_item(&vpx::gameitem::read(&result)?,kind,name,x,y){bail!("Duplicate typed readback failed");}
     Ok((kind,item.type_name(),result,hash))
@@ -286,6 +290,30 @@ mod tests{
         Ok(())
     }
 
+    #[test]
+    fn primitive_and_pointless_light_duplicate_preserve_nonposition_bytes()->Result<()>{
+        let dir=tempfile::tempdir()?;let path=dir.path().join("source.vpx");
+        vpx::new_minimal_vpx(&path)?;let mut t=vpx::read(&path)?;
+        let mut p=Primitive::default();p.name="OriginalPrimitive".into();
+        p.position.x=100.0;p.position.y=200.0;p.position.z=23.0;p.elasticity=0.7;
+        let mut l=Light::default();l.name="OriginalLight".into();l.center.x=110.0;l.center.y=210.0;
+        l.drag_points.clear();l.intensity=12.0;
+        t.add_game_item(GameItemEnum::Primitive(Box::new(p)));t.add_game_item(GameItemEnum::Light(l));
+        vpx::write(&path,&t)?;let before=change_plan::fingerprint(&path)?;
+        for (index,name) in ["OriginalPrimitive","OriginalLight"].iter().enumerate(){
+            let edit=DuplicateEdit{expected_source_sha256:before.sha256.clone(),index,
+                expected_name:(*name).into(),name:"Clone".into(),x:300.0,y:400.0};
+            let plan=plan_duplicate(&path,"source.vpx",&edit)?;
+            let (_,_,raw)=generate_for_plan(&path,&plan)?;
+            let renamed=crate::item_patch::wide_string(&raw,b"NAME","Clone",name)?;
+            let reversed=if index==0{
+                crate::item_patch::position_xy(&renamed,(300.0,400.0,23.0),(100.0,200.0))?
+            }else{crate::item_patch::center(&renamed,(300.0,400.0),(110.0,210.0))?};
+            assert_eq!(reversed,apply_property::read_item_at(&path,index)?);
+            assert_eq!(validate_plan(&path,"source.vpx",&plan)?.plan_id,plan.plan_id);
+        }
+        assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
+    }
     #[test]
     fn geometry_duplicate_translates_all_points_and_preserves_other_bytes()->Result<()>{
         use crate::geometry::{Shape,Point};

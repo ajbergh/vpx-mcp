@@ -83,6 +83,18 @@ pub(crate) fn center(raw:&[u8],old:(f32,f32),new:(f32,f32))->Result<Vec<u8>>{
     let bytes=|v:(f32,f32)|[v.0.to_le_bytes(),v.1.to_le_bytes()].concat();
     replace(raw,b"VCEN",&bytes(old),&bytes(new))
 }
+/// Primitive VPOS has three f32 coordinates plus four reserved bytes.
+pub(crate) fn position_xy(raw:&[u8],old:(f32,f32,f32),new:(f32,f32))->Result<Vec<u8>>{
+    let r=record(raw,b"VPOS")?;
+    if r.len()!=24{bail!("Unsupported primitive VPOS layout");}
+    let at=r.start+8;
+    let expected=[old.0.to_le_bytes(),old.1.to_le_bytes(),old.2.to_le_bytes()].concat();
+    if raw[at..at+12]!=expected{bail!("Stored primitive position differs from decoded value");}
+    let mut out=raw.to_vec();
+    out[at..at+4].copy_from_slice(&new.0.to_le_bytes());
+    out[at+4..at+8].copy_from_slice(&new.1.to_le_bytes());
+    Ok(out)
+}
 #[cfg(test)]
 mod tests{
     use super::*;

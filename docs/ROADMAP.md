@@ -125,12 +125,14 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4: initial single-copy optimization for numeric-only batches (object and global table f32 edits). Builds cumulative exact expected bytes in memory from the original snapshot, writes each touched stream once, recomputes MAC once, verifies full GameData and all stream hashes, cumulative typed readback and script/parser/slope gates; no partial output on cancellation. Receipt execution_strategy distinguishes this path from existing private intermediate copies. Rust cancellation/no-clobber/cumulative bytes test. CI pending; structural, script and media batches retain the previous engine.
 
+- PR #4: extended exact duplication to primitives and lights without control points (eleven supported types). Primitive VPOS XY patch preserves Z/reserved bytes; point-free light uses VCEN; existing source, dependency and format gates retained. Generated reverse-byte tests. CI pending; custom mesh record compatibility and shaped lights not certified.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.
 - Broaden modern material compatibility, existing material editing and table reference coverage only with preservation evidence.
 - Broader control-point geometry editing (trigger center coupling, insertion/deletion), expanded geometry reference compatibility; broaden collection compatibility and dependency analysis before scripted-table edits.
-- Broader asset removal compatibility (non-tail, material and scripted-table dependency policy), additional trigger/light/primitive duplication, broader mixed structural transactions (multiple removals, collections/assets), single-copy optimization and broader format compatibility.
+- Broader asset removal compatibility (non-tail, material and scripted-table dependency policy), additional trigger and shaped-light duplication, broader mixed structural transactions (multiple removals, collections/assets), single-copy optimization and broader format compatibility.
 
 ## Milestone 3 — Runtime and compatibility
 
