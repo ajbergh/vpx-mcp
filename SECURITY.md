@@ -105,3 +105,5 @@ Sequential replay validates manifest size, schema, source identity, plan ID, cha
 The append-only single-copy path is restricted to independently reviewed compatible item/media appends and numeric edits. It generates reviewed streams against the original source, binds deterministic slot offsets, and verifies the complete cumulative snapshot, parser, MAC, source and media inputs. It does not bypass sequential dependency checks.
 
 Shaped-light geometry support is restricted to playfield lights with valid closed polygons and canonical markerless records. Translation preserves the independent light center offset; point edits do not recenter the light. Backglass coordinate layouts are excluded.
+
+Batch topology changes use original-list indices and exact deletion values, with 2–16 actions and bounded final point count. Retained records remain untouched; geometry and center constraints are checked on the final shape, not a partially applied public state.

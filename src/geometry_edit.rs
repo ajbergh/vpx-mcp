@@ -26,11 +26,25 @@ pub struct Edit{pub expected_source_sha256:String,pub index:usize,pub expected_n
 pub enum Topology{
     Insert{before_index:usize,expected_count:usize,point:Value},
     Delete{point_index:usize,expected_count:usize,expected:Value},
+    /// All indices refer to the original point list. Multiple insertions
+    /// at a boundary retain their declared order.
+    Batch{expected_count:usize,operations:Vec<TopologyOperation>},
+}
+#[derive(Debug,Clone,PartialEq,Serialize,Deserialize,JsonSchema)]
+#[serde(tag="action",rename_all="snake_case",deny_unknown_fields)]
+pub enum TopologyOperation{
+    Insert{before_index:usize,point:Value},
+    Delete{point_index:usize,expected:Value},
 }
 impl Topology{
     fn final_count(&self)->Option<usize>{
         match self{Self::Insert{expected_count,..}=>expected_count.checked_add(1),
-            Self::Delete{expected_count,..}=>expected_count.checked_sub(1)}
+            Self::Delete{expected_count,..}=>expected_count.checked_sub(1),
+            Self::Batch{expected_count,operations}=>{
+                let inserts=operations.iter().filter(|op|matches!(op,TopologyOperation::Insert{..})).count();
+                expected_count.checked_sub(operations.len()-inserts)?.checked_add(inserts)
+            }
+        }
     }
 }
 #[derive(Debug,Clone,PartialEq,Serialize,Deserialize,JsonSchema)]
@@ -163,7 +177,64 @@ fn encoded_point(point:&DragPoint)->Result<Vec<u8>>{
     if decoded!=std::slice::from_ref(point){bail!("Generated point differs from requested value");}
     let r=&ranges[0];Ok(raw[r.start-8..r.end].to_vec())
 }
-/// Splice a single point record without re-encoding any retained point.
+fn batch_topology(raw:&[u8],item:&GameItemEnum,stored:&[DragPoint],ranges:&[Range<usize>],
+    expected_count:usize,operations:&[TopologyOperation])->Result<(Vec<u8>,Vec<DragPoint>)>{
+    use std::collections::{BTreeMap,BTreeSet};
+    if expected_count!=stored.len()||!(2..=16).contains(&operations.len()){
+        bail!("Batch topology requires exact original count and 2–16 operations");
+    }
+    let mut insertions=BTreeMap::<usize,Vec<DragPoint>>::new();
+    let mut deletions=BTreeSet::new();
+    for op in operations{
+        match op{
+            TopologyOperation::Insert{before_index,point}=>{
+                if *before_index>stored.len()||!(-1000.0..=10000.0).contains(&point.z)
+                    ||(!matches!(item,GameItemEnum::Ramp(_))&&point.z!=0.0){
+                    bail!("Invalid batch insertion index or Z");
+                }
+                insertions.entry(*before_index).or_default().push(DragPoint{
+                    x:point.x,y:point.y,z:point.z,smooth:point.smooth,has_auto_texture:true,..Default::default()});
+            }
+            TopologyOperation::Delete{point_index,expected}=>{
+                let point=stored.get(*point_index).context("Batch deletion index out of range")?;
+                if !deletions.insert(*point_index)||!Value::read(point).same(*expected){
+                    bail!("Duplicate or stale batch deletion");
+                }
+                let canonical=encoded_point(point)?;
+                if raw[ranges[*point_index].clone()]!=canonical[8..]{
+                    bail!("Batch deletion would discard noncanonical or unknown point records");
+                }
+            }
+        }
+    }
+    let count=stored.len()-deletions.len()+insertions.values().map(Vec::len).sum::<usize>();
+    if count>128{bail!("Batch topology exceeds point limit");}
+    let first=ranges.first().context("Missing original point section")?;
+    let last=ranges.last().context("Missing original point section")?;
+    let mut out=raw[..first.start-8].to_vec();
+    let mut proposed=Vec::with_capacity(count);
+    for i in 0..=stored.len(){
+        if let Some(points)=insertions.get(&i){
+            let neighbor=&ranges[i.min(ranges.len()-1)];
+            let old_size=u32::from_le_bytes(raw[neighbor.start-8..neighbor.start-4].try_into()?);
+            for p in points{
+                let mut record=encoded_point(p)?;
+                if old_size!=4{
+                    let size=u32::try_from(record.len()-4)?;
+                    record[..4].copy_from_slice(&size.to_le_bytes());
+                }
+                out.extend(record);proposed.push(p.clone());
+            }
+        }
+        if i<stored.len()&&!deletions.contains(&i){
+            let r=&ranges[i];out.extend_from_slice(&raw[r.start-8..r.end]);
+            proposed.push(stored[i].clone());
+        }
+    }
+    out.extend_from_slice(&raw[last.end..]);
+    Ok((out,proposed))
+}
+/// Splice point records without re-encoding any retained point.
 /// Do not remove unknown child bytes or redistribute manual texture/SLNG
 /// semantics. Existing points and metadata remain byte-for-byte intact.
 fn topology_patch(raw:&[u8],item:&GameItemEnum,topology:&Topology)->Result<Vec<u8>>{
@@ -207,6 +278,10 @@ fn topology_patch(raw:&[u8],item:&GameItemEnum,topology:&Topology)->Result<Vec<u
             if raw[r.clone()]!=canonical[8..]{bail!("Deletion would discard noncanonical or unknown point records");}
             proposed.remove(*point_index);
             let mut out=raw[..r.start-8].to_vec();out.extend_from_slice(&raw[r.end..]);out
+        }
+        Topology::Batch{expected_count,operations}=>{
+            let (bytes,points)=batch_topology(raw,item,stored,&ranges,*expected_count,operations)?;
+            proposed=points;bytes
         }
     };
     let coords:Vec<Point>=proposed.iter().map(|p|Point{x:p.x,y:p.y}).collect();
@@ -361,6 +436,38 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,name:&str,p:&Plan,
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn multi_point_topology_validates_final_polygon_and_preserves_retained_records()->Result<()>{
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let mut t=vpx::read(&path)?;
+        let shape=geometry::Shape::Wall{points:vec![Point{x:100.0,y:100.0},Point{x:200.0,y:100.0},
+            Point{x:200.0,y:200.0}],height_bottom:0.0,height_top:50.0,collidable:true};
+        t.add_game_item(shape.item("Triangle"));vpx::write(&path,&t)?;
+        let before=change_plan::fingerprint(&path)?;
+        let old=Value{x:200.0,y:100.0,z:0.0,smooth:false};
+        let new=Value{x:250.0,y:100.0,z:0.0,smooth:false};
+        let e=TopologyEdit{expected_source_sha256:before.sha256.clone(),index:0,expected_name:"Triangle".into(),
+            topology:Topology::Batch{expected_count:3,operations:vec![
+                TopologyOperation::Delete{point_index:1,expected:old},
+                TopologyOperation::Insert{before_index:1,point:new}]}};
+        let raw=apply_property::read_item_at(&path,0)?;
+        let p=plan_topology(&path,"source.vpx",&e)?;
+        let updated=patch(&raw,&p)?;
+        let r1=point_ranges(&raw,true)?;let r2=point_ranges(&updated,true)?;
+        for i in [0,2]{assert_eq!(raw[r1[i].start-8..r1[i].end],updated[r2[i].start-8..r2[i].end]);}
+        let reverse=Topology::Batch{expected_count:3,operations:vec![
+            TopologyOperation::Delete{point_index:1,expected:new},
+            TopologyOperation::Insert{before_index:1,point:old}]};
+        let mut q=p.clone();q.topology=Some(reverse);
+        assert_eq!(patch(&updated,&q)?,raw);
+        let mut bad=e.clone();bad.topology=Topology::Batch{expected_count:3,operations:vec![
+            TopologyOperation::Delete{point_index:1,expected:old},TopologyOperation::Delete{point_index:1,expected:old}]};
+        assert!(plan_topology(&path,"source.vpx",&bad).is_err());
+        apply(src.path(),out.path(),"edited.vpx",&p,|_|Ok(()))?;
+        assert!(matches_plan(&out.path().join("edited.vpx"),&p)?);
+        assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
+    }
     #[test]
     fn shaped_light_edits_preserve_center_and_clone_translates_offset()->Result<()>{
         let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;
