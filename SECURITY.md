@@ -85,3 +85,5 @@ Structural batches permit multiple uniquely named item appends or one tail remov
 Geometry duplication is limited to known canonical wall/ramp/rubber records, empty script, ungrouped/uncollected unlocked source and points, bounded translated control geometry and exact stream fingerprint. No runtime path clearance certification.
 
 Batch media insertion binds independent catalog slot offsets, exact reviewed external media fingerprints and generated stream hashes, rechecks inputs before publication, and preserves the same approved asset-root restrictions.
+
+Full GameData-hash-bound collection/material/reference/removal operations are exclusive of other GameData writers in a batch; asset removal also excludes reference assignment and replacement. Full original/proposed hash evidence is retained rather than ignored on rebase.

@@ -756,7 +756,15 @@ def check_structural_authoring(server, vpxtool):
                 **edit, 'collection': {**spec, 'items': ['Missing']}}}, expect_error=True)
             plan = c.call('vpx_plan_collection_edit', {'path': table.name, 'edit': edit})
             assert c.call('vpx_validate_collection_plan', {'path': table.name, 'plan': plan})['plan_id'] == plan['plan_id']
-            added = apply(plan)
+            row = next(f for f in c.call('vpx_get_editable_properties', {'path': table.name, 'index': 1})['fields']
+                if f['property'] == 'plunger_stroke')
+            value = row['policy_min'] if row['stored_value'] != row['policy_min'] else row['policy_max']
+            property_plan = c.call('vpx_plan_property_edit', {'path': table.name, 'edit': {
+                'expected_source_sha256': before, 'index': 1, 'expected_name': 'Item1',
+                'property': 'plunger_stroke', 'expected_value': row['stored_value'], 'new_value': value}})
+            batch = c.call('vpx_plan_batch', {'path': table.name, 'operations': [
+                {'kind': 'object_property', 'plan': property_plan}, {'kind': 'collection', 'plan': plan}]})
+            added = apply(batch)
             first = digest(table)
             updated = {**spec, 'items': ['Item2', 'Item0'], 'fire_events': True}
             p = c.call('vpx_plan_collection_edit', {'path': table.name, 'edit': {

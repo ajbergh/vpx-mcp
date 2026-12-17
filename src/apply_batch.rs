@@ -80,6 +80,11 @@ pub(crate) fn matches_plan(path:&Path,p:&Plan)->Result<bool> {
                 crate::apply_item::matches_at(path,s,index,count)?
             },
             Operation::ItemRemove(s)=>crate::item_remove::matches_plan(path,s)?,
+            Operation::Collection(s)=>crate::collection_edit::matches_plan(path,s)?,
+            Operation::MaterialAppend(s)=>crate::material_create::matches_plan(path,s)?,
+            Operation::ModernMaterial(s)=>crate::modern_material::matches_plan(path,s)?,
+            Operation::TableReference(s)=>crate::table_reference::matches_plan(path,s)?,
+            Operation::AssetRemove(s)=>crate::asset_remove::matches_plan(path,s)?,
         };
         if !matches {return Ok(false);}
     }
@@ -183,6 +188,38 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,nam
                 equal_intent(s,&b)?;
                 ("item_remove",crate::item_remove::apply(&current,&next,relative,&b,|_|Ok(()))?)
             }
+            Operation::Collection(s)=>{
+                let mut edit=s.edit.clone();edit.expected_source_sha256=hash;
+                let b=crate::collection_edit::plan(&path,relative,&edit)?;
+                let mut adjusted=s.clone();adjusted.edit.expected_source_sha256=edit.expected_source_sha256;
+                equal_intent(&adjusted,&b)?;
+                ("collection",crate::collection_edit::apply(&current,&next,relative,&b,|_|Ok(()))?)
+            }
+            Operation::MaterialAppend(s)=>{
+                let b=crate::material_create::plan(&path,relative,&crate::material_create::Edit{
+                    expected_source_sha256:hash,material:s.material.clone()})?;
+                equal_intent(s,&b)?;
+                ("material_append",crate::material_create::apply(&current,&next,relative,&b,|_|Ok(()))?)
+            }
+            Operation::ModernMaterial(s)=>{
+                let mut edit=s.edit.clone();edit.expected_source_sha256=hash;
+                let b=crate::modern_material::plan(&path,relative,&edit)?;
+                let mut adjusted=s.clone();adjusted.edit.expected_source_sha256=edit.expected_source_sha256;
+                equal_intent(&adjusted,&b)?;
+                ("modern_material",crate::modern_material::apply(&current,&next,relative,&b,|_|Ok(()))?)
+            }
+            Operation::TableReference(s)=>{
+                let b=crate::table_reference::plan(&path,relative,&crate::table_reference::Edit{
+                    expected_source_sha256:hash,field:s.field,expected_value:s.old_reference.clone(),new_value:s.new_reference.clone()})?;
+                equal_intent(s,&b)?;
+                ("table_reference",crate::table_reference::apply(&current,&next,relative,&b,|_|Ok(()))?)
+            }
+            Operation::AssetRemove(s)=>{
+                let b=crate::asset_remove::plan(&path,relative,&crate::asset_remove::Edit{
+                    expected_source_sha256:hash,asset_kind:s.asset_kind,index:s.index,expected_name:s.asset_name.clone()})?;
+                equal_intent(s,&b)?;
+                ("asset_remove",crate::asset_remove::apply(&current,&next,relative,&b,|_|Ok(()))?)
+            }
             Operation::AssetAppend(s)=>{
                 let assets=assets.as_deref().context("Asset root required")?;
                 let b=crate::asset_create::plan_at(&path,relative,assets,&crate::asset_create::Edit{
@@ -240,6 +277,30 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,nam
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn collection_and_object_property_batch_preserves_full_gamedata_hash()->Result<()>{
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let mut t=vpx::read(&path)?;
+        let mut f=vpx::gameitem::flipper::Flipper::default();f.name="Existing".into();f.strength=2200.0;
+        t.add_game_item(vpx::gameitem::GameItemEnum::Flipper(f));vpx::write(&path,&t)?;
+        let before=change_plan::fingerprint(&path)?;
+        let property=Operation::ObjectProperty(property_plan::plan(&path,"source.vpx",&property_plan::Edit{
+            expected_source_sha256:before.sha256.clone(),index:0,expected_name:"Existing".into(),
+            property:property_plan::Property::FlipperStrength,expected_value:2200.0,new_value:2500.0})?);
+        let collection=Operation::Collection(crate::collection_edit::plan(&path,"source.vpx",&crate::collection_edit::Edit{
+            expected_source_sha256:before.sha256.clone(),expected_collection:None,
+            collection:crate::collection_edit::Spec{name:"Flippers".into(),items:vec!["Existing".into()],
+                fire_events:false,stop_single_events:false,group_elements:false}})?);
+        let append=Operation::ItemAppend(crate::item_create::plan(&path,"source.vpx",&crate::item_create::Edit{
+            expected_source_sha256:before.sha256.clone(),kind:crate::item_create::Kind::Kicker,
+            name:"NewKicker".into(),x:100.0,y:200.0})?);
+        assert!(batch_plan::plan_at(&path,"source.vpx",&[append,collection.clone()],None).is_err());
+        let p=batch_plan::plan_at(&path,"source.vpx",&[property,collection],None)?;
+        apply(src.path(),out.path(),None,"result.vpx",&p,|_|Ok(()))?;
+        assert!(matches_plan(&out.path().join("result.vpx"),&p)?);
+        assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
+    }
     #[test]
     fn multiple_appends_bind_order_and_final_slots()->Result<()>{
         let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;

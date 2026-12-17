@@ -18,6 +18,11 @@ pub enum Operation {
     TableProperty(table_plan::Plan),
     Asset(asset_plan::Plan),
     AssetAppend(crate::asset_create::Plan),
+    Collection(crate::collection_edit::Plan),
+    MaterialAppend(crate::material_create::Plan),
+    ModernMaterial(crate::modern_material::Plan),
+    TableReference(crate::table_reference::Plan),
+    AssetRemove(crate::asset_remove::Plan),
     TypedProperty(crate::typed_property::Plan),
     ObjectReference(crate::reference_edit::Plan),
     ControlPoints(crate::geometry_edit::Plan),
@@ -29,16 +34,19 @@ impl Operation {
     pub(crate) fn id(&self)->&str {
         match self { Self::Script(p)=>&p.plan_id,Self::ObjectProperty(p)=>&p.plan_id,
             Self::TableProperty(p)=>&p.plan_id,Self::Asset(p)=>&p.plan_id,Self::AssetAppend(p)=>&p.plan_id,
+            Self::Collection(p)=>&p.plan_id, Self::MaterialAppend(p)=>&p.plan_id, Self::ModernMaterial(p)=>&p.plan_id, Self::TableReference(p)=>&p.plan_id, Self::AssetRemove(p)=>&p.plan_id,
             Self::TypedProperty(p)=>&p.plan_id, Self::ObjectReference(p)=>&p.plan_id, Self::ControlPoints(p)=>&p.plan_id, Self::ItemAppend(p)=>&p.plan_id, Self::ItemRemove(p)=>&p.plan_id }
     }
     fn path(&self)->&str {
         match self { Self::Script(p)=>&p.source_path,Self::ObjectProperty(p)=>&p.source_path,
             Self::TableProperty(p)=>&p.source_path,Self::Asset(p)=>&p.source_path,Self::AssetAppend(p)=>&p.source_path,
+            Self::Collection(p)=>&p.source_path, Self::MaterialAppend(p)=>&p.source_path, Self::ModernMaterial(p)=>&p.source_path, Self::TableReference(p)=>&p.source_path, Self::AssetRemove(p)=>&p.source_path,
             Self::TypedProperty(p)=>&p.source_path, Self::ObjectReference(p)=>&p.source_path, Self::ControlPoints(p)=>&p.source_path, Self::ItemAppend(p)=>&p.source_path, Self::ItemRemove(p)=>&p.source_path }
     }
     fn source(&self)->&Fingerprint {
         match self { Self::Script(p)=>&p.source,Self::ObjectProperty(p)=>&p.source,
             Self::TableProperty(p)=>&p.source,Self::Asset(p)=>&p.source,Self::AssetAppend(p)=>&p.source,
+            Self::Collection(p)=>&p.source, Self::MaterialAppend(p)=>&p.source, Self::ModernMaterial(p)=>&p.source, Self::TableReference(p)=>&p.source, Self::AssetRemove(p)=>&p.source,
             Self::TypedProperty(p)=>&p.source, Self::ObjectReference(p)=>&p.source, Self::ControlPoints(p)=>&p.source, Self::ItemAppend(p)=>&p.source, Self::ItemRemove(p)=>&p.source }
     }
     fn conflict_key(&self)->String {
@@ -53,6 +61,7 @@ impl Operation {
             Self::ControlPoints(p)=>format!("points:{}",p.index),
             Self::ItemAppend(p)=>format!("item_append:{}",p.item_name.to_ascii_lowercase()),
             Self::ItemRemove(_)=>"item_remove".into(),
+            Self::Collection(_)|Self::MaterialAppend(_)|Self::ModernMaterial(_)|Self::TableReference(_)|Self::AssetRemove(_)=>"gamedata_exclusive".into(),
         }
     }
     // New byte-hash-bound object operations require exclusive ownership of
@@ -75,6 +84,11 @@ impl Operation {
             Self::TableProperty(p)=>{table_plan::validate_plan(path,self.path(),p)?;}
             Self::Asset(p)=>{asset_plan::validate_at(path,self.path(),assets.context("Asset root required")?,p)?;}
             Self::AssetAppend(p)=>{crate::asset_create::validate_at(path,self.path(),assets.context("Asset root required")?,p)?;}
+            Self::Collection(p)=>{crate::collection_edit::validate_plan(path,self.path(),p)?;}
+            Self::MaterialAppend(p)=>{crate::material_create::validate_plan(path,self.path(),p)?;}
+            Self::ModernMaterial(p)=>{crate::modern_material::validate_plan(path,self.path(),p)?;}
+            Self::TableReference(p)=>{crate::table_reference::validate_plan(path,self.path(),p)?;}
+            Self::AssetRemove(p)=>{crate::asset_remove::validate_plan(path,self.path(),p)?;}
             Self::TypedProperty(p)=>{crate::typed_property::validate_plan(path,self.path(),p)?;}
             Self::ObjectReference(p)=>{crate::reference_edit::validate_plan(path,self.path(),p)?;}
             Self::ControlPoints(p)=>{crate::geometry_edit::validate_plan(path,self.path(),p)?;}
@@ -126,6 +140,16 @@ pub(crate) fn plan_at(path:&Path,relative:&str,operations:&[Operation],assets:Op
         if added>0&&count as usize+added>10000{bail!("Combined asset count exceeds policy");}
     }
     let structural=append_count+remove_count+asset_appends;
+    // These plans bind the entire original/proposed GameData stream. Until
+    // we can prove cumulative record-level deltas, do not relax their hashes.
+    let exclusive=operations.iter().filter(|o|matches!(o,Operation::Collection(_)|Operation::MaterialAppend(_)
+        |Operation::ModernMaterial(_)|Operation::TableReference(_)|Operation::AssetRemove(_))).count();
+    if exclusive>1||(exclusive>0&&(structural>0||operations.iter().any(|o|matches!(o,Operation::Script(_)|Operation::TableProperty(_))))){
+        bail!("A full GameData hash-bound operation must be the sole GameData writer");
+    }
+    if operations.iter().any(|o|matches!(o,Operation::AssetRemove(_)))&&operations.iter().any(|o|matches!(o,Operation::ObjectReference(_)|Operation::Asset(_))){
+        bail!("Asset removal cannot share a batch with reference assignment or asset replacement");
+    }
     if remove_count>1||(remove_count>0&&append_count>0){bail!("Tail removal cannot be combined with other item structural operations");}
     if append_count>0&&data.gameitems_size as usize+append_count>10000{bail!("Combined item count exceeds policy");}
     if structural>0&&operations.iter().any(|o|matches!(o,Operation::Script(_))){

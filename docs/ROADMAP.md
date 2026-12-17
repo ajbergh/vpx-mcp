@@ -119,6 +119,8 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4: added reviewed asset_append batch category (ten total), supports multiple same-kind images/sounds with per-catalog ordered offsets alongside item appends, exact generated hashes and media fingerprints, final typed slot/count checks, and revalidation of inputs before publication. MCP source batch/restore regression added. CI pending; no new tools.
 
+- PR #4: batch categories expanded to fifteen with collection, legacy/modern material, table reference and tail asset removal. Full GameData-hash-bound operations remain exclusive of other GameData writers; asset removal also excludes reference assignment/media replacement. Exact full hash, nested expected-source rebase only where necessary, cumulative readback retained. Rust collection/property and MCP collection batch/restore coverage. CI pending; multiple GameData writers require a reviewed cumulative delta design.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.
