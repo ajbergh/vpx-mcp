@@ -680,7 +680,7 @@ impl VpxServer {
         self.native_read(req.path, NativeOp::PlanItemAppend(req.edit)).await
     }
 
-    #[tool(description = "Preview selective XY and smoothing changes to existing wall/ramp/rubber/invisible polygon trigger points, plus ramp Z. Requires explicit sized nested records, exact source and point values, unlocked points and valid proposed control geometry. Read-only.", annotations(read_only_hint = true))]
+    #[tool(description = "Preview selective XY and smoothing changes to existing wall/ramp/rubber/invisible polygon trigger/shaped playfield light points, plus ramp Z. Requires explicit sized nested records, exact source and point values, unlocked points and valid proposed control geometry. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_plan_control_point_edit(&self, Parameters(req): Parameters<GeometryEditRequest>) -> Result<Json<crate::geometry_edit::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanGeometryEdit(req.edit)).await
     }
@@ -744,7 +744,7 @@ impl VpxServer {
         self.native_read(req.path, NativeOp::PlanFullScript(req.edit)).await
     }
 
-    #[tool(description = "Preview duplicating a configured flipper, bumper, kicker, plunger, spinner, gate, light without control points, primitive, wall, ramp, rubber or invisible polygon trigger in an empty-script table. Changes only clone name and XY center or translates every geometry point from the first-point anchor (or stored polygon trigger center); original stream and other bytes preserved. Grouped or collected originals refused. Use existing item-plan validation and reviewed apply workflow.", annotations(read_only_hint = true))]
+    #[tool(description = "Preview duplicating a configured flipper, bumper, kicker, plunger, spinner, gate, playfield light (including supported shaped lights), primitive, wall, ramp, rubber or invisible polygon trigger in an empty-script table. Changes only clone name and XY center or translates every geometry point from the first-point anchor (or stored trigger/light center); original stream and other bytes preserved. Grouped or collected originals refused. Use existing item-plan validation and reviewed apply workflow.", annotations(read_only_hint = true))]
     async fn vpx_plan_duplicate_game_item(&self, Parameters(req): Parameters<DuplicateItemRequest>) -> Result<Json<item_create::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanItemDuplicate(req.edit)).await
     }

@@ -103,3 +103,5 @@ Sequential preview simulates typed operations only on private temporary copies. 
 Sequential replay validates manifest size, schema, source identity, plan ID, chain links and final state before staging; replays valid manifests regardless of caller-supplied hash claims. Input media and table sizes, cumulative intermediate sizes and evidence are bounded. These limits do not measure every internal I/O operation.
 
 The append-only single-copy path is restricted to independently reviewed compatible item/media appends and numeric edits. It generates reviewed streams against the original source, binds deterministic slot offsets, and verifies the complete cumulative snapshot, parser, MAC, source and media inputs. It does not bypass sequential dependency checks.
+
+Shaped-light geometry support is restricted to playfield lights with valid closed polygons and canonical markerless records. Translation preserves the independent light center offset; point edits do not recenter the light. Backglass coordinate layouts are excluded.

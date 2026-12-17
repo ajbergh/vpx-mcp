@@ -199,7 +199,7 @@ fn duplicate_stream(path:&Path,index:usize,expected_name:&str,name:&str,x:f32,y:
         GameItemEnum::Plunger(v)=>(Kind::Plunger,(v.center.x,v.center.y)),
         GameItemEnum::Spinner(v)=>(Kind::Spinner,(v.center.x,v.center.y)),
         GameItemEnum::Gate(v)=>(Kind::Gate,(v.center.x,v.center.y)),
-        GameItemEnum::Light(v) if v.drag_points.is_empty()=>(Kind::Light,(v.center.x,v.center.y)),
+        GameItemEnum::Light(v) if !v.is_backglass=>(Kind::Light,(v.center.x,v.center.y)),
         GameItemEnum::Primitive(v)=>(Kind::Primitive,(v.position.x,v.position.y)),
         GameItemEnum::Wall(v) if !v.drag_points.is_empty()=>(Kind::Wall,(v.drag_points[0].x,v.drag_points[0].y)),
         GameItemEnum::Ramp(v) if !v.drag_points.is_empty()=>(Kind::Ramp,(v.drag_points[0].x,v.drag_points[0].y)),
@@ -211,7 +211,8 @@ fn duplicate_stream(path:&Path,index:usize,expected_name:&str,name:&str,x:f32,y:
     let raw=apply_property::read_item_at(path,index)?;
     let hash=change_plan::sha(&raw);
     let renamed=crate::item_patch::wide_string(&raw,b"NAME",expected_name,name)?;
-    let result=if matches!(kind,Kind::Wall|Kind::Ramp|Kind::Rubber|Kind::Trigger){
+    let result=if matches!(kind,Kind::Wall|Kind::Ramp|Kind::Rubber|Kind::Trigger)
+        ||matches!(item,GameItemEnum::Light(v) if !v.drag_points.is_empty()){
         crate::geometry_edit::translate(&renamed,x,y,(data.left,data.right,data.top,data.bottom))?
     }else if let GameItemEnum::Primitive(v)=item{
         crate::item_patch::position_xy(&renamed,(v.position.x,v.position.y,v.position.z),(x,y))?

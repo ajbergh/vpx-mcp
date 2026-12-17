@@ -52,12 +52,13 @@ fn points(item:&GameItemEnum)->Result<(&[DragPoint],bool)>{
         GameItemEnum::Ramp(v)=>(&v.drag_points,false),
         GameItemEnum::Rubber(v)=>(&v.drag_points,true),
         GameItemEnum::Trigger(v) if matches!(v.shape,vpin::vpx::gameitem::trigger::TriggerShape::None)&&!v.is_visible=>(&v.drag_points,true),
-        _=>bail!("Point editing supports walls, ramps, rubbers and invisible polygon triggers"),
+        GameItemEnum::Light(v) if !v.is_backglass&&!v.drag_points.is_empty()=>(&v.drag_points,true),
+        _=>bail!("Point editing supports walls, ramps, rubbers, invisible polygon triggers and shaped playfield lights"),
 
     })
 }
-/// Walls, ramps and rubbers use PNTS. Polygon triggers store a contiguous
-/// DPNT suffix without that marker.
+/// Walls, ramps and rubbers use PNTS. Polygon triggers and lights store a
+/// contiguous DPNT suffix without that marker.
 fn point_ranges(raw:&[u8],require_marker:bool)->Result<Vec<Range<usize>>>{
     let mut ranges=Vec::new();let mut marker=false;let mut in_points=false;
     item_patch::walk(raw,|tag,r|{
@@ -106,12 +107,17 @@ pub(crate) fn translate(raw:&[u8],x:f32,y:f32,bounds:(f32,f32,f32,f32))->Result<
     let item=vpx::gameitem::read(raw)?;
     if item.is_locked()!=Some(false){bail!("Geometry object locked");}
     let (stored,closed)=points(&item)?;
-    let ranges=point_ranges(raw,!matches!(&item,GameItemEnum::Trigger(_)))?;
+    let ranges=point_ranges(raw,!matches!(&item,GameItemEnum::Trigger(_)|GameItemEnum::Light(_)))?;
     if ranges.len()!=stored.len()||stored.is_empty(){bail!("Geometry point count mismatch");}
     let initial:Vec<Point>=stored.iter().map(|p|Point{x:p.x,y:p.y}).collect();
     geometry::validate_points(&initial,closed)?;
-    let center=trigger_center(&item,&initial)?;
+    let trigger=trigger_center(&item,&initial)?;
+    // Light center is independent of the polygon mean. Translate the
+    // center and all absolute control points by the same displacement.
+    let light=if let GameItemEnum::Light(v)=&item{Some((v.center.x,v.center.y))}else{None};
+    let center=trigger.or(light);
     let anchor=center.unwrap_or((stored[0].x,stored[0].y));
+    if !anchor.0.is_finite()||!anchor.1.is_finite()||!(bounds.0..=bounds.1).contains(&x)||!(bounds.2..=bounds.3).contains(&y){bail!("Invalid geometry translation anchor");}
     let dx=x as f64-anchor.0 as f64;let dy=y as f64-anchor.1 as f64;
     let mut out=raw.to_vec();let mut proposed=Vec::new();
     for (i,(p,r)) in stored.iter().zip(&ranges).enumerate(){
@@ -126,12 +132,15 @@ pub(crate) fn translate(raw:&[u8],x:f32,y:f32,bounds:(f32,f32,f32,f32))->Result<
     }
     geometry::validate_points(&proposed,closed)?;
     if let Some(old)=center{
-        let new=mean(&proposed)?;
+        let new=if trigger.is_some(){mean(&proposed)?}else{(x,y)};
         if new.0.to_bits()!=x.to_bits()||new.1.to_bits()!=y.to_bits(){bail!("Translated trigger mean differs from requested center after rounding");}
         out=item_patch::center(&out,old,new)?;
     }
     let after=vpx::gameitem::read(&out)?;let (readback,_)=points(&after)?;
     trigger_center(&after,&proposed)?;
+    if let GameItemEnum::Light(v)=&after{
+        if v.center.x.to_bits()!=x.to_bits()||v.center.y.to_bits()!=y.to_bits(){bail!("Translated light center mismatch");}
+    }
     if after.name()!=item.name()||after.type_name()!=item.type_name()||after.is_locked()!=Some(false)
         ||readback.len()!=proposed.len()||readback.iter().zip(&proposed).any(|(p,q)|p.x.to_bits()!=q.x.to_bits()||p.y.to_bits()!=q.y.to_bits()){
         bail!("Translated point readback mismatch");
@@ -159,7 +168,7 @@ fn encoded_point(point:&DragPoint)->Result<Vec<u8>>{
 /// semantics. Existing points and metadata remain byte-for-byte intact.
 fn topology_patch(raw:&[u8],item:&GameItemEnum,topology:&Topology)->Result<Vec<u8>>{
     let (stored,closed)=points(item)?;
-    let ranges=point_ranges(raw,!matches!(item,GameItemEnum::Trigger(_)))?;
+    let ranges=point_ranges(raw,!matches!(item,GameItemEnum::Trigger(_)|GameItemEnum::Light(_)))?;
     if stored.len()!=ranges.len()||stored.is_empty()||stored.iter().any(|p|p.is_locked||!p.has_auto_texture||p.is_slingshot==Some(true)){
         bail!("Topology changes require unlocked auto-textured non-slingshot points");
     }
@@ -220,7 +229,7 @@ fn patch(raw:&[u8],p:&Plan)->Result<Vec<u8>>{
         return topology_patch(raw,&item,topology);
     }
     let (stored,closed)=points(&item)?;
-    let ranges=point_ranges(raw,!matches!(&item,GameItemEnum::Trigger(_)))?;
+    let ranges=point_ranges(raw,!matches!(&item,GameItemEnum::Trigger(_)|GameItemEnum::Light(_)))?;
     if ranges.len()!=stored.len()||p.changes.is_empty()||p.changes.len()>128{bail!("Point count mismatch");}
     let mut out=raw.to_vec();
     let initial:Vec<Point>=stored.iter().map(|p|Point{x:p.x,y:p.y}).collect();
@@ -282,7 +291,7 @@ fn plan_inner(path:&Path,relative:&str,e:&Edit,topology:Option<&Topology>)->Resu
     let changed=patch(&raw,&p)?;
     // Topology and center-coupled edits must leave the entire shape in bounds.
     let after=vpx::gameitem::read(&changed)?;
-    if topology.is_some()||matches!(&after,GameItemEnum::Trigger(_)){
+    if topology.is_some()||matches!(&after,GameItemEnum::Trigger(_)|GameItemEnum::Light(_)){
         let (points,_)=points(&after)?;
         if points.iter().any(|q|!(d.left..=d.right).contains(&q.x)||!(d.top..=d.bottom).contains(&q.y)){
             bail!("Proposed geometry outside playfield bounds");
@@ -352,6 +361,40 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,name:&str,p:&Plan,
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn shaped_light_edits_preserve_center_and_clone_translates_offset()->Result<()>{
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let mut t=vpx::read(&path)?;
+        let mut l=vpx::gameitem::light::Light::default();
+        l.name="ShapedLight".into();l.center.x=125.0;l.center.y=140.0;l.is_backglass=false;
+        l.drag_points=[(100.0,100.0),(200.0,100.0),(200.0,200.0),(100.0,200.0)].into_iter()
+            .map(|(x,y)|DragPoint{x,y,z:0.0,smooth:false,has_auto_texture:true,..Default::default()}).collect();
+        t.add_game_item(GameItemEnum::Light(l));vpx::write(&path,&t)?;
+        let before=change_plan::fingerprint(&path)?;
+        let raw=apply_property::read_item_at(&path,0)?;
+        let e=Edit{expected_source_sha256:before.sha256.clone(),index:0,expected_name:"ShapedLight".into(),
+            changes:vec![Change{point_index:0,expected:Value{x:100.0,y:100.0,z:0.0,smooth:false},
+                proposed:Value{x:110.0,y:100.0,z:0.0,smooth:true}}]};
+        let p=plan(&path,"source.vpx",&e)?;
+        let changed=patch(&raw,&p)?;
+        let GameItemEnum::Light(v)=vpx::gameitem::read(&changed)? else{bail!("Unexpected item type");};
+        assert_eq!((v.center.x,v.center.y),(125.0,140.0));
+        let mut reverse=p.clone();let c=&mut reverse.changes[0];std::mem::swap(&mut c.expected,&mut c.proposed);
+        assert_eq!(patch(&changed,&reverse)?,raw);
+        apply(src.path(),out.path(),"edited.vpx",&p,|_|Ok(()))?;
+        assert!(matches_plan(&out.path().join("edited.vpx"),&p)?);
+        let duplicate=item_create::plan_duplicate(&path,"source.vpx",&item_create::DuplicateEdit{
+            expected_source_sha256:before.sha256.clone(),index:0,expected_name:"ShapedLight".into(),
+            name:"CloneLight".into(),x:325.0,y:440.0})?;
+        let (_,_,cloned)=item_create::generate_for_plan(&path,&duplicate)?;
+        let GameItemEnum::Light(v)=vpx::gameitem::read(&cloned)? else{bail!("Unexpected clone type");};
+        assert_eq!((v.center.x,v.center.y),(325.0,440.0));
+        assert_eq!((v.drag_points[0].x,v.drag_points[0].y),(300.0,400.0));
+        let renamed=item_patch::wide_string(&cloned,b"NAME","CloneLight","ShapedLight")?;
+        assert_eq!(translate(&renamed,125.0,140.0,(0.0,1000.0,0.0,2000.0))?,raw);
+        assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
+    }
     #[test]
     fn insertion_deletion_roundtrip_and_topology_refusal()->Result<()>{
         let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;let next=tempfile::tempdir()?;
