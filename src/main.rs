@@ -27,6 +27,7 @@ mod backup;
 mod named_diff;
 mod field_diff;
 mod item_create;
+mod apply_item;
 
 use anyhow::Result;
 use rmcp::{ServiceExt, transport::stdio};
