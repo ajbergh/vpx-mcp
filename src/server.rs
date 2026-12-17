@@ -319,7 +319,7 @@ impl VpxServer {
         self.native_read(req.path, NativeOp::ValidateChangePlan(req.plan)).await
     }
 
-    #[tool(description = "Preview one allowlisted numeric flipper, bumper, light or kicker property change. Requires exact source SHA-256, object index/name and expected stored value. Read-only; cannot be approved or applied by current transaction CLI.", annotations(read_only_hint = true))]
+    #[tool(description = "Preview one allowlisted numeric flipper, bumper, light or kicker property change. Requires exact source SHA-256, object index/name and expected stored value. Read-only MCP preview; may be reviewed and applied separately using the local operator transaction CLI.", annotations(read_only_hint = true))]
     async fn vpx_plan_property_edit(&self, Parameters(req): Parameters<PropertyPlanRequest>) -> Result<Json<property_plan::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanPropertyEdit(req.edit)).await
     }

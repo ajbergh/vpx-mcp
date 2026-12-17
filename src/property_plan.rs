@@ -19,7 +19,7 @@ pub enum Property {
 }
 
 impl Property {
-    fn bounds(self) -> (f32, f32) {
+    pub(crate) fn bounds(self) -> (f32, f32) {
         match self {
             Self::FlipperMass => (0.01, 100.0),
             Self::FlipperElasticity => (0.0, 2.0),
@@ -32,7 +32,7 @@ impl Property {
         }
     }
 
-    fn read(self, item: &GameItemEnum) -> Result<f32> {
+    pub(crate) fn read(self, item: &GameItemEnum) -> Result<f32> {
         let value = match (self, item) {
             (Self::FlipperStrength, GameItemEnum::Flipper(v)) => v.strength,
             (Self::FlipperMass, GameItemEnum::Flipper(v)) => v.mass,

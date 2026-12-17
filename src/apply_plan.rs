@@ -61,7 +61,7 @@ pub(crate) fn output_path(root: &Path, name: &str) -> Result<PathBuf> {
     Ok(target)
 }
 
-fn require_mac(path: &Path) -> Result<()> {
+pub(crate) fn require_mac(path: &Path) -> Result<()> {
     match vpx::verify(path) {
         VerifyResult::Ok(_) => Ok(()),
         VerifyResult::Failed(_, _) => bail!("VPX MAC verification failed"),
@@ -104,9 +104,9 @@ fn code_span(bytes: &[u8]) -> Result<std::ops::Range<usize>> {
     bail!("Missing GameData ENDB")
 }
 
-type Streams = BTreeMap<PathBuf, (u64, String)>;
+pub(crate) type Streams = BTreeMap<PathBuf, (u64, String)>;
 
-fn snapshot(path: &Path) -> Result<(Vec<u8>, Streams)> {
+pub(crate) fn snapshot(path: &Path) -> Result<(Vec<u8>, Streams)> {
     let mut compound = cfb::open(path)?;
     let mut entries = Vec::new();
     for entry in compound.walk_storage("/")? {
