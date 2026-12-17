@@ -1,4 +1,4 @@
-use crate::{field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -252,6 +252,19 @@ struct CompareFieldsRequest {
     query: Option<field_diff::Query>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ItemAppendRequest {
+    path: String,
+    edit: item_create::Edit,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateItemAppendRequest {
+    path: String,
+    plan: item_create::Plan,
+}
+
 #[derive(Clone)]
 pub struct VpxServer {
     workspace: Workspace,
@@ -475,7 +488,7 @@ impl VpxServer {
         Ok(Json(source_write::capabilities(&self.root)))
     }
 
-    #[tool(description = "DESTRUCTIVE: replace the existing source VPX at its current path with a verified reviewed script, object, global property, asset or batch edit. Requires explicit host enablement, matching reviewed_plan_id, confirm_source_write=true, current source fingerprint and mandatory retained backup. Close Visual Pinball/editor first. Never executes scripts. An interrupted call may have changed the file; inspect before retrying.", annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false))]
+    #[tool(description = "DESTRUCTIVE: replace the existing source VPX at its current path with a verified reviewed script, object, global property, asset, item append or batch edit. Requires explicit host enablement, matching reviewed_plan_id, confirm_source_write=true, current source fingerprint and mandatory retained backup. Close Visual Pinball/editor first. Never executes scripts. An interrupted call may have changed the file; inspect before retrying.", annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false))]
     async fn vpx_apply_source_edit(&self, Parameters(req): Parameters<SourceWriteRequest>) -> Result<Json<source_write::Receipt>, ErrorData> {
         if !source_write::capabilities(&self.root).source_writes_enabled {
             return Err(invalid(anyhow::anyhow!("MCP source writes disabled or backup root invalid")));
@@ -530,6 +543,16 @@ impl VpxServer {
     async fn vpx_compare_object_fields(&self, Parameters(req): Parameters<CompareFieldsRequest>) -> Result<Json<field_diff::Comparison>, ErrorData> {
         self.workspace.resolve(&req.modified).map_err(invalid)?;
         self.native_read(req.original, NativeOp::CompareFields { modified: req.modified, name: req.name, query: req.query.unwrap_or_default() }).await
+    }
+
+    #[tool(description = "Preview appending a new default flipper, bumper or kicker at a finite playfield position. Requires a unique script-friendly stored name and matching source fingerprint; supported format version and canonical item slots only. No automatic script wiring, materials, collection membership or gameplay certification. Read-only source preview.", annotations(read_only_hint = true))]
+    async fn vpx_plan_create_game_item(&self, Parameters(req): Parameters<ItemAppendRequest>) -> Result<Json<item_create::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanItemAppend(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a reviewed append-only object creation manifest. Checks exact source, generated stream fingerprint, count and name uniqueness. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_validate_game_item_plan(&self, Parameters(req): Parameters<ValidateItemAppendRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateItemAppend(req.plan)).await
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]

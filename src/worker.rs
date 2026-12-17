@@ -1,5 +1,5 @@
 //! One-shot native parser subprocess. A process boundary is not an OS sandbox.
-use crate::{field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
+use crate::{item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
     references::{self, ReferenceQuery, UnifiedQuery}, script_analysis::{self, ScanQuery}, workspace::Workspace};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -36,6 +36,8 @@ pub enum NativeOp {
     CompareNative { modified: String, query: semantic_diff::Query },
     CompareNamed { modified: String, assets: bool, query: named_diff::Query },
     CompareFields { modified: String, name: String, query: field_diff::Query },
+    PlanItemAppend(item_create::Edit),
+    ValidateItemAppend(item_create::Plan),
     Script { start: usize, limit: usize, query: Option<String> },
     FindItems(ItemQuery),
     GetItem { index: usize },
@@ -172,6 +174,8 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::RestoreBackup(req) => serde_json::to_value(backup::restore(&root,&request.path,&req)?)?,
         NativeOp::CompareNative { modified, query } => serde_json::to_value(semantic_diff::compare(&path, &workspace.resolve(&modified)?, &query)?)?,
         NativeOp::CompareFields { modified, name, query } => serde_json::to_value(field_diff::compare(&path, &workspace.resolve(&modified)?, &name, &query)?)?,
+        NativeOp::PlanItemAppend(edit) => serde_json::to_value(item_create::plan(&path,&request.path,&edit)?)?,
+        NativeOp::ValidateItemAppend(plan) => serde_json::to_value(item_create::validate_plan(&path,&request.path,&plan)?)?,
         NativeOp::CompareNamed { modified, assets, query } => {
             let kinds: &[named_diff::Kind] = if assets { &[named_diff::Kind::Image, named_diff::Kind::Sound] }
                 else { &[named_diff::Kind::Object] };
