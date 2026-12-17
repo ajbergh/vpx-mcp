@@ -102,8 +102,8 @@ pub(crate) fn discover(m:&Material)->Option<MaterialSpec>{
     if validate_spec(&s).is_err()||&material(&s).ok()?!=m {return None;}
     Some(s)
 }
-struct Rows { mate:Vec<u8>, phma:Vec<u8>, matr:Vec<u8> }
-fn rows(s:&MaterialSpec,version:&Version)->Result<Rows> {
+pub(crate) struct Rows { pub mate:Vec<u8>, pub phma:Vec<u8>, pub matr:Vec<u8> }
+pub(crate) fn rows(s:&MaterialSpec,version:&Version)->Result<Rows> {
     let m=material(s)?;
     let mut d=GameData::default();
     d.materials_size=1;
@@ -119,7 +119,7 @@ fn rows(s:&MaterialSpec,version:&Version)->Result<Rows> {
     Ok(Rows {mate:generated[mate.payload.clone()].to_vec(),phma:generated[phma.payload.clone()].to_vec(),
         matr:generated[matr.full.clone()].to_vec()})
 }
-fn checked_catalog(d:&GameData)->Result<&[Material]> {
+pub(crate) fn checked_catalog(d:&GameData)->Result<&[Material]> {
     let modern=d.materials.as_deref().unwrap_or(&[]);
     let count=d.materials_size as usize;
     if count>=10000||modern.len()!=count||d.materials_old.len()!=count

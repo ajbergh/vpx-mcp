@@ -374,7 +374,11 @@ Use `vpx_plan_collection_edit`:
 {"path":"Development.vpx","edit":{"expected_source_sha256":"<current table SHA-256>","collection":{"name":"LaneParts","items":["UpperDeck","NewFlipper"],"fire_events":false,"stop_single_events":false,"group_elements":false}}}
 ```
 
-Omit `expected_collection` for creation; supply the full old collection for same-name replacement. Members must be exact uniquely named unlocked items. Collection changes require an empty script. Validate with `vpx_validate_collection_plan`. Collection renaming and deletion are not implemented.
+Omit `expected_collection` for creation; supply the full old collection for same-name replacement. Members must be exact uniquely named unlocked items. Collection changes require an empty script. Validate with `vpx_validate_collection_plan`. Collection renaming is not implemented. Use the catalog removal planner below for eligible final collections.
+
+### Remove an eligible final material or collection
+
+Call `vpx_plan_remove_catalog_entry` with `{path, edit: {expected_source_sha256, kind: "material" or "collection", index, expected_name}}`. Validate with `vpx_validate_remove_catalog_entry_plan`. Only the last canonical row/slot is supported, and every retained narrow/wide name occurrence blocks removal. Empty script and unique unlocked members (collections) are mandatory. Never remove a material or collection merely because a lexical audit did not find usage. No reindexing or cascade.
 
 ## 7. Import, inspect and export primitive meshes
 

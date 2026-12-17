@@ -35,6 +35,7 @@ mod mesh_asset;
 mod mesh_edit;
 mod mesh_inspect;
 mod collection_edit;
+mod catalog_remove;
 mod asset_remove;
 mod apply_item;
 mod item_remove;

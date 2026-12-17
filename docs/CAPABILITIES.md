@@ -1,6 +1,6 @@
 # Capabilities and compatibility
 
-Baseline: merged PR #5 (1be370b), with 98 MCP tools, 95 read-only and three write-capable. Counts are allowlist sizes, not promises that all fields are present or editable in every table. Use the live MCP schema and preview eligibility; unsupported, missing or noncanonical raw records fail closed.
+Baseline: merged PR #5 (1be370b), with 100 MCP tools, 97 read-only and three write-capable. Counts are allowlist sizes, not promises that all fields are present or editable in every table. Use the live MCP schema and preview eligibility; unsupported, missing or noncanonical raw records fail closed.
 
 ## Object lifecycle
 
@@ -208,7 +208,7 @@ Existing wall, ramp, rubber, invisible polygon trigger, shaped playfield light a
 | Modern material | Append, same-name replace | Name plus 17 settings; version 1080, canonical aligned catalogs; use catalog modern_edit_spec for old values. |
 | Collection | Append, same-name ordered membership/event/group edit | 1024 members maximum, empty script, exact unique unlocked members; single-event suppression requires collection events. |
 
-Media insertion uses generated names/metadata and neutral sound routing offsets. No automatic transcoding, resampling, or assignment. Asset removal requires empty script, known item catalog, no linked images and no detected stored or narrow/wide name references; conservative false positives are possible. Material and collection removal are not implemented.
+Media insertion uses generated names/metadata and neutral sound routing offsets. No automatic transcoding, resampling, or assignment. Asset removal requires empty script, known item catalog, no linked images and no detected stored or narrow/wide name references; conservative false positives are possible. Material and collection tail removal is supported for exact canonical rows/streams with empty script, known items and no retained narrow/wide name occurrences. Legacy and modern compatibility rows are removed together, and collections require unique unlocked members. Conservative substring matches can refuse benign cases.
 
 ## Mesh authoring and inspection
 
@@ -231,9 +231,9 @@ Independent batch kinds (15): `script`, `object_property`, `table_property`, `as
 
 All plans bind one original revision; conflicting targets and overlapping hash-bound streams are refused. Item appends may share a batch or one tail item removal may occur, not both. Structural appends exclude scripts. Collection/material/table-reference/asset-removal plans are exclusive GameData writers; asset removal additionally excludes object references and asset replacement. Numeric/append-only batches can use one staging copy; other independent batches use private intermediate copies.
 
-Dependent sequence kinds (21): `item_append`, `geometry_append`, `item_duplicate`, `item_remove`, `asset_append`, `image_replacement`, `sound_replacement`, `asset_remove`, `material_append`, `modern_material`, `collection`, `object_property`, `typed_property`, `object_reference`, `table_property`, `table_reference`, `control_points`, `point_topology`, `primitive_mesh`, `full_script`, `script_fragment`.
+Dependent sequence kinds (22): `item_append`, `geometry_append`, `item_duplicate`, `item_remove`, `asset_append`, `image_replacement`, `sound_replacement`, `asset_remove`, `material_append`, `modern_material`, `collection`, `catalog_remove`, `object_property`, `typed_property`, `object_reference`, `table_property`, `table_reference`, `control_points`, `point_topology`, `primitive_mesh`, `full_script`, `script_fragment`.
 
-All step edits use the original source hash but expected indices/values refer to the actual previous private state. The complete state chain and reviewed intent are recomputed; script edits must be last. This permits referencing newly created objects/assets, repeated GameData changes and multiple descending tail removals when every individual policy passes. Dependent sequences use a single private stage for supported item/media appends, tail removals, numeric/typed/reference/geometry edits, material and collection changes. Image/sound replacements, mesh and script edits retain verified intermediate copies. The final private stage is published directly without a second full copy. Sequences remain capped at 512 MiB per table stage and 2 GiB cumulative stage sizes; media input 32 MiB, OBJ 8 MiB. Limits are not measured I/O or memory ceilings.
+All step edits use the original source hash but expected indices/values refer to the actual previous private state. The complete state chain and reviewed intent are recomputed; script edits must be last. This permits referencing newly created objects/assets, repeated GameData changes and multiple descending tail removals when every individual policy passes. Dependent sequences use a single private stage for supported item/media appends, tail removals, numeric/typed/reference/geometry edits, material and collection changes/removals. Image/sound replacements, mesh and script edits retain verified intermediate copies. The final private stage is published directly without a second full copy. Sequences remain capped at 512 MiB per table stage and 2 GiB cumulative stage sizes; media input 32 MiB, OBJ 8 MiB. Limits are not measured I/O or memory ceilings.
 
 ## Inspection and transport limits
 

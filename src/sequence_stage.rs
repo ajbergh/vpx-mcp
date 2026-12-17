@@ -21,6 +21,7 @@ fn read_item(path:&Path,index:usize,streams:&apply_plan::Streams)->Result<(PathB
 /// engine. Once an in-place step is started, any failure aborts the entire
 /// simulation; never retry against the partially changed private stage.
 pub(crate) fn apply(path:&Path,p:&ReviewedPlan,assets:Option<&Path>)->Result<bool>{
+    if let ReviewedPlan::CatalogRemove(p)=p{crate::catalog_remove::apply_stage(path,p)?;return Ok(true);}
     if !matches!(p,ReviewedPlan::Property(_)|ReviewedPlan::Table(_)|ReviewedPlan::TypedProperty(_)
         |ReviewedPlan::Reference(_)|ReviewedPlan::GeometryEdit(_)|ReviewedPlan::TableReference(_)
         |ReviewedPlan::ItemAppend(_)|ReviewedPlan::ItemRemove(_)|ReviewedPlan::AssetAppend(_)

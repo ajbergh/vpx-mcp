@@ -352,6 +352,12 @@ struct CollectionEditRequest { path:String,edit:crate::collection_edit::Edit }
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ValidateCollectionEditRequest { path:String,plan:crate::collection_edit::Plan }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CatalogRemoveRequest {path:String,edit:crate::catalog_remove::Edit}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateCatalogRemoveRequest {path:String,plan:crate::catalog_remove::Plan}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -468,6 +474,16 @@ impl VpxServer {
     #[tool(description = "Recompute a reviewed collection edit against the exact current source. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_validate_collection_plan(&self, Parameters(req): Parameters<ValidateCollectionEditRequest>) -> Result<Json<PlanValidation>, ErrorData> {
         self.native_read(req.path, NativeOp::ValidateCollection(req.plan)).await
+    }
+
+    #[tool(description = "Preview conservative tail removal of a material or collection. Requires exact source/name/index, canonical rows or collection stream, empty script, known items and no retained narrow/wide name occurrence. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_remove_catalog_entry(&self, Parameters(req): Parameters<CatalogRemoveRequest>) -> Result<Json<crate::catalog_remove::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanCatalogRemove(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a reviewed material or collection tail-removal plan against the exact source. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_validate_remove_catalog_entry_plan(&self, Parameters(req): Parameters<ValidateCatalogRemoveRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateCatalogRemove(req.plan)).await
     }
 
     #[tool(description = "List collections with member counts and event/group flags; follow next_index for more rows.", annotations(read_only_hint = true))]
