@@ -185,7 +185,7 @@ Existing wall, ramp, rubber, invisible polygon trigger, shaped playfield light a
 | --- | --- | --- |
 | PNG/JPEG | Inspect external, insert, compatible replace, tail remove | 32 MiB encoded; 8-bit supported image types; up to 4096 pixels per dimension. Replacement requires matching actual format, dimensions, decoded color and transparency class; linked, hashed (MD5H), animated PNG and LZW layouts excluded. |
 | PCM WAV | Inspect external, insert, compatible replace, tail remove | Canonical 44-byte header; mono/stereo; 8/16-bit; 8–192 kHz; consistent alignment/length, no extra chunks or odd-byte payload. Replacement matches rate/channels/bit depth; routing preserved. |
-| Legacy material | Append | Name plus six fields; rendering and physics rows created together, version 1072. |
+| Legacy material | Append | Name plus five settings; rendering and physics rows created together, version 1072. |
 | Modern material | Append, same-name replace | Name plus 17 settings; version 1080, canonical aligned catalogs; use catalog modern_edit_spec for old values. |
 | Collection | Append, same-name ordered membership/event/group edit | 1024 members maximum, empty script, exact unique unlocked members; single-event suppression requires collection events. |
 

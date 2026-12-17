@@ -420,7 +420,7 @@ Choose the orchestration model before generating manifests:
 
 ### Worked sequence: create a raised deck, flipper, surface and collection
 
-Assume a trusted empty-script table with N existing game items and no colliding names. Replace N+1 below with the actual integer index of the flipper after the wall append (if N is 10, use 11). Replace all SHA placeholders with the same original SHA-256.
+Assume a trusted empty-script table with N existing game items and no colliding names. The sample uses index 11, assuming N = 10. Replace 11 with the actual integer N+1 (the flipper's index after the wall append). Replace all SHA placeholders with the same original SHA-256.
 
 ```json
 {
