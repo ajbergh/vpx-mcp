@@ -4,7 +4,7 @@ use anyhow::{Result,bail};
 use schemars::JsonSchema;
 use serde::{Serialize,Deserialize};
 use vpin::vpx::{self,gameitem::{GameItemEnum,dragpoint::DragPoint,wall::Wall,ramp::{Ramp,RampType},
-    rubber::Rubber,trigger::{Trigger,TriggerShape},flasher::{Flasher,RenderMode}}};
+    rubber::Rubber,light::Light,trigger::{Trigger,TriggerShape},flasher::{Flasher,RenderMode}}};
 use crate::item_create::Kind;
 
 #[derive(Debug,Clone,Copy,PartialEq,Serialize,Deserialize,JsonSchema)]
@@ -19,6 +19,7 @@ pub enum Shape {
     Rubber {points:Vec<Point>,height:f32,thickness:i32,smooth:bool,collidable:bool},
     Trigger {points:Vec<Point>,hit_height:f32,enabled:bool},
     Flasher {points:Vec<Point>,height:f32,alpha:i32,visible:bool,smooth:bool},
+    ShapedLight {points:Vec<Point>,center:Point,intensity:f32,falloff_radius:f32,smooth:bool},
 }
 #[derive(Debug,Clone,Serialize,Deserialize,JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -26,12 +27,13 @@ pub struct Edit {pub expected_source_sha256:String,pub name:String,pub geometry:
 impl Shape {
     pub(crate) fn kind(&self)->Kind {
         match self {Self::Wall{..}=>Kind::Wall,Self::Ramp{..}=>Kind::Ramp,
-            Self::Rubber{..}=>Kind::Rubber,Self::Trigger{..}=>Kind::Trigger,Self::Flasher{..}=>Kind::Flasher}
+            Self::Rubber{..}=>Kind::Rubber,Self::Trigger{..}=>Kind::Trigger,Self::Flasher{..}=>Kind::Flasher,Self::ShapedLight{..}=>Kind::Light}
     }
     pub(crate) fn points(&self)->&[Point]{
-        match self {Self::Wall{points,..}|Self::Ramp{points,..}|Self::Rubber{points,..}|Self::Trigger{points,..}|Self::Flasher{points,..}=>points}
+        match self {Self::Wall{points,..}|Self::Ramp{points,..}|Self::Rubber{points,..}|Self::Trigger{points,..}|Self::Flasher{points,..}|Self::ShapedLight{points,..}=>points}
     }
     pub(crate) fn anchor(&self)->(f32,f32){
+        if let Self::ShapedLight{center,..}=self{return (center.x,center.y);}
         let p=self.points();
         if matches!(self,Self::Trigger{..}) {
             let n=p.len() as f64;
@@ -40,7 +42,7 @@ impl Shape {
         }else{(p[0].x,p[0].y)}
     }
     fn closed(&self)->bool{!matches!(self,Self::Ramp{..})}
-    fn smooth(&self)->bool{match self{Self::Ramp{smooth,..}|Self::Rubber{smooth,..}|Self::Flasher{smooth,..}=>*smooth,_=>false}}
+    fn smooth(&self)->bool{match self{Self::Ramp{smooth,..}|Self::Rubber{smooth,..}|Self::Flasher{smooth,..}|Self::ShapedLight{smooth,..}=>*smooth,_=>false}}
     pub(crate) fn validate(&self)->Result<()>{
         let p=self.points();
         validate_points(p,self.closed())?;
@@ -55,6 +57,8 @@ impl Shape {
             Self::Rubber{height:h,thickness,..}=>height(*h)&&(1..=100).contains(thickness),
             Self::Trigger{hit_height,..}=>positive(*hit_height),
             Self::Flasher{height:h,alpha,..}=>height(*h)&&(0..=100).contains(alpha),
+            Self::ShapedLight{center,intensity,falloff_radius,..}=>center.x.is_finite()&&center.y.is_finite()
+                &&center.x.abs()<=100000.0&&center.y.abs()<=100000.0&&(0.0..=1000.0).contains(intensity)&&positive(*falloff_radius),
         };
         if !ok{bail!("Geometry dimensions outside conservative tool policy");}
         Ok(())
@@ -91,6 +95,11 @@ impl Shape {
                 let mut v=Flasher::default();v.name=name.into();v.height=*height;v.alpha=*alpha;
                 v.is_visible=*visible;v.drag_points=self.drag_points();GameItemEnum::Flasher(v)
             }
+            Self::ShapedLight{center,intensity,falloff_radius,..}=>{
+                let mut v=Light::default();v.name=name.into();v.center.x=center.x;v.center.y=center.y;
+                v.is_backglass=false;v.intensity=*intensity;v.falloff_radius=*falloff_radius;
+                v.drag_points=self.drag_points();GameItemEnum::Light(v)
+            }
         }
     }
     pub(crate) fn matches(&self,item:&GameItemEnum,name:&str)->bool {
@@ -110,6 +119,9 @@ impl Shape {
                     &&matches!(v.shape,TriggerShape::None)&&(v.center.x,v.center.y)==self.anchor()=>&v.drag_points,
             (Self::Flasher{height,alpha,visible,..},GameItemEnum::Flasher(v))
                 if v.height==*height&&v.alpha==*alpha&&v.is_visible==*visible&&supported_flasher(v)=>&v.drag_points,
+            (Self::ShapedLight{center,intensity,falloff_radius,..},GameItemEnum::Light(v))
+                if !v.is_backglass&&v.center.x.to_bits()==center.x.to_bits()&&v.center.y.to_bits()==center.y.to_bits()
+                    &&v.intensity.to_bits()==intensity.to_bits()&&v.falloff_radius.to_bits()==falloff_radius.to_bits()=>&v.drag_points,
             _=>return false,
         };
         points.len()==self.points().len()&&points.iter().zip(self.points()).all(|(a,b)|
@@ -237,6 +249,19 @@ mod tests {
         assert_eq!(page.points[0].x,Some(100.0));assert_eq!(page.source,before);
         assert_eq!(inspect(&path,0,2,2)?.next_start,None);
         assert!(inspect(&path,0,5,2).is_err());assert!(inspect(&path,0,0,129).is_err());
+        assert_eq!(crate::change_plan::fingerprint(&path)?,before);Ok(())
+    }
+    #[test]
+    fn shaped_light_append_preserves_independent_center_and_version()->Result<()>{
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let before=crate::change_plan::fingerprint(&path)?;
+        let shape=Shape::ShapedLight{points:pts(),center:Point{x:125.0,y:140.0},intensity:2.0,falloff_radius:100.0,smooth:true};
+        for version in [1072,1080]{let (_,_,raw)=generate(&shape,"Glow",version)?;
+            assert!(shape.matches(&vpx::gameitem::read(&raw)?,"Glow"));}
+        let p=crate::item_create::plan_geometry(&path,"source.vpx",&Edit{expected_source_sha256:before.sha256.clone(),name:"Glow".into(),geometry:shape})?;
+        crate::apply_item::apply(src.path(),out.path(),"result.vpx",&p,|_|Ok(()))?;
+        assert!(crate::apply_item::matches_plan(&out.path().join("result.vpx"),&p)?);
         assert_eq!(crate::change_plan::fingerprint(&path)?,before);Ok(())
     }
     #[test]

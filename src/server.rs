@@ -734,7 +734,7 @@ impl VpxServer {
         self.native_read(req.path, NativeOp::PrimitiveObjPage(req.query)).await
     }
 
-    #[tool(description = "Preview creating a wall polygon, flat ramp path, rubber loop, ordinary flasher polygon or invisible trigger polygon from bounded XY control points. Checks dimensions, playfield bounds and control segment intersections; no runtime mesh or gameplay certification. Validate with vpx_validate_game_item_plan. Read-only.", annotations(read_only_hint = true))]
+    #[tool(description = "Preview creating a wall polygon, flat ramp path, rubber loop, ordinary flasher polygon, shaped playfield light or invisible trigger polygon from bounded XY control points. Checks dimensions, playfield bounds and control segment intersections; no runtime mesh or gameplay certification. Validate with vpx_validate_game_item_plan. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_plan_create_geometry(&self, Parameters(req): Parameters<GeometryAppendRequest>) -> Result<Json<item_create::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanGeometryAppend(req.edit)).await
     }

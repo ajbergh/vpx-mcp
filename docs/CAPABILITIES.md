@@ -9,7 +9,7 @@ Baseline: merged PR #5 (1be370b), with 96 MCP tools, 93 read-only and three writ
 | Flipper | Default | Center | Yes | — |
 | Bumper | Default | Center | Yes | — |
 | Kicker | Default | Center | Yes | — |
-| Light | Default | Center, including supported shaped playfield lights | Yes | Shaped playfield |
+| Light | Default or shaped polygon | Center, including supported shaped playfield lights | Yes | Shaped playfield |
 | Plunger | Default | Center | Yes | — |
 | Spinner | Default | Center | Yes | — |
 | Gate | Default | Center | Yes | — |
@@ -174,6 +174,7 @@ Slope ordering must remain valid; nonempty unique destinations and existing expl
 | rubber | 3–128 closed | height, thickness (integer), smooth, collidable |
 | trigger | 3–128 closed | hit_height, enabled |
 | flasher | 3–128 closed | height, alpha (integer 0–100), visible, smooth |
+| shaped_light | 3–128 closed | center (XY), intensity (0–1000), falloff_radius (1–1000), smooth |
 
 No repeated closing point. Degenerate/duplicate/intersecting control geometry is refused. This does not certify smooth interpolated shapes, mesh collision or clearance.
 

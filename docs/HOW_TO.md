@@ -216,6 +216,10 @@ Or create a ramp with the following geometry object inside the same request:
 
 Use 2–128 points for ramps and 3–128 for closed geometry; do not repeat the closing point. See the [geometry matrix](CAPABILITIES.md#geometry-authoring) for rubber, trigger and flasher fields. Bounds, degenerate segments, duplicates and intersections are checked; actual curved-path clearance and collision behavior are not. Validate using `vpx_validate_game_item_plan`.
 
+### Create a shaped playfield light
+
+Use the geometry planner with `kind: shaped_light`, `points`, an independent `center: {x,y}`, `intensity`, `falloff_radius` and `smooth`. Both center and points must lie within the stored playfield bounds. Other light settings use pinned defaults; inspect them before tuning. The independent center is preserved in point edits and translated with the polygon during duplication.
+
 ### Duplicate a configured item
 
 Use `vpx_plan_duplicate_game_item`:
