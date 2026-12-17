@@ -1,4 +1,4 @@
-//! Bounded, self-contained triangle OBJ ingestion. No material libraries,
+//! Bounded, self-contained triangle OBJ and static glTF/GLB ingestion. No material libraries,
 //! external paths, executable directives, or implicit triangulation.
 use anyhow::{Context,Result,bail};
 use schemars::JsonSchema;
@@ -175,7 +175,7 @@ fn parse_gltf(relative:&str,fp:Fingerprint,bytes:&[u8])->Result<Mesh>{
     use std::fmt::Write as _;
     let glb=Path::new(relative).extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("glb"));
     let (json,embedded)=if glb{
-        if bytes.get(..4)!=Some(b"glTF")||u32_at(bytes,4)?!=2||u32_at(bytes,8)? as usize!=bytes.len(){bail!("Invalid GLB 2 header");}
+        if bytes.get(..4)!=Some(b"glTF".as_slice())||u32_at(bytes,4)?!=2||u32_at(bytes,8)? as usize!=bytes.len(){bail!("Invalid GLB 2 header");}
         let n=u32_at(bytes,12)? as usize;
         if n%4!=0||u32_at(bytes,16)?!=0x4e4f534a{bail!("Invalid GLB JSON chunk");}
         let end=20usize.checked_add(n).context("GLB chunk overflow")?;
@@ -265,6 +265,43 @@ pub fn inspect(relative:&str)->Result<Summary>{
 pub(crate) mod tests{
     use super::*;
     pub(crate) const TRIANGLE:&str="v 0 0 1\nv 1 0 1\nv 0 1 1\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 1\nf 1/1/1 2/2/1 3/3/1\n";
+
+    fn glb_fixture()->Vec<u8>{
+        let mut bin=Vec::new();
+        for f in [0f32,0.,1.,1.,0.,1.,0.,1.,1.,0.,0.,1.,0.,0.,1.,0.,0.,1.,0.,0.,1.,0.,0.,1.]{
+            bin.extend(f.to_le_bytes());
+        }
+        for i in [0u16,1,2]{bin.extend(i.to_le_bytes());}
+        let len=bin.len();while bin.len()%4!=0{bin.push(0);}
+        let doc=serde_json::json!({"asset":{"version":"2.0"},"buffers":[{"byteLength":len}],
+            "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36},
+                {"buffer":0,"byteOffset":72,"byteLength":24},{"buffer":0,"byteOffset":96,"byteLength":6}],
+            "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+                {"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},
+                {"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},
+                {"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}],
+            "meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3}]}],
+            "nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0});
+        let mut json=serde_json::to_vec(&doc).unwrap();while json.len()%4!=0{json.push(b' ');}
+        let mut glb=b"glTF".to_vec();
+        for i in [2u32,(28+json.len()+bin.len()) as u32,json.len() as u32,0x4e4f534a]{glb.extend(i.to_le_bytes());}
+        glb.extend(json);glb.extend((bin.len() as u32).to_le_bytes());glb.extend(0x004e4942u32.to_le_bytes());glb.extend(bin);glb
+    }
+    #[test]
+    fn glb_import_validates_layout_and_native_uv_policy()->Result<()>{
+        let d=tempfile::tempdir()?;let path=d.path().join("triangle.glb");let bytes=glb_fixture();
+        std::fs::write(&path,&bytes)?;
+        let m=load(d.path(),"triangle.glb")?;
+        assert_eq!(m.summary.vertices,3);assert_eq!(m.summary.triangles,1);
+        assert_eq!(m.summary.vpx_min,[0.,0.,-1.]);assert_eq!(m.summary.vpx_max,[1.,1.,-1.]);
+        let floats:Vec<_>=m.vertex_bytes[..32].chunks_exact(4).map(|b|f32::from_le_bytes(b.try_into().unwrap())).collect();
+        assert_eq!(floats,vec![0.,1.,-1.,0.,0.,-1.,0.,1.]);
+        assert_eq!(base64("data:application/octet-stream;base64,AAEC")?,vec![0,1,2]);
+        assert!(base64("https://example.invalid/file.bin").is_err());
+        assert!(base64("data:application/octet-stream;base64,AB==").is_err());
+        let mut malformed=bytes.clone();malformed[8]=0;std::fs::write(&path,malformed)?;
+        assert!(load(d.path(),"triangle.glb").is_err());Ok(())
+    }
     #[test]
     fn strict_obj_ingestion_and_native_encoding()->Result<()>{
         let d=tempfile::tempdir()?;let p=d.path().join("triangle.obj");

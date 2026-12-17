@@ -13,7 +13,7 @@ Implementation: PR #7 (CI pending), based on merged PR #5 (1be370b), with 103 MC
 | Plunger | Default | Center | Yes | — |
 | Spinner | Default | Center | Yes | — |
 | Gate | Default | Center | Yes | — |
-| Primitive | Default + static OBJ install | XY, preserves Z | Yes | Mesh tools instead |
+| Primitive | Default + static OBJ/glTF/GLB install | XY, preserves Z | Yes | Mesh tools instead |
 | Wall | Polygon | First point | Yes, extra dependency checks | Yes |
 | Ramp | Path | First point | Yes | Yes, including Z |
 | Rubber | Closed loop | First point | Yes | Yes |
@@ -217,11 +217,12 @@ Media insertion uses generated names/metadata and neutral sound routing offsets.
 | Capability | Policy |
 | --- | --- |
 | External OBJ inspection/import | Self-contained UTF-8, 8 MiB, 65,535 expanded vertices, 100,000 triangle faces, 4096-byte lines, bounded finite components, explicit positive declared v/vt/vn, unit normals; no external directives, duplicate/degenerate triangles or implicit triangulation. |
-| Static primitive replacement | Exact source and OBJ hashes, target identity and expected mesh flag; known canonical records, bounded zlib, preserve all nonmesh records. Animated, locked, playfield, explicitly bounded and mixed/incomplete meshes excluded. |
+| Static glTF/GLB import | Single self-contained buffer, identity node and indexed triangle primitive; packed float32 positions/normals/UVs, u16/u32 indices, no external URIs, materials, animations, sparse accessors or transforms. Local units, reflected Z, reversed winding, top-left UV convention. 8 MiB input cap. |
+| Static primitive replacement | Exact source and mesh hashes, target identity and expected mesh flag; known canonical records, bounded zlib, preserve all nonmesh records. Animated, locked, playfield, explicitly bounded and mixed/incomplete meshes excluded. |
 | Existing native mesh inspection | 131,072 vertices, 100,000 triangles, compressed/uncompressed base mesh, 16/32-bit indices; bounded inflation, 1–256 rows per page. |
 | OBJ text export | Exact source hash, vertex pages then triangle pages; local base geometry, inverse coordinate conversion, no files written, no animation/material/transform export. |
 
-Diagnostics are index topology, not welded topology or runtime collision proof. Export may not reimport byte-identically; imported vertex order and deduplication can differ. GLTF/GLB, FBX, animated mesh import and automated optimization application are not implemented. The read-only optimization preview merges only byte-identical complete referenced vertices and discards unused vertices, retaining every triangle corner attribute/order; it reports native candidate hashes and decoded-byte savings, not compressed size or gameplay gains.
+Diagnostics are index topology, not welded topology or runtime collision proof. Export may not reimport byte-identically; imported vertex order and deduplication can differ. FBX, animated mesh import and automated optimization application are not implemented. The read-only optimization preview merges only byte-identical complete referenced vertices and discards unused vertices, retaining every triangle corner attribute/order; it reports native candidate hashes and decoded-byte savings, not compressed size or gameplay gains.
 
 Table mesh audit (`vpx_audit_meshes`) scans 1–16 stored slots per page, with a 10,000-slot cap and bounded raw item reads. Returns per-primitive status, summary and page-only totals (mesh vertices/triangles, decoded/stream sizes and quality diagnostics); failures remain visible. Aggregate disjoint pages at the same source hash for table totals. These counts do not predict runtime rendering cost.
 
@@ -235,7 +236,7 @@ All plans bind one original revision; conflicting targets and overlapping hash-b
 
 Dependent sequence kinds (23): `item_append`, `geometry_append`, `item_duplicate`, `item_remove`, `asset_append`, `image_replacement`, `sound_replacement`, `asset_remove`, `material_append`, `modern_material`, `collection`, `catalog_remove`, `item_rename`, `object_property`, `typed_property`, `object_reference`, `table_property`, `table_reference`, `control_points`, `point_topology`, `primitive_mesh`, `full_script`, `script_fragment`.
 
-All step edits use the original source hash but expected indices/values refer to the actual previous private state. The complete state chain and reviewed intent are recomputed; script edits must be last. This permits referencing newly created objects/assets, repeated GameData changes and multiple descending tail removals when every individual policy passes. Dependent sequences use a single private stage for supported item/media appends, tail removals, numeric/typed/reference/geometry edits, material and collection changes/removals. Image/sound replacements, mesh and script edits retain verified intermediate copies. The final private stage is published directly without a second full copy. Sequences remain capped at 512 MiB per table stage and 2 GiB cumulative stage sizes; media input 32 MiB, OBJ 8 MiB. Limits are not measured I/O or memory ceilings.
+All step edits use the original source hash but expected indices/values refer to the actual previous private state. The complete state chain and reviewed intent are recomputed; script edits must be last. This permits referencing newly created objects/assets, repeated GameData changes and multiple descending tail removals when every individual policy passes. Dependent sequences use a single private stage for supported item/media appends, tail removals, numeric/typed/reference/geometry edits, material and collection changes/removals. Image/sound replacements, mesh and script edits also use the private stage; all 23 step kinds are implemented, pending CI. The final private stage is published directly without a second full copy. Sequences remain capped at 512 MiB per table stage and 2 GiB cumulative stage sizes; media input 32 MiB, mesh inputs 8 MiB. Limits are not measured I/O or memory ceilings.
 
 ## Inspection and transport limits
 

@@ -388,7 +388,7 @@ Call `vpx_plan_remove_catalog_entry` with `{path, edit: {expected_source_sha256,
 
 ### Import a custom model
 
-The initial importer accepts static, self-contained, pre-triangulated Wavefront OBJ. Create a small test asset under the media root (e.g. `models/triangle.obj`):
+The importer accepts static, self-contained, pre-triangulated Wavefront OBJ and a restricted glTF 2.0/GLB subset. For glTF/GLB, export a single identity-node mesh with packed indexed triangles, positions, normals and UVs; embed the buffer and omit materials, transforms and animations. No external files are followed. Create a small test asset under the media root (e.g. `models/triangle.obj`):
 
 ```obj
 v 0 0 1
