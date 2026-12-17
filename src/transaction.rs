@@ -618,6 +618,33 @@ mod tests {
     }
 
     #[test]
+    fn asset_append_approval_binds_root_and_recovers_exact_payload()->Result<()>{
+        let source=tempfile::tempdir()?;let output=tempfile::tempdir()?;
+        let assets=tempfile::tempdir()?;let other=tempfile::tempdir()?;
+        let (image,_)=asset_fixture(source.path(),assets.path())?;
+        let path=source.path().join("source.vpx");
+        let before=change_plan::fingerprint(&path)?;
+        let p=asset_create::plan_at(&path,"source.vpx",assets.path(),&asset_create::Edit{
+            expected_source_sha256:before.sha256.clone(),asset_name:"AdditionalTexture".into(),
+            asset_path:image.replacement.path.clone(),expected_asset_sha256:image.replacement.fingerprint.sha256.clone()})?;
+        assert_eq!(p.new_index,1);
+        let decoded:ReviewedPlan=serde_json::from_slice(&serde_json::to_vec(&p)?)?;
+        assert!(matches!(&decoded,ReviewedPlan::AssetAppend(_)));
+        let approved=approve_with_assets(source.path(),output.path(),"append.vpx",decoded,60,Some(assets.path()))?;
+        let (dir,a)=load(source.path(),output.path(),&approved.transaction_id)?;
+        assert!(apply_with_assets(&dir,&a,Some(other.path())).is_err());
+        assert_eq!(status(&dir,&a)?.status,"approved");
+        let applied=apply_with_assets(&dir,&a,Some(assets.path()))?;
+        assert_eq!(applied.status,"published");
+        let evidence=inspect(&dir,&a)?;
+        assert_eq!(evidence.asset_append_matches_plan,Some(true));
+        assert_eq!(evidence.matches_recorded_receipt,Some(true));
+        assert!(apply_with_assets(&dir,&a,Some(assets.path())).is_err());
+        assert_eq!(change_plan::fingerprint(&path)?,before);
+        Ok(())
+    }
+
+    #[test]
     fn asset_transactions_preserve_source_and_bind_replacement_and_root() -> Result<()> {
         let source = tempfile::tempdir()?;
         let output = tempfile::tempdir()?;
