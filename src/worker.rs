@@ -24,6 +24,7 @@ pub enum NativeOp {
     PlanPropertyEdit(property_plan::Edit),
     ValidatePropertyPlan(property_plan::Plan),
     InspectReplacement,
+    InspectMesh,
     PlanAsset { kind: asset_plan::Kind, edit: asset_plan::Edit },
     ValidateAssetPlan(asset_plan::Plan),
     PlanTableProperty(table_plan::Edit),
@@ -178,6 +179,9 @@ fn execute(request: Request) -> Result<Value> {
     if matches!(&request.op, NativeOp::InspectReplacement) {
         return Ok(serde_json::to_value(asset_plan::inspect(&request.path)?)?);
     }
+    if matches!(&request.op, NativeOp::InspectMesh) {
+        return Ok(serde_json::to_value(crate::mesh_asset::inspect(&request.path)?)?);
+    }
     // Revalidate in the worker; never trust a caller-supplied absolute path.
     let root = PathBuf::from(env::var_os("VPX_TABLES_ROOT").context("Set VPX_TABLES_ROOT")?);
     if let NativeOp::CreateTable(ref req) = request.op {
@@ -193,7 +197,7 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::ValidateChangePlan(plan) => serde_json::to_value(change_plan::validate_plan(&path, &request.path, &plan)?)?,
         NativeOp::PlanPropertyEdit(edit) => serde_json::to_value(property_plan::plan(&path, &request.path, &edit)?)?,
         NativeOp::ValidatePropertyPlan(plan) => serde_json::to_value(property_plan::validate_plan(&path, &request.path, &plan)?)?,
-        NativeOp::InspectReplacement | NativeOp::CreateTable(_) => unreachable!(),
+        NativeOp::InspectReplacement | NativeOp::InspectMesh | NativeOp::CreateTable(_) => unreachable!(),
         NativeOp::PlanAsset { kind, edit } => serde_json::to_value(asset_plan::plan(&path, &request.path, kind, &edit)?)?,
         NativeOp::ValidateAssetPlan(plan) => serde_json::to_value(asset_plan::validate_plan(&path, &request.path, &plan)?)?,
         NativeOp::PlanTableProperty(edit) => serde_json::to_value(table_plan::plan(&path, &request.path, &edit)?)?,

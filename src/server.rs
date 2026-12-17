@@ -568,6 +568,11 @@ impl VpxServer {
         self.worker.run(req.path, NativeOp::InspectReplacement).await.map(Json).map_err(internal)
     }
 
+    #[tool(description = "Inspect a bounded self-contained triangulated OBJ under VPX_ASSETS_ROOT. Requires positive v/vt/vn indices and finite unit normals. Returns native vertex/index hashes, counts and bounds; never follows material libraries or external files. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_inspect_mesh_asset(&self, Parameters(req): Parameters<ReplacementRequest>) -> Result<Json<crate::mesh_asset::Summary>, ErrorData> {
+        self.worker.run(req.path, NativeOp::InspectMesh).await.map(Json).map_err(internal)
+    }
+
     #[tool(description = "Preview replacement of an existing uniquely named inline PNG/JPEG image by catalog index, with exact source and replacement SHA-256, matching format/dimensions/color/transparency. Read-only MCP preview; a separate reviewed local transaction can apply supported assets.", annotations(read_only_hint = true))]
     async fn vpx_plan_image_replacement(&self, Parameters(req): Parameters<AssetPlanRequest>) -> Result<Json<asset_plan::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanAsset { kind: asset_plan::Kind::Image, edit: req.edit }).await

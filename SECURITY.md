@@ -107,3 +107,5 @@ The append-only single-copy path is restricted to independently reviewed compati
 Shaped-light geometry support is restricted to playfield lights with valid closed polygons and canonical markerless records. Translation preserves the independent light center offset; point edits do not recenter the light. Backglass coordinate layouts are excluded.
 
 Batch topology changes use original-list indices and exact deletion values, with 2–16 actions and bounded final point count. Retained records remain untouched; geometry and center constraints are checked on the final shape, not a partially applied public state.
+
+OBJ inspection uses the existing rooted regular-file resolver with an explicit OBJ extension policy, bounded reads, exact file hashes and a restricted parser. It never follows material libraries, external references or unsupported directives; no runtime is invoked.

@@ -150,7 +150,8 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 - Shaped playfield light control-point editing, topology and duplication: markerless DPNT handling, independent center preservation for edits and center/point translation for duplication, backglass refusal, reverse-byte and verified copy tests. Five editable geometry types. CI pending.
 - Multi-point topology: atomic 2–16 original-index insert/delete actions, deterministic boundary insertion order, duplicate deletion refusal, canonical deleted records and retained bytes, final polygon/center validation. Generated triangle replacement, reverse-byte and duplicate-deletion tests. No new tools. CI pending.
 - Opt-in generated authoring benchmark compares eight equivalent independent append operations through the single-copy batch and sequential simulation paths, emitting separate planning/apply durations and output sizes, asserting identical logical state and unchanged source. No measured results yet.
-- Next: single-copy dependent structural optimization, broader mesh and geometry layout support, licensed real-table regression and performance measurements.
+- Initial OBJ mesh asset inspection and native vertex/index encoding: strict rooted self-contained triangle policy, finite bounds, unit normals, duplicate/degenerate rejection, deterministic tuple deduplication and VPin coordinate conversion, generated parser regression. One read-only tool (92 total). CI pending.
+- Next: reviewed primitive mesh import/replacement and single-copy dependent structural optimization, broader mesh and geometry layout support, licensed real-table regression and performance measurements.
 
 ### Remaining authoring milestones
 
