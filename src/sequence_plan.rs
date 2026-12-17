@@ -344,6 +344,10 @@ mod tests{
                 collection:collection_edit::Spec{name:"Models".into(),items:vec!["CustomModel".into()],
                     fire_events:false,stop_single_events:false,group_elements:false}}),
         ]};
+        let fast=simulate_with_mode(&path,"source.vpx",&edit,Some(assets.path()),tempfile::tempdir()?,true)?;
+        let slow=simulate_with_mode(&path,"source.vpx",&edit,Some(assets.path()),tempfile::tempdir()?,false)?;
+        assert_eq!(fast.in_place_steps,edit.steps.len());assert_eq!(slow.in_place_steps,0);
+        compare(&fast.plan,&slow.plan)?;
         let p=plan_at(&path,"source.vpx",&edit,Some(assets.path()))?;
         assert_eq!(validate_at(&path,"source.vpx",&p,Some(assets.path()))?.plan_id,p.plan_id);
         apply(src.path(),out.path(),Some(assets.path()),"result.vpx",&p,|_|Ok(()))?;
@@ -376,6 +380,10 @@ mod tests{
             Step::ItemRemove(item_remove::Edit{expected_source_sha256:hash.clone(),index:2,expected_name:"RemoveB".into()}),
             Step::ItemRemove(item_remove::Edit{expected_source_sha256:hash.clone(),index:1,expected_name:"RemoveA".into()}),
         ]};
+        let fast=simulate_with_mode(&path,"source.vpx",&edit,Some(assets.path()),tempfile::tempdir()?,true)?;
+        let slow=simulate_with_mode(&path,"source.vpx",&edit,Some(assets.path()),tempfile::tempdir()?,false)?;
+        assert_eq!(fast.in_place_steps,edit.steps.len());assert_eq!(slow.in_place_steps,0);
+        compare(&fast.plan,&slow.plan)?;
         let p=plan_at(&path,"source.vpx",&edit,Some(assets.path()))?;
         let mut wrong=edit.clone();wrong.steps.swap(2,3);
         assert!(plan_at(&path,"source.vpx",&wrong,Some(assets.path())).is_err());
@@ -414,6 +422,10 @@ mod tests{
             Step::FullScript(change_plan::FullEdit{expected_source_sha256:hash.clone(),
                 expected_script_sha256:change_plan::sha(b""),new_text:"Option Explicit\r\nConst LaneValue = 1\r\n".into()}),
         ]};
+        let fast=simulate_with_mode(&path,"source.vpx",&edit,Some(assets.path()),tempfile::tempdir()?,true)?;
+        let slow=simulate_with_mode(&path,"source.vpx",&edit,Some(assets.path()),tempfile::tempdir()?,false)?;
+        assert_eq!(fast.in_place_steps,edit.steps.len());assert_eq!(slow.in_place_steps,0);
+        compare(&fast.plan,&slow.plan)?;
         let p=plan_at(&path,"source.vpx",&edit,Some(assets.path()))?;
         assert_eq!(p.evidence.len(),7);assert_eq!(validate_at(&path,"source.vpx",&p,Some(assets.path()))?.plan_id,p.plan_id);
         let mut reordered=edit.clone();reordered.steps.swap(0,3);
