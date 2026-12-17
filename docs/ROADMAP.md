@@ -91,6 +91,8 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4: bounded native XY control-point model for closed walls, flat ramps, rubber loops and invisible polygon triggers. Explicit dimensions, duplicate/intersection/degeneracy checks, playfield bounds, deterministic pinned-template generation and typed geometry readback; existing item append plan, SEDT, MAC, audit, copy/source and recovery gates reused. One read-only tool (81 total, 78 read-only, three write-capable); 12 creatable types. Generated and MCP append/restore tests added. CI pending; no swept mesh, curved path clearance, runtime or material assignment certification.
 
+- PR #4: paginated read-only control-point discovery for wall, ramp, rubber, trigger, light and flasher (stored XYZ and flags, source fingerprint, bounded pages); Rust and executable pagination tests. 82 tools total (79 read-only, three write-capable). CI pending.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.

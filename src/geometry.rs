@@ -158,11 +158,64 @@ pub(crate) fn generate(shape:&Shape,name:&str)->Result<(u32,String,Vec<u8>)>{
     if !shape.matches(&vpx::gameitem::read(&raw)?,name){bail!("Generated geometry readback mismatch");}
     Ok((vpx::open(&path)?.read_version()?.u32(),item_type,raw))
 }
+#[derive(Debug,Serialize,Deserialize,JsonSchema)]
+pub struct StoredPoint {
+    pub index:usize,pub x:Option<f32>,pub y:Option<f32>,pub z:Option<f32>,
+    pub smooth:bool,pub is_slingshot:Option<bool>,pub has_auto_texture:bool,
+    pub tex_coord:Option<f32>,pub is_locked:bool,
+}
+#[derive(Debug,Serialize,Deserialize,JsonSchema)]
+pub struct PointPage {
+    pub schema_version:u32,pub source:crate::change_plan::Fingerprint,pub index:usize,
+    pub item_name:String,pub item_type:String,pub total_points:usize,pub start:usize,
+    pub next_start:Option<usize>,pub points:Vec<StoredPoint>,
+}
+/// Inspect decoded control points only, without returning mesh payloads.
+pub fn inspect(path:&std::path::Path,index:usize,start:usize,limit:usize)->Result<PointPage>{
+    use anyhow::Context;
+    if !(1..=128).contains(&limit){bail!("Control-point page limit must be 1–128");}
+    let source=crate::change_plan::fingerprint(path)?;
+    let items=vpx::open(path)?.read_gameitems()?;
+    let item=items.get(index).context("Object index out of range")?;
+    let points=match item{
+        GameItemEnum::Wall(v)=>&v.drag_points,GameItemEnum::Ramp(v)=>&v.drag_points,
+        GameItemEnum::Rubber(v)=>&v.drag_points,GameItemEnum::Trigger(v)=>&v.drag_points,
+        GameItemEnum::Light(v)=>&v.drag_points,GameItemEnum::Flasher(v)=>&v.drag_points,
+        _=>bail!("Object type has no supported control-point inspection"),
+    };
+    if start>points.len(){bail!("Control-point start out of range");}
+    let end=start.saturating_add(limit).min(points.len());
+    let finite=|n:f32|n.is_finite().then_some(n);
+    let page=points[start..end].iter().enumerate().map(|(i,p)|StoredPoint{
+        index:start+i,x:finite(p.x),y:finite(p.y),z:finite(p.z),smooth:p.smooth,
+        is_slingshot:p.is_slingshot,has_auto_texture:p.has_auto_texture,tex_coord:finite(p.tex_coord),
+        is_locked:p.is_locked}).collect();
+    if crate::change_plan::fingerprint(path)?!=source{bail!("Source changed during control-point inspection");}
+    let mut name_end=item.name().len().min(256);
+    while !item.name().is_char_boundary(name_end){name_end-=1;}
+    Ok(PointPage{schema_version:1,source,index,item_name:item.name()[..name_end].into(),
+        item_type:item.type_name(),total_points:points.len(),start,
+        next_start:(end<points.len()).then_some(end),points:page})
+}
 #[cfg(test)]
 mod tests {
     use super::*;
     fn pts()->Vec<Point>{vec![Point{x:100.0,y:100.0},Point{x:200.0,y:100.0},
         Point{x:200.0,y:200.0},Point{x:100.0,y:200.0}]}
+    #[test]
+    fn inspection_is_paged_and_source_bound()->Result<()>{
+        let dir=tempfile::tempdir()?;let path=dir.path().join("source.vpx");
+        vpx::new_minimal_vpx(&path)?;let mut t=vpx::read(&path)?;
+        let s=Shape::Wall{points:pts(),height_bottom:0.0,height_top:50.0,collidable:true};
+        t.add_game_item(s.item("Boundary"));vpx::write(&path,&t)?;
+        let before=crate::change_plan::fingerprint(&path)?;
+        let page=inspect(&path,0,0,2)?;
+        assert_eq!(page.total_points,4);assert_eq!(page.next_start,Some(2));
+        assert_eq!(page.points[0].x,Some(100.0));assert_eq!(page.source,before);
+        assert_eq!(inspect(&path,0,2,2)?.next_start,None);
+        assert!(inspect(&path,0,5,2).is_err());assert!(inspect(&path,0,0,129).is_err());
+        assert_eq!(crate::change_plan::fingerprint(&path)?,before);Ok(())
+    }
     #[test]
     fn geometry_validation_and_generation()->Result<()>{
         let shapes=[Shape::Wall{points:pts(),height_bottom:0.0,height_top:50.0,collidable:true},
