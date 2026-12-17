@@ -42,35 +42,7 @@ impl Shape {
     fn smooth(&self)->bool{match self{Self::Ramp{smooth,..}|Self::Rubber{smooth,..}=>*smooth,_=>false}}
     pub(crate) fn validate(&self)->Result<()>{
         let p=self.points();
-        let min=if self.closed(){3}else{2};
-        if !(min..=128).contains(&p.len())||p.iter().any(|v|!v.x.is_finite()||!v.y.is_finite()
-            ||v.x.abs()>100000.0||v.y.abs()>100000.0){bail!("Invalid control-point count or coordinates");}
-        for i in 0..p.len(){for j in i+1..p.len(){
-            if p[i]==p[j]{bail!("Repeated control point");}
-        }}
-        let n=if self.closed(){p.len()}else{p.len()-1};
-        for i in 0..n {
-            let a=p[i];let b=p[(i+1)%p.len()];
-            let dx=b.x as f64-a.x as f64;let dy=b.y as f64-a.y as f64;
-            if dx*dx+dy*dy<1.0{bail!("Control-point segment shorter than one VPU");}
-            // Reject reversals/overlap at neighboring segments.
-            if i+1<n||self.closed(){
-                let c=p[(i+2)%p.len()];
-                let ex=c.x as f64-b.x as f64;let ey=c.y as f64-b.y as f64;
-                if orient(a,b,c)==0.0&&dx*ex+dy*ey<=0.0{bail!("Adjacent segments reverse or overlap");}
-            }
-            for j in i+2..n {
-                if self.closed()&&i==0&&j==n-1{continue;}
-                if intersects(a,b,p[j],p[(j+1)%p.len()]){bail!("Control-point segments intersect");}
-            }
-        }
-        if self.closed(){
-            let area2:f64=(0..p.len()).map(|i|{
-                let a=p[i];let b=p[(i+1)%p.len()];
-                a.x as f64*b.y as f64-b.x as f64*a.y as f64
-            }).sum();
-            if area2.abs()<2.0{bail!("Degenerate control polygon");}
-        }
+        validate_points(p,self.closed())?;
         let height=|v:f32|(-1000.0..=10000.0).contains(&v);
         let positive=|v:f32|(1.0..=1000.0).contains(&v);
         let wall=|v:f32|(0.0..=1000.0).contains(&v);
@@ -136,6 +108,38 @@ impl Shape {
             a.x.to_bits()==b.x.to_bits()&&a.y.to_bits()==b.y.to_bits()&&a.z==0.0
                 &&a.smooth==self.smooth()&&a.has_auto_texture&&!a.is_locked)
     }
+}
+pub(crate) fn validate_points(p:&[Point],closed:bool)->Result<()>{
+        let min=if closed{3}else{2};
+        if !(min..=128).contains(&p.len())||p.iter().any(|v|!v.x.is_finite()||!v.y.is_finite()
+            ||v.x.abs()>100000.0||v.y.abs()>100000.0){bail!("Invalid control-point count or coordinates");}
+        for i in 0..p.len(){for j in i+1..p.len(){
+            if p[i]==p[j]{bail!("Repeated control point");}
+        }}
+        let n=if closed{p.len()}else{p.len()-1};
+        for i in 0..n {
+            let a=p[i];let b=p[(i+1)%p.len()];
+            let dx=b.x as f64-a.x as f64;let dy=b.y as f64-a.y as f64;
+            if dx*dx+dy*dy<1.0{bail!("Control-point segment shorter than one VPU");}
+            // Reject reversals/overlap at neighboring segments.
+            if i+1<n||closed{
+                let c=p[(i+2)%p.len()];
+                let ex=c.x as f64-b.x as f64;let ey=c.y as f64-b.y as f64;
+                if orient(a,b,c)==0.0&&dx*ex+dy*ey<=0.0{bail!("Adjacent segments reverse or overlap");}
+            }
+            for j in i+2..n {
+                if closed&&i==0&&j==n-1{continue;}
+                if intersects(a,b,p[j],p[(j+1)%p.len()]){bail!("Control-point segments intersect");}
+            }
+        }
+        if closed{
+            let area2:f64=(0..p.len()).map(|i|{
+                let a=p[i];let b=p[(i+1)%p.len()];
+                a.x as f64*b.y as f64-b.x as f64*a.y as f64
+            }).sum();
+            if area2.abs()<2.0{bail!("Degenerate control polygon");}
+        }
+    Ok(())
 }
 fn orient(a:Point,b:Point,c:Point)->f64{
     (b.x as f64-a.x as f64)*(c.y as f64-a.y as f64)-(b.y as f64-a.y as f64)*(c.x as f64-a.x as f64)

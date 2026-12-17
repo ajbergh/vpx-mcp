@@ -28,6 +28,7 @@ mod named_diff;
 mod field_diff;
 mod item_create;
 mod geometry;
+mod geometry_edit;
 mod collection_edit;
 mod asset_remove;
 mod apply_item;

@@ -343,6 +343,13 @@ struct ValidateAssetRemoveRequest { path:String,plan:crate::asset_remove::Plan }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct GeometryEditRequest { path:String,edit:crate::geometry_edit::Edit }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateGeometryEditRequest { path:String,plan:crate::geometry_edit::Plan }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CreateLegacyMaterialRequest { path: String, edit: material_create::Edit }
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -651,6 +658,16 @@ impl VpxServer {
     #[tool(description = "Preview appending a new default flipper, bumper, kicker, light, plunger, spinner, gate or primitive at a finite playfield position. Requires a unique script-friendly stored name and matching source fingerprint; supported format version and canonical item slots only. No automatic script wiring, materials, collection membership or gameplay certification. Read-only source preview.", annotations(read_only_hint = true))]
     async fn vpx_plan_create_game_item(&self, Parameters(req): Parameters<ItemAppendRequest>) -> Result<Json<item_create::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanItemAppend(req.edit)).await
+    }
+
+    #[tool(description = "Preview selective XY and smoothing changes to existing wall/ramp/rubber points, plus ramp Z. Requires explicit sized nested records, exact source and point values, unlocked points and valid proposed control geometry. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_control_point_edit(&self, Parameters(req): Parameters<GeometryEditRequest>) -> Result<Json<crate::geometry_edit::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanGeometryEdit(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a reviewed control point edit against current source. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_validate_control_point_plan(&self, Parameters(req): Parameters<ValidateGeometryEditRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateGeometryEdit(req.plan)).await
     }
 
     #[tool(description = "Read a bounded page of stored control points for walls, ramps, rubbers, triggers, lights or flashers. Returns coordinates, smoothing, texture/slingshot flags and source fingerprint; no generated mesh. Read-only.", annotations(read_only_hint = true))]

@@ -101,11 +101,13 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4: expanded object reference allowlist from seven to nineteen, including wall top/side images and materials, slingshot material, ramp/rubber image and rendering material, and explicit wall/ramp/rubber physics material. Legacy physics targets resolve against the physics catalog, not rendering; modern uses the combined catalog. Exact canonical patch, nested-point preservation and reverse-patch tests; no tool count change. CI pending.
 
+- PR #4: selective existing wall/ramp/rubber control-point XY/smoothing and ramp Z editing, multi-point same-object proposals, exact nested VCEN/POSZ/SMTH patches with canonical DPNT framing, lock/identity/bounds/intersection checks, typed readback and transaction recovery. Two read-only tools (88 total, 85 read-only, three write-capable), Rust and MCP tests. CI pending; trigger center coupling and insertion/deletion deferred.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.
 - Broaden modern material compatibility, existing material editing and table reference coverage only with preservation evidence.
-- Existing control-point geometry editing, expanded geometry reference compatibility; broaden collection compatibility and dependency analysis before scripted-table edits.
+- Broader control-point geometry editing (trigger center coupling, insertion/deletion), expanded geometry reference compatibility; broaden collection compatibility and dependency analysis before scripted-table edits.
 - Broader asset removal compatibility (non-tail, material and scripted-table dependency policy), additional geometry-aware duplication, mixed structural transactions, single-copy optimization and broader format compatibility.
 
 ## Milestone 3 — Runtime and compatibility
