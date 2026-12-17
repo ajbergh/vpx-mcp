@@ -29,11 +29,11 @@
 - Add a capability/version handshake with tested VPXTool versions and per-operation availability; add fixture-based format tests and output snapshots.
 - Expose MCP resources for table summaries and script chunks only after path checks. Add script search and cross-reference graph, treat embedded content as untrusted.
 
-## Milestone 2 — Transactional development workspace (read-only planning started)
+## Milestone 2 — Transactional development workspace (local copy-only prototype started)
 
 - Implemented streaming source SHA-256, deterministic stateless exact script edit preview, and manifest recomputation/validation with full-file hash binding, unique literal matching, editor-lock checks and bounded fragments. No mutation, persistent transaction, approval or apply endpoint. Added unit and MCP error-path coverage. The 38-tool baseline fd48e0f passed full cross-platform CI (49938138150), including regression harness unit tests and release smoke tests. Current lockfile artifact predates the new direct sha2 dependency; regenerate and review before committing. Real-table runs remain outstanding.
 
-- New explicit opt-in write configuration, separate output workspace, per-table locks.
+- Implemented an experimental operator-only --apply-reviewed-plan CLI, not an MCP tool. Requires explicit write opt-in, reviewed manifest ID and disjoint output root; source remains read-only. Stage uses VPin's selective GameData writer, MAC and script hash checks, strict non-CODE byte comparison and all other stream hashes, with no-clobber publication. Added generated fixture tests. Latest CI required; no real-table writes tested. Server-side approvals, expiry, process time limits for local CLI and per-table locks remain future work. The new CI lockfile snapshot is available early, with a checksum/chunk transfer step only while no lockfile is committed.
 - Extract/import VBS, full extract/assemble and controlled copy-only modifications. No direct modification of a source table in the default path.
 - Use plan/apply with user-reviewed change manifest, source SHA-256, expiring plan IDs, atomic output staging, verification and semantic diff. Refuse stale plans or target collisions. Preserve unknown data and original files.
 - Add opt-in image and sound replacements and game item changes, each with round-trip validation. Test backups and crash recovery. Never execute embedded VBScript in the MCP process.

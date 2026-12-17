@@ -43,6 +43,13 @@ jobs:
           name: cargo-lock
           path: Cargo.lock
           if-no-files-found: error
+      - name: Emit lockfile transfer checksum and chunks when uncommitted
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          if ! git ls-files --error-unmatch Cargo.lock >/dev/null 2>&1; then
+            python -c "import base64, hashlib, pathlib; b=pathlib.Path('Cargo.lock').read_bytes(); s=base64.b64encode(b).decode(); print('VPXMCP_LOCK_SHA256:'+hashlib.sha256(b).hexdigest()); [print('VPXMCP_LOCK_CHUNK:'+str(i//4096)+':'+s[i:i+4096]) for i in range(0,len(s),4096)]"
+          fi
       - run: cargo test --locked
       - run: cargo build --release --locked
       - name: Install pinned upstream VPXTool

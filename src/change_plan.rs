@@ -29,6 +29,7 @@ pub struct Edit {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Plan {
     pub schema_version: u32,
     pub plan_id: String,
@@ -58,7 +59,7 @@ pub struct PlanValidation {
     pub apply_enabled: bool,
 }
 
-fn sha(data: &[u8]) -> String { format!("{:x}", Sha256::digest(data)) }
+pub(crate) fn sha(data: &[u8]) -> String { format!("{:x}", Sha256::digest(data)) }
 
 fn hash_format(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))

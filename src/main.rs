@@ -10,6 +10,7 @@ mod worker;
 mod object_properties;
 mod structured_audit;
 mod change_plan;
+mod apply_plan;
 
 use anyhow::Result;
 use rmcp::{ServiceExt, transport::stdio};
@@ -19,6 +20,9 @@ use server::VpxServer;
 async fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     if let Some(arg) = args.next() {
+        if arg == "--apply-reviewed-plan" {
+            return apply_plan::cli(args);
+        }
         if arg == "--native-worker" && args.next().is_none() {
             return worker::entry();
         }

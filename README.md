@@ -256,3 +256,24 @@ No write operation is exposed. First call `vpx_get_table_fingerprint` for the so
 This generates a deterministic versioned manifest with the source path, full-file SHA-256, original and proposed decoded script hashes and lengths, byte offset, line, and exact before/after fragments. Both fragments are capped at 4096 UTF-8 bytes. It rejects ambiguous or overlapping matches, missing fragments, no-op changes, stale hashes, editor-locked tables, NUL bytes and oversized scripts. Source bytes are hashed again after preview generation to detect ordinary concurrent edits.
 
 Pass the unchanged manifest back as `{"path":"MyTable.vpx","plan":<manifest>}` to `vpx_validate_change_plan`. The worker regenerates it and requires equality. Plan IDs are deterministic content fingerprints, not signed approval tokens, persistent server-side transactions or authorization to modify a table. Every response has `apply_enabled: false`. This stage does not verify syntax, encoding round trips, MACs, runtime behavior, or transitive dependencies of proposed code. There is no apply endpoint, output workspace, expiry or approval state yet; those will be designed before writes are introduced.
+
+
+## Experimental local operator-only script copy editing
+
+The MCP server and its internal worker remain read-only. A separate, explicitly invoked local executable mode can apply a reviewed script preview to a new file. This is experimental and must not be used against untrusted tables or considered a production release until cross-platform and real-table regression gates pass.
+
+1. Generate and review a manifest with the MCP planning tools. Save the exact manifest JSON locally.
+2. Configure two **existing, disjoint** directories. Set the opt-in variable only for the local apply command.
+3. Pass the full reviewed plan ID as an explicit argument (not an authentication token).
+
+```powershell
+$env:VPX_TABLES_ROOT = 'D:/Tables'
+$env:VPX_OUTPUT_ROOT = 'D:/EditedTables'
+$env:VPX_ENABLE_WRITES = '1'
+.\target\release\vpx-mcp.exe --apply-reviewed-plan .\reviewed-plan.json MyTable-edited.vpx <reviewed-plan-id>
+Remove-Item Env:VPX_ENABLE_WRITES
+```
+
+Replace the plan-ID placeholder with the actual value. The command revalidates the plan and source MAC, copies the source into a temporary file in the output directory, applies the unique edit using VPin's GameData writer, then verifies the output MAC and decoded script hash. It compares all other stream names, byte lengths and SHA-256 hashes, and checks that the GameData bytes outside its CODE length/payload are unchanged. Unsupported layouts, writer normalization or any unrelated byte change fail closed. The original source is never opened read-write. Existing targets are refused and publication uses no-clobber persistence. A receipt reports hashes and verification status, not gameplay validation.
+
+This mode does not provide a trusted approval UI, server-side transaction store, expiry, script syntax certification, OS sandbox, process-level timeout, full compound-container metadata comparison or crash-proof filesystem durability. Local operators must review scripts and use private trusted directories. No script is run and no MCP apply endpoint is registered. A valid MAC is a format integrity check, not a security signature or guarantee that a table will play. The direct CLI process runs under the operator's permissions. Temporary stage cleanup is best effort after abnormal termination.
