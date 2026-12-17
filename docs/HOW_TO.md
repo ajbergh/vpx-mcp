@@ -238,7 +238,11 @@ The source must meet the empty-script, unlocked, unique-name and collection/grou
 
 Use `vpx_plan_remove_game_item` with `expected_source_sha256`, `index` and `expected_name`. Only a supported final canonical slot is eligible; scripts must be empty/whitespace and detected collection, group or named surface references must not block removal. Wall/flasher removal has additional conservative name scans. Validate using `vpx_validate_remove_game_item_plan`.
 
-Do not infer that an arbitrary object is unused from an empty graph. Non-tail removal, arbitrary renaming and cascade deletion are not implemented.
+Do not infer that an arbitrary object is unused from an empty graph. Non-tail removal and cascade deletion are not implemented.
+
+### Rename an eligible unreferenced object
+
+Use `vpx_plan_rename_game_item` with `{path, edit: {expected_source_sha256, index, expected_name, new_name}}`, then `vpx_validate_rename_game_item_plan`. Only an unlocked, canonical, uniquely named item with no detected group, collection, surface or other old/new name dependency is supported, and the script must be empty. The planner modifies only the wide NAME record and checks reverse-byte equality. It refuses referenced objects instead of rewriting dependencies. No automatic script or event-handler rename.
 
 ## 5. Edit existing control-point geometry
 

@@ -136,7 +136,7 @@ Ask the client to call these tools in order. The JSON below shows tool arguments
 | `vpx_get_table_fingerprint` | `{"path":"Development.vpx"}` | Exact file SHA-256 and size |
 | `vpx_verify_table` | `{"path":"Development.vpx"}` | Integrity report; not a gameplay test |
 
-If tools are missing, inspect the client connection status and confirm it launched the new executable, not an old copy. The PR #7 implementation exposes 98 tool names; merged PR #5 exposed 96.
+If tools are missing, inspect the client connection status and confirm it launched the new executable, not an old copy. The PR #7 implementation exposes 102 tool names; merged PR #5 exposed 96.
 
 ## 6. Troubleshooting
 

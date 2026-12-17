@@ -22,13 +22,13 @@ The following are proposed priorities for the next implementation branch. They a
 
 | Priority | Work | Acceptance criteria |
 | ---: | --- | --- |
-| 1 | Single-copy dependent sequential execution (17 of 22 step kinds; CI pending) | Preserve reviewed per-step intent and intermediate logical state evidence; one private stage, complete final snapshot, MAC and typed readback; equivalent-state and failure/cancellation tests; do not weaken replay or per-operation policy. |
+| 1 | Single-copy dependent sequential execution (18 of 23 step kinds; CI pending) | Preserve reviewed per-step intent and intermediate logical state evidence; one private stage, complete final snapshot, MAC and typed readback; equivalent-state and failure/cancellation tests; do not weaken replay or per-operation policy. |
 | 2 | Native shaped-light creation (implemented on PR #7; CI pending) | Explicit independent center and bounded polygon; version-matched template, exact generated record/readback tests. |
 | 3 | Hit targets (lifecycle, 14 numeric, four Boolean and three references implemented; CI pending) | Default creation, eligible duplication/removal and useful numeric/typed fields with exact record tests. |
 | 4 | Timers (lifecycle, Boolean enable and i32 interval implemented; CI pending) | Explicit timer settings, canonical creation and lifecycle; no automatic runtime/event execution. |
 | 5 | Decals (lifecycle, three numeric and two added references implemented; CI pending) | Native creation, supported rendering fields and image/surface references, conservative dependency checks. |
 | 6 | Material and collection removal (initial conservative tail removal; CI pending) | Exact dependency analysis, canonical catalog/count edits, refusal of unresolved/scripted/ambiguous cases; no unsafe cascade. |
-| 7 | Dependency-aware object rename | Review stored references, collections and script evidence; refuse unmodeled/dynamic cases; preserve unrelated records and prove final identity. |
+| 7 | Dependency-aware object rename (initial unreferenced-only implementation; CI pending) | Review stored references, collections and script evidence; refuse unmodeled/dynamic cases; preserve unrelated records and prove final identity. |
 | 8 | Table-wide mesh complexity audit (implemented as paginated scan; CI pending) | Bounded per-object metrics, aggregate counts/size and prioritized diagnostics; separate index topology from spatial welding and collision validity. |
 | 9 | Mesh optimization previews (exact dedup/unused candidate; CI pending) | Deterministic, reviewable deduplication/repair estimates; preserve UV/normal seams, winding, material and geometry semantics; no unapproved modification. |
 | 10 | GLTF/GLB import | Bounded self-contained static subset, explicit coordinate/material policy, no implicit external fetch; deterministic native encoding and preservation tests. |

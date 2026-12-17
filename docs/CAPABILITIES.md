@@ -1,6 +1,6 @@
 # Capabilities and compatibility
 
-Baseline: merged PR #5 (1be370b), with 100 MCP tools, 97 read-only and three write-capable. Counts are allowlist sizes, not promises that all fields are present or editable in every table. Use the live MCP schema and preview eligibility; unsupported, missing or noncanonical raw records fail closed.
+Baseline: merged PR #5 (1be370b), with 102 MCP tools, 99 read-only and three write-capable. Counts are allowlist sizes, not promises that all fields are present or editable in every table. Use the live MCP schema and preview eligibility; unsupported, missing or noncanonical raw records fail closed.
 
 ## Object lifecycle
 
@@ -24,6 +24,8 @@ Baseline: merged PR #5 (1be370b), with 100 MCP tools, 97 read-only and three wri
 | Decal | Default image/manual-size | Playfield center, canonical FONT only | Yes | — |
 
 Creation/duplication names follow the identifier policy (1–31 ASCII characters, starting with a letter). Appends use canonical final slots. Duplication requires an empty/whitespace script, unique unlocked ungrouped origin outside collections; cloned objects retain their other stored configuration but not event wiring. Removal is tail-only, empty-script, unique and dependency-gated; no slot reindexing. Wall/flasher checks include conservative scans for name occurrences in unrelated streams. Specialized light, trigger, primitive and flasher layouts may be refused. Decal FONT descriptors are preserved exactly; only supported version-1 tag-only framing is accepted for selective edits.
+
+Reviewed rename supports a uniquely named unlocked canonical item in an empty-script table, with exact old/new identifier and no group, collection, surface or other narrow/wide name occurrence in retained bytes (including target non-NAME records). Existing dependencies, case-only changes and unknown layouts are refused; no cascade or script rewrite. This is not a proof of runtime/external reference absence.
 
 ## Format policy
 
@@ -231,7 +233,7 @@ Independent batch kinds (15): `script`, `object_property`, `table_property`, `as
 
 All plans bind one original revision; conflicting targets and overlapping hash-bound streams are refused. Item appends may share a batch or one tail item removal may occur, not both. Structural appends exclude scripts. Collection/material/table-reference/asset-removal plans are exclusive GameData writers; asset removal additionally excludes object references and asset replacement. Numeric/append-only batches can use one staging copy; other independent batches use private intermediate copies.
 
-Dependent sequence kinds (22): `item_append`, `geometry_append`, `item_duplicate`, `item_remove`, `asset_append`, `image_replacement`, `sound_replacement`, `asset_remove`, `material_append`, `modern_material`, `collection`, `catalog_remove`, `object_property`, `typed_property`, `object_reference`, `table_property`, `table_reference`, `control_points`, `point_topology`, `primitive_mesh`, `full_script`, `script_fragment`.
+Dependent sequence kinds (23): `item_append`, `geometry_append`, `item_duplicate`, `item_remove`, `asset_append`, `image_replacement`, `sound_replacement`, `asset_remove`, `material_append`, `modern_material`, `collection`, `catalog_remove`, `item_rename`, `object_property`, `typed_property`, `object_reference`, `table_property`, `table_reference`, `control_points`, `point_topology`, `primitive_mesh`, `full_script`, `script_fragment`.
 
 All step edits use the original source hash but expected indices/values refer to the actual previous private state. The complete state chain and reviewed intent are recomputed; script edits must be last. This permits referencing newly created objects/assets, repeated GameData changes and multiple descending tail removals when every individual policy passes. Dependent sequences use a single private stage for supported item/media appends, tail removals, numeric/typed/reference/geometry edits, material and collection changes/removals. Image/sound replacements, mesh and script edits retain verified intermediate copies. The final private stage is published directly without a second full copy. Sequences remain capped at 512 MiB per table stage and 2 GiB cumulative stage sizes; media input 32 MiB, OBJ 8 MiB. Limits are not measured I/O or memory ceilings.
 

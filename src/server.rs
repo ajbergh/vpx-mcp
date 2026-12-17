@@ -358,6 +358,12 @@ struct CatalogRemoveRequest {path:String,edit:crate::catalog_remove::Edit}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ValidateCatalogRemoveRequest {path:String,plan:crate::catalog_remove::Plan}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ItemRenameRequest {path:String,edit:crate::item_rename::Edit}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateItemRenameRequest {path:String,plan:crate::item_rename::Plan}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -484,6 +490,16 @@ impl VpxServer {
     #[tool(description = "Recompute a reviewed material or collection tail-removal plan against the exact source. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_validate_remove_catalog_entry_plan(&self, Parameters(req): Parameters<ValidateCatalogRemoveRequest>) -> Result<Json<PlanValidation>, ErrorData> {
         self.native_read(req.path, NativeOp::ValidateCatalogRemove(req.plan)).await
+    }
+
+    #[tool(description = "Preview renaming a canonical unreferenced game item. Requires empty script, unique unlocked identity, no group/collection/surface dependency and no old/new name occurrence in retained records. No cascade or script rewrite. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_rename_game_item(&self, Parameters(req): Parameters<ItemRenameRequest>) -> Result<Json<crate::item_rename::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanItemRename(req.edit)).await
+    }
+
+    #[tool(description = "Recompute the exact source-bound unreferenced item rename preview. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_validate_rename_game_item_plan(&self, Parameters(req): Parameters<ValidateItemRenameRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateItemRename(req.plan)).await
     }
 
     #[tool(description = "List collections with member counts and event/group flags; follow next_index for more rows.", annotations(read_only_hint = true))]

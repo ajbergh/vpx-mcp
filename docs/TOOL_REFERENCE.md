@@ -1,6 +1,6 @@
 # MCP tool reference
 
-All **100 tools** registered in `src/server.rs` at the merged PR #5 baseline. Descriptions below are based on the registered tool annotations, with outdated scope wording reconciled to the current implementation. The live MCP `tools/list` input schemas are authoritative, including exact nested fields and enum values. See [How-to](HOW_TO.md) for concrete requests and [Capabilities](CAPABILITIES.md) for allowlists and limits.
+All **102 tools** registered in `src/server.rs` at the merged PR #5 baseline. Descriptions below are based on the registered tool annotations, with outdated scope wording reconciled to the current implementation. The live MCP `tools/list` input schemas are authoritative, including exact nested fields and enum values. See [How-to](HOW_TO.md) for concrete requests and [Capabilities](CAPABILITIES.md) for allowlists and limits.
 
 ## Request conventions
 
@@ -140,6 +140,8 @@ All **100 tools** registered in `src/server.rs` at the merged PR #5 baseline. De
 | `vpx_validate_collection_plan` | `path, plan` | Recompute a reviewed collection edit against the exact current source. Read-only. |
 | `vpx_plan_remove_catalog_entry` | `path, edit` | Preview canonical tail material or collection removal, with empty script and no retained name dependency. |
 | `vpx_validate_remove_catalog_entry_plan` | `path, plan` | Recompute catalog tail-removal preview. |
+| `vpx_plan_rename_game_item` | `path, edit` | Preview canonical unreferenced item rename; all detected dependencies block. |
+| `vpx_validate_rename_game_item_plan` | `path, plan` | Recompute reviewed item rename. |
 
 ## Transactions, publication and recovery
 
