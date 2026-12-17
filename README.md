@@ -4,7 +4,7 @@ Independent, general-purpose Model Context Protocol server for AI-assisted Visua
 
 ## Status
 
-The project implements 66 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+The project implements 69 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -101,6 +101,9 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_plan_remove_game_item` | Preview dependency-gated removal of the last item |
 | `vpx_validate_remove_game_item_plan` | Recompute a reviewed tail-item removal manifest |
 | `vpx_create_table` | Opt-in creation of a new empty VPX, without overwrite |
+| `vpx_plan_insert_asset` | Preview appending a reviewed PNG/JPEG or PCM WAV |
+| `vpx_validate_insert_asset_plan` | Recompute an insertion manifest against the source and media |
+| `vpx_plan_full_script` | Preview initializing or replacing the entire bounded script |
 | `vpx_version` | `vpxtool --version` |
 | `vpx_list_tables` | Bounded filesystem discovery |
 | `vpx_get_table_info` | `info show` |
@@ -493,3 +496,26 @@ For conservative removal, call `vpx_plan_remove_game_item`:
 ```
 
 Only the final canonical game-item slot is eligible, and only for the eight supported item types. The table and item must be unlocked, the stored name must be unique, the table script must be empty or whitespace, and collection membership/name and stored part-group references must not block the removal. This intentionally refuses scripted tables rather than claiming complete dependency detection. It is not proof that every external or unknown reference is absent. Validate with `vpx_validate_remove_game_item_plan`, then apply through the existing local copy workflow or enabled source editor. The engine decrements the exact SEDT count, removes only the last GameItemN stream, recalculates MAC, verifies all remaining streams and GameData bytes, and checks typed readback and parser status. Source edits retain reversible backups. No object reindexing, cascading removal, automatic script rewriting, missing-source restore or mixed structural batches. Latest PR #3 CI and real-table testing remain outstanding.
+
+
+### Insert new embedded assets
+
+`vpx_plan_insert_asset` appends a new PNG/JPEG image or canonical PCM WAV sound, rather than replacing an existing catalog entry. Set VPX_ASSETS_ROOT to a trusted local directory and use vpx_inspect_replacement_asset to obtain the external file fingerprint. Example:
+
+```json
+{"path":"NewTable.vpx","edit":{"expected_source_sha256":"<table SHA-256>","asset_name":"PlayfieldTexture","asset_path":"textures/playfield.png","expected_asset_sha256":"<media SHA-256>"}}
+```
+
+Asset names must be 1–64 ASCII letters, digits or underscores, starting with a letter, unique case-insensitively within the image or sound catalog. Source format must match the pinned version-1072 template. The existing bounded media policy applies (32 MiB encoded file maximum, decoded 8-bit PNG/JPEG up to 4096 pixels per dimension, or canonical mono/stereo 8/16-bit PCM WAV). The generated asset stream uses a synthesized import filename based on the asset name and format; original host paths are not embedded. Image dimensions and opacity reflect the decoded media. Sound uses table/playfield output with neutral volume, balance and fade offsets. No automatic assignment, resampling, transcoding or import of arbitrary file types.
+
+Validate with vpx_validate_insert_asset_plan. Apply the reviewed manifest via local copy approval or explicitly enabled vpx_apply_source_edit. The engine increments only the corresponding SIMG or SSND GameData count, appends exactly one ImageN/SoundN stream and recalculates MAC. All pre-existing streams and remaining GameData bytes are checked unchanged. Typed readback verifies name, media metadata, payload hash and routing; the generated raw stream is bound to the manifest. Both source and external file fingerprints are checked again before publication. Copy approvals bind the canonical media root, and source editing retains the original and candidate backup. Recovery inspection includes asset_append_matches_plan. Mixed structural batches and asset removal are not implemented.
+
+### Initialize or replace a bounded whole script
+
+`vpx_plan_full_script` permits initializing an empty script or replacing an existing short script as a whole. Use the current complete VPX SHA-256 and decoded script SHA-256:
+
+```json
+{"path":"NewTable.vpx","edit":{"expected_source_sha256":"<table SHA-256>","expected_script_sha256":"<decoded script SHA-256>","new_text":"Option Explicit\r\nConst NewValue = 7\r\n"}}
+```
+
+For an empty decoded script, the SHA-256 is e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855. Both old and new text are capped at 8192 UTF-8 bytes each, and the serialized manifest at 48 KiB. This uses a distinct exact_full_script_replace operation, while preserving the existing fragment planner's nonempty unique-match rules and manifest compatibility. Use vpx_validate_change_plan and the existing reviewed apply workflow (including nonstructural mixed batches). The entire existing script is bound into the manifest; exact readback, encoding preservation, unrelated stream checks and the upstream AST parser gate remain mandatory. A script with parser errors is not published; no VBScript execution or runtime correctness guarantee. A nonempty script makes the conservative tail removal policy ineligible until the script is cleared through a separate reviewed operation. Current CI and real-table/runtime validation remain outstanding.

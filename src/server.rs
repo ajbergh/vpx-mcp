@@ -510,7 +510,7 @@ impl VpxServer {
         Ok(Json(source_write::capabilities(&self.root)))
     }
 
-    #[tool(description = "DESTRUCTIVE: replace the existing source VPX at its current path with a verified reviewed script, object, global property, asset, item append or batch edit. Requires explicit host enablement, matching reviewed_plan_id, confirm_source_write=true, current source fingerprint and mandatory retained backup. Close Visual Pinball/editor first. Never executes scripts. An interrupted call may have changed the file; inspect before retrying.", annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false))]
+    #[tool(description = "DESTRUCTIVE: replace the existing source VPX at its current path with a verified reviewed script, object, global property, asset replacement/insertion, item append/removal or batch edit. Requires explicit host enablement, matching reviewed_plan_id, confirm_source_write=true, current source fingerprint and mandatory retained backup. Close Visual Pinball/editor first. Never executes scripts. An interrupted call may have changed the file; inspect before retrying.", annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false))]
     async fn vpx_apply_source_edit(&self, Parameters(req): Parameters<SourceWriteRequest>) -> Result<Json<source_write::Receipt>, ErrorData> {
         if !source_write::capabilities(&self.root).source_writes_enabled {
             return Err(invalid(anyhow::anyhow!("MCP source writes disabled or backup root invalid")));
