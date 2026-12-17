@@ -4,7 +4,7 @@ use anyhow::{Context,Result,bail};
 use schemars::JsonSchema;
 use serde::{Deserialize,Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap,fs::{self,File},io::{self,Write},path::{Path,PathBuf}};
+use std::{collections::BTreeMap,fs::{self,File},io,path::{Path,PathBuf}};
 use crate::{apply_plan,apply_asset,asset_plan,asset_create,change_plan::{self,Fingerprint,PlanValidation},
     item_create,item_remove,geometry,geometry_edit,property_plan,typed_property,reference_edit,table_plan,
     table_reference,material_create,modern_material,collection_edit,asset_remove,
