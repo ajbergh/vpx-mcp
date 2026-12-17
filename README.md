@@ -4,7 +4,7 @@ Independent, general-purpose Model Context Protocol server for AI-assisted Visua
 
 ## Status
 
-The project implements 92 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+The project implements 94 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -642,3 +642,5 @@ Shaped playfield lights now support existing control-point edit, topology and du
 Run `cargo test --release benchmark_independent_append_vs_sequence -- --ignored --nocapture` to compare planning and application for eight equivalent independent operations (three deterministic 1024×1024 image appends and five kicker appends). The test emits JSON elapsed milliseconds, input/output sizes and logical-state equality; it asserts no speed threshold. It measures independent batch versus dependent-sequence overhead, not VPX gameplay or real-table performance. No benchmark measurements have been collected yet.
 
 `vpx_inspect_mesh_asset` accepts a rooted OBJ path under `VPX_ASSETS_ROOT`. Initial mesh policy: UTF-8, 8 MiB, at most 65,535 expanded vertices and 100,000 pre-triangulated faces, positive declared v/vt/vn indices, finite bounded components and unit normals. External materials, negative indices, duplicate/degenerate faces and unsupported directives are refused. Native encoding reflects Z, flips V and reverses winding; summary includes bounds, counts and native vertex/index hashes. No mesh publication or runtime certification in this inspection step.
+
+Reviewed static primitive mesh installation/replacement: inspect the OBJ, then use `vpx_plan_primitive_mesh` with source SHA, target index/name, `expected_use_3d_mesh`, `mesh_path`, and `expected_mesh_sha256`; validate using `vpx_validate_primitive_mesh_plan`. Existing reviewed transactions apply only known mesh records and use-mesh flag, preserving transform/material/physics and unrelated bytes. Sequence step `primitive_mesh` can follow `item_append` of a primitive (21 step kinds). Initial policy excludes animation, playfield primitives, explicit bounding records, incomplete/mixed meshes and unsupported versions. Native zlib and typed readback are checked; gameplay remains unverified.

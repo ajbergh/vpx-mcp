@@ -31,6 +31,7 @@ mod item_create;
 mod geometry;
 mod geometry_edit;
 mod mesh_asset;
+mod mesh_edit;
 mod collection_edit;
 mod asset_remove;
 mod apply_item;

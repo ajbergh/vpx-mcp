@@ -301,6 +301,12 @@ struct DuplicateItemRequest { path: String, edit: item_create::DuplicateEdit }
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct GeometryAppendRequest { path: String, edit: crate::geometry::Edit }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct MeshEditRequest {path:String,edit:crate::mesh_edit::Edit}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateMeshEditRequest {path:String,plan:crate::mesh_edit::Plan}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -571,6 +577,16 @@ impl VpxServer {
     #[tool(description = "Inspect a bounded self-contained triangulated OBJ under VPX_ASSETS_ROOT. Requires positive v/vt/vn indices and finite unit normals. Returns native vertex/index hashes, counts and bounds; never follows material libraries or external files. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_inspect_mesh_asset(&self, Parameters(req): Parameters<ReplacementRequest>) -> Result<Json<crate::mesh_asset::Summary>, ErrorData> {
         self.worker.run(req.path, NativeOp::InspectMesh).await.map(Json).map_err(internal)
+    }
+
+    #[tool(description = "Preview installation or replacement of a static primitive mesh using a reviewed OBJ under VPX_ASSETS_ROOT. Requires exact source and mesh hashes, target name/index and expected use-mesh flag. Preserves nonmesh records. Animated/playfield/bounded primitives refused. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_primitive_mesh(&self, Parameters(req): Parameters<MeshEditRequest>) -> Result<Json<crate::mesh_edit::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanMeshEdit(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a reviewed primitive mesh plan against exact source and OBJ input. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_validate_primitive_mesh_plan(&self, Parameters(req): Parameters<ValidateMeshEditRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateMeshEdit(req.plan)).await
     }
 
     #[tool(description = "Preview replacement of an existing uniquely named inline PNG/JPEG image by catalog index, with exact source and replacement SHA-256, matching format/dimensions/color/transparency. Read-only MCP preview; a separate reviewed local transaction can apply supported assets.", annotations(read_only_hint = true))]

@@ -38,11 +38,12 @@ pub enum Step{
     TableReference(table_reference::Edit),
     ControlPoints(geometry_edit::Edit),
     PointTopology(geometry_edit::TopologyEdit),
+    PrimitiveMesh(crate::mesh_edit::Edit),
     FullScript(change_plan::FullEdit),
     ScriptFragment(change_plan::Edit),
 }
 impl Step{
-    fn needs_assets(&self)->bool{matches!(self,Self::AssetAppend(_)|Self::ImageReplacement(_)|Self::SoundReplacement(_))}
+    fn needs_assets(&self)->bool{matches!(self,Self::AssetAppend(_)|Self::ImageReplacement(_)|Self::SoundReplacement(_)|Self::PrimitiveMesh(_))}
     fn prepare(&self,path:&Path,original:&str,hash:&str,assets:Option<&Path>)->Result<ReviewedPlan>{
         // All requests identify the one original revision, not an unpublished
         // temporary file. Only the internal planner receives the actual
@@ -70,6 +71,11 @@ impl Step{
                 e.expected_source_sha256=hash.into();
                 let kind=if matches!(self,Self::ImageReplacement(_)){asset_plan::Kind::Image}else{asset_plan::Kind::Sound};
                 ReviewedPlan::Asset(asset_plan::plan_at(path,STAGE,assets.context("Asset root required")?,kind,&e)?)
+            }
+            Self::PrimitiveMesh(e)=>{
+                let mut e=e.clone();if e.expected_source_sha256!=original{bail!("Mesh step source mismatch");}
+                e.expected_source_sha256=hash.into();
+                ReviewedPlan::MeshEdit(crate::mesh_edit::plan_at(path,STAGE,assets.context("Asset root required")?,&e)?)
             }
             Self::AssetRemove(e)=>prepare!(e,AssetRemove,asset_remove::plan),
             Self::MaterialAppend(e)=>prepare!(e,MaterialAppend,material_create::plan),
@@ -154,6 +160,10 @@ fn check_media(root:&Path,relative:&str,expected:&str)->Result<()>{
 fn check_inputs(edit:&Edit,assets:Option<&Path>)->Result<()>{
     for step in &edit.steps{
         match step{
+            Step::PrimitiveMesh(e)=>{
+                let m=crate::mesh_asset::load(assets.context("Asset root required")?,&e.mesh_path)?;
+                if m.summary.fingerprint.sha256!=e.expected_mesh_sha256{bail!("Reviewed OBJ changed");}
+            }
             Step::AssetAppend(e)=>check_media(assets.context("Asset root required")?,&e.asset_path,&e.expected_asset_sha256)?,
             Step::ImageReplacement(e)|Step::SoundReplacement(e)=>check_media(assets.context("Asset root required")?,
                 &e.replacement_path,&e.expected_replacement_sha256)?,

@@ -109,3 +109,5 @@ Shaped-light geometry support is restricted to playfield lights with valid close
 Batch topology changes use original-list indices and exact deletion values, with 2–16 actions and bounded final point count. Retained records remain untouched; geometry and center constraints are checked on the final shape, not a partially applied public state.
 
 OBJ inspection uses the existing rooted regular-file resolver with an explicit OBJ extension policy, bounded reads, exact file hashes and a restricted parser. It never follows material libraries, external references or unsupported directives; no runtime is invoked.
+
+Primitive mesh edits bind exact source and external OBJ fingerprints, use bounded zlib inflation and typed readback, refuse animated/playfield/explicitly bounded or partial/mixed mesh records, and preserve all nonmesh records. Existing asset-root, approval and backup gates apply. No runtime physics safety certification.

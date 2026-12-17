@@ -131,7 +131,7 @@ pub fn inspect(relative:&str)->Result<Summary>{
     Ok(load(&asset_plan::configured_root()?,relative)?.summary)
 }
 #[cfg(test)]
-mod tests{
+pub(crate) mod tests{
     use super::*;
     pub(crate) const TRIANGLE:&str="v 0 0 1\nv 1 0 1\nv 0 1 1\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 1\nf 1/1/1 2/2/1 3/3/1\n";
     #[test]
