@@ -77,9 +77,11 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4 (feature/geometry-rendering-authoring): implemented initial typed boolean (22 fields) and RGB (three fields) edits for existing canonical BIFF records. Strict JSON value types, exact old value and unique unlocked object, preserve unused COLORREF byte, original/proposed stream hashes, MAC/AST gates, existing local and source transactions, copy recovery evidence, Rust tests and source-edit/restore MCP smoke coverage. Two read-only tools (76 total, 73 read-only, three write-capable). Cross-platform CI and real-table validation pending. Nested layouts, absent tags and structural mode switches remain unsupported.
 
+- PR #4: expanded numeric allowlist from 54 to 84 across nine types, adding 18 plunger, five spinner and seven gate fields. Spinner/gate stored property inspection and generated exact four-byte patch coverage added. Optional gate physics requires explicit stored records. Coupled angle limits deferred; existing numeric API and transaction schema unchanged. CI pending.
+
 ### PR #4 remaining authoring milestones
 
-- Expand numeric fields and typed-property discovery; cover additional real object layouts.
+- Add typed-property discovery and expand numeric coverage to additional real object layouts.
 - Modern material creation, material editing, table texture/material assignment.
 - Wall, ramp, rubber and trigger control-point geometry; collections and membership.
 - Dependency-aware asset removal, expanded duplication, mixed structural transactions, single-copy optimization and broader format compatibility.

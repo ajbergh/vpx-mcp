@@ -89,6 +89,36 @@ fn tag(p: Property) -> &'static [u8; 4] {
         Property::PrimitiveSizeX => b"VSIZ",
         Property::PrimitiveSizeY => b"VSIZ",
         Property::PrimitiveSizeZ => b"VSIZ",
+        Property::PlungerWidth => b"WDTH",
+        Property::PlungerHeight => b"HIGH",
+        Property::PlungerZAdjust => b"ZADJ",
+        Property::PlungerStroke => b"HPSL",
+        Property::PlungerSpeedPull => b"SPDP",
+        Property::PlungerSpeedFire => b"SPDF",
+        Property::PlungerMechStrength => b"MEST",
+        Property::PlungerParkPosition => b"MPRK",
+        Property::PlungerScatterVelocity => b"PSCV",
+        Property::PlungerMomentumXfer => b"MOMX",
+        Property::PlungerRodDiam => b"RODD",
+        Property::PlungerRingGap => b"RNGG",
+        Property::PlungerRingDiam => b"RNGD",
+        Property::PlungerRingWidth => b"RNGW",
+        Property::PlungerSpringDiam => b"SPRD",
+        Property::PlungerSpringGauge => b"SPRG",
+        Property::PlungerSpringLoops => b"SPRL",
+        Property::PlungerSpringEndLoops => b"SPRE",
+        Property::SpinnerRotation => b"ROTA",
+        Property::SpinnerHeight => b"HIGH",
+        Property::SpinnerLength => b"LGTH",
+        Property::SpinnerDamping => b"AFRC",
+        Property::SpinnerElasticity => b"SELA",
+        Property::GateLength => b"LGTH",
+        Property::GateHeight => b"HGTH",
+        Property::GateRotation => b"ROTA",
+        Property::GateElasticity => b"ELAS",
+        Property::GateFriction => b"GFRC",
+        Property::GateDamping => b"AFRC",
+        Property::GateGravityFactor => b"GGFC",
     }
 }
 
@@ -257,7 +287,7 @@ pub(crate) fn apply(source_root: &Path, output_root: &Path, name: &str, plan: &P
 mod tests {
     use super::*;
     use crate::property_plan::Edit;
-    use vpin::vpx::gameitem::{GameItemEnum, flipper::Flipper, bumper::Bumper, light::Light, kicker::Kicker, primitive::Primitive, flasher::Flasher};
+    use vpin::vpx::gameitem::{GameItemEnum, flipper::Flipper, bumper::Bumper, light::Light, kicker::Kicker, primitive::Primitive, flasher::Flasher, plunger::Plunger, spinner::Spinner, gate::Gate};
 
     fn fixture(root: &Path) -> Result<PathBuf> {
         let path = root.join("source.vpx");
@@ -284,8 +314,16 @@ mod tests {
         flasher.is_locked = false;
         flasher.pos_x = Some(10.0);
         flasher.pos_y = Some(20.0);
+        let mut plunger = Plunger::default();
+        plunger.name = "Plunger1".into(); plunger.is_locked = false;
+        let mut spinner = Spinner::default();
+        spinner.name = "Spinner1".into(); spinner.is_locked = false;
+        let mut gate = Gate::default();
+        gate.name = "Gate1".into(); gate.is_locked = false;
+        gate.damping = Some(0.985); gate.gravity_factor = Some(0.25);
         for item in [GameItemEnum::Flipper(flipper), GameItemEnum::Bumper(bumper),
-                     GameItemEnum::Light(light), GameItemEnum::Kicker(kicker), GameItemEnum::Primitive(Box::new(primitive)), GameItemEnum::Flasher(flasher)] {
+                     GameItemEnum::Light(light), GameItemEnum::Kicker(kicker), GameItemEnum::Primitive(Box::new(primitive)), GameItemEnum::Flasher(flasher),
+                     GameItemEnum::Plunger(plunger), GameItemEnum::Spinner(spinner), GameItemEnum::Gate(gate)] {
             table.add_game_item(item);
         }
         table.set_script("Option Explicit\r\nConst Value = 1\r\n".into());
@@ -306,6 +344,9 @@ mod tests {
             (3, vec![Property::KickerRadius, Property::KickerOrientation, Property::KickerScatter, Property::KickerHitAccuracy]),
             (4, vec![Property::PrimitiveRotationX, Property::PrimitiveRotationY, Property::PrimitiveRotationZ, Property::PrimitiveTranslationX, Property::PrimitiveTranslationY, Property::PrimitiveTranslationZ, Property::PrimitiveObjectRotationX, Property::PrimitiveObjectRotationY, Property::PrimitiveObjectRotationZ, Property::PrimitiveElasticity, Property::PrimitiveFriction, Property::PrimitiveDepthBias, Property::PrimitivePositionX, Property::PrimitivePositionY, Property::PrimitivePositionZ, Property::PrimitiveSizeX, Property::PrimitiveSizeY, Property::PrimitiveSizeZ]),
             (5, vec![Property::FlasherHeight, Property::FlasherRotationX, Property::FlasherRotationY, Property::FlasherRotationZ, Property::FlasherModulateVsAdd, Property::FlasherDepthBias, Property::FlasherPositionX, Property::FlasherPositionY]),
+            (6, vec![Property::PlungerWidth, Property::PlungerHeight, Property::PlungerZAdjust, Property::PlungerStroke, Property::PlungerSpeedPull, Property::PlungerSpeedFire, Property::PlungerMechStrength, Property::PlungerParkPosition, Property::PlungerScatterVelocity, Property::PlungerMomentumXfer, Property::PlungerRodDiam, Property::PlungerRingGap, Property::PlungerRingDiam, Property::PlungerRingWidth, Property::PlungerSpringDiam, Property::PlungerSpringGauge, Property::PlungerSpringLoops, Property::PlungerSpringEndLoops]),
+            (7, vec![Property::SpinnerRotation, Property::SpinnerHeight, Property::SpinnerLength, Property::SpinnerDamping, Property::SpinnerElasticity]),
+            (8, vec![Property::GateLength, Property::GateHeight, Property::GateRotation, Property::GateElasticity, Property::GateFriction, Property::GateDamping, Property::GateGravityFactor]),
         ] {
             for property in props {
                 let old = property.read(&items[index])?;
