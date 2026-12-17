@@ -33,7 +33,7 @@ PR #7 (`feature/comprehensive-authoring`) delivers initial implementations for p
 | 9 | Mesh optimization previews (exact dedup/unused candidate; CI pending) | Deterministic, reviewable deduplication/repair estimates; preserve UV/normal seams, winding, material and geometry semantics; no unapproved modification. |
 | 10 | GLTF/GLB import | Bounded self-contained static subset, explicit coordinate/material policy, no implicit external fetch; deterministic native encoding and preservation tests. |
 | 11 | Broader rendering/physics fields (partial: targets, decals, timer; CI pending) | Typed allowlists, explicit record layout, coupled-value validation, exact byte preservation. |
-| 12 | Table-wide consistency audit | Combine stored geometry, catalog/reference and script evidence without claiming runtime equivalence; actionable diagnostics with source identity. |
+| 12 | Table-wide consistency audit (initial combined static report; CI pending; dedicated control-point diagnostics outstanding) | Combine stored geometry, catalog/reference and script evidence without claiming runtime equivalence; actionable diagnostics with source identity. |
 | 13 | Licensed real-table regression | Run inspection and copy-only regressions on at least three trusted licensed/user-owned fixtures; report sanitized evidence, never commit restricted content. |
 | 14 | Performance measurement | Run the opt-in generated benchmark on supported hosts; capture plan/apply timing, sizes, host details and logical-state equality. |
 | 15 | Controlled runtime validation | Separate explicitly authorized runtime test design, trusted VPX and dependencies, resource controls; no automatic execution of unknown tables or scripts. |

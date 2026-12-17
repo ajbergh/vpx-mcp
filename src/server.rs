@@ -318,6 +318,10 @@ struct PrimitiveMeshQueryRequest {path:String,query:crate::mesh_inspect::Query}
 #[serde(deny_unknown_fields)]
 struct MeshAuditRequest {path:String,query:crate::mesh_inspect::AuditQuery}
 
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ConsistencyRequest {path:String,query:crate::consistency::Query}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct AssignReferenceRequest { path: String, edit: reference_edit::Edit }
@@ -762,6 +766,11 @@ impl VpxServer {
     #[tool(description = "Inspect an existing primitive base mesh by index and exact name; optional source hash and bounded vertex/triangle pages. Returns native bounds, hashes and index topology diagnostics. No animation decoding, export files or runtime validation. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_get_primitive_mesh(&self, Parameters(req): Parameters<PrimitiveMeshQueryRequest>) -> Result<Json<crate::mesh_inspect::Page>, ErrorData> {
         self.native_read(req.path, NativeOp::InspectPrimitiveMesh(req.query)).await
+    }
+
+    #[tool(description = "Combine source-bound mesh diagnostics, stored and lexical references, upstream static findings and MAC verification. Independent bounded cursors; no runtime execution. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_audit_table_consistency(&self, Parameters(req): Parameters<ConsistencyRequest>) -> Result<Json<crate::consistency::Report>, ErrorData> {
+        self.native_read(req.path, NativeOp::Consistency(req.query)).await
     }
 
     #[tool(description = "Audit a bounded page of stored item slots for primitive base-mesh complexity and index topology diagnostics. Returns page-only aggregates, per-primitive evidence, failed slot counts and a source-bound cursor. No runtime or collision certification. Read-only.", annotations(read_only_hint = true))]

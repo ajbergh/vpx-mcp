@@ -34,6 +34,7 @@ mod geometry_edit;
 mod mesh_asset;
 mod mesh_edit;
 mod mesh_inspect;
+mod consistency;
 mod collection_edit;
 mod catalog_remove;
 mod item_rename;

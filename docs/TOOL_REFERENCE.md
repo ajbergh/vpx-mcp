@@ -1,6 +1,6 @@
 # MCP tool reference
 
-All **102 tools** registered in `src/server.rs` in the PR #7 implementation (CI pending). Descriptions below are based on the registered tool annotations, with outdated scope wording reconciled to the current implementation. The live MCP `tools/list` input schemas are authoritative, including exact nested fields and enum values. See [How-to](HOW_TO.md) for concrete requests and [Capabilities](CAPABILITIES.md) for allowlists and limits.
+All **103 tools** registered in `src/server.rs` in the PR #7 implementation (CI pending). Descriptions below are based on the registered tool annotations, with outdated scope wording reconciled to the current implementation. The live MCP `tools/list` input schemas are authoritative, including exact nested fields and enum values. See [How-to](HOW_TO.md) for concrete requests and [Capabilities](CAPABILITIES.md) for allowlists and limits.
 
 ## Request conventions
 
@@ -37,6 +37,7 @@ All **102 tools** registered in `src/server.rs` in the PR #7 implementation (CI 
 | `vpx_get_editable_properties` | `path, index` | List finite stored numeric properties supported by the editor for one object, current values, policy bounds and exact BIFF record eligibility. Read-only; does not authorize writes. |
 | `vpx_get_control_points` | `path, index, start?, limit?` | Read a bounded page of stored control points for walls, ramps, rubbers, triggers, lights or flashers. Returns coordinates, smoothing, texture/slingshot flags and source fingerprint; no generated mesh. Read-only. |
 | `vpx_get_primitive_mesh` | `path, query` | Inspect an existing primitive base mesh by index and exact name; optional source hash and bounded vertex/triangle pages. Returns native bounds, hashes and index topology diagnostics. No animation decoding, export files or runtime validation. Read-only. |
+| `vpx_audit_table_consistency` | `path, query` | Combined source-bound static mesh, reference, upstream audit and MAC evidence; independent cursors. |
 | `vpx_audit_meshes` | `path, query` | Audit bounded item-slot pages for native primitive mesh complexity, topology diagnostics, failed slots and source-bound page totals. |
 | `vpx_preview_mesh_optimization` | `path, query` | Source-bound, read-only exact full-vertex deduplication and unused-vertex candidate analysis; no apply. |
 | `vpx_get_primitive_obj_page` | `path, query` | Return a bounded read-only OBJ text page for a static primitive base mesh. Requires exact source SHA-256 and part vertices or triangles; concatenate all vertex pages then triangle pages. No filesystem output, material library, animation or runtime execution. |
