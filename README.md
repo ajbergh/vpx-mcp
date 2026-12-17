@@ -4,7 +4,7 @@ Local Model Context Protocol server for AI-assisted Visual Pinball table inspect
 
 ## Status
 
-This starter source implements 41 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The initial source was prepared without a Rust compiler in the authoring environment; compile and run the included tests before use. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+This starter source implements 43 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The initial source was prepared without a Rust compiler in the authoring environment; compile and run the included tests before use. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -76,6 +76,8 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_get_table_fingerprint` | Native worker: streaming source SHA-256 and byte count |
 | `vpx_plan_script_edit` | Read-only exact script edit preview bound to source hash |
 | `vpx_validate_change_plan` | Recompute and check a stateless preview manifest |
+| `vpx_plan_property_edit` | Read-only allowlisted numeric object property preview |
+| `vpx_validate_property_plan` | Recompute property preview against source |
 | `vpx_version` | `vpxtool --version` |
 | `vpx_list_tables` | Bounded filesystem discovery |
 | `vpx_get_table_info` | `info show` |
@@ -199,7 +201,7 @@ Lexical matching is ASCII case-insensitive; a unique catalog match is not proof 
 
 ## Native worker process isolation
 
-All 25 native tools launch the installed server executable in an internal `--native-worker` mode. Each invocation passes a typed, allowlisted operation and a relative table path as a single JSON request over stdin; the worker independently resolves the path against the configured workspace. Worker stdout is separate from the MCP transport. The parent validates the structured response against the existing response type. The public MCP tools and schemas are unchanged.
+All 27 native tools launch the installed server executable in an internal `--native-worker` mode. Each invocation passes a typed, allowlisted operation and a relative table path as a single JSON request over stdin; the worker independently resolves the path against the configured workspace. Worker stdout is separate from the MCP transport. The parent validates the structured response against the existing response type. The public MCP tools and schemas are unchanged.
 
 The parent permits two concurrent native workers, caps requests at 64 KiB, captures up to 4 MiB of stdout and 16 KiB of stderr, and enforces a 120-second execution deadline. Output pipes are drained concurrently. On deadline or I/O failure it attempts to kill and reap the child; cancellation also triggers kill-on-drop. A corrupt file or parser crash should return a tool error rather than terminate the MCP server. The worker is not a standalone public MCP endpoint.
 
@@ -285,3 +287,14 @@ The release smoke test exercises write opt-in, reviewed ID validation, approved 
 ### Inspecting interrupted or completed transactions
 
 Run `vpx-mcp --inspect-transaction ID` with the same configured roots; no write opt-in is required. The command reports the recorded state, current source match (or unknown), destination presence, current SHA-256, MAC and proposed script comparison, and whether the output matches the prepublication candidate or persisted receipt. A new candidate.json record captures the verified staged output fingerprint immediately before no-clobber publication. An interrupted transaction with a matching destination provides evidence of a matching output, not proof that the transaction published it. Inspection never changes state, resumes a claim, deletes a file or fabricates a receipt. Older transactions may lack candidate.json. Missing or mismatched files require manual review. No hostile-filesystem or crash-atomic guarantee.
+
+
+### Numeric object-property previews
+
+Use `vpx_plan_property_edit` after obtaining the source hash and the stored item properties. Example:
+
+```json
+{"path":"MyTable.vpx","edit":{"expected_source_sha256":"<source SHA-256>","index":12,"expected_name":"LeftFlipper","property":"flipper_strength","expected_value":2200,"new_value":2400}}
+```
+
+The initial allowlist contains 13 numeric properties: flipper strength, mass, elasticity, friction; bumper force, radius, threshold; light intensity, fade_speed_up, fade_speed_down; kicker radius, orientation, scatter. Enum names use the type prefix and snake_case (e.g. flipper_mass). All are stored f32 values; expected and proposed inputs are converted to f32. The tool validates exact source hash, revision-local index, exact object name, type/property match, table/object editor lock, expected value, finiteness, no-op and conservative policy bounds. These bounds are not authoritative VP engine limits or gameplay recommendations. A manifest contains the original/proposed value, policy range, source hash and deterministic content ID; `vpx_validate_property_plan` recomputes it. This is a preview-only schema, distinct from script plans: the current operator transaction CLI deliberately cannot approve or apply property plans. No property bytes are written.

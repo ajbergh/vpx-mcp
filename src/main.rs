@@ -12,6 +12,7 @@ mod structured_audit;
 mod change_plan;
 mod apply_plan;
 mod transaction;
+mod property_plan;
 
 use anyhow::Result;
 use rmcp::{ServiceExt, transport::stdio};

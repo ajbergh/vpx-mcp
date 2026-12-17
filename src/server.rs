@@ -1,4 +1,4 @@
-use crate::{change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -136,6 +136,20 @@ struct PlanScriptRequest {
 struct ValidatePlanRequest {
     path: String,
     plan: Plan,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PropertyPlanRequest {
+    path: String,
+    edit: property_plan::Edit,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidatePropertyPlanRequest {
+    path: String,
+    plan: property_plan::Plan,
 }
 
 #[derive(Clone)]
@@ -303,6 +317,16 @@ impl VpxServer {
     #[tool(description = "Recompute a read-only script change manifest against the current source; reject stale or modified previews. Does not apply changes or approve execution.", annotations(read_only_hint = true))]
     async fn vpx_validate_change_plan(&self, Parameters(req): Parameters<ValidatePlanRequest>) -> Result<Json<PlanValidation>, ErrorData> {
         self.native_read(req.path, NativeOp::ValidateChangePlan(req.plan)).await
+    }
+
+    #[tool(description = "Preview one allowlisted numeric flipper, bumper, light or kicker property change. Requires exact source SHA-256, object index/name and expected stored value. Read-only; cannot be approved or applied by current transaction CLI.", annotations(read_only_hint = true))]
+    async fn vpx_plan_property_edit(&self, Parameters(req): Parameters<PropertyPlanRequest>) -> Result<Json<property_plan::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanPropertyEdit(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a property preview against its source, detecting stale or modified manifests. No property writes or apply authorization.", annotations(read_only_hint = true))]
+    async fn vpx_validate_property_plan(&self, Parameters(req): Parameters<ValidatePropertyPlanRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidatePropertyPlan(req.plan)).await
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]
