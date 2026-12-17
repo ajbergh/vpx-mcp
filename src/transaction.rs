@@ -537,6 +537,81 @@ mod tests {
         Ok(())
     }
 
+    fn asset_fixture(source: &Path, assets: &Path) -> Result<(asset_plan::Plan, asset_plan::Plan)> {
+        use image::{DynamicImage, RgbImage, Rgb, ImageFormat};
+        use std::io::Cursor;
+        use vpin::vpx::{image::ImageData, pinbinary::PinBinary, sound::{SoundData, WaveForm, OutputTarget}};
+        fn png(v: u8) -> Result<Vec<u8>> {
+            let mut out = Cursor::new(Vec::new());
+            DynamicImage::ImageRgb8(RgbImage::from_pixel(2,2,Rgb([v,0,0]))).write_to(&mut out,ImageFormat::Png)?;
+            Ok(out.into_inner())
+        }
+        let path = source.join("source.vpx");
+        vpx::new_minimal_vpx(&path)?;
+        let mut table = vpx::read(&path)?;
+        table.add_or_replace_image(ImageData { name: "Texture".into(), path: "texture.png".into(),
+            width: 2, height: 2, jpeg: Some(PinBinary { name: "Texture".into(), internal_name: None,
+                path: "texture.png".into(), data: png(1)? }), ..Default::default() });
+        table.sounds.push(SoundData { name: "Bell".into(), path: "bell.wav".into(),
+            wave_form: WaveForm::default(), data: vec![0,0,1,0], internal_name: String::new(),
+            fade: -10, volume: 20, balance: 5, output_target: OutputTarget::Backglass });
+        table.gamedata.sounds_size = 1;
+        vpx::write(&path,&table)?;
+        fs::write(assets.join("new.png"), png(200)?)?;
+        let mut wav = b"RIFF".to_vec();
+        wav.extend(42u32.to_le_bytes()); wav.extend(b"WAVEfmt "); wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes()); wav.extend(1u16.to_le_bytes()); wav.extend(44100u32.to_le_bytes());
+        wav.extend(88200u32.to_le_bytes()); wav.extend(2u16.to_le_bytes()); wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data"); wav.extend(6u32.to_le_bytes()); wav.extend([2,0,3,0,4,0]);
+        fs::write(assets.join("new.wav"),wav)?;
+        let source = change_plan::fingerprint(&path)?;
+        let plan = |name: &str, replacement: &str, kind| -> Result<asset_plan::Plan> {
+            asset_plan::plan_at(&path,"source.vpx",assets,kind,&asset_plan::Edit {
+                expected_source_sha256: source.sha256.clone(), index: 0, expected_name: name.into(),
+                replacement_path: replacement.into(),
+                expected_replacement_sha256: change_plan::fingerprint(&assets.join(replacement))?.sha256 })
+        };
+        Ok((plan("Texture","new.png",asset_plan::Kind::Image)?,plan("Bell","new.wav",asset_plan::Kind::Sound)?))
+    }
+
+    #[test]
+    fn asset_transactions_preserve_source_and_bind_replacement_and_root() -> Result<()> {
+        let source = tempfile::tempdir()?;
+        let output = tempfile::tempdir()?;
+        let assets = tempfile::tempdir()?;
+        let other = tempfile::tempdir()?;
+        let (image,sound) = asset_fixture(source.path(),assets.path())?;
+        let before = image.source.clone();
+        for (p,name) in [(image,"image.vpx"),(sound.clone(),"sound.vpx")] {
+            let decoded: ReviewedPlan = serde_json::from_slice(&serde_json::to_vec(&p)?)?;
+            assert!(matches!(&decoded,ReviewedPlan::Asset(_)));
+            let approval = approve_with_assets(source.path(),output.path(),name,decoded,60,Some(assets.path()))?;
+            let (dir,a) = load(source.path(),output.path(),&approval.transaction_id)?;
+            assert!(apply_with_assets(&dir,&a,Some(other.path())).is_err());
+            assert_eq!(status(&dir,&a)?.status,"approved");
+            let result = apply_with_assets(&dir,&a,Some(assets.path()))?;
+            assert_eq!(result.status,"published");
+            let receipt = result.receipt.context("Missing asset receipt")?;
+            assert_eq!(receipt["new_payload_sha256"],p.replacement.payload_sha256);
+            assert_eq!(receipt["gamedata_unchanged"],true);
+            let evidence = inspect(&dir,&a)?;
+            assert_eq!(evidence.asset_matches_plan,Some(true));
+            assert_eq!(evidence.matches_recorded_receipt,Some(true));
+            assert_eq!(evidence.matches_prepublication_candidate,Some(true));
+            assert!(apply_with_assets(&dir,&a,Some(assets.path())).is_err());
+            assert_eq!(change_plan::fingerprint(&source.path().join("source.vpx"))?,before);
+        }
+        let approved = approve_with_assets(source.path(),output.path(),"stale.vpx",
+            ReviewedPlan::Asset(sound),60,Some(assets.path()))?;
+        let (dir,a) = load(source.path(),output.path(),&approved.transaction_id)?;
+        fs::write(assets.path().join("new.wav"),b"changed")?;
+        assert!(apply_with_assets(&dir,&a,Some(assets.path())).is_err());
+        assert_eq!(status(&dir,&a)?.status,"failed");
+        assert!(!output.path().join("stale.vpx").exists());
+        assert_eq!(change_plan::fingerprint(&source.path().join("source.vpx"))?,before);
+        Ok(())
+    }
+
     #[test]
     fn concurrent_claim_has_one_winner() -> Result<()> {
         let dir = tempfile::tempdir()?;
