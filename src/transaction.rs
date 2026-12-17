@@ -1,7 +1,7 @@
 //! Persistent, local-only operator approvals. Not authentication, not MCP IPC.
 //! Claim markers are intentionally never reused; interrupted work fails closed.
 use anyhow::{Context, Result, bail};
-use crate::{apply_plan, apply_property, apply_asset, asset_plan, property_plan, change_plan::{self, Fingerprint, Plan}, workspace::Workspace};
+use crate::{apply_table, table_plan, apply_plan, apply_property, apply_asset, asset_plan, property_plan, change_plan::{self, Fingerprint, Plan}, workspace::Workspace};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{env, ffi::{OsStr, OsString}, fs::{self, File, OpenOptions}, io::{Read, Write},
     path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
@@ -19,23 +19,25 @@ enum ReviewedPlan {
     Script(Plan),
     Property(property_plan::Plan),
     Asset(asset_plan::Plan),
+    Table(table_plan::Plan),
 }
 
 impl ReviewedPlan {
     fn id(&self) -> &str {
-        match self { Self::Script(p) => &p.plan_id, Self::Property(p) => &p.plan_id, Self::Asset(p) => &p.plan_id }
+        match self { Self::Script(p) => &p.plan_id, Self::Property(p) => &p.plan_id, Self::Asset(p) => &p.plan_id, Self::Table(p) => &p.plan_id }
     }
     fn path(&self) -> &str {
-        match self { Self::Script(p) => &p.source_path, Self::Property(p) => &p.source_path, Self::Asset(p) => &p.source_path }
+        match self { Self::Script(p) => &p.source_path, Self::Property(p) => &p.source_path, Self::Asset(p) => &p.source_path, Self::Table(p) => &p.source_path }
     }
     fn source(&self) -> &Fingerprint {
-        match self { Self::Script(p) => &p.source, Self::Property(p) => &p.source, Self::Asset(p) => &p.source }
+        match self { Self::Script(p) => &p.source, Self::Property(p) => &p.source, Self::Asset(p) => &p.source, Self::Table(p) => &p.source }
     }
     fn validate(&self, source: &Path, assets: Option<&Path>) -> Result<()> {
         match self {
             Self::Script(p) => { change_plan::validate_plan(source, self.path(), p)?; }
             Self::Property(p) => { property_plan::validate_plan(source, self.path(), p)?; }
             Self::Asset(p) => { asset_plan::validate_at(source, self.path(), assets.context("Asset root required")?, p)?; }
+            Self::Table(p) => { table_plan::validate_plan(source, self.path(), p)?; }
         }
         Ok(())
     }
@@ -95,6 +97,7 @@ struct Inspection {
     script_matches_plan: Option<bool>,
     property_matches_plan: Option<bool>,
     asset_matches_plan: Option<bool>,
+    table_property_matches_plan: Option<bool>,
     advisory: String,
 }
 
@@ -275,6 +278,8 @@ fn apply_with_assets(dir: &Path, a: &Approval, configured: Option<&Path>) -> Res
             .and_then(|r| Ok(serde_json::to_value(r)?)),
         ReviewedPlan::Asset(p) => apply_asset::apply(&a.source_root, &a.output_root, a.assets_root.as_deref().context("Approved asset root missing")?, &a.output_name, p, before_publish)
             .and_then(|r| Ok(serde_json::to_value(r)?)),
+        ReviewedPlan::Table(p) => apply_table::apply(&a.source_root, &a.output_root, &a.output_name, p, before_publish)
+            .and_then(|r| Ok(serde_json::to_value(r)?)),
     };
     match result {
         Ok(receipt) => {
@@ -319,7 +324,7 @@ fn inspect(dir: &Path, a: &Approval) -> Result<Inspection> {
         recorded_status: recorded.status, source_matches_approved: source_matches,
         output_status: "missing".into(), output: None,
         matches_prepublication_candidate: None, matches_recorded_receipt: None,
-        mac_verified: None, script_matches_plan: None, property_matches_plan: None, asset_matches_plan: None,
+        mac_verified: None, script_matches_plan: None, property_matches_plan: None, asset_matches_plan: None, table_property_matches_plan: None,
         advisory: "Inspection only; never replay a consumed transaction. Retain state records.".into() };
     match fs::symlink_metadata(&target) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(report),
@@ -350,6 +355,7 @@ fn inspect(dir: &Path, a: &Approval) -> Result<Inspection> {
         }
         ReviewedPlan::Property(p) => { report.property_matches_plan = apply_property::matches_plan(&resolved, p).ok(); }
         ReviewedPlan::Asset(p) => { report.asset_matches_plan = apply_asset::matches_plan(&resolved, p).ok(); }
+        ReviewedPlan::Table(p) => { report.table_property_matches_plan = apply_table::matches_plan(&resolved, p).ok(); }
     }
     if change_plan::fingerprint(&resolved).ok().as_ref() != Some(&fp) {
         report.output_status = "changed_during_inspection".into();
@@ -359,12 +365,13 @@ fn inspect(dir: &Path, a: &Approval) -> Result<Inspection> {
         report.script_matches_plan = None;
         report.property_matches_plan = None;
         report.asset_matches_plan = None;
+        report.table_property_matches_plan = None;
         return Ok(report);
     }
     report.output_status = "present".into();
     report.output = Some(fp);
     if report.matches_prepublication_candidate == Some(true) && report.mac_verified == Some(true)
-        && (report.script_matches_plan == Some(true) || report.property_matches_plan == Some(true) || report.asset_matches_plan == Some(true)) {
+        && (report.script_matches_plan == Some(true) || report.property_matches_plan == Some(true) || report.asset_matches_plan == Some(true) || report.table_property_matches_plan == Some(true)) {
         report.advisory = "Destination matches prepublication candidate; this is evidence, not a recovered receipt or proof of publication by this transaction.".into();
     }
     Ok(report)
@@ -609,6 +616,33 @@ mod tests {
         assert_eq!(status(&dir,&a)?.status,"failed");
         assert!(!output.path().join("stale.vpx").exists());
         assert_eq!(change_plan::fingerprint(&source.path().join("source.vpx"))?,before);
+        Ok(())
+    }
+
+    #[test]
+    fn global_property_uses_single_use_approval_and_recovery() -> Result<()> {
+        let source=tempfile::tempdir()?;
+        let output=tempfile::tempdir()?;
+        let script=fixture(source.path())?;
+        let path=source.path().join("source.vpx");
+        let old=vpx::open(&path)?.read_gamedata()?.friction;
+        let new=if old==0.25 {0.5} else {0.25};
+        let p=table_plan::plan(&path,"source.vpx",&table_plan::Edit{
+            expected_source_sha256:script.source.sha256.clone(),
+            property:table_plan::Property::Friction,expected_value:old,new_value:new})?;
+        let decoded:ReviewedPlan=serde_json::from_slice(&serde_json::to_vec(&p)?)?;
+        assert!(matches!(&decoded,ReviewedPlan::Table(_)));
+        let approved=approve(source.path(),output.path(),"global.vpx",decoded,60)?;
+        let (dir,a)=load(source.path(),output.path(),&approved.transaction_id)?;
+        let published=apply_transaction(&dir,&a)?;
+        assert_eq!(published.status,"published");
+        let report=inspect(&dir,&a)?;
+        assert_eq!(report.table_property_matches_plan,Some(true));
+        assert_eq!(report.matches_prepublication_candidate,Some(true));
+        assert_eq!(report.matches_recorded_receipt,Some(true));
+        assert_eq!(report.script_matches_plan,None);
+        assert!(apply_transaction(&dir,&a).is_err());
+        assert_eq!(change_plan::fingerprint(&path)?,script.source);
         Ok(())
     }
 
