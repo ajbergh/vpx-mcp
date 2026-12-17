@@ -153,6 +153,7 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 - Initial OBJ mesh asset inspection and native vertex/index encoding: strict rooted self-contained triangle policy, finite bounds, unit normals, duplicate/degenerate rejection, deterministic tuple deduplication and VPin coordinate conversion, generated parser regression. One read-only tool (92 total). CI pending.
 - Reviewed static primitive OBJ installation/replacement via canonical mesh record splicing and bounded zlib/typed readback, existing approval/source backup/recovery integration; create+install via sequential primitive_mesh step (21 kinds). Two additional read-only tools (94 total); generated install/replace/nonmesh preservation/stale input test. CI pending.
 - Added sequential create→mesh install→collection Rust regression and MCP rooted OBJ inspect/plan/validate/source publication/restore coverage. Strengthened index/name identity before reading raw mesh stream. CI pending.
+- Ordinary playfield flasher geometry creation/edit/topology/duplication and conservative tail removal, markerless DPNT, first-point anchor, exclude special display/linked/backglass and deprecated center layouts. Generated create/edit/clone/removal regression. Six editable geometry and thirteen object lifecycle types. CI pending.
 - Next: single-copy dependent structural optimization, broader mesh and geometry layout support, licensed real-table regression and performance measurements.
 
 ### Remaining authoring milestones

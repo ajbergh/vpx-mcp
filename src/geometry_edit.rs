@@ -67,7 +67,8 @@ fn points(item:&GameItemEnum)->Result<(&[DragPoint],bool)>{
         GameItemEnum::Rubber(v)=>(&v.drag_points,true),
         GameItemEnum::Trigger(v) if matches!(v.shape,vpin::vpx::gameitem::trigger::TriggerShape::None)&&!v.is_visible=>(&v.drag_points,true),
         GameItemEnum::Light(v) if !v.is_backglass&&!v.drag_points.is_empty()=>(&v.drag_points,true),
-        _=>bail!("Point editing supports walls, ramps, rubbers, invisible polygon triggers and shaped playfield lights"),
+        GameItemEnum::Flasher(v) if geometry::supported_flasher(v)&&!v.drag_points.is_empty()=>(&v.drag_points,true),
+        _=>bail!("Unsupported control-point authoring layout"),
 
     })
 }
@@ -121,7 +122,7 @@ pub(crate) fn translate(raw:&[u8],x:f32,y:f32,bounds:(f32,f32,f32,f32))->Result<
     let item=vpx::gameitem::read(raw)?;
     if item.is_locked()!=Some(false){bail!("Geometry object locked");}
     let (stored,closed)=points(&item)?;
-    let ranges=point_ranges(raw,!matches!(&item,GameItemEnum::Trigger(_)|GameItemEnum::Light(_)))?;
+    let ranges=point_ranges(raw,!matches!(&item,GameItemEnum::Trigger(_)|GameItemEnum::Light(_)|GameItemEnum::Flasher(_)))?;
     if ranges.len()!=stored.len()||stored.is_empty(){bail!("Geometry point count mismatch");}
     let initial:Vec<Point>=stored.iter().map(|p|Point{x:p.x,y:p.y}).collect();
     geometry::validate_points(&initial,closed)?;
@@ -239,7 +240,7 @@ fn batch_topology(raw:&[u8],item:&GameItemEnum,stored:&[DragPoint],ranges:&[Rang
 /// semantics. Existing points and metadata remain byte-for-byte intact.
 fn topology_patch(raw:&[u8],item:&GameItemEnum,topology:&Topology)->Result<Vec<u8>>{
     let (stored,closed)=points(item)?;
-    let ranges=point_ranges(raw,!matches!(item,GameItemEnum::Trigger(_)|GameItemEnum::Light(_)))?;
+    let ranges=point_ranges(raw,!matches!(item,GameItemEnum::Trigger(_)|GameItemEnum::Light(_)|GameItemEnum::Flasher(_)))?;
     if stored.len()!=ranges.len()||stored.is_empty()||stored.iter().any(|p|p.is_locked||!p.has_auto_texture||p.is_slingshot==Some(true)){
         bail!("Topology changes require unlocked auto-textured non-slingshot points");
     }
@@ -304,7 +305,7 @@ fn patch(raw:&[u8],p:&Plan)->Result<Vec<u8>>{
         return topology_patch(raw,&item,topology);
     }
     let (stored,closed)=points(&item)?;
-    let ranges=point_ranges(raw,!matches!(&item,GameItemEnum::Trigger(_)|GameItemEnum::Light(_)))?;
+    let ranges=point_ranges(raw,!matches!(&item,GameItemEnum::Trigger(_)|GameItemEnum::Light(_)|GameItemEnum::Flasher(_)))?;
     if ranges.len()!=stored.len()||p.changes.is_empty()||p.changes.len()>128{bail!("Point count mismatch");}
     let mut out=raw.to_vec();
     let initial:Vec<Point>=stored.iter().map(|p|Point{x:p.x,y:p.y}).collect();
@@ -366,7 +367,7 @@ fn plan_inner(path:&Path,relative:&str,e:&Edit,topology:Option<&Topology>)->Resu
     let changed=patch(&raw,&p)?;
     // Topology and center-coupled edits must leave the entire shape in bounds.
     let after=vpx::gameitem::read(&changed)?;
-    if topology.is_some()||matches!(&after,GameItemEnum::Trigger(_)|GameItemEnum::Light(_)){
+    if topology.is_some()||matches!(&after,GameItemEnum::Trigger(_)|GameItemEnum::Light(_)|GameItemEnum::Flasher(_)){
         let (points,_)=points(&after)?;
         if points.iter().any(|q|!(d.left..=d.right).contains(&q.x)||!(d.top..=d.bottom).contains(&q.y)){
             bail!("Proposed geometry outside playfield bounds");
@@ -436,6 +437,37 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,name:&str,p:&Plan,
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn flasher_create_edit_duplicate_and_tail_remove()->Result<()>{
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let before=change_plan::fingerprint(&path)?;
+        let shape=geometry::Shape::Flasher{points:vec![Point{x:100.0,y:100.0},Point{x:200.0,y:100.0},
+            Point{x:200.0,y:200.0},Point{x:100.0,y:200.0}],height:75.0,alpha:80,visible:true,smooth:false};
+        let p=item_create::plan_geometry(&path,"source.vpx",&geometry::Edit{expected_source_sha256:before.sha256.clone(),name:"Glow".into(),geometry:shape.clone()})?;
+        crate::apply_item::apply(src.path(),out.path(),"created.vpx",&p,|_|Ok(()))?;
+        let created=out.path().join("created.vpx");let fp=change_plan::fingerprint(&created)?;
+        let raw=apply_property::read_item_at(&created,0)?;
+        assert!(shape.matches(&vpx::gameitem::read(&raw)?,"Glow"));
+        let e=Edit{expected_source_sha256:fp.sha256.clone(),index:0,expected_name:"Glow".into(),
+            changes:vec![Change{point_index:0,expected:Value{x:100.0,y:100.0,z:0.0,smooth:false},
+                proposed:Value{x:110.0,y:100.0,z:0.0,smooth:false}}]};
+        let q=plan(&created,"created.vpx",&e)?;
+        let changed=patch(&raw,&q)?;
+        let GameItemEnum::Flasher(v)=vpx::gameitem::read(&changed)? else{bail!("Wrong flasher type")};
+        assert_eq!(v.height,75.0);assert_eq!(v.alpha,80);assert_eq!(v.drag_points[0].x,110.0);
+        let clone=item_create::plan_duplicate(&created,"created.vpx",&item_create::DuplicateEdit{
+            expected_source_sha256:fp.sha256.clone(),index:0,expected_name:"Glow".into(),name:"GlowCopy".into(),x:300.0,y:400.0})?;
+        let (_,_,bytes)=item_create::generate_for_plan(&created,&clone)?;
+        let renamed=item_patch::wide_string(&bytes,b"NAME","GlowCopy","Glow")?;
+        assert_eq!(translate(&renamed,100.0,100.0,(0.0,1000.0,0.0,2000.0))?,raw);
+        let removal=crate::item_remove::plan(&created,"created.vpx",&crate::item_remove::Edit{
+            expected_source_sha256:fp.sha256,index:0,expected_name:"Glow".into()})?;
+        let removed=tempfile::tempdir()?;
+        crate::item_remove::apply(out.path(),removed.path(),"removed.vpx",&removal,|_|Ok(()))?;
+        assert!(crate::item_remove::matches_plan(&removed.path().join("removed.vpx"),&removal)?);
+        assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
+    }
     #[test]
     fn multi_point_topology_validates_final_polygon_and_preserves_retained_records()->Result<()>{
         let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;

@@ -9,7 +9,7 @@ use crate::{apply_plan,apply_property,change_plan::{self,Fingerprint,PlanValidat
 
 #[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize,JsonSchema)]
 #[serde(rename_all="snake_case")]
-pub enum Kind{Flipper,Bumper,Kicker,Light,Plunger,Spinner,Gate,Primitive,Wall,Ramp,Rubber,Trigger}
+pub enum Kind{Flipper,Bumper,Kicker,Light,Plunger,Spinner,Gate,Primitive,Wall,Ramp,Rubber,Trigger,Flasher}
 #[derive(Debug,Clone,Serialize,Deserialize,JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Edit{
@@ -112,6 +112,7 @@ pub(crate) fn matches_item(item:&GameItemEnum,kind:Kind,name:&str,x:f32,y:f32)->
         (Kind::Ramp,GameItemEnum::Ramp(v)) if !v.drag_points.is_empty()=>(v.drag_points[0].x,v.drag_points[0].y),
         (Kind::Rubber,GameItemEnum::Rubber(v)) if !v.drag_points.is_empty()=>(v.drag_points[0].x,v.drag_points[0].y),
         (Kind::Trigger,GameItemEnum::Trigger(v)) if !v.drag_points.is_empty()&&matches!(v.shape,vpin::vpx::gameitem::trigger::TriggerShape::None)&&!v.is_visible=>(v.center.x,v.center.y),
+        (Kind::Flasher,GameItemEnum::Flasher(v)) if crate::geometry::supported_flasher(v)&&!v.drag_points.is_empty()=>(v.drag_points[0].x,v.drag_points[0].y),
         _=>return false,
     };
     cx.to_bits()==x.to_bits()&&cy.to_bits()==y.to_bits()
@@ -205,13 +206,14 @@ fn duplicate_stream(path:&Path,index:usize,expected_name:&str,name:&str,x:f32,y:
         GameItemEnum::Ramp(v) if !v.drag_points.is_empty()=>(Kind::Ramp,(v.drag_points[0].x,v.drag_points[0].y)),
         GameItemEnum::Rubber(v) if !v.drag_points.is_empty()=>(Kind::Rubber,(v.drag_points[0].x,v.drag_points[0].y)),
         GameItemEnum::Trigger(v) if !v.drag_points.is_empty()&&matches!(v.shape,vpin::vpx::gameitem::trigger::TriggerShape::None)&&!v.is_visible=>(Kind::Trigger,(v.center.x,v.center.y)),
+        GameItemEnum::Flasher(v) if crate::geometry::supported_flasher(v)&&!v.drag_points.is_empty()=>(Kind::Flasher,(v.drag_points[0].x,v.drag_points[0].y)),
         _=>bail!("Unsupported duplication type or empty geometry"),
     };
     if !center.0.is_finite()||!center.1.is_finite(){bail!("Nonfinite original center");}
     let raw=apply_property::read_item_at(path,index)?;
     let hash=change_plan::sha(&raw);
     let renamed=crate::item_patch::wide_string(&raw,b"NAME",expected_name,name)?;
-    let result=if matches!(kind,Kind::Wall|Kind::Ramp|Kind::Rubber|Kind::Trigger)
+    let result=if matches!(kind,Kind::Wall|Kind::Ramp|Kind::Rubber|Kind::Trigger|Kind::Flasher)
         ||matches!(item,GameItemEnum::Light(v) if !v.drag_points.is_empty()){
         crate::geometry_edit::translate(&renamed,x,y,(data.left,data.right,data.top,data.bottom))?
     }else if let GameItemEnum::Primitive(v)=item{
@@ -225,7 +227,7 @@ pub fn plan_duplicate(path:&Path,relative:&str,e:&DuplicateEdit)->Result<Plan>{
     if before.sha256!=e.expected_source_sha256{bail!("Source fingerprint mismatch");}
     let (kind,item_type,raw,hash)=duplicate_stream(path,e.index,&e.expected_name,&e.name,e.x,e.y)?;
     let edit=Edit{expected_source_sha256:e.expected_source_sha256.clone(),kind,name:e.name.clone(),x:e.x,y:e.y};
-    let mut p=if matches!(kind,Kind::Wall|Kind::Ramp|Kind::Rubber|Kind::Trigger){
+    let mut p=if matches!(kind,Kind::Wall|Kind::Ramp|Kind::Rubber|Kind::Trigger|Kind::Flasher){
         let version=vpx::open(path)?.read_version()?.u32();
         if version!=1072&&version!=1080{bail!("Unsupported geometry duplication format");}
         plan_internal(path,relative,&edit,None,Some((version,item_type.clone(),raw.clone())))?
