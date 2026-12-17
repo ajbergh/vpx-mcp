@@ -4,7 +4,7 @@ Independent, general-purpose Model Context Protocol server for AI-assisted Visua
 
 ## Status
 
-The project implements 78 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+The project implements 80 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -111,6 +111,8 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_validate_typed_property_plan` | Recompute a reviewed boolean/RGB edit |
 | `vpx_plan_modern_material_edit` | Preview modern material append or canonical replacement |
 | `vpx_validate_modern_material_plan` | Recompute a reviewed modern material edit |
+| `vpx_plan_table_reference_edit` | Preview an existing table-level image or material assignment |
+| `vpx_validate_table_reference_plan` | Recompute a reviewed table reference assignment |
 | `vpx_plan_create_material` | Preview appending a version-1072 legacy material |
 | `vpx_validate_material_plan` | Recompute a reviewed legacy material append |
 | `vpx_version` | `vpxtool --version` |
@@ -572,3 +574,7 @@ The numeric authoring expansion adds 18 plunger geometry/physics fields (includi
 ## Modern material authoring (experimental)
 
 For format 1080 tables only, use `vpx_plan_modern_material_edit` with `path` and `edit` containing `expected_source_sha256`, `material` and optional `expected_material`. A material spec requires name, base_rgb, glossy_rgb, clearcoat_rgb, refraction_tint_rgb (packed 0xRRGGBB), is_metal, wrap_lighting, shininess (VPX stored roughness, 0 matte / 1 shiny), glossy_image_lerp, thickness, edge, edge_alpha, opacity, opacity_active, elasticity, elasticity_falloff, friction and scatter_angle. Append by omitting expected_material; replace by supplying the complete expected old spec with identical name. The first implementation requires complete, ordered, unique modern MATR and legacy MATE/PHMA catalogs (or an empty catalog), exact canonical target rows for replacement, and no version upgrade. Legacy-only nonempty tables, modern-only catalogs, unknown target records/padding and rename are refused. Legacy compatibility rows are generated using pinned VPin conversion, including quantization. All other rows, records and streams remain byte-identical except MAC; validate with `vpx_validate_modern_material_plan` then use the existing approved transaction or opt-in source edit. Runtime and cross-platform CI pending.
+
+## Table-level texture and material assignment
+
+`vpx_get_table_settings` exposes stored playfield, desktop/fullscreen/single-screen backglass, color-grade, ball/front-ball and environment image references and playfield material. Use `vpx_plan_table_reference_edit` with `path` and `edit` containing `expected_source_sha256`, `field`, `expected_value`, `new_value`. Field names: `playfield_image`, `backglass_desktop_image`, `backglass_fullscreen_image`, `backglass_single_screen_image`, `color_grade_image`, `ball_image`, `ball_front_image`, `environment_image`, `playfield_material`. Destination must exactly match a unique existing catalog entry; only canonical explicit narrow-string records (bounded ASCII) may be changed. Optional absent tags and clearing a reference are not supported. Exact GameData patch preserves every other record including script and all unrelated streams; the existing transaction/backup gates remain. Validate with `vpx_validate_table_reference_plan`. CI pending.

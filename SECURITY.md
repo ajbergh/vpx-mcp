@@ -69,3 +69,5 @@ Legacy material creation supports only the pinned format and complete canonical 
 Typed boolean/RGB object edits use a fixed allowlist and strict value types, unique canonical records, exact old values and source/stream hashes. The unused color byte is preserved. Existing approval, source-write opt-in, backup, MAC, script and no-clobber gates apply; missing or unsupported nested records fail closed. Runtime behavior remains unverified.
 
 Modern material authoring is restricted to format 1080, complete aligned unique catalogs or empty catalogs, and exact canonical target records for replacement. No automatic upgrade, rename, or dropping unknown target bytes. New compatibility rows use pinned VPin conversion; exact GameData hashes, unrelated stream verification and existing transaction/backup safeguards apply.
+
+Table-level references require exact source, original value, explicit unique canonical GameData record and exact unique catalog destination. No arbitrary record paths, external paths, absent tags or reference clearing. Script, unrelated records/streams, MAC and existing publication/backup gates remain protected.

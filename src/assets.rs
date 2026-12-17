@@ -120,6 +120,13 @@ pub struct TableSettings {
     pub physics_profile: Option<u32>,
     pub playfield_image: String,
     pub playfield_material: String,
+    pub backglass_desktop_image: String,
+    pub backglass_fullscreen_image: String,
+    pub backglass_single_screen_image: Option<String>,
+    pub color_grade_image: String,
+    pub ball_image: String,
+    pub ball_front_image: String,
+    pub environment_image: Option<String>,
     pub truncated: bool,
 }
 
@@ -282,7 +289,15 @@ pub fn settings(path: &Path) -> Result<TableSettings> {
         physics_max_loops: d.physics_max_loops, override_physics: d.override_physics,
         override_physics_flipper: d.override_physics_flipper, physics_profile: d.physic_profile,
         playfield_image: bounded(&d.image, &mut truncated),
-        playfield_material: bounded(&d.playfield_material, &mut truncated), truncated,
+        playfield_material: bounded(&d.playfield_material, &mut truncated),
+        backglass_desktop_image: bounded(&d.backglass_image_full_desktop, &mut truncated),
+        backglass_fullscreen_image: bounded(&d.backglass_image_full_fullscreen, &mut truncated),
+        backglass_single_screen_image: d.backglass_image_full_single_screen.as_deref().map(|s| bounded(s, &mut truncated)),
+        color_grade_image: bounded(&d.image_color_grade, &mut truncated),
+        ball_image: bounded(&d.ball_image, &mut truncated),
+        ball_front_image: bounded(&d.ball_image_front, &mut truncated),
+        environment_image: d.env_image.as_deref().map(|s| bounded(s, &mut truncated)),
+        truncated,
     })
 }
 
