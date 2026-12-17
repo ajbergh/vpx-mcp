@@ -1,5 +1,5 @@
 //! One-shot native parser subprocess. A process boundary is not an OS sandbox.
-use crate::{asset_create, table_create, item_remove, item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
+use crate::{reference_edit, asset_create, table_create, item_remove, item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
     references::{self, ReferenceQuery, UnifiedQuery}, script_analysis::{self, ScanQuery}, workspace::Workspace};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -39,6 +39,8 @@ pub enum NativeOp {
     CompareFields { modified: String, name: String, query: field_diff::Query },
     PlanItemAppend(item_create::Edit),
     PlanItemDuplicate(item_create::DuplicateEdit),
+    PlanReference(reference_edit::Edit),
+    ValidateReference(reference_edit::Plan),
     ValidateItemAppend(item_create::Plan),
     PlanItemRemove(item_remove::Edit),
     ValidateItemRemove(item_remove::Plan),
@@ -187,6 +189,8 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::CompareFields { modified, name, query } => serde_json::to_value(field_diff::compare(&path, &workspace.resolve(&modified)?, &name, &query)?)?,
         NativeOp::PlanItemAppend(edit) => serde_json::to_value(item_create::plan(&path,&request.path,&edit)?)?,
         NativeOp::PlanItemDuplicate(edit) => serde_json::to_value(item_create::plan_duplicate(&path,&request.path,&edit)?)?,
+        NativeOp::PlanReference(edit) => serde_json::to_value(reference_edit::plan(&path,&request.path,&edit)?)?,
+        NativeOp::ValidateReference(plan) => serde_json::to_value(reference_edit::validate_plan(&path,&request.path,&plan)?)?,
         NativeOp::ValidateItemAppend(plan) => serde_json::to_value(item_create::validate_plan(&path,&request.path,&plan)?)?,
         NativeOp::PlanItemRemove(edit) => serde_json::to_value(item_remove::plan(&path,&request.path,&edit)?)?,
         NativeOp::ValidateItemRemove(plan) => serde_json::to_value(item_remove::validate_plan(&path,&request.path,&plan)?)?,
