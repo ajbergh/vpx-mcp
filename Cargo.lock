@@ -1922,6 +1922,7 @@ dependencies = [
  "anyhow",
  "cfb",
  "dunce",
+ "flate2",
  "image",
  "rmcp",
  "rmcp-macros",

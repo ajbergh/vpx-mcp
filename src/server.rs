@@ -203,6 +203,13 @@ struct ValidateBatchRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct SequenceRequest {path:String,edit:crate::sequence_plan::Edit}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateSequenceRequest {path:String,plan:crate::sequence_plan::Plan}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SourceWriteRequest {
     path: String,
     request: source_write::Request,
@@ -294,10 +301,19 @@ struct DuplicateItemRequest { path: String, edit: item_create::DuplicateEdit }
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct GeometryAppendRequest { path: String, edit: crate::geometry::Edit }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct MeshEditRequest {path:String,edit:crate::mesh_edit::Edit}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateMeshEditRequest {path:String,plan:crate::mesh_edit::Plan}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ControlPointPageRequest { path:String,index:usize,start:Option<usize>,limit:Option<usize> }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PrimitiveMeshQueryRequest {path:String,query:crate::mesh_inspect::Query}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -561,6 +577,21 @@ impl VpxServer {
         self.worker.run(req.path, NativeOp::InspectReplacement).await.map(Json).map_err(internal)
     }
 
+    #[tool(description = "Inspect a bounded self-contained triangulated OBJ under VPX_ASSETS_ROOT. Requires positive v/vt/vn indices and finite unit normals. Returns native vertex/index hashes, counts and bounds; never follows material libraries or external files. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_inspect_mesh_asset(&self, Parameters(req): Parameters<ReplacementRequest>) -> Result<Json<crate::mesh_asset::Summary>, ErrorData> {
+        self.worker.run(req.path, NativeOp::InspectMesh).await.map(Json).map_err(internal)
+    }
+
+    #[tool(description = "Preview installation or replacement of a static primitive mesh using a reviewed OBJ under VPX_ASSETS_ROOT. Requires exact source and mesh hashes, target name/index and expected use-mesh flag. Preserves nonmesh records. Animated/playfield/bounded primitives refused. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_primitive_mesh(&self, Parameters(req): Parameters<MeshEditRequest>) -> Result<Json<crate::mesh_edit::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanMeshEdit(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a reviewed primitive mesh plan against exact source and OBJ input. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_validate_primitive_mesh_plan(&self, Parameters(req): Parameters<ValidateMeshEditRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateMeshEdit(req.plan)).await
+    }
+
     #[tool(description = "Preview replacement of an existing uniquely named inline PNG/JPEG image by catalog index, with exact source and replacement SHA-256, matching format/dimensions/color/transparency. Read-only MCP preview; a separate reviewed local transaction can apply supported assets.", annotations(read_only_hint = true))]
     async fn vpx_plan_image_replacement(&self, Parameters(req): Parameters<AssetPlanRequest>) -> Result<Json<asset_plan::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanAsset { kind: asset_plan::Kind::Image, edit: req.edit }).await
@@ -594,6 +625,16 @@ impl VpxServer {
     #[tool(description = "Recompute an ordered batch preview against its current source and replacement assets. No writes or approval authorization.", annotations(read_only_hint = true))]
     async fn vpx_validate_batch_plan(&self, Parameters(req): Parameters<ValidateBatchRequest>) -> Result<Json<PlanValidation>, ErrorData> {
         self.native_read(req.path, NativeOp::ValidateBatch(req.plan)).await
+    }
+
+    #[tool(description = "Simulate 2–8 ordered typed authoring steps on private temporary VPX copies. Later steps can refer to objects or assets created earlier. Every step binds the original source SHA-256, exact expected values and complete intermediate stream-state evidence. No source or public output writes. Use reviewed apply only after approval.", annotations(read_only_hint = true))]
+    async fn vpx_plan_authoring_sequence(&self, Parameters(req): Parameters<SequenceRequest>) -> Result<Json<crate::sequence_plan::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanSequence(req.edit)).await
+    }
+
+    #[tool(description = "Repeat the private authoring simulation and verify all ordered reviewed evidence against the exact current source and media inputs. No public writes.", annotations(read_only_hint = true))]
+    async fn vpx_validate_authoring_sequence(&self, Parameters(req): Parameters<ValidateSequenceRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateSequence(req.plan)).await
     }
 
     #[tool(description = "Report whether opt-in MCP source writes are enabled and the required confirmation/backup policy. Does not modify files.", annotations(read_only_hint = true))]
@@ -663,12 +704,12 @@ impl VpxServer {
         self.native_read(req.path, NativeOp::PlanItemAppend(req.edit)).await
     }
 
-    #[tool(description = "Preview selective XY and smoothing changes to existing wall/ramp/rubber/invisible polygon trigger points, plus ramp Z. Requires explicit sized nested records, exact source and point values, unlocked points and valid proposed control geometry. Read-only.", annotations(read_only_hint = true))]
+    #[tool(description = "Preview selective XY and smoothing changes to existing wall/ramp/rubber/invisible polygon trigger/shaped playfield light/ordinary playfield flasher points, plus ramp Z. Requires explicit sized nested records, exact source and point values, unlocked points and valid proposed control geometry. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_plan_control_point_edit(&self, Parameters(req): Parameters<GeometryEditRequest>) -> Result<Json<crate::geometry_edit::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanGeometryEdit(req.edit)).await
     }
 
-    #[tool(description = "Preview inserting one point before an index (or at the end), or deleting one exact stored point, on a supported control polygon/path. Requires unlocked auto-textured non-slingshot points and canonical deleted records. Use existing point-plan validation and reviewed apply. Read-only.", annotations(read_only_hint = true))]
+    #[tool(description = "Preview inserting or deleting one point, or a batch of 2–16 insert/delete actions with original-list indices, on a supported control polygon/path. Validate the final polygon atomically. Requires unlocked auto-textured non-slingshot points and canonical deleted records. Use existing point-plan validation and reviewed apply. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_plan_control_point_topology(&self, Parameters(req): Parameters<GeometryTopologyRequest>) -> Result<Json<crate::geometry_edit::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanGeometryTopology(req.edit)).await
     }
@@ -683,7 +724,17 @@ impl VpxServer {
         self.native_read(req.path, NativeOp::ControlPoints {index:req.index,start:req.start.unwrap_or(0),limit:req.limit.unwrap_or(64)}).await
     }
 
-    #[tool(description = "Preview creating a wall polygon, flat ramp path, rubber loop or invisible trigger polygon from bounded XY control points. Checks dimensions, playfield bounds and control segment intersections; no runtime mesh or gameplay certification. Validate with vpx_validate_game_item_plan. Read-only.", annotations(read_only_hint = true))]
+    #[tool(description = "Inspect an existing primitive base mesh by index and exact name; optional source hash and bounded vertex/triangle pages. Returns native bounds, hashes and index topology diagnostics. No animation decoding, export files or runtime validation. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_get_primitive_mesh(&self, Parameters(req): Parameters<PrimitiveMeshQueryRequest>) -> Result<Json<crate::mesh_inspect::Page>, ErrorData> {
+        self.native_read(req.path, NativeOp::InspectPrimitiveMesh(req.query)).await
+    }
+
+    #[tool(description = "Return a bounded read-only OBJ text page for a static primitive base mesh. Requires exact source SHA-256 and part vertices or triangles; concatenate all vertex pages then triangle pages. No filesystem output, material library, animation or runtime execution.", annotations(read_only_hint = true))]
+    async fn vpx_get_primitive_obj_page(&self, Parameters(req): Parameters<PrimitiveMeshQueryRequest>) -> Result<Json<crate::mesh_inspect::ObjPage>, ErrorData> {
+        self.native_read(req.path, NativeOp::PrimitiveObjPage(req.query)).await
+    }
+
+    #[tool(description = "Preview creating a wall polygon, flat ramp path, rubber loop, ordinary flasher polygon or invisible trigger polygon from bounded XY control points. Checks dimensions, playfield bounds and control segment intersections; no runtime mesh or gameplay certification. Validate with vpx_validate_game_item_plan. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_plan_create_geometry(&self, Parameters(req): Parameters<GeometryAppendRequest>) -> Result<Json<item_create::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanGeometryAppend(req.edit)).await
     }
@@ -727,12 +778,12 @@ impl VpxServer {
         self.native_read(req.path, NativeOp::PlanFullScript(req.edit)).await
     }
 
-    #[tool(description = "Preview duplicating a configured flipper, bumper, kicker, plunger, spinner, gate, light without control points, primitive, wall, ramp, rubber or invisible polygon trigger in an empty-script table. Changes only clone name and XY center or translates every geometry point from the first-point anchor (or stored polygon trigger center); original stream and other bytes preserved. Grouped or collected originals refused. Use existing item-plan validation and reviewed apply workflow.", annotations(read_only_hint = true))]
+    #[tool(description = "Preview duplicating a configured flipper, bumper, kicker, plunger, spinner, gate, playfield light (including supported shaped lights), primitive, wall, ramp, rubber, ordinary playfield flasher or invisible polygon trigger in an empty-script table. Changes only clone name and XY center or translates every geometry point from the first-point anchor (or stored trigger/light center); original stream and other bytes preserved. Grouped or collected originals refused. Use existing item-plan validation and reviewed apply workflow.", annotations(read_only_hint = true))]
     async fn vpx_plan_duplicate_game_item(&self, Parameters(req): Parameters<DuplicateItemRequest>) -> Result<Json<item_create::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanItemDuplicate(req.edit)).await
     }
 
-    #[tool(description = "Preview assigning an existing uniquely named embedded image, rendering material or physics material to a supported explicit object field. Requires exact current value and source hash; absent BIFF tags are refused. Read-only.", annotations(read_only_hint = true))]
+    #[tool(description = "Preview assigning an existing uniquely named embedded image, rendering/physics material or named unlocked wall surface to a supported explicit object field (empty surface clears assignment). Requires exact current value and source hash; absent BIFF tags are refused. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_plan_assign_reference(&self, Parameters(req): Parameters<AssignReferenceRequest>) -> Result<Json<reference_edit::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanReference(req.edit)).await
     }

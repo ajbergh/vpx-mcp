@@ -4,7 +4,7 @@ use anyhow::{Result,bail};
 use schemars::JsonSchema;
 use serde::{Serialize,Deserialize};
 use vpin::vpx::{self,gameitem::{GameItemEnum,dragpoint::DragPoint,wall::Wall,ramp::{Ramp,RampType},
-    rubber::Rubber,trigger::{Trigger,TriggerShape}}};
+    rubber::Rubber,trigger::{Trigger,TriggerShape},flasher::{Flasher,RenderMode}}};
 use crate::item_create::Kind;
 
 #[derive(Debug,Clone,Copy,PartialEq,Serialize,Deserialize,JsonSchema)]
@@ -18,6 +18,7 @@ pub enum Shape {
         left_wall_height:f32,right_wall_height:f32,smooth:bool,collidable:bool},
     Rubber {points:Vec<Point>,height:f32,thickness:i32,smooth:bool,collidable:bool},
     Trigger {points:Vec<Point>,hit_height:f32,enabled:bool},
+    Flasher {points:Vec<Point>,height:f32,alpha:i32,visible:bool,smooth:bool},
 }
 #[derive(Debug,Clone,Serialize,Deserialize,JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -25,10 +26,10 @@ pub struct Edit {pub expected_source_sha256:String,pub name:String,pub geometry:
 impl Shape {
     pub(crate) fn kind(&self)->Kind {
         match self {Self::Wall{..}=>Kind::Wall,Self::Ramp{..}=>Kind::Ramp,
-            Self::Rubber{..}=>Kind::Rubber,Self::Trigger{..}=>Kind::Trigger}
+            Self::Rubber{..}=>Kind::Rubber,Self::Trigger{..}=>Kind::Trigger,Self::Flasher{..}=>Kind::Flasher}
     }
     pub(crate) fn points(&self)->&[Point]{
-        match self {Self::Wall{points,..}|Self::Ramp{points,..}|Self::Rubber{points,..}|Self::Trigger{points,..}=>points}
+        match self {Self::Wall{points,..}|Self::Ramp{points,..}|Self::Rubber{points,..}|Self::Trigger{points,..}|Self::Flasher{points,..}=>points}
     }
     pub(crate) fn anchor(&self)->(f32,f32){
         let p=self.points();
@@ -39,7 +40,7 @@ impl Shape {
         }else{(p[0].x,p[0].y)}
     }
     fn closed(&self)->bool{!matches!(self,Self::Ramp{..})}
-    fn smooth(&self)->bool{match self{Self::Ramp{smooth,..}|Self::Rubber{smooth,..}=>*smooth,_=>false}}
+    fn smooth(&self)->bool{match self{Self::Ramp{smooth,..}|Self::Rubber{smooth,..}|Self::Flasher{smooth,..}=>*smooth,_=>false}}
     pub(crate) fn validate(&self)->Result<()>{
         let p=self.points();
         validate_points(p,self.closed())?;
@@ -53,6 +54,7 @@ impl Shape {
                     &&wall(*left_wall_height)&&wall(*right_wall_height),
             Self::Rubber{height:h,thickness,..}=>height(*h)&&(1..=100).contains(thickness),
             Self::Trigger{hit_height,..}=>positive(*hit_height),
+            Self::Flasher{height:h,alpha,..}=>height(*h)&&(0..=100).contains(alpha),
         };
         if !ok{bail!("Geometry dimensions outside conservative tool policy");}
         Ok(())
@@ -85,6 +87,10 @@ impl Shape {
                 v.is_enabled=*enabled;v.hit_height=*hit_height;v.drag_points=self.drag_points();
                 GameItemEnum::Trigger(v)
             }
+            Self::Flasher{height,alpha,visible,..}=>{
+                let mut v=Flasher::default();v.name=name.into();v.height=*height;v.alpha=*alpha;
+                v.is_visible=*visible;v.drag_points=self.drag_points();GameItemEnum::Flasher(v)
+            }
         }
     }
     pub(crate) fn matches(&self,item:&GameItemEnum,name:&str)->bool {
@@ -102,12 +108,23 @@ impl Shape {
             (Self::Trigger{hit_height,enabled,..},GameItemEnum::Trigger(v))
                 if v.hit_height==*hit_height&&v.is_enabled==*enabled&&!v.is_visible
                     &&matches!(v.shape,TriggerShape::None)&&(v.center.x,v.center.y)==self.anchor()=>&v.drag_points,
+            (Self::Flasher{height,alpha,visible,..},GameItemEnum::Flasher(v))
+                if v.height==*height&&v.alpha==*alpha&&v.is_visible==*visible&&supported_flasher(v)=>&v.drag_points,
             _=>return false,
         };
         points.len()==self.points().len()&&points.iter().zip(self.points()).all(|(a,b)|
             a.x.to_bits()==b.x.to_bits()&&a.y.to_bits()==b.y.to_bits()&&a.z==0.0
                 &&a.smooth==self.smooth()&&a.has_auto_texture&&!a.is_locked)
     }
+}
+/// Only ordinary playfield flashers without deprecated stored center
+/// records, display links or external render modes are authored.
+pub(crate) fn supported_flasher(v:&Flasher)->bool{
+    !v.backglass.unwrap_or(false)&&!v.is_dmd.unwrap_or(false)
+        &&matches!(v.render_mode.as_ref(),None|Some(RenderMode::Flasher))
+        &&v.pos_x.is_none()&&v.pos_y.is_none()
+        &&v.image_src_link.as_deref().is_none_or(str::is_empty)
+        &&v.state_src_link.as_deref().is_none_or(str::is_empty)
 }
 pub(crate) fn validate_points(p:&[Point],closed:bool)->Result<()>{
         let min=if closed{3}else{2};

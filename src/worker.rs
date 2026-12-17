@@ -24,12 +24,17 @@ pub enum NativeOp {
     PlanPropertyEdit(property_plan::Edit),
     ValidatePropertyPlan(property_plan::Plan),
     InspectReplacement,
+    InspectMesh,
+    PlanMeshEdit(crate::mesh_edit::Edit),
+    ValidateMeshEdit(crate::mesh_edit::Plan),
     PlanAsset { kind: asset_plan::Kind, edit: asset_plan::Edit },
     ValidateAssetPlan(asset_plan::Plan),
     PlanTableProperty(table_plan::Edit),
     ValidateTableProperty(table_plan::Plan),
     PlanBatch(Vec<batch_plan::Operation>),
     ValidateBatch(batch_plan::Plan),
+    PlanSequence(crate::sequence_plan::Edit),
+    ValidateSequence(crate::sequence_plan::Plan),
     ApplySource(source_write::Request),
     ListBackups(backup::Query),
     InspectBackup { backup_directory: String },
@@ -68,6 +73,8 @@ pub enum NativeOp {
     GetItem { index: usize },
     ObjectProperties { index: usize },
     ControlPoints { index:usize,start:usize,limit:usize },
+    InspectPrimitiveMesh(crate::mesh_inspect::Query),
+    PrimitiveObjPage(crate::mesh_inspect::Query),
     EditableFields { index: usize },
     StructuredAudit(AuditQuery),
     Collections { start: usize, limit: usize },
@@ -176,6 +183,9 @@ fn execute(request: Request) -> Result<Value> {
     if matches!(&request.op, NativeOp::InspectReplacement) {
         return Ok(serde_json::to_value(asset_plan::inspect(&request.path)?)?);
     }
+    if matches!(&request.op, NativeOp::InspectMesh) {
+        return Ok(serde_json::to_value(crate::mesh_asset::inspect(&request.path)?)?);
+    }
     // Revalidate in the worker; never trust a caller-supplied absolute path.
     let root = PathBuf::from(env::var_os("VPX_TABLES_ROOT").context("Set VPX_TABLES_ROOT")?);
     if let NativeOp::CreateTable(ref req) = request.op {
@@ -191,13 +201,15 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::ValidateChangePlan(plan) => serde_json::to_value(change_plan::validate_plan(&path, &request.path, &plan)?)?,
         NativeOp::PlanPropertyEdit(edit) => serde_json::to_value(property_plan::plan(&path, &request.path, &edit)?)?,
         NativeOp::ValidatePropertyPlan(plan) => serde_json::to_value(property_plan::validate_plan(&path, &request.path, &plan)?)?,
-        NativeOp::InspectReplacement | NativeOp::CreateTable(_) => unreachable!(),
+        NativeOp::InspectReplacement | NativeOp::InspectMesh | NativeOp::CreateTable(_) => unreachable!(),
         NativeOp::PlanAsset { kind, edit } => serde_json::to_value(asset_plan::plan(&path, &request.path, kind, &edit)?)?,
         NativeOp::ValidateAssetPlan(plan) => serde_json::to_value(asset_plan::validate_plan(&path, &request.path, &plan)?)?,
         NativeOp::PlanTableProperty(edit) => serde_json::to_value(table_plan::plan(&path, &request.path, &edit)?)?,
         NativeOp::ValidateTableProperty(plan) => serde_json::to_value(table_plan::validate_plan(&path, &request.path, &plan)?)?,
         NativeOp::PlanBatch(ops) => serde_json::to_value(batch_plan::plan(&path, &request.path, &ops)?)?,
         NativeOp::ValidateBatch(plan) => serde_json::to_value(batch_plan::validate_plan(&path, &request.path, &plan)?)?,
+        NativeOp::PlanSequence(edit) => serde_json::to_value(crate::sequence_plan::plan(&path,&request.path,&edit)?)?,
+        NativeOp::ValidateSequence(plan) => serde_json::to_value(crate::sequence_plan::validate_plan(&path,&request.path,&plan)?)?,
         NativeOp::ApplySource(req) => serde_json::to_value(source_write::apply_from_env(&root, &request.path, &req)?)?,
         NativeOp::ListBackups(q) => serde_json::to_value(backup::list(&root,&request.path,&q)?)?,
         NativeOp::InspectBackup { backup_directory } => serde_json::to_value(backup::inspect(&root,&request.path,&backup_directory)?)?,
@@ -219,6 +231,8 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::ValidateCollection(plan) => serde_json::to_value(crate::collection_edit::validate_plan(&path,&request.path,&plan)?)?,
         NativeOp::PlanAssetRemove(edit) => serde_json::to_value(crate::asset_remove::plan(&path,&request.path,&edit)?)?,
         NativeOp::ValidateAssetRemove(plan) => serde_json::to_value(crate::asset_remove::validate_plan(&path,&request.path,&plan)?)?,
+        NativeOp::PlanMeshEdit(edit) => serde_json::to_value(crate::mesh_edit::plan(&path,&request.path,&edit)?)?,
+        NativeOp::ValidateMeshEdit(plan) => serde_json::to_value(crate::mesh_edit::validate_plan(&path,&request.path,&plan)?)?,
         NativeOp::PlanGeometryEdit(edit) => serde_json::to_value(crate::geometry_edit::plan(&path,&request.path,&edit)?)?,
         NativeOp::PlanGeometryTopology(edit) => serde_json::to_value(crate::geometry_edit::plan_topology(&path,&request.path,&edit)?)?,
         NativeOp::ValidateGeometryEdit(plan) => serde_json::to_value(crate::geometry_edit::validate_plan(&path,&request.path,&plan)?)?,
@@ -238,6 +252,8 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::FindItems(q) => serde_json::to_value(catalog::find_items(&path, &q)?)?,
         NativeOp::GetItem { index } => serde_json::to_value(catalog::get_item(&path, index)?)?,
         NativeOp::ObjectProperties { index } => serde_json::to_value(object_properties::get(&path, index)?)?,
+        NativeOp::InspectPrimitiveMesh(query) => serde_json::to_value(crate::mesh_inspect::inspect(&path,&query)?)?,
+        NativeOp::PrimitiveObjPage(query) => serde_json::to_value(crate::mesh_inspect::obj_page(&path,&query)?)?,
         NativeOp::ControlPoints { index,start,limit } => serde_json::to_value(crate::geometry::inspect(&path,index,start,limit)?)?,
         NativeOp::EditableFields { index } => serde_json::to_value(property_plan::editable_fields(&path,index)?)?,
         NativeOp::StructuredAudit(q) => serde_json::to_value(structured_audit::audit(&path, &q)?)?,

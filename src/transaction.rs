@@ -21,6 +21,7 @@ pub(crate) enum ReviewedPlan {
     Asset(asset_plan::Plan),
     Table(table_plan::Plan),
     Batch(batch_plan::Plan),
+    Sequence(crate::sequence_plan::Plan),
     ItemAppend(item_create::Plan),
     ItemRemove(item_remove::Plan),
     AssetAppend(asset_create::Plan),
@@ -32,20 +33,21 @@ pub(crate) enum ReviewedPlan {
     Collection(crate::collection_edit::Plan),
     AssetRemove(crate::asset_remove::Plan),
     GeometryEdit(crate::geometry_edit::Plan),
+    MeshEdit(crate::mesh_edit::Plan),
 }
 
 impl ReviewedPlan {
     pub(crate) fn id(&self) -> &str {
-        match self { Self::Script(p) => &p.plan_id, Self::Property(p) => &p.plan_id, Self::Asset(p) => &p.plan_id, Self::Table(p) => &p.plan_id, Self::Batch(p) => &p.plan_id, Self::ItemAppend(p) => &p.plan_id, Self::ItemRemove(p) => &p.plan_id, Self::AssetAppend(p) => &p.plan_id, Self::Reference(p) => &p.plan_id, Self::MaterialAppend(p) => &p.plan_id, Self::TypedProperty(p) => &p.plan_id, Self::ModernMaterial(p) => &p.plan_id, Self::TableReference(p) => &p.plan_id, Self::Collection(p) => &p.plan_id, Self::AssetRemove(p) => &p.plan_id, Self::GeometryEdit(p) => &p.plan_id }
+        match self { Self::Script(p) => &p.plan_id, Self::Property(p) => &p.plan_id, Self::Asset(p) => &p.plan_id, Self::Table(p) => &p.plan_id, Self::Batch(p) => &p.plan_id, Self::Sequence(p) => &p.plan_id, Self::ItemAppend(p) => &p.plan_id, Self::ItemRemove(p) => &p.plan_id, Self::AssetAppend(p) => &p.plan_id, Self::Reference(p) => &p.plan_id, Self::MaterialAppend(p) => &p.plan_id, Self::TypedProperty(p) => &p.plan_id, Self::ModernMaterial(p) => &p.plan_id, Self::TableReference(p) => &p.plan_id, Self::Collection(p) => &p.plan_id, Self::AssetRemove(p) => &p.plan_id, Self::GeometryEdit(p) => &p.plan_id, Self::MeshEdit(p) => &p.plan_id }
     }
     pub(crate) fn path(&self) -> &str {
-        match self { Self::Script(p) => &p.source_path, Self::Property(p) => &p.source_path, Self::Asset(p) => &p.source_path, Self::Table(p) => &p.source_path, Self::Batch(p) => &p.source_path, Self::ItemAppend(p) => &p.source_path, Self::ItemRemove(p) => &p.source_path, Self::AssetAppend(p) => &p.source_path, Self::Reference(p) => &p.source_path, Self::MaterialAppend(p) => &p.source_path, Self::TypedProperty(p) => &p.source_path, Self::ModernMaterial(p) => &p.source_path, Self::TableReference(p) => &p.source_path, Self::Collection(p) => &p.source_path, Self::AssetRemove(p) => &p.source_path, Self::GeometryEdit(p) => &p.source_path }
+        match self { Self::Script(p) => &p.source_path, Self::Property(p) => &p.source_path, Self::Asset(p) => &p.source_path, Self::Table(p) => &p.source_path, Self::Batch(p) => &p.source_path, Self::Sequence(p) => &p.source_path, Self::ItemAppend(p) => &p.source_path, Self::ItemRemove(p) => &p.source_path, Self::AssetAppend(p) => &p.source_path, Self::Reference(p) => &p.source_path, Self::MaterialAppend(p) => &p.source_path, Self::TypedProperty(p) => &p.source_path, Self::ModernMaterial(p) => &p.source_path, Self::TableReference(p) => &p.source_path, Self::Collection(p) => &p.source_path, Self::AssetRemove(p) => &p.source_path, Self::GeometryEdit(p) => &p.source_path, Self::MeshEdit(p) => &p.source_path }
     }
     pub(crate) fn source(&self) -> &Fingerprint {
-        match self { Self::Script(p) => &p.source, Self::Property(p) => &p.source, Self::Asset(p) => &p.source, Self::Table(p) => &p.source, Self::Batch(p) => &p.source, Self::ItemAppend(p) => &p.source, Self::ItemRemove(p) => &p.source, Self::AssetAppend(p) => &p.source, Self::Reference(p) => &p.source, Self::MaterialAppend(p) => &p.source, Self::TypedProperty(p) => &p.source, Self::ModernMaterial(p) => &p.source, Self::TableReference(p) => &p.source, Self::Collection(p) => &p.source, Self::AssetRemove(p) => &p.source, Self::GeometryEdit(p) => &p.source }
+        match self { Self::Script(p) => &p.source, Self::Property(p) => &p.source, Self::Asset(p) => &p.source, Self::Table(p) => &p.source, Self::Batch(p) => &p.source, Self::Sequence(p) => &p.source, Self::ItemAppend(p) => &p.source, Self::ItemRemove(p) => &p.source, Self::AssetAppend(p) => &p.source, Self::Reference(p) => &p.source, Self::MaterialAppend(p) => &p.source, Self::TypedProperty(p) => &p.source, Self::ModernMaterial(p) => &p.source, Self::TableReference(p) => &p.source, Self::Collection(p) => &p.source, Self::AssetRemove(p) => &p.source, Self::GeometryEdit(p) => &p.source, Self::MeshEdit(p) => &p.source }
     }
     pub(crate) fn needs_assets(&self) -> bool {
-        match self { Self::Asset(_) | Self::AssetAppend(_) => true, Self::Batch(p) => p.needs_assets(), _ => false }
+        match self { Self::Asset(_) | Self::AssetAppend(_) | Self::MeshEdit(_) => true, Self::Batch(p) => p.needs_assets(), Self::Sequence(p) => p.needs_assets(), _ => false }
     }
     pub(crate) fn validate(&self, source: &Path, assets: Option<&Path>) -> Result<()> {
         match self {
@@ -54,6 +56,7 @@ impl ReviewedPlan {
             Self::Asset(p) => { asset_plan::validate_at(source, self.path(), assets.context("Asset root required")?, p)?; }
             Self::Table(p) => { table_plan::validate_plan(source, self.path(), p)?; }
             Self::Batch(p) => { batch_plan::validate_at(source, self.path(), p, assets)?; }
+            Self::Sequence(p) => { crate::sequence_plan::validate_at(source,self.path(),p,assets)?; }
             Self::ItemAppend(p) => { item_create::validate_plan(source,self.path(),p)?; }
             Self::ItemRemove(p) => { item_remove::validate_plan(source,self.path(),p)?; }
             Self::AssetAppend(p) => { asset_create::validate_at(source,self.path(),assets.context("Asset root required")?,p)?; }
@@ -65,6 +68,7 @@ impl ReviewedPlan {
             Self::Collection(p) => { crate::collection_edit::validate_plan(source,self.path(),p)?; }
             Self::AssetRemove(p) => { crate::asset_remove::validate_plan(source,self.path(),p)?; }
             Self::GeometryEdit(p) => { crate::geometry_edit::validate_plan(source,self.path(),p)?; }
+            Self::MeshEdit(p) => { crate::mesh_edit::validate_at(source,self.path(),assets.context("Asset root required")?,p)?; }
         }
         Ok(())
     }
@@ -126,6 +130,7 @@ struct Inspection {
     asset_matches_plan: Option<bool>,
     table_property_matches_plan: Option<bool>,
     batch_matches_plan: Option<bool>,
+    sequence_matches_plan: Option<bool>,
     item_append_matches_plan: Option<bool>,
     item_remove_matches_plan: Option<bool>,
     asset_append_matches_plan: Option<bool>,
@@ -137,6 +142,7 @@ struct Inspection {
     collection_matches_plan: Option<bool>,
     asset_remove_matches_plan: Option<bool>,
     geometry_edit_matches_plan: Option<bool>,
+    mesh_edit_matches_plan: Option<bool>,
     advisory: String,
 }
 
@@ -342,6 +348,7 @@ pub(crate) fn apply_reviewed(plan: &ReviewedPlan, source_root: &Path, output_roo
             .and_then(|r| Ok(serde_json::to_value(r)?)),
         ReviewedPlan::Batch(p) => apply_batch::apply(source_root, output_root, assets, name, p, before_publish)
             .and_then(|r| Ok(serde_json::to_value(r)?)),
+        ReviewedPlan::Sequence(p) => crate::sequence_plan::apply(source_root,output_root,assets,name,p,before_publish),
         ReviewedPlan::ItemAppend(p) => apply_item::apply(source_root,output_root,name,p,before_publish)
             .and_then(|r| Ok(serde_json::to_value(r)?)),
         ReviewedPlan::ItemRemove(p) => item_remove::apply(source_root,output_root,name,p,before_publish),
@@ -354,6 +361,7 @@ pub(crate) fn apply_reviewed(plan: &ReviewedPlan, source_root: &Path, output_roo
         ReviewedPlan::Collection(p) => crate::collection_edit::apply(source_root,output_root,name,p,before_publish),
         ReviewedPlan::AssetRemove(p) => crate::asset_remove::apply(source_root,output_root,name,p,before_publish),
         ReviewedPlan::GeometryEdit(p) => crate::geometry_edit::apply(source_root,output_root,name,p,before_publish),
+        ReviewedPlan::MeshEdit(p) => crate::mesh_edit::apply(source_root,output_root,assets.context("Asset root required")?,name,p,before_publish),
     }
 }
 
@@ -384,7 +392,7 @@ fn inspect(dir: &Path, a: &Approval) -> Result<Inspection> {
         recorded_status: recorded.status, source_matches_approved: source_matches,
         output_status: "missing".into(), output: None,
         matches_prepublication_candidate: None, matches_recorded_receipt: None,
-        mac_verified: None, script_matches_plan: None, property_matches_plan: None, asset_matches_plan: None, table_property_matches_plan: None, batch_matches_plan: None, item_append_matches_plan: None, item_remove_matches_plan: None, asset_append_matches_plan: None, reference_matches_plan: None, material_append_matches_plan: None, typed_property_matches_plan: None, modern_material_matches_plan: None, table_reference_matches_plan: None, collection_matches_plan: None, asset_remove_matches_plan: None, geometry_edit_matches_plan: None,
+        mac_verified: None, script_matches_plan: None, property_matches_plan: None, asset_matches_plan: None, table_property_matches_plan: None, batch_matches_plan: None, sequence_matches_plan: None, item_append_matches_plan: None, item_remove_matches_plan: None, asset_append_matches_plan: None, reference_matches_plan: None, material_append_matches_plan: None, typed_property_matches_plan: None, modern_material_matches_plan: None, table_reference_matches_plan: None, collection_matches_plan: None, asset_remove_matches_plan: None, geometry_edit_matches_plan: None, mesh_edit_matches_plan: None,
         advisory: "Inspection only; never replay a consumed transaction. Retain state records.".into() };
     match fs::symlink_metadata(&target) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(report),
@@ -417,6 +425,7 @@ fn inspect(dir: &Path, a: &Approval) -> Result<Inspection> {
         ReviewedPlan::Asset(p) => { report.asset_matches_plan = apply_asset::matches_plan(&resolved, p).ok(); }
         ReviewedPlan::Table(p) => { report.table_property_matches_plan = apply_table::matches_plan(&resolved, p).ok(); }
         ReviewedPlan::Batch(p) => { report.batch_matches_plan = apply_batch::matches_plan(&resolved, p).ok(); }
+        ReviewedPlan::Sequence(p) => { report.sequence_matches_plan = crate::sequence_plan::matches_plan(&resolved,p).ok(); }
         ReviewedPlan::ItemAppend(p) => { report.item_append_matches_plan = apply_item::matches_plan(&resolved,p).ok(); }
         ReviewedPlan::ItemRemove(p) => { report.item_remove_matches_plan = item_remove::matches_plan(&resolved,p).ok(); }
         ReviewedPlan::AssetAppend(p) => { report.asset_append_matches_plan = apply_asset_create::matches_plan(&resolved,p).ok(); }
@@ -428,6 +437,7 @@ fn inspect(dir: &Path, a: &Approval) -> Result<Inspection> {
         ReviewedPlan::Collection(p) => { report.collection_matches_plan = crate::collection_edit::matches_plan(&resolved,p).ok(); }
         ReviewedPlan::AssetRemove(p) => { report.asset_remove_matches_plan = crate::asset_remove::matches_plan(&resolved,p).ok(); }
         ReviewedPlan::GeometryEdit(p) => { report.geometry_edit_matches_plan = crate::geometry_edit::matches_plan(&resolved,p).ok(); }
+        ReviewedPlan::MeshEdit(p) => { report.mesh_edit_matches_plan = crate::mesh_edit::matches_plan(&resolved,p).ok(); }
     }
     if change_plan::fingerprint(&resolved).ok().as_ref() != Some(&fp) {
         report.output_status = "changed_during_inspection".into();
@@ -439,6 +449,7 @@ fn inspect(dir: &Path, a: &Approval) -> Result<Inspection> {
         report.asset_matches_plan = None;
         report.table_property_matches_plan = None;
         report.batch_matches_plan = None;
+        report.sequence_matches_plan = None;
         report.item_append_matches_plan = None;
         report.item_remove_matches_plan = None;
         report.asset_append_matches_plan = None;
@@ -450,12 +461,13 @@ fn inspect(dir: &Path, a: &Approval) -> Result<Inspection> {
         report.collection_matches_plan = None;
         report.asset_remove_matches_plan = None;
         report.geometry_edit_matches_plan = None;
+        report.mesh_edit_matches_plan = None;
         return Ok(report);
     }
     report.output_status = "present".into();
     report.output = Some(fp);
     if report.matches_prepublication_candidate == Some(true) && report.mac_verified == Some(true)
-        && (report.script_matches_plan == Some(true) || report.property_matches_plan == Some(true) || report.asset_matches_plan == Some(true) || report.table_property_matches_plan == Some(true) || report.batch_matches_plan == Some(true) || report.item_append_matches_plan == Some(true) || report.item_remove_matches_plan == Some(true) || report.asset_append_matches_plan == Some(true) || report.reference_matches_plan == Some(true) || report.material_append_matches_plan == Some(true) || report.typed_property_matches_plan == Some(true) || report.modern_material_matches_plan == Some(true) || report.table_reference_matches_plan == Some(true) || report.collection_matches_plan == Some(true) || report.asset_remove_matches_plan == Some(true) || report.geometry_edit_matches_plan == Some(true)) {
+        && (report.script_matches_plan == Some(true) || report.property_matches_plan == Some(true) || report.asset_matches_plan == Some(true) || report.table_property_matches_plan == Some(true) || report.batch_matches_plan == Some(true) || report.sequence_matches_plan == Some(true) || report.item_append_matches_plan == Some(true) || report.item_remove_matches_plan == Some(true) || report.asset_append_matches_plan == Some(true) || report.reference_matches_plan == Some(true) || report.material_append_matches_plan == Some(true) || report.typed_property_matches_plan == Some(true) || report.modern_material_matches_plan == Some(true) || report.table_reference_matches_plan == Some(true) || report.collection_matches_plan == Some(true) || report.asset_remove_matches_plan == Some(true) || report.geometry_edit_matches_plan == Some(true) || report.mesh_edit_matches_plan == Some(true)) {
         report.advisory = "Destination matches prepublication candidate; this is evidence, not a recovered receipt or proof of publication by this transaction.".into();
     }
     Ok(report)
@@ -791,6 +803,39 @@ mod tests {
         assert!(apply_with_assets(&dir,&a,Some(assets.path())).is_err());
         assert_eq!(change_plan::fingerprint(&path)?,before);
         assert_eq!(fs::read_dir(output.path())?.count(),2);
+        Ok(())
+    }
+
+    #[test]
+    fn sequential_authoring_approval_replays_and_reports_recovery_evidence()->Result<()>{
+        use crate::sequence_plan::{self,Step};
+        let source=tempfile::tempdir()?;let output=tempfile::tempdir()?;
+        let path=source.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let before=change_plan::fingerprint(&path)?;let hash=before.sha256.clone();
+        let p=sequence_plan::plan_at(&path,"source.vpx",&sequence_plan::Edit{
+            expected_source_sha256:hash.clone(),steps:vec![
+                Step::ItemAppend(item_create::Edit{expected_source_sha256:hash.clone(),
+                    kind:item_create::Kind::Kicker,name:"NewKicker".into(),x:100.0,y:200.0}),
+                Step::Collection(crate::collection_edit::Edit{expected_source_sha256:hash.clone(),expected_collection:None,
+                    collection:crate::collection_edit::Spec{name:"Switches".into(),items:vec!["NewKicker".into()],
+                        fire_events:false,stop_single_events:false,group_elements:false}}),
+            ]},None)?;
+        let decoded:ReviewedPlan=serde_json::from_slice(&serde_json::to_vec(&p)?)?;
+        assert!(matches!(&decoded,ReviewedPlan::Sequence(_)));
+        let approved=approve(source.path(),output.path(),"sequence.vpx",decoded,60)?;
+        let (dir,a)=load(source.path(),output.path(),&approved.transaction_id)?;
+        assert_eq!(status(&dir,&a)?.status,"approved");
+        assert!(!output.path().join("sequence.vpx").exists());
+        let published=apply_transaction(&dir,&a)?;
+        assert_eq!(published.status,"published");
+        let receipt=published.receipt.context("Missing sequence receipt")?;
+        assert_eq!(receipt["final_state_sha256"],p.final_state_sha256);
+        assert_eq!(receipt["all_steps_verified"],true);
+        let report=inspect(&dir,&a)?;
+        assert_eq!(report.sequence_matches_plan,Some(true));
+        assert_eq!(report.matches_recorded_receipt,Some(true));
+        assert!(apply_transaction(&dir,&a).is_err());
+        assert_eq!(change_plan::fingerprint(&path)?,before);
         Ok(())
     }
 

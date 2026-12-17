@@ -102,6 +102,14 @@ pub(crate) fn extension(s: &str) -> Result<Format> {
 }
 
 pub(crate) fn resolve(root: &Path, input: &str) -> Result<PathBuf> {
+    let path=resolve_file(root,input)?;
+    let resolved=path.to_str().context("Replacement path must be Unicode")?;
+    if extension(input)?!=extension(resolved)?{bail!("Replacement extension differs from resolved file");}
+    Ok(path)
+}
+
+/// Shared rooted regular-file resolution; callers enforce their own format.
+pub(crate) fn resolve_file(root: &Path, input: &str) -> Result<PathBuf> {
     let p = Path::new(input);
     if input.is_empty() || input.len() > 512
         || input.contains(['\\', ':', '*', '?', '[', ']', '<', '>', '|', '"'])
@@ -114,8 +122,6 @@ pub(crate) fn resolve(root: &Path, input: &str) -> Result<PathBuf> {
     if !root.is_dir() { bail!("VPX_ASSETS_ROOT must be a directory"); }
     let path = dunce::canonicalize(root.join(p)).context("Replacement file not found")?;
     if !path.starts_with(&root) || !path.is_file() { bail!("Replacement must be a regular file inside VPX_ASSETS_ROOT"); }
-    let resolved = path.to_str().context("Replacement path must be Unicode")?;
-    if extension(input)? != extension(resolved)? { bail!("Replacement extension differs from resolved file"); }
     Ok(path)
 }
 

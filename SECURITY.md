@@ -97,3 +97,25 @@ Invisible polygon trigger edits/duplication require an exact canonical stored ce
 Point topology changes require unlocked auto-textured non-slingshot points, exact reviewed source/count and canonical removed child bytes. Retained point records are never reserialized. Runtime geometry and texture interpolation are not certified.
 
 Object/geometry/media append generation is restricted to exact source format 1072 or 1080, using version-matched isolated templates. This is not source version conversion or a claim of runtime compatibility.
+
+Sequential preview simulates typed operations only on private temporary copies. Every step binds the original source hash and exact expected intermediate values; complete stream-state hashes (excluding MAC, separately verified) and normalized typed plans are replayed and compared before final publication. Existing per-operation dependency and parser gates are retained. Full and fragment script editing are last-only, sequence is bounded, and no unknown scripts are executed. A worker timeout may leave private temporary files; it does not authorize any public source replacement. No runtime certification.
+
+Sequential replay validates manifest size, schema, source identity, plan ID, chain links and final state before staging; replays valid manifests regardless of caller-supplied hash claims. Input media and table sizes, cumulative intermediate sizes and evidence are bounded. These limits do not measure every internal I/O operation.
+
+The append-only single-copy path is restricted to independently reviewed compatible item/media appends and numeric edits. It generates reviewed streams against the original source, binds deterministic slot offsets, and verifies the complete cumulative snapshot, parser, MAC, source and media inputs. It does not bypass sequential dependency checks.
+
+Shaped-light geometry support is restricted to playfield lights with valid closed polygons and canonical markerless records. Translation preserves the independent light center offset; point edits do not recenter the light. Backglass coordinate layouts are excluded.
+
+Batch topology changes use original-list indices and exact deletion values, with 2–16 actions and bounded final point count. Retained records remain untouched; geometry and center constraints are checked on the final shape, not a partially applied public state.
+
+OBJ inspection uses the existing rooted regular-file resolver with an explicit OBJ extension policy, bounded reads, exact file hashes and a restricted parser. It never follows material libraries, external references or unsupported directives; no runtime is invoked.
+
+Primitive mesh edits bind exact source and external OBJ fingerprints, use bounded zlib inflation and typed readback, refuse animated/playfield/explicitly bounded or partial/mixed mesh records, and preserve all nonmesh records. Existing asset-root, approval and backup gates apply. No runtime physics safety certification.
+
+Flasher structural authoring is restricted to ordinary playfield polygons with no display links or deprecated stored center records. Removal additionally checks other streams for name occurrences. Runtime rendering is not certified.
+
+Named surface edits require a unique exact unlocked wall destination or an explicit empty reference; all other reference policies remain unchanged. Wall dependency removal checks recognize these stored references. Runtime surface selection and collision height are not certified.
+
+Native mesh inspection bounds raw item reads, declared counts, inflation output and response pages; rejects nonfinite vertices, out-of-range indices and incomplete/mixed storage. Animation payloads are never inflated. Mesh inspection does not certify collision geometry.
+
+OBJ export returns text only, bounded by existing native mesh inspection/page limits and exact source SHA-256. It does not choose an output path, write files, emit external material links or decode animation frames.

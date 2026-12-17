@@ -46,7 +46,7 @@ pub fn plan(path:&Path,relative:&str,e:&Edit)->Result<Plan>{
         ||item.is_locked()!=Some(false) {bail!("Item identity ambiguous or locked");}
     if !matches!(item,GameItemEnum::Flipper(_)|GameItemEnum::Bumper(_)|GameItemEnum::Kicker(_)
         |GameItemEnum::Light(_)|GameItemEnum::Plunger(_)|GameItemEnum::Spinner(_)|GameItemEnum::Gate(_)|GameItemEnum::Primitive(_)
-        |GameItemEnum::Ramp(_)|GameItemEnum::Rubber(_)|GameItemEnum::Trigger(_)|GameItemEnum::Wall(_)){
+        |GameItemEnum::Ramp(_)|GameItemEnum::Rubber(_)|GameItemEnum::Trigger(_)|GameItemEnum::Wall(_)|GameItemEnum::Flasher(_)){
         bail!("Item type outside initial removal policy");
     }
     if item.part_group_name().is_some_and(|n|!n.is_empty()){bail!("Grouped item removal unsupported");}
@@ -69,7 +69,8 @@ pub fn plan(path:&Path,relative:&str,e:&Edit)->Result<Plan>{
     // Named surfaces can have dependencies not represented by the typed
     // catalog. For walls, require known item types and a conservative
     // supplementary name scan outside the target stream.
-    if matches!(item,GameItemEnum::Wall(_)){
+    if let GameItemEnum::Flasher(v)=item{if !crate::geometry::supported_flasher(v){bail!("Unsupported flasher removal layout");}}
+    if matches!(item,GameItemEnum::Wall(_)|GameItemEnum::Flasher(_)){
         if !item.name().is_ascii()||items.iter().any(|i|matches!(i,GameItemEnum::Generic(_, _))){
             bail!("Wall removal requires ASCII identity and known item types");
         }
@@ -94,7 +95,7 @@ pub fn plan(path:&Path,relative:&str,e:&Edit)->Result<Plan>{
     let mut p=Plan{schema_version:1,plan_id:String::new(),operation:"preview_item_remove_tail".into(),
         source_path:relative.into(),source,index:e.index,item_name:e.expected_name.clone(),item_type:item.type_name(),
         original_item_count:d.gameitems_size,removed_stream_sha256:change_plan::sha(&removed),
-        removed_stream_bytes:removed.len(),dependency_policy:if matches!(item,GameItemEnum::Wall(_)){"empty_script_known_items_no_surface_or_name_occurrence_tail_only"}else{"empty_script_no_collection_group_or_surface_reference_tail_only"}.into(),apply_enabled:false};
+        removed_stream_bytes:removed.len(),dependency_policy:if matches!(item,GameItemEnum::Wall(_)|GameItemEnum::Flasher(_)){"empty_script_known_items_no_surface_or_name_occurrence_tail_only"}else{"empty_script_no_collection_group_or_surface_reference_tail_only"}.into(),apply_enabled:false};
     if change_plan::fingerprint(path)?!=p.source {bail!("Source changed during planning");}
     let mut bytes=b"vpx-mcp-item-remove-v1\0".to_vec();bytes.extend(serde_json::to_vec(&p)?);
     p.plan_id=change_plan::sha(&bytes);Ok(p)
