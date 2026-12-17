@@ -336,6 +336,13 @@ struct ValidateCollectionEditRequest { path:String,plan:crate::collection_edit::
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct AssetRemoveRequest { path:String,edit:crate::asset_remove::Edit }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateAssetRemoveRequest { path:String,plan:crate::asset_remove::Plan }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CreateLegacyMaterialRequest { path: String, edit: material_create::Edit }
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -412,6 +419,16 @@ impl VpxServer {
     #[tool(description = "Inspect selected type-specific stored geometry, physics, rendering, flags and asset names of a game item by file index. Supported: flipper, bumper, light, flasher, primitive, kicker, ramp, wall, plunger and trigger. Never returns meshes or full drag-point arrays.", annotations(read_only_hint = true))]
     async fn vpx_get_object_properties(&self, Parameters(req): Parameters<ItemIndexRequest>) -> Result<Json<ObjectProperties>, ErrorData> {
         self.native_read(req.path, NativeOp::ObjectProperties { index: req.index }).await
+    }
+
+    #[tool(description = "Preview removing only the last embedded image or sound. Requires empty script, unique exact name, no linked images or unknown items, and no detected stored reference or name occurrence in other streams. Conservative refusal, not proof of runtime dependency absence. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_remove_asset(&self, Parameters(req): Parameters<AssetRemoveRequest>) -> Result<Json<crate::asset_remove::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanAssetRemove(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a reviewed tail asset removal against current source and dependency policy. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_validate_remove_asset_plan(&self, Parameters(req): Parameters<ValidateAssetRemoveRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateAssetRemove(req.plan)).await
     }
 
     #[tool(description = "Preview appending a collection or replacing its exact ordered membership and event/group flags without renaming. Requires empty script, exact source and canonical target, unique unlocked member objects. Read-only.", annotations(read_only_hint = true))]

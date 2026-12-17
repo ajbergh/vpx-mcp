@@ -29,6 +29,7 @@ mod field_diff;
 mod item_create;
 mod geometry;
 mod collection_edit;
+mod asset_remove;
 mod apply_item;
 mod item_remove;
 mod table_create;

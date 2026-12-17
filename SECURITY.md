@@ -75,3 +75,5 @@ Table-level references require exact source, original value, explicit unique can
 Control-point geometry creation uses bounded typed dimensions and coordinates, unique names, validated control segments and exact generated stream hashes. It reuses existing append-only publication and backup gates; no runtime mesh, script execution or gameplay safety guarantee.
 
 Collection authoring requires an empty script, exact unique unlocked member names, canonical stream slots, exact old target records for replacement and no rename. Changes are limited to one collection stream, SCOL on append and MAC. Event behavior remains untested; existing review and backup gates apply.
+
+Asset removal is tail-only and requires an empty script, known item catalog, no linked images, exact unique name and no detected stored references/name occurrences in other streams. Conservative byte scans may refuse safe assets and do not prove absence of external/encoded/runtime dependencies. Existing approval, backup and exact unrelated-stream checks remain mandatory.

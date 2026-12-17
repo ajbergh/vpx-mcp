@@ -208,6 +208,12 @@ fn visit_stored(data: &GameData, items: &[vpx::gameitem::GameItemEnum], collecti
     emit("table", None, &data.name, "playfield_material", Kind::Material, &data.playfield_material);
     emit("table", None, &data.name, "ball_image", Kind::Image, &data.ball_image);
     emit("table", None, &data.name, "ball_image_front", Kind::Image, &data.ball_image_front);
+    emit("table", None, &data.name, "backglass_desktop_image", Kind::Image, &data.backglass_image_full_desktop);
+    emit("table", None, &data.name, "backglass_fullscreen_image", Kind::Image, &data.backglass_image_full_fullscreen);
+    emit("table", None, &data.name, "backglass_single_screen_image", Kind::Image, data.backglass_image_full_single_screen.as_deref().unwrap_or(""));
+    emit("table", None, &data.name, "color_grade_image", Kind::Image, &data.image_color_grade);
+    emit("table", None, &data.name, "environment_image", Kind::Image, data.env_image.as_deref().unwrap_or(""));
+    emit("table", None, &data.name, "screen_shot", Kind::Image, &data.screen_shot);
     for (index, item) in items.iter().enumerate() {
         let name = item.name();
         for image in item.images() { emit("game_item", Some(index), name, "image", Kind::Image, image); }
