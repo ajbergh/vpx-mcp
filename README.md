@@ -540,7 +540,7 @@ For an empty decoded script, the SHA-256 is e3b0c44298fc1c149afbf4c8996fb92427ae
 
 ### Duplicate configured game items
 
-`vpx_plan_duplicate_game_item` supports flippers, bumpers, kickers, plungers, spinners and gates in empty-script tables. Example:
+`vpx_plan_duplicate_game_item` supports flippers, bumpers, kickers, plungers, spinners, gates, walls, ramps and rubbers in empty-script tables. Example:
 
 ```json
 {"path":"NewTable.vpx","edit":{"expected_source_sha256":"<table SHA-256>","index":0,"expected_name":"OriginalFlipper","name":"ClonedFlipper","x":400.0,"y":350.0}}
@@ -604,3 +604,5 @@ Object reference editing now includes 19 fields: the original seven plus wall_to
 Existing wall/ramp/rubber control points can be selectively edited using `vpx_plan_control_point_edit`: supply expected_source_sha256, index, expected_name and changes (each point_index, expected and proposed objects with x/y/z/smooth). XY and smoothing are editable; Z changes are initially ramp-only. Explicit sized DPNT and canonical VCEN/POSZ/SMTH are required; no point insertion or deletion. Validate with `vpx_validate_control_point_plan`, then use existing reviewed transactions. Control polygon/path checks are not collision-mesh validation. CI pending.
 
 Tail object removal now additionally supports ramp, rubber and trigger (eleven types total); walls remain excluded pending surface dependency analysis. Grouped targets are refused. CI pending.
+
+Geometry duplication uses the same `vpx_plan_duplicate_game_item` tool, with x/y denoting the translated first-point anchor for wall, ramp and rubber (1072/1080). Every nested XY record is translated by the same offset, subject to float rounding, point locks, playfield bounds and valid control geometry. All other bytes including Z, smoothing, materials and physics are preserved. Trigger duplication remains deferred. CI pending.

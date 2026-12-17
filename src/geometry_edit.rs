@@ -67,6 +67,36 @@ fn replace(raw:&mut [u8],r:Range<usize>,old:&[u8],new:&[u8])->Result<()>{
     if raw.get(r.clone())!=Some(old)||old.len()!=new.len(){bail!("Nested record differs from expected canonical value");}
     raw[r].copy_from_slice(new);Ok(())
 }
+/// Translate a canonical control-point item without regenerating any other
+/// record. Destination x/y denotes the new location of the first point.
+pub(crate) fn translate(raw:&[u8],x:f32,y:f32,bounds:(f32,f32,f32,f32))->Result<Vec<u8>>{
+    let item=vpx::gameitem::read(raw)?;
+    if item.is_locked()!=Some(false){bail!("Geometry object locked");}
+    let (stored,closed)=points(&item)?;
+    let ranges=point_ranges(raw)?;
+    if ranges.len()!=stored.len()||stored.is_empty(){bail!("Geometry point count mismatch");}
+    let initial:Vec<Point>=stored.iter().map(|p|Point{x:p.x,y:p.y}).collect();
+    geometry::validate_points(&initial,closed)?;
+    let dx=x as f64-stored[0].x as f64;let dy=y as f64-stored[0].y as f64;
+    let mut out=raw.to_vec();let mut proposed=Vec::new();
+    for (i,(p,r)) in stored.iter().zip(&ranges).enumerate(){
+        if p.is_locked{bail!("Geometry contains locked point");}
+        let next=if i==0{Point{x,y}}else{Point{x:(p.x as f64+dx) as f32,y:(p.y as f64+dy) as f32}};
+        if !(bounds.0..=bounds.1).contains(&next.x)||!(bounds.2..=bounds.3).contains(&next.y){
+            bail!("Translated point outside playfield bounds");
+        }
+        let xy=|a:f32,b:f32|[a.to_le_bytes(),b.to_le_bytes()].concat();
+        replace(&mut out,payload(raw,r,b"VCEN")?,&xy(p.x,p.y),&xy(next.x,next.y))?;
+        proposed.push(next);
+    }
+    geometry::validate_points(&proposed,closed)?;
+    let after=vpx::gameitem::read(&out)?;let (readback,_)=points(&after)?;
+    if after.name()!=item.name()||after.type_name()!=item.type_name()||after.is_locked()!=Some(false)
+        ||readback.len()!=proposed.len()||readback.iter().zip(&proposed).any(|(p,q)|p.x.to_bits()!=q.x.to_bits()||p.y.to_bits()!=q.y.to_bits()){
+        bail!("Translated point readback mismatch");
+    }
+    Ok(out)
+}
 fn patch(raw:&[u8],p:&Plan)->Result<Vec<u8>>{
     let item=vpx::gameitem::read(raw)?;
     if item.name()!=p.item_name||item.type_name()!=p.item_type||item.is_locked()!=Some(false){bail!("Object identity or lock mismatch");}

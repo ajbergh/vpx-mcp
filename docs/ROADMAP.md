@@ -109,12 +109,14 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4: extended existing reviewed 2–8 operation batch to typed properties, object references, control-point edits and one structural item append (default/geometry/duplicate) or tail removal. Same original source, strict exclusive item-stream and duplicate-origin conflict checks, no script+structure, per-step rebase/equal-intent, private intermediates and cumulative readback; Rust atomic cancellation/publication test. No new tools. CI pending; multiple structural operations, collection/asset structural batches and single-copy engine deferred.
 
+- PR #4: geometry-aware duplication of walls, ramps and rubbers (nine total duplicatable types), exact NAME and nested VCEN translation from first-point anchor, source/target control path and bounds validation, locked-point refusal, existing transaction and backup path, Rust reverse-patch and MCP clone/restore tests. Geometry duplication supports 1072/1080 without reserializing source. CI pending; trigger center coupling deferred.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.
 - Broaden modern material compatibility, existing material editing and table reference coverage only with preservation evidence.
 - Broader control-point geometry editing (trigger center coupling, insertion/deletion), expanded geometry reference compatibility; broaden collection compatibility and dependency analysis before scripted-table edits.
-- Broader asset removal compatibility (non-tail, material and scripted-table dependency policy), additional geometry-aware duplication, broader mixed structural transactions (multiple appends/removals, collections/assets), single-copy optimization and broader format compatibility.
+- Broader asset removal compatibility (non-tail, material and scripted-table dependency policy), additional trigger/light/primitive duplication, broader mixed structural transactions (multiple appends/removals, collections/assets), single-copy optimization and broader format compatibility.
 
 ## Milestone 3 — Runtime and compatibility
 

@@ -81,3 +81,5 @@ Asset removal is tail-only and requires an empty script, known item catalog, no 
 Existing control-point edits require exact expected values and canonical sized nested records, preserve other bytes, refuse locked points and validate control path geometry. Runtime clearance and mesh behavior are not certified.
 
 Initial structural batches permit one item append or tail removal, no script edit alongside structure, exclusive ownership of hash-bound object streams and duplication origins, private intermediate copies, recomputed exact intent and final cumulative readback. No partial public output.
+
+Geometry duplication is limited to known canonical wall/ramp/rubber records, empty script, ungrouped/uncollected unlocked source and points, bounded translated control geometry and exact stream fingerprint. No runtime path clearance certification.

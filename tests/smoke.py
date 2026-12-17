@@ -642,6 +642,18 @@ def check_structural_authoring(server, vpxtool):
                         'backup_directory': edited['backup_directory'], 'expected_current_sha256': digest(table),
                         'expected_backup_sha256': geometry_before, 'confirm_restore': True}})
                     assert digest(table) == geometry_before
+                    duplicate = c.call('vpx_plan_duplicate_game_item', {'path': table.name, 'edit': {
+                        'expected_source_sha256': geometry_before, 'index': p['new_index'],
+                        'expected_name': p['item_name'], 'name': 'CloneGeometry' + shape['kind'],
+                        'x': 300.0, 'y': 400.0}})
+                    cloned = apply(duplicate)
+                    clone_page = c.call('vpx_get_control_points', {'path': table.name, 'index': duplicate['new_index']})
+                    assert clone_page['total_points'] == len(shape['points'])
+                    assert clone_page['points'][0]['x'] == 300.0 and clone_page['points'][0]['y'] == 400.0
+                    c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                        'backup_directory': cloned['backup_directory'], 'expected_current_sha256': digest(table),
+                        'expected_backup_sha256': geometry_before, 'confirm_restore': True}})
+                    assert digest(table) == geometry_before
                 c.call('vpx_validate_game_item_plan', {'path': table.name, 'plan': p}, expect_error=True)
                 c.call('vpx_restore_backup', {'path': table.name, 'request': {
                     'backup_directory': changed['backup_directory'], 'expected_current_sha256': digest(table),
