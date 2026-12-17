@@ -297,7 +297,7 @@ fn topology_patch(raw:&[u8],item:&GameItemEnum,topology:&Topology)->Result<Vec<u
     }
     Ok(out)
 }
-fn patch(raw:&[u8],p:&Plan)->Result<Vec<u8>>{
+pub(crate) fn patch(raw:&[u8],p:&Plan)->Result<Vec<u8>>{
     let item=vpx::gameitem::read(raw)?;
     if item.name()!=p.item_name||item.type_name()!=p.item_type||item.is_locked()!=Some(false){bail!("Object identity or lock mismatch");}
     if let Some(topology)=&p.topology{

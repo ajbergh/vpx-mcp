@@ -138,7 +138,7 @@ fn checked_catalog(d:&GameData)->Result<&[Material]> {
 /// Patch only the selected material rows or append new rows. Replacement
 /// initially requires exact canonical target rows, including compatibility
 /// records; unknown fields/padding are not normalized or discarded.
-fn patched(path:&Path,raw:&[u8],e:&Edit)->Result<(Vec<u8>,usize,u32,u32)> {
+pub(crate) fn patched(path:&Path,raw:&[u8],e:&Edit)->Result<(Vec<u8>,usize,u32,u32)> {
     validate_spec(&e.material)?;
     let mut f=vpx::open(path)?;
     let version=f.read_version()?;

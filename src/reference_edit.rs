@@ -98,7 +98,7 @@ pub struct Plan{
     pub proposed_stream_bytes:usize,
     pub apply_enabled:bool,
 }
-fn patch(raw:&[u8],p:&Plan)->Result<Vec<u8>>{
+pub(crate) fn patch(raw:&[u8],p:&Plan)->Result<Vec<u8>>{
     let item=vpx::gameitem::read(raw)?;
     if item.name()!=p.item_name||item.type_name()!=p.item_type||item.is_locked()!=Some(false)
         ||p.field.read(&item)?!=p.old_reference{bail!("Object identity or original reference changed");}

@@ -36,7 +36,7 @@ Local operator CLI --> transaction.rs --> same reviewed copy engines
 | Orchestration | batch_plan.rs, apply_batch.rs, sequence_plan.rs, transaction.rs |
 | Source write and recovery | source_write.rs, backup.rs, table_create.rs |
 
-The independent batch path may compose fixed-width numeric patches and append-only streams in one private copy. Dependent sequences simulate and replay each actual intermediate state using existing verified copy engines. Both enforce original source and reviewed intent; optimization must preserve equivalent evidence. Native workers inherit host permissions: process isolation is crash containment, not a security sandbox.
+The independent batch path may compose fixed-width numeric patches and append-only streams in one private copy. Dependent sequences simulate and replay each actual intermediate state. The private-stage engine reuses selective patches for supported operations and verifies the complete snapshot, MAC, typed readback and parser per step; unsupported steps use the existing verified copy engines. Final publication is no-clobber directly from the private stage. Both enforce original source and reviewed intent; optimization must preserve equivalent evidence. Native workers inherit host permissions: process isolation is crash containment, not a security sandbox.
 
 ## Build and test
 

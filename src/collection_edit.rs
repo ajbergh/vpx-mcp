@@ -39,7 +39,7 @@ pub struct Plan{
     pub original_gamedata_sha256:String,pub proposed_gamedata_sha256:String,
     pub apply_enabled:bool,
 }
-fn stream_path(index:usize)->PathBuf{
+pub(crate) fn stream_path(index:usize)->PathBuf{
     PathBuf::from(std::path::MAIN_SEPARATOR_STR).join("GameStg").join(format!("Collection{index}"))
 }
 fn raw_collection(path:&Path,index:usize)->Result<Vec<u8>>{
@@ -59,7 +59,7 @@ fn validate_spec(s:&Spec)->Result<()>{
     if s.stop_single_events&&!s.fire_events{bail!("Suppressing single events requires collection events enabled");}
     Ok(())
 }
-fn generate(s:&Spec)->Result<Vec<u8>>{
+pub(crate) fn generate(s:&Spec)->Result<Vec<u8>>{
     validate_spec(s)?;
     let native=s.native();let raw=collection::write(&native);
     if collection::read(&raw)?!=native{bail!("Generated collection readback mismatch");}

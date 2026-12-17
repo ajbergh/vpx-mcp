@@ -210,8 +210,12 @@ struct Simulation{
     plan:Plan,
     _scratch:tempfile::TempDir,
     final_path:PathBuf,
+    in_place_steps:usize,
 }
 fn simulate(source:&Path,relative:&str,edit:&Edit,assets:Option<&Path>,scratch:tempfile::TempDir)->Result<Simulation>{
+    simulate_with_mode(source,relative,edit,assets,scratch,true)
+}
+fn simulate_with_mode(source:&Path,relative:&str,edit:&Edit,assets:Option<&Path>,scratch:tempfile::TempDir,optimize:bool)->Result<Simulation>{
     if !(2..=MAX_STEPS).contains(&edit.steps.len()){bail!("Sequence must contain 2–8 steps");}
     if serde_json::to_vec(edit)?.len()>MAX_MANIFEST{bail!("Sequence exceeds manifest policy");}
     // Script is deliberately last: structural steps retain their existing
@@ -233,6 +237,7 @@ fn simulate(source:&Path,relative:&str,edit:&Edit,assets:Option<&Path>,scratch:t
     let mut before=original_state;
     let mut evidence=Vec::new();
     let mut cumulative=source_fp.bytes;
+    let mut in_place_steps=0;
     for (i,step) in edit.steps.iter().enumerate(){
         let path=current.join(STAGE);
         let fp=table_fingerprint(&path)?;
@@ -242,17 +247,20 @@ fn simulate(source:&Path,relative:&str,edit:&Edit,assets:Option<&Path>,scratch:t
         let reviewed_intent=intent(&plan)?;
         // Reuse each existing operation's exact byte, dependency, typed
         // readback and parser gates. Only private outputs are published here.
-        transaction::apply_reviewed(&plan,&current,&next,assets,STAGE,|_|Ok(()))
-            .with_context(||format!("Sequence step {} verification failed",i+1))?;
-        let after_path=next.join(STAGE);
+        let in_place=optimize&&crate::sequence_stage::apply(&path,&plan,assets)
+            .with_context(||format!("Sequence step {} private-stage verification failed",i+1))?;
+        let after_path=if in_place{in_place_steps+=1;path.clone()}else{
+            transaction::apply_reviewed(&plan,&current,&next,assets,STAGE,|_|Ok(()))
+                .with_context(||format!("Sequence step {} verification failed",i+1))?;
+            next.join(STAGE)
+        };
         cumulative=cumulative.checked_add(table_fingerprint(&after_path)?.bytes).context("Sequence size overflow")?;
         if cumulative>MAX_CUMULATIVE_TABLE_BYTES{bail!("Cumulative intermediate table sizes exceed sequence policy");}
         let after=state(&after_path)?;
         evidence.push(Evidence{before_state_sha256:before,after_state_sha256:after.clone(),reviewed_intent});
         if serde_json::to_vec(&evidence)?.len()>MAX_MANIFEST{bail!("Intermediate evidence exceeds sequence manifest policy");}
         before=after;
-        fs::remove_file(path)?;
-        std::mem::swap(&mut current,&mut next);
+        if !in_place{fs::remove_file(path)?;std::mem::swap(&mut current,&mut next);}
     }
     if change_plan::fingerprint(source)?!=source_fp{bail!("Source changed during simulation");}
     check_inputs(edit,assets)?;
@@ -260,7 +268,7 @@ fn simulate(source:&Path,relative:&str,edit:&Edit,assets:Option<&Path>,scratch:t
         source_path:relative.into(),source:source_fp,edit:edit.clone(),evidence,final_state_sha256:before,apply_enabled:false};
     plan.plan_id=plan_id(&plan)?;
     if serde_json::to_vec(&plan)?.len()>MAX_MANIFEST{bail!("Reviewed sequence exceeds 48 KiB manifest policy");}
-    Ok(Simulation{plan,_scratch:scratch,final_path:current.join(STAGE)})
+    Ok(Simulation{plan,_scratch:scratch,final_path:current.join(STAGE),in_place_steps})
 }
 fn compare(expected:&Plan,actual:&Plan)->Result<()>{
     if serde_json::to_vec(expected)?!=serde_json::to_vec(actual)?{bail!("Sequence differs from recomputed ordered evidence");}
@@ -294,20 +302,21 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,nam
     let assets=if p.needs_assets(){Some(apply_asset::asset_root(source_root,output_root,assets.context("Asset root required")?)?)}else{None};
     let simulation=simulate(&source,&p.source_path,&p.edit,assets.as_deref(),tempfile::tempdir_in(&root)?)?;
     compare(p,&simulation.plan)?;
-    let mut stage=tempfile::Builder::new().prefix(".vpx-mcp-sequence-").suffix(".vpx").tempfile_in(&root)?;
-    {let mut input=File::open(&simulation.final_path)?;io::copy(&mut input,stage.as_file_mut())?;stage.as_file_mut().flush()?;}
-    if !matches_plan(stage.path(),p)?{bail!("Final sequence state mismatch");}
-    stage.as_file().sync_all()?;
-    let output=change_plan::fingerprint(stage.path())?;
-    if output!=change_plan::fingerprint(&simulation.final_path)?||change_plan::fingerprint(&source)?!=p.source{
-        bail!("Source or final publication copy changed");
-    }
+    // The simulation directory was created inside the output root.
+    // Publish its verified final stage directly, without another file copy.
+    let stage=tempfile::TempPath::try_from_path(simulation.final_path.clone())?;
+    if !matches_plan(&stage,p)?{bail!("Final sequence state mismatch");}
+    File::open(&stage)?.sync_all()?;
+    let output=change_plan::fingerprint(&stage)?;
+    if change_plan::fingerprint(&source)?!=p.source{bail!("Source changed before publication");}
     check_inputs(&p.edit,assets.as_deref())?;
     before_publish(&output)?;
     stage.persist_noclobber(&target).map_err(|e|e.error).context("Cannot publish sequence without overwrite")?;
     Ok(serde_json::json!({"schema_version":1,"operation":"sequential_authoring","plan_id":p.plan_id,
         "source":p.source,"output":output,"output_name":name,"steps":p.evidence,"final_state_sha256":p.final_state_sha256,
-        "execution_strategy":"reviewed_sequential_private_copies","all_steps_verified":true,"mac_verified":true,
+        "execution_strategy":if simulation.in_place_steps==p.edit.steps.len(){"reviewed_sequential_single_stage"}else if simulation.in_place_steps==0{"reviewed_sequential_private_copies"}else{"reviewed_sequential_hybrid"},
+        "in_place_steps":simulation.in_place_steps,"private_copy_steps":p.edit.steps.len()-simulation.in_place_steps,
+        "all_steps_verified":true,"mac_verified":true,
         "source_unchanged":true,"runtime_tested":false}))
 }
 
@@ -438,7 +447,10 @@ mod tests{
                 collection:collection_edit::Spec{name:"Flippers".into(),items:vec!["NewFlipper".into()],
                     fire_events:false,stop_single_events:false,group_elements:false}}),
         ]};
-        let p=plan_at(&path,"source.vpx",&edit,None)?;
+        let fast=simulate_with_mode(&path,"source.vpx",&edit,None,tempfile::tempdir()?,true)?;
+        let slow=simulate_with_mode(&path,"source.vpx",&edit,None,tempfile::tempdir()?,false)?;
+        assert_eq!(fast.in_place_steps,4);assert_eq!(slow.in_place_steps,0);compare(&fast.plan,&slow.plan)?;
+        let p=fast.plan.clone();
         assert_eq!(p.evidence.len(),4);assert_eq!(p.evidence[0].after_state_sha256,p.evidence[1].before_state_sha256);
         assert_eq!(validate_at(&path,"source.vpx",&p,None)?.plan_id,p.plan_id);
         let mut broken=p.clone();broken.evidence[1].before_state_sha256="0".repeat(64);

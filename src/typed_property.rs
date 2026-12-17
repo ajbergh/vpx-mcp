@@ -207,7 +207,7 @@ fn verify_item(item: &GameItemEnum, p: &Plan, expected: Value) -> Result<()> {
     Ok(())
 }
 
-fn patch(raw: &[u8], p: &Plan) -> Result<Vec<u8>> {
+pub(crate) fn patch(raw: &[u8], p: &Plan) -> Result<Vec<u8>> {
     verify_item(&vpx::gameitem::read(raw)?, p, p.old_value)?;
     let out = patch_payload(raw, p.field, p.old_value, p.new_value)?;
     verify_item(&vpx::gameitem::read(&out)?, p, p.new_value)?;
