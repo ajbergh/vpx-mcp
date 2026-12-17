@@ -4,7 +4,7 @@ Independent, general-purpose Model Context Protocol server for AI-assisted Visua
 
 ## Status
 
-The project implements 59 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+The project implements 63 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -94,6 +94,10 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_restore_backup` | **Destructive**, opt-in restore with a new recovery backup |
 | `vpx_compare_objects` | Compare named game items, flag ambiguous names and moved slots |
 | `vpx_compare_assets` | Compare named images and sounds by exact stored stream hashes |
+| `vpx_get_editable_properties` | Discover exact supported properties, values, bounds and record eligibility |
+| `vpx_compare_object_fields` | Compare selected fields of one uniquely named object |
+| `vpx_plan_create_game_item` | Preview appending a default flipper, bumper or kicker |
+| `vpx_validate_game_item_plan` | Recompute append-only object creation preview |
 | `vpx_version` | `vpxtool --version` |
 | `vpx_list_tables` | Bounded filesystem discovery |
 | `vpx_get_table_info` | `info show` |
@@ -313,7 +317,7 @@ Use `vpx_plan_property_edit` after obtaining the source hash and the stored item
 {"path":"MyTable.vpx","edit":{"expected_source_sha256":"<source SHA-256>","index":12,"expected_name":"LeftFlipper","property":"flipper_strength","expected_value":2200,"new_value":2400}}
 ```
 
-The initial allowlist contains 13 numeric properties: flipper strength, mass, elasticity, friction; bumper force, radius, threshold; light intensity, fade_speed_up, fade_speed_down; kicker radius, orientation, scatter. Enum names use the type prefix and snake_case (e.g. flipper_mass). All are stored f32 values; expected and proposed inputs are converted to f32. The tool validates exact source hash, revision-local index, exact object name, type/property match, table/object editor lock, expected value, finiteness, no-op and conservative policy bounds. These bounds are not authoritative VP engine limits or gameplay recommendations. A manifest contains the original/proposed value, policy range, source hash and deterministic content ID; `vpx_validate_property_plan` recomputes it. The MCP tools remain preview-only. The separate local operator transaction CLI now accepts the reviewed property manifest as well as a script manifest. All 13 properties use an exact, unique, existing four-byte BIFF field in the selected game-item stream; absent/defaulted, duplicated or unsupported raw layouts fail closed. No new record is inserted. The source is copied, the selected field is changed, the upstream MAC is recomputed, and the full expected target stream, unchanged GameData and all unrelated stream hashes are verified. Typed VPin readback, AST parser gate, expiry, candidate fingerprint and no-clobber publication are retained. The receipt records the property, values and tag. Transaction inspection reports property_matches_plan rather than script_matches_plan for property operations. This is experimental and not gameplay validation; legacy/noncanonical layouts or a preexisting script parser error may block editing.
+The expanded allowlist contains 54 numeric properties across flippers, bumpers, lights, kickers, primitives and flashers. Use vpx_get_editable_properties to discover the exact available enum names, stored values, policy bounds and raw-record eligibility for a selected object. Enum names use the type prefix and snake_case (e.g. flipper_mass). All are stored f32 values; expected and proposed inputs are converted to f32. The tool validates exact source hash, revision-local index, exact object name, type/property match, table/object editor lock, expected value, finiteness, no-op and conservative policy bounds. These bounds are not authoritative VP engine limits or gameplay recommendations. A manifest contains the original/proposed value, policy range, source hash and deterministic content ID; `vpx_validate_property_plan` recomputes it. The MCP tools remain preview-only. The separate local operator transaction CLI now accepts the reviewed property manifest as well as a script manifest. All 54 properties use an exact four-byte f32 payload in an explicitly sized, unique BIFF record in the selected game-item stream, including individual components of padded 16-byte primitive VPOS and VSIZ vectors; absent/defaulted, duplicated or unsupported raw layouts fail closed. No new record is inserted. The source is copied, the selected field is changed, the upstream MAC is recomputed, and the full expected target stream, unchanged GameData and all unrelated stream hashes are verified. Typed VPin readback, AST parser gate, expiry, candidate fingerprint and no-clobber publication are retained. The receipt records the property, values and tag. Transaction inspection reports property_matches_plan rather than script_matches_plan for property operations. This is experimental and not gameplay validation; legacy/noncanonical layouts or a preexisting script parser error may block editing.
 
 
 ### Asset replacement previews and local copy publication
@@ -435,4 +439,33 @@ Use this request with `vpx_restore_backup` after reviewing inspection. Both sour
 
 ### Named object and asset comparison
 
-Use `vpx_compare_objects` or `vpx_compare_assets` with `{"original":"Before.vpx","modified":"After.vpx","query":{"limit":25,"include_unchanged":false}}`. These tools match unique ASCII-case-insensitive stored names within each catalog kind (game item, image, sound). Rows distinguish added, removed, modified, moved_only, unchanged and ambiguous name groups. Moved-only means the same stored stream bytes appear at another slot. Modified means the stream fingerprint or object type changed; it is not proof of a gameplay change. Duplicate/empty names are never paired and report group counts. Renames ordinarily appear as removal plus addition. Names are bounded for display, counts are name groups, and matching is based on complete names internally. Use next_index to continue. No media bytes or script text are returned. Selected property-level semantic diffs are still planned; current tests cover generated object and asset fixtures.
+Use `vpx_compare_objects` or `vpx_compare_assets` with `{"original":"Before.vpx","modified":"After.vpx","query":{"limit":25,"include_unchanged":false}}`. These tools match unique ASCII-case-insensitive stored names within each catalog kind (game item, image, sound). Rows distinguish added, removed, modified, moved_only, unchanged and ambiguous name groups. Moved-only means the same stored stream bytes appear at another slot. Modified means the stream fingerprint or object type changed; it is not proof of a gameplay change. Duplicate/empty names are never paired and report group counts. Renames ordinarily appear as removal plus addition. Names are bounded for display, counts are name groups, and matching is based on complete names internally. Use next_index to continue. No media bytes or script text are returned. Selected property-level semantic diffs are available through vpx_compare_object_fields; current tests cover generated object and asset fixtures.
+
+
+### Expanded object editing and selected field comparison
+
+The 54-field allowlist covers:
+- Flipper (9): strength, mass, elasticity, friction, start/end angle, height, return and ramp-up.
+- Bumper (6): force, radius, threshold, height scale, orientation and ring speed.
+- Light (9): intensity, fade speeds, falloff radius/power, transmission scale, depth bias, mesh radius and bulb halo height.
+- Kicker (4): radius, orientation, scatter and hit accuracy.
+- Primitive (18): position and size XYZ, rotation XYZ, local translation XYZ, object rotation XYZ, elasticity, friction and depth bias.
+- Flasher (8): height, rotation XYZ, modulate-vs-add, depth bias and explicit position XY.
+
+Use `vpx_get_editable_properties` with path and zero-based index. The result includes the source fingerprint and each finite stored value with policy bounds and eligibility. Optional absent properties are omitted; unsupported/duplicate raw records are marked ineligible. Eligibility is not authorization or a guarantee of later publication. The property planner now preflights the exact stored record and compares expected f32 bits. The same existing edit/approval/source-write tools work with the expanded enum. No arbitrary property paths, color/boolean edits or mesh replacement. For vectors, only the selected component changes; the other components and ignored padding are preserved.
+
+Use `vpx_compare_object_fields` with original, modified, name, and optional query (start_index, limit). It requires a unique case-insensitive object name in each table, compares selected decoded geometry, physics, rendering, flags, mesh metadata and references for matching supported types, and returns raw stream hashes, selected field changes and pagination. Null may represent absent or nonfinite values; truncated or unrepresented fields can conceal differences. Raw hash evidence is not proof of semantic or runtime equivalence.
+
+### Append-only game-item authoring
+
+`vpx_plan_create_game_item` supports three initial default item types, flipper, bumper and kicker. Example:
+
+```json
+{"path":"MyTable.vpx","edit":{"expected_source_sha256":"<source SHA-256>","kind":"flipper","name":"NewFlipper","x":100.0,"y":200.0}}
+```
+
+Positions are in stored VP units and the center must lie within the playfield bounds. Names are 1–31 ASCII characters, begin with a letter, and contain only letters, digits or underscores. Existing item/collection names are checked ignoring ASCII case. Script namespace collisions, placement overlap and runtime behavior are not verified. The pinned default VPin template is version 1072; the initial append implementation requires the source version to match and refuses inconsistent/missing/extra game-item slots or a locked table. A private minimal table is used to generate one deterministic item stream, not to reserialize the source. The manifest binds its exact bytes/hash, source fingerprint, expected count, kind, name and position. Use vpx_validate_game_item_plan to recompute.
+
+Apply the reviewed manifest with the existing local copy transaction CLI or opt-in vpx_apply_source_edit. Only the exact SEDT count field, appended GameItemN stream and recalculated MAC may change. Existing object streams, other GameData bytes including CODE, and unrelated streams are verified unchanged. Typed readback, AST parser gate, staging and source hash checks remain in force. Direct source writes retain mandatory backups and are reversible through vpx_restore_backup. Local transaction recovery includes item_append_matches_plan.
+
+This is initial append-only authoring, not a fully wired playable table generator: no material assignment, collection membership, event handler generation, object removal or automatic collision avoidance. Append plans are not yet supported in mixed batches; generate a fresh plan after each successful append. Current 63-tool CI and licensed real-table validation remain outstanding.
