@@ -31,6 +31,7 @@ mod apply_item;
 mod item_remove;
 mod table_create;
 mod asset_create;
+mod apply_asset_create;
 
 use anyhow::Result;
 use rmcp::{ServiceExt, transport::stdio};
