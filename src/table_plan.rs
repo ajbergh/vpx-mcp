@@ -68,6 +68,10 @@ fn u32_at(b:&[u8], at:usize) -> Result<u32> {
 /// GameData uses sized BIFF records except CODE, which has a separate
 /// length-prefixed payload. Unknown sized records and script bytes are retained.
 pub(crate) fn patch(raw:&[u8], property:Property, old:f32, new:f32) -> Result<Vec<u8>> {
+    patch_u32(raw, property.tag(), old.to_bits(), new.to_bits())
+}
+
+pub(crate) fn patch_u32(raw:&[u8], wanted:&[u8;4], old:u32, new:u32) -> Result<Vec<u8>> {
     let mut at=0usize;
     let mut found=None;
     let mut ended=false;
@@ -90,9 +94,9 @@ pub(crate) fn patch(raw:&[u8], property:Property, old:f32, new:f32) -> Result<Ve
             if size!=4 || end!=raw.len() { bail!("Invalid ENDB"); }
             ended=true; break;
         }
-        if tag==property.tag() {
-            if size!=8 || found.is_some() || u32_at(raw,payload)?!=old.to_bits() {
-                bail!("Ambiguous or mismatched stored f32 record");
+        if tag==wanted {
+            if size!=8 || found.is_some() || u32_at(raw,payload)?!=old {
+                bail!("Ambiguous or mismatched stored four-byte record");
             }
             found=Some(payload);
         }
