@@ -558,6 +558,48 @@ def check_structural_authoring(server, vpxtool):
                 'backup_directory': changed['backup_directory'], 'expected_current_sha256': digest(table),
                 'expected_backup_sha256': before, 'confirm_restore': True}})
             assert digest(table) == before
+            # Ordered authoring with dependencies: import texture, create a
+            # material and object, bind both references and a collection.
+            # The source is untouched until a single reviewed replacement.
+            before = digest(table)
+            index = c.call('vpx_table_summary', {'path': table.name})['stored_game_items']
+            def step(kind, **edit):
+                return {'kind': kind, 'edit': {'expected_source_sha256': before, **edit}}
+            steps = [
+                step('asset_append', asset_name='SequenceTexture', asset_path='texture.png',
+                     expected_asset_sha256=digest(assets / 'texture.png')),
+                step('material_append', material={'name': 'SequenceMaterial', 'base_rgb': 0x123456,
+                     'is_metal': False, 'shininess': 0.4, 'friction': 0.3, 'elasticity': 0.5}),
+                step('geometry_append', name='SequenceWall', geometry={'kind': 'wall', 'points': [
+                     {'x': 100.0, 'y': 100.0}, {'x': 200.0, 'y': 100.0}, {'x': 200.0, 'y': 200.0}],
+                     'height_bottom': 0.0, 'height_top': 50.0, 'collidable': True}),
+                step('object_reference', index=index, expected_name='SequenceWall', field='wall_top_image',
+                     expected_value='', new_value='SequenceTexture'),
+                step('object_reference', index=index, expected_name='SequenceWall', field='wall_top_material',
+                     expected_value='', new_value='SequenceMaterial'),
+                step('collection', collection={'name': 'SequenceParts', 'items': ['SequenceWall'],
+                     'fire_events': False, 'stop_single_events': False, 'group_elements': False}),
+            ]
+            edit = {'expected_source_sha256': before, 'steps': steps}
+            p = c.call('vpx_plan_authoring_sequence', {'path': table.name, 'edit': edit})
+            assert len(p['evidence']) == len(steps) and not p['apply_enabled']
+            assert all(a['after_state_sha256'] == b['before_state_sha256'] for a, b in zip(p['evidence'], p['evidence'][1:]))
+            assert p['evidence'][-1]['after_state_sha256'] == p['final_state_sha256']
+            assert c.call('vpx_validate_authoring_sequence', {'path': table.name, 'plan': p})['plan_id'] == p['plan_id']
+            c.call('vpx_plan_authoring_sequence', {'path': table.name, 'edit': {
+                **edit, 'steps': [steps[3], *steps[:3], *steps[4:]]}}, expect_error=True)
+            tampered = {**p, 'final_state_sha256': '0' * 64}
+            c.call('vpx_validate_authoring_sequence', {'path': table.name, 'plan': tampered}, expect_error=True)
+            assert digest(table) == before
+            changed = apply(p)
+            assert c.call('vpx_table_summary', {'path': table.name})['stored_game_items'] == index + 1
+            images = c.call('vpx_image_catalog', {'path': table.name})['entries']
+            assert images[-1]['name'] == 'SequenceTexture'
+            c.call('vpx_validate_authoring_sequence', {'path': table.name, 'plan': p}, expect_error=True)
+            c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                'backup_directory': changed['backup_directory'], 'expected_current_sha256': digest(table),
+                'expected_backup_sha256': before, 'confirm_restore': True}})
+            assert digest(table) == before
             # Tail asset removal uses reviewed source backups and exact restoration.
             for kind, name in [('image', 'Texture'), ('sound', 'Bell')]:
                 before = digest(table)

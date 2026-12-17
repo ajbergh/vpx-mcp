@@ -246,6 +246,55 @@ mod tests{
     use super::*;
     use vpin::vpx;
     #[test]
+    fn sequence_media_material_geometry_and_collection_with_final_script()->Result<()>{
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;let assets=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let png=assets.path().join("texture.png");
+        image::RgbImage::from_pixel(2,2,image::Rgb([10,30,50])).save(&png)?;
+        let media=change_plan::fingerprint(&png)?;
+        let original=change_plan::fingerprint(&path)?;
+        let hash=original.sha256.clone();
+        let edit=Edit{expected_source_sha256:hash.clone(),steps:vec![
+            Step::AssetAppend(asset_create::Edit{expected_source_sha256:hash.clone(),asset_name:"LaneTexture".into(),
+                asset_path:"texture.png".into(),expected_asset_sha256:media.sha256.clone()}),
+            Step::MaterialAppend(material_create::Edit{expected_source_sha256:hash.clone(),
+                material:material_create::MaterialSpec{name:"LaneMaterial".into(),base_rgb:0x123456,
+                    is_metal:false,shininess:0.4,friction:0.3,elasticity:0.5}}),
+            Step::GeometryAppend(geometry::Edit{expected_source_sha256:hash.clone(),name:"LaneWall".into(),
+                geometry:geometry::Shape::Wall{points:vec![geometry::Point{x:100.0,y:100.0},geometry::Point{x:200.0,y:100.0},
+                    geometry::Point{x:200.0,y:200.0}],height_bottom:0.0,height_top:50.0,collidable:true}}),
+            Step::ObjectReference(reference_edit::Edit{expected_source_sha256:hash.clone(),index:0,
+                expected_name:"LaneWall".into(),field:reference_edit::Field::WallTopImage,expected_value:"".into(),new_value:"LaneTexture".into()}),
+            Step::ObjectReference(reference_edit::Edit{expected_source_sha256:hash.clone(),index:0,
+                expected_name:"LaneWall".into(),field:reference_edit::Field::WallTopMaterial,expected_value:"".into(),new_value:"LaneMaterial".into()}),
+            Step::Collection(collection_edit::Edit{expected_source_sha256:hash.clone(),expected_collection:None,
+                collection:collection_edit::Spec{name:"LaneParts".into(),items:vec!["LaneWall".into()],
+                    fire_events:false,stop_single_events:false,group_elements:false}}),
+            Step::FullScript(change_plan::FullEdit{expected_source_sha256:hash.clone(),
+                expected_script_sha256:change_plan::sha(b""),new_text:"Option Explicit\r\nConst LaneValue = 1\r\n".into()}),
+        ]};
+        let p=plan_at(&path,"source.vpx",&edit,Some(assets.path()))?;
+        assert_eq!(p.evidence.len(),7);assert_eq!(validate_at(&path,"source.vpx",&p,Some(assets.path()))?.plan_id,p.plan_id);
+        let mut reordered=edit.clone();reordered.steps.swap(0,3);
+        assert!(plan_at(&path,"source.vpx",&reordered,Some(assets.path())).is_err());
+        let mut early_script=edit.clone();early_script.steps.swap(0,6);
+        assert!(plan_at(&path,"source.vpx",&early_script,Some(assets.path())).is_err());
+        let original_media=fs::read(&png)?;fs::write(&png,b"changed")?;
+        assert!(apply(src.path(),out.path(),Some(assets.path()),"stale.vpx",&p,|_|Ok(())).is_err());
+        assert_eq!(fs::read_dir(out.path())?.count(),0);fs::write(&png,original_media)?;
+        apply(src.path(),out.path(),Some(assets.path()),"result.vpx",&p,|_|Ok(()))?;
+        let result=out.path().join("result.vpx");assert!(matches_plan(&result,&p)?);
+        let mut f=vpx::open(&result)?;
+        let items=f.read_gameitems()?;
+        let vpx::gameitem::GameItemEnum::Wall(w)=&items[0] else{bail!("Wrong item type");};
+        assert_eq!(w.image,"LaneTexture");assert_eq!(w.top_material,"LaneMaterial");
+        assert_eq!(f.read_images()?[0].name,"LaneTexture");
+        assert_eq!(f.read_collections()?[0].items,vec!["LaneWall"]);
+        assert_eq!(f.read_gamedata()?.materials_old[0].name,"LaneMaterial");
+        assert_eq!(f.read_gamedata()?.code.string,"Option Explicit\r\nConst LaneValue = 1\r\n");
+        assert_eq!(change_plan::fingerprint(&path)?,original);assert_eq!(change_plan::fingerprint(&png)?,media);Ok(())
+    }
+    #[test]
     fn sequence_creates_edits_collects_and_removes_in_order()->Result<()>{
         let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;
         let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;

@@ -142,7 +142,8 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 ### PR #5 — dependency-aware autonomous authoring
 
 - Initial sequence planner: 2–8 ordered typed edits, original-source identity on every request, private intermediate planning and verified application, full stream-state chain and normalized reviewed intent, independent replay validation, one final approved publication and recovery evidence. Allows newly created object/asset/member references, cumulative GameData edits and ordered tail removals when individual policies pass. Full script replacement is last-only. 91 MCP tools (88 read-only, three write-capable); Rust sequence ordering, tamper, cancellation and no-clobber coverage. CI pending.
-- Next: end-to-end asset/material/object/collection and script regression, stronger intermediate resource budgets, single-copy structural optimization, broader light/topology/mesh support, licensed real-table regression and benchmarks.
+- Added generated end-to-end media/material/wall/texture and material assignment/collection/final-script regression, stale-media and early-script/order refusal, release MCP sequence preview/validate/tamper/source publication/restore coverage. CI pending.
+- Next: stronger intermediate resource budgets, single-copy structural optimization, broader light/topology/mesh support, licensed real-table regression and benchmarks.
 
 ### Remaining authoring milestones
 
