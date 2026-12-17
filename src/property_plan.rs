@@ -794,7 +794,11 @@ mod tests {
             index: 0, expected_name: "LeftFlipper".into(), property: Property::FlipperStrength,
             expected_value: 2200.0, new_value: 2400.0 };
         let fields = editable_fields(&path, 0)?;
-        assert_eq!(fields.fields.len(), 9);
+        // The default template has ten explicit numeric fields; three
+        // additional optional flipper fields are absent until stored.
+        assert_eq!(fields.fields.len(), 10);
+        assert!(fields.fields.iter().any(|f| f.property == Property::FlipperElasticityFalloff && f.eligible_for_preview));
+        assert!(!fields.fields.iter().any(|f| matches!(f.property, Property::FlipperScatter | Property::FlipperTorqueDamping | Property::FlipperTorqueDampingAngle)));
         assert!(fields.typed_fields.iter().any(|f| f.field == crate::typed_property::Field::FlipperVisible && f.eligible_for_preview));
         assert!(fields.fields.iter().all(|f| f.eligible_for_preview));
         let p = plan(&path, "source.vpx", &edit)?;

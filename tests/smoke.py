@@ -426,7 +426,12 @@ def check_source_write(server, vpxtool):
             assert added['original']['sha256'] == before_append
             assert client.call('vpx_table_summary', {'path': table.name})['stored_game_items'] == count + 1
             editable = client.call('vpx_get_editable_properties', {'path': table.name, 'index': count})
-            assert editable['item_name'] == 'NewFlipper' and len(editable['fields']) == 9
+            assert editable['item_name'] == 'NewFlipper'
+            assert {f['property'] for f in editable['fields']} == {
+                'flipper_strength', 'flipper_mass', 'flipper_elasticity', 'flipper_friction',
+                'flipper_start_angle', 'flipper_end_angle', 'flipper_height', 'flipper_return',
+                'flipper_ramp_up', 'flipper_elasticity_falloff'}
+            assert all(f['eligible_for_preview'] for f in editable['fields'])
             diff = client.call('vpx_compare_object_fields', {'original': table.name, 'modified': table.name,
                 'name': 'NewFlipper'})
             assert diff['selected_fields_compared'] and not diff['raw_stream_changed'] and diff['total_changed_fields'] == 0

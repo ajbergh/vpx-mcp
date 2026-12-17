@@ -47,6 +47,8 @@ PR #7 (`feature/comprehensive-authoring`) delivers initial implementations for p
 
 ## Validation gates
 
+PR #7 CI [50162318167](https://github.com/ajbergh/vpx-mcp/actions/runs/50162318167) compiled on all three platforms. Rust tests reported one shared failure: the default flipper discovery test still expected nine numeric fields after the explicit elasticity-falloff field was added. Updated the Rust assertion and the corresponding release MCP smoke assertion to the ten-field default contract, retaining refusal of absent optional fields. The corrective revision requires a fresh complete CI cycle; release builds and protocol smoke were not reached on the failed run.
+
 Every implementation increment should update this roadmap and the relevant documentation. Require locked Rust tests and cross-platform release-build/MCP smoke tests on the actual revision. Exercise rejection, exact unrelated-byte preservation, stale input, cancellation and recovery in mutation changes.
 
 Generated fixtures establish deterministic correctness for covered layouts, not broad real-table compatibility. Real-table, performance and controlled runtime evidence remain separate release gates. Do not claim a measurement or runtime result unless it was actually obtained.
