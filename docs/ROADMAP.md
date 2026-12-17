@@ -111,6 +111,8 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4: geometry-aware duplication of walls, ramps and rubbers (nine total duplicatable types), exact NAME and nested VCEN translation from first-point anchor, source/target control path and bounds validation, locked-point refusal, existing transaction and backup path, Rust reverse-patch and MCP clone/restore tests. Geometry duplication supports 1072/1080 without reserializing source. CI pending; trigger center coupling deferred.
 
+- PR #4: release MCP smoke now exercises initial mixed structural batch source publication, two-append conflict refusal, cumulative property/append readback, stale batch rejection and exact backup restoration. Updated tool inventory and geometry duplication documentation. CI pending.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.

@@ -99,6 +99,8 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_plan_create_game_item` | Preview appending a default flipper, bumper or kicker |
 | `vpx_plan_create_geometry` | Preview control-point wall, ramp, rubber or trigger creation |
 | `vpx_get_control_points` | Read paginated stored control-point coordinates and flags |
+| `vpx_plan_control_point_edit` | Preview nested XY/smoothing and ramp Z edits |
+| `vpx_validate_control_point_plan` | Recompute a reviewed control-point edit |
 | `vpx_validate_game_item_plan` | Recompute append-only object creation preview |
 | `vpx_plan_remove_game_item` | Preview dependency-gated removal of the last item |
 | `vpx_validate_remove_game_item_plan` | Recompute a reviewed tail-item removal manifest |
@@ -546,7 +548,7 @@ For an empty decoded script, the SHA-256 is e3b0c44298fc1c149afbf4c8996fb92427ae
 {"path":"NewTable.vpx","edit":{"expected_source_sha256":"<table SHA-256>","index":0,"expected_name":"OriginalFlipper","name":"ClonedFlipper","x":400.0,"y":350.0}}
 ```
 
-The original must be unlocked, uniquely named and not grouped or in a collection. The new name and center are subject to existing append constraints. The planner clones the exact canonical stored item stream, changing only NAME (wide string) and VCEN (two floats), rather than rebuilding the configured object from defaults. The source stream fingerprint and origin index/name are bound into the manifest. This preserves other stored object bytes, including physics and existing material references. It does not duplicate collection membership, script handlers or external dependencies. The original append-manifest JSON shape remains unchanged when duplicate_origin is absent. Use vpx_validate_game_item_plan and the existing local copy or source-write workflow. The receipt distinguishes item_duplicate from item_append.
+The original must be unlocked, uniquely named and not grouped or in a collection. The new name and center are subject to existing append constraints. The planner clones the exact canonical stored item stream, changing only NAME (wide string) and either the explicit center VCEN (two floats) or each nested geometry point VCEN, rather than rebuilding the configured object from defaults. The source stream fingerprint and origin index/name are bound into the manifest. This preserves other stored object bytes, including physics and existing material references. It does not duplicate collection membership, script handlers or external dependencies. The original append-manifest JSON shape remains unchanged when duplicate_origin is absent. Use vpx_validate_game_item_plan and the existing local copy or source-write workflow. The receipt distinguishes item_duplicate from item_append.
 
 ### Assign existing textures and materials
 

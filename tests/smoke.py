@@ -603,6 +603,33 @@ def check_structural_authoring(server, vpxtool):
                     'backup_directory': changed['backup_directory'], 'expected_current_sha256': digest(table),
                     'expected_backup_sha256': before, 'confirm_restore': True}})
                 assert digest(table) == before
+            # Structural batch: same original revision, one appended object,
+            # one distinct stored property, one public source replacement.
+            before = digest(table)
+            row = next(f for f in c.call('vpx_get_editable_properties', {'path': table.name, 'index': 1})['fields']
+                if f['property'] == 'plunger_stroke')
+            value = row['policy_min'] if row['stored_value'] != row['policy_min'] else row['policy_max']
+            property_plan = c.call('vpx_plan_property_edit', {'path': table.name, 'edit': {
+                'expected_source_sha256': before, 'index': 1, 'expected_name': 'Item1',
+                'property': 'plunger_stroke', 'expected_value': row['stored_value'], 'new_value': value}})
+            append_plan = c.call('vpx_plan_create_game_item', {'path': table.name, 'edit': {
+                'expected_source_sha256': before, 'kind': 'kicker', 'name': 'BatchKicker', 'x': 150.0, 'y': 250.0}})
+            other_append = c.call('vpx_plan_create_game_item', {'path': table.name, 'edit': {
+                'expected_source_sha256': before, 'kind': 'bumper', 'name': 'BatchBumper', 'x': 200.0, 'y': 250.0}})
+            ops = [{'kind': 'item_append', 'plan': append_plan}, {'kind': 'object_property', 'plan': property_plan}]
+            c.call('vpx_plan_batch', {'path': table.name, 'operations': [
+                ops[0], {'kind': 'item_append', 'plan': other_append}]}, expect_error=True)
+            p = c.call('vpx_plan_batch', {'path': table.name, 'operations': ops})
+            assert c.call('vpx_validate_batch_plan', {'path': table.name, 'plan': p})['plan_id'] == p['plan_id']
+            changed = apply(p)
+            assert c.call('vpx_table_summary', {'path': table.name})['stored_game_items'] == append_plan['new_index'] + 1
+            fields = c.call('vpx_get_editable_properties', {'path': table.name, 'index': 1})['fields']
+            assert abs(next(f['stored_value'] for f in fields if f['property'] == 'plunger_stroke') - value) < 0.0001
+            c.call('vpx_validate_batch_plan', {'path': table.name, 'plan': p}, expect_error=True)
+            c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                'backup_directory': changed['backup_directory'], 'expected_current_sha256': digest(table),
+                'expected_backup_sha256': before, 'confirm_restore': True}})
+            assert digest(table) == before
             # Geometry append uses the existing reviewed item plan and backup path.
             points = [{'x': 100.0, 'y': 100.0}, {'x': 200.0, 'y': 100.0},
                 {'x': 200.0, 'y': 200.0}, {'x': 100.0, 'y': 200.0}]
