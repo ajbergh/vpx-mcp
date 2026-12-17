@@ -92,10 +92,10 @@ pub(crate) fn matches_plan(path:&Path,p:&Plan)->Result<bool> {
     Ok(true)
 }
 
-/// Narrow fast path for fixed-width numeric edits only. Build cumulative
-/// expected bytes independently from the original snapshot, write each
-/// touched stream once, then verify the complete final snapshot and readback.
-fn apply_numeric_single_copy(source:&Path,root:&Path,target:&Path,name:&str,p:&Plan,
+/// Fast path for independent reviewed numeric edits and append-only structure.
+/// The original-source plans have already passed conflict checks. Generate
+/// new streams against that original revision, not a partially mutated file.
+fn apply_single_copy(source:&Path,root:&Path,target:&Path,name:&str,p:&Plan,assets:Option<&Path>,
     before_publish:impl FnOnce(&Fingerprint)->Result<()>)->Result<Receipt>{
     use crate::structured_audit::{self,AuditQuery,ScriptParseStatus};
     use std::collections::BTreeMap;
@@ -105,6 +105,9 @@ fn apply_numeric_single_copy(source:&Path,root:&Path,target:&Path,name:&str,p:&P
     let (original_data,mut expected_streams)=apply_plan::snapshot(stage.path())?;
     let mut expected_data=original_data.clone();
     let mut changed_items=BTreeMap::<usize,Vec<u8>>::new();
+    let mut new_streams=BTreeMap::<std::path::PathBuf,Vec<u8>>::new();
+    let mut item_offset=0u32;
+    let mut asset_offsets=[0u32;2];
     let original_script=vpx::open(stage.path())?.read_gamedata()?.code.string;
     let mut steps=Vec::new();
     for op in &p.operations{
@@ -135,6 +138,41 @@ fn apply_numeric_single_copy(source:&Path,root:&Path,target:&Path,name:&str,p:&P
                     "plan_id":s.plan_id,"property":s.property,"old_value":s.old_value,
                     "new_value":s.new_value,"staged_only":true,"runtime_tested":false}))
             }
+            Operation::ItemAppend(s)=>{
+                let (version,kind,raw)=crate::item_create::generate_for_plan(source,s)?;
+                if version!=s.version||kind!=s.item_type||raw.len()!=s.new_stream_bytes
+                    ||change_plan::sha(&raw)!=s.new_stream_sha256{bail!("Generated item differs from reviewed manifest");}
+                let count=s.original_item_count.checked_add(item_offset).context("Item count overflow")?;
+                let index=s.new_index.checked_add(item_offset as usize).context("Item index overflow")?;
+                let next=count.checked_add(1).context("Item count overflow")?;
+                let slot=crate::item_create::item_path(index);
+                if expected_streams.contains_key(&slot){bail!("Appended item slot already exists");}
+                expected_data=table_plan::patch_u32(&expected_data,b"SEDT",count,next)?;
+                expected_streams.insert(slot.clone(),(raw.len() as u64,s.new_stream_sha256.clone()));
+                new_streams.insert(slot,raw);item_offset+=1;
+                ("item_append",serde_json::json!({"schema_version":1,"operation":"item_append",
+                    "plan_id":s.plan_id,"item_name":s.item_name,"new_index":index,"new_item_count":next,
+                    "new_stream_sha256":s.new_stream_sha256,"staged_only":true,"runtime_tested":false}))
+            }
+            Operation::AssetAppend(s)=>{
+                let assets=assets.context("Asset root required")?;
+                let (version,kind,raw)=crate::asset_create::generate(assets,&s.asset_name,&s.media_input,s.version)?;
+                if version!=s.version||kind!=s.asset_kind||raw.len()!=s.new_stream_bytes
+                    ||change_plan::sha(&raw)!=s.new_stream_sha256{bail!("Generated asset differs from reviewed manifest");}
+                let k=asset_kind_slot(kind);
+                let count=s.original_asset_count.checked_add(asset_offsets[k]).context("Asset count overflow")?;
+                let index=s.new_index.checked_add(asset_offsets[k] as usize).context("Asset index overflow")?;
+                let next=count.checked_add(1).context("Asset count overflow")?;
+                let slot=crate::asset_create::slot(kind,index);
+                if expected_streams.contains_key(&slot){bail!("Appended asset slot already exists");}
+                expected_data=table_plan::patch_u32(&expected_data,crate::asset_create::count_tag(kind),count,next)?;
+                expected_streams.insert(slot.clone(),(raw.len() as u64,s.new_stream_sha256.clone()));
+                new_streams.insert(slot,raw);asset_offsets[k]+=1;
+                ("asset_append",serde_json::json!({"schema_version":1,"operation":"asset_append",
+                    "plan_id":s.plan_id,"asset_name":s.asset_name,"asset_kind":kind,"new_index":index,
+                    "new_asset_count":next,"new_stream_sha256":s.new_stream_sha256,
+                    "staged_only":true,"runtime_tested":false}))
+            }
             _=>bail!("Unsupported single-copy operation"),
         };
         steps.push(Step{reviewed_plan_id:op.id().into(),operation:kind.into(),receipt});
@@ -143,6 +181,7 @@ fn apply_numeric_single_copy(source:&Path,root:&Path,target:&Path,name:&str,p:&P
         let mut c=cfb::open_rw(stage.path())?;
         if expected_data!=original_data{c.open_stream("/GameStg/GameData")?.write_all(&expected_data)?;}
         for (index,raw) in &changed_items{c.open_stream(crate::item_create::item_path(*index))?.write_all(raw)?;}
+        for (slot,raw) in &new_streams{c.create_new_stream(slot)?.write_all(raw)?;}
         c.flush()?;
     }
     let mac=vpx::open(stage.path())?.compute_mac()?;
@@ -161,14 +200,20 @@ fn apply_numeric_single_copy(source:&Path,root:&Path,target:&Path,name:&str,p:&P
     }
     let audit=structured_audit::audit(stage.path(),&AuditQuery{limit:Some(1),..Default::default()})?;
     if audit.script_parse_status==ScriptParseStatus::ParserErrorReported{bail!("Staged parser error");}
-    batch_plan::validate_at(source,&p.source_path,p,None)?;
+    batch_plan::validate_at(source,&p.source_path,p,assets)?;
     stage.as_file().sync_all()?;
     let output=change_plan::fingerprint(stage.path())?;
     if change_plan::fingerprint(source)?!=p.source{bail!("Source changed before publication");}
+    for op in &p.operations{
+        if let Operation::AssetAppend(s)=op{
+            let path=asset_plan::resolve(assets.context("Asset root required")?,&s.media_input.path)?;
+            if change_plan::fingerprint(&path)?!=s.media_input.fingerprint{bail!("Reviewed media changed before publication");}
+        }
+    }
     before_publish(&output)?;
     stage.persist_noclobber(target).map_err(|e|e.error).context("Cannot publish numeric batch without overwrite")?;
     Ok(Receipt{schema_version:1,operation:"batch_replace".into(),plan_id:p.plan_id.clone(),
-        output_name:name.into(),source:p.source.clone(),output,steps,execution_strategy:"single_copy_numeric".into(),
+        output_name:name.into(),source:p.source.clone(),output,steps,execution_strategy:if new_streams.is_empty(){"single_copy_numeric"}else{"single_copy_append"}.into(),
         all_operations_readback:true,mac_verified:true,source_unchanged:true,runtime_tested:false})
 }
 pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,name:&str,p:&Plan,
@@ -181,8 +226,8 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,nam
     } else {None};
     batch_plan::validate_at(&source,&p.source_path,p,assets.as_deref())?;
     apply_plan::require_mac(&source)?;
-    if p.operations.iter().all(|o|matches!(o,Operation::ObjectProperty(_)|Operation::TableProperty(_))){
-        return apply_numeric_single_copy(&source,&root,&target,name,p,before_publish);
+    if p.operations.iter().all(|o|matches!(o,Operation::ObjectProperty(_)|Operation::TableProperty(_)|Operation::ItemAppend(_)|Operation::AssetAppend(_))){
+        return apply_single_copy(&source,&root,&target,name,p,assets.as_deref(),before_publish);
     }
     let scratch=tempfile::Builder::new().prefix(".vpx-mcp-batch-").tempdir_in(&root)?;
     let mut current=scratch.path().join("a");
@@ -359,6 +404,46 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,nam
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn append_single_copy_preserves_catalogs_and_rejects_stale_media()->Result<()>{
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;let assets=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let png=assets.path().join("image.png");
+        image::RgbImage::from_pixel(2,2,image::Rgb([1,2,3])).save(&png)?;
+        let before=change_plan::fingerprint(&path)?;
+        let mut ops=Vec::new();
+        for name in ["ImageA","ImageB"]{
+            ops.push(Operation::AssetAppend(crate::asset_create::plan_at(&path,"source.vpx",assets.path(),
+                &crate::asset_create::Edit{expected_source_sha256:before.sha256.clone(),asset_name:name.into(),
+                    asset_path:"image.png".into(),expected_asset_sha256:change_plan::fingerprint(&png)?.sha256})?));
+        }
+        for name in ["KickerA","KickerB"]{
+            ops.push(Operation::ItemAppend(crate::item_create::plan(&path,"source.vpx",&crate::item_create::Edit{
+                expected_source_sha256:before.sha256.clone(),kind:crate::item_create::Kind::Kicker,
+                name:name.into(),x:100.0,y:200.0})?));
+        }
+        let p=batch_plan::plan_at(&path,"source.vpx",&ops,Some(assets.path()))?;
+        assert!(apply(src.path(),out.path(),Some(assets.path()),"cancelled.vpx",&p,|_|bail!("Cancelled")).is_err());
+        assert_eq!(fs::read_dir(out.path())?.count(),0);
+        let receipt=apply(src.path(),out.path(),Some(assets.path()),"result.vpx",&p,|_|Ok(()))?;
+        assert_eq!(receipt.execution_strategy,"single_copy_append");
+        let result=out.path().join("result.vpx");
+        assert!(matches_plan(&result,&p)?);
+        let (old,old_streams)=apply_plan::snapshot(&path)?;
+        let (new,mut new_streams)=apply_plan::snapshot(&result)?;
+        let expected=table_plan::patch_u32(&old,b"SEDT",0,2)?;
+        let expected=table_plan::patch_u32(&expected,b"SIMG",0,2)?;
+        assert_eq!(new,expected);
+        for i in 0..2{
+            new_streams.remove(&crate::item_create::item_path(i)).context("Missing appended item")?;
+            new_streams.remove(&crate::asset_create::slot(asset_plan::Kind::Image,i)).context("Missing appended image")?;
+        }
+        assert_eq!(old_streams,new_streams);
+        fs::write(&png,b"changed")?;
+        assert!(apply(src.path(),out.path(),Some(assets.path()),"stale.vpx",&p,|_|Ok(())).is_err());
+        assert!(!out.path().join("stale.vpx").exists());
+        assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
+    }
     #[test]
     fn numeric_single_copy_cumulative_bytes_and_cancellation()->Result<()>{
         let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;
