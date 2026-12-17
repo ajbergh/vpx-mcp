@@ -283,6 +283,10 @@ struct AssetAppendRequest { path: String, edit: asset_create::Edit }
 #[serde(deny_unknown_fields)]
 struct ValidateAssetAppendRequest { path: String, plan: asset_create::Plan }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FullScriptRequest { path: String, edit: crate::change_plan::FullEdit }
+
 #[derive(Clone)]
 pub struct VpxServer {
     workspace: Workspace,
@@ -600,6 +604,11 @@ impl VpxServer {
     #[tool(description = "Recompute a source-bound image or PCM sound insertion manifest, including input and generated stream hashes. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_validate_insert_asset_plan(&self, Parameters(req): Parameters<ValidateAssetAppendRequest>) -> Result<Json<PlanValidation>, ErrorData> {
         self.native_read(req.path, NativeOp::ValidateAssetAppend(req.plan)).await
+    }
+
+    #[tool(description = "Preview initialization of an empty script or exact whole-script replacement. Requires current source SHA-256 and decoded script SHA-256. Old and new scripts limited to 8192 UTF-8 bytes each, bounded manifest. Never executes script; use vpx_validate_change_plan and reviewed apply workflow.", annotations(read_only_hint = true))]
+    async fn vpx_plan_full_script(&self, Parameters(req): Parameters<FullScriptRequest>) -> Result<Json<Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanFullScript(req.edit)).await
     }
 
     #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]
