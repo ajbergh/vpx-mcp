@@ -93,3 +93,5 @@ Tail removal rejects decoded named surface references. Wall removal additionally
 Single-copy numeric batches are limited to validated fixed-width object/global properties. Cumulative expected bytes are built independently, every stream hash and full GameData are checked after mutation, and MAC, typed readback, parser, source freshness and no-clobber publication remain mandatory. No fallback on failed validation.
 
 Invisible polygon trigger edits/duplication require an exact canonical stored center equal to the point mean and patch that center together with nested points; other trigger shapes and rounding mismatches are refused.
+
+Point topology changes require unlocked auto-textured non-slingshot points, exact reviewed source/count and canonical removed child bytes. Retained point records are never reserialized. Runtime geometry and texture interpolation are not certified.

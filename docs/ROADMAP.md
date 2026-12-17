@@ -129,11 +129,13 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4: initial invisible polygon trigger point edits and duplication with explicit center coupling, contiguous markerless DPNT handling, exact stored mean precondition, deterministic new center, bounds and reverse-byte tests. Twelve duplicatable types and four editable geometry types; other trigger layouts and float rounding mismatch refused. CI pending.
 
+- PR #4: control-point topology preview (one insert/delete), exact source/count/point guards, canonical deletion and adjacent framing-aware insertion, retained-point byte preservation, auto-texture/non-slingshot/lock checks, trigger center coupling, existing plan validation, batch and backup integration. Added Rust roundtrip and MCP insertion/restore tests. 89 tools (86 read-only, three write-capable). CI pending; complex manual texture/slingshot topology and multi-point topology changes deferred.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.
 - Broaden modern material compatibility, existing material editing and table reference coverage only with preservation evidence.
-- Broader control-point geometry editing (insertion/deletion, additional trigger layouts), expanded geometry reference compatibility; broaden collection compatibility and dependency analysis before scripted-table edits.
+- Broader control-point geometry editing (multi-point topology, manual texture/slingshot semantics, additional trigger layouts), expanded geometry reference compatibility; broaden collection compatibility and dependency analysis before scripted-table edits.
 - Broader asset removal compatibility (non-tail, material and scripted-table dependency policy), additional trigger layouts and shaped-light duplication, broader mixed structural transactions (multiple removals, collections/assets), single-copy optimization and broader format compatibility.
 
 ## Milestone 3 — Runtime and compatibility

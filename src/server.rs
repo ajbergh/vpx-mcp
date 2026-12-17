@@ -346,6 +346,9 @@ struct ValidateAssetRemoveRequest { path:String,plan:crate::asset_remove::Plan }
 struct GeometryEditRequest { path:String,edit:crate::geometry_edit::Edit }
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct GeometryTopologyRequest { path:String,edit:crate::geometry_edit::TopologyEdit }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ValidateGeometryEditRequest { path:String,plan:crate::geometry_edit::Plan }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -663,6 +666,11 @@ impl VpxServer {
     #[tool(description = "Preview selective XY and smoothing changes to existing wall/ramp/rubber/invisible polygon trigger points, plus ramp Z. Requires explicit sized nested records, exact source and point values, unlocked points and valid proposed control geometry. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_plan_control_point_edit(&self, Parameters(req): Parameters<GeometryEditRequest>) -> Result<Json<crate::geometry_edit::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanGeometryEdit(req.edit)).await
+    }
+
+    #[tool(description = "Preview inserting one point before an index (or at the end), or deleting one exact stored point, on a supported control polygon/path. Requires unlocked auto-textured non-slingshot points and canonical deleted records. Use existing point-plan validation and reviewed apply. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_control_point_topology(&self, Parameters(req): Parameters<GeometryTopologyRequest>) -> Result<Json<crate::geometry_edit::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanGeometryTopology(req.edit)).await
     }
 
     #[tool(description = "Recompute a reviewed control point edit against current source. Read-only.", annotations(read_only_hint = true))]

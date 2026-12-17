@@ -4,7 +4,7 @@ Independent, general-purpose Model Context Protocol server for AI-assisted Visua
 
 ## Status
 
-The project implements 88 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+The project implements 89 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -614,3 +614,5 @@ Numeric-only batches use a single private staging copy, combine exact fixed-widt
 Primitive and point-free light duplication use the existing reviewed duplicate planner. Primitive XY is patched in the explicit 16-byte VPOS payload while preserving Z and reserved bytes; light XY uses VCEN. Existing source-format, lock, group, collection and empty-script gates apply. Custom primitive records that cannot be walked canonically are refused. CI pending.
 
 Invisible polygon triggers (shape None, not visible) can now use existing point edit and duplication tools. The stored center must exactly equal the arithmetic mean of existing control points. Point edits update the center together with selected points; duplication x/y denotes the destination center, not first point, and rounding that breaks center equality is refused. Other trigger layouts and runtime switch behavior remain unsupported/unverified. CI pending.
+
+`vpx_plan_control_point_topology` previews one insertion (`action: insert`, `before_index`, `expected_count`, `point`) or deletion (`action: delete`, `point_index`, `expected_count`, `expected`) on walls, ramps, rubbers and supported invisible triggers. Existing points must be unlocked, auto-textured and non-slingshot; removed point bytes must match VPin's canonical encoding. Retained records are not reserialized. Use existing validation, batch and backup workflows. Trigger centers remain coupled; runtime geometry is not certified. CI pending.

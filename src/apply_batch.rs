@@ -238,8 +238,7 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,nam
                 ("object_reference",crate::reference_edit::apply(&current,&next,relative,&b,|_|Ok(()))?)
             }
             Operation::ControlPoints(s)=>{
-                let b=crate::geometry_edit::plan(&path,relative,&crate::geometry_edit::Edit{
-                    expected_source_sha256:hash,index:s.index,expected_name:s.item_name.clone(),changes:s.changes.clone()})?;
+                let b=crate::geometry_edit::rebase(&path,relative,hash,s)?;
                 equal_intent(s,&b)?;
                 ("control_points",crate::geometry_edit::apply(&current,&next,relative,&b,|_|Ok(()))?)
             }
