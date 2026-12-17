@@ -56,6 +56,11 @@ pub(crate) fn matches_plan(path:&Path,p:&Plan)->Result<bool> {
             Operation::ObjectProperty(s)=>apply_property::matches_plan(path,s)?,
             Operation::TableProperty(s)=>apply_table::matches_plan(path,s)?,
             Operation::Asset(s)=>apply_asset::matches_plan(path,s)?,
+            Operation::TypedProperty(s)=>crate::typed_property::matches_plan(path,s)?,
+            Operation::ObjectReference(s)=>crate::reference_edit::matches_plan(path,s)?,
+            Operation::ControlPoints(s)=>crate::geometry_edit::matches_plan(path,s)?,
+            Operation::ItemAppend(s)=>crate::apply_item::matches_plan(path,s)?,
+            Operation::ItemRemove(s)=>crate::item_remove::matches_plan(path,s)?,
         };
         if !matches {return Ok(false);}
     }
@@ -109,6 +114,47 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,nam
                 equal_intent(s,&b)?;
                 ("table_property",serde_json::to_value(apply_table::apply(&current,&next,relative,&b,|_|Ok(()))?)?)
             }
+            Operation::TypedProperty(s)=>{
+                let b=crate::typed_property::plan(&path,relative,&crate::typed_property::Edit{
+                    expected_source_sha256:hash,index:s.index,expected_name:s.item_name.clone(),
+                    field:s.field,expected_value:s.old_value.clone(),new_value:s.new_value.clone()})?;
+                equal_intent(s,&b)?;
+                ("typed_property",crate::typed_property::apply(&current,&next,relative,&b,|_|Ok(()))?)
+            }
+            Operation::ObjectReference(s)=>{
+                let b=crate::reference_edit::plan(&path,relative,&crate::reference_edit::Edit{
+                    expected_source_sha256:hash,index:s.index,expected_name:s.item_name.clone(),
+                    field:s.field,expected_value:s.old_reference.clone(),new_value:s.new_reference.clone()})?;
+                equal_intent(s,&b)?;
+                ("object_reference",crate::reference_edit::apply(&current,&next,relative,&b,|_|Ok(()))?)
+            }
+            Operation::ControlPoints(s)=>{
+                let b=crate::geometry_edit::plan(&path,relative,&crate::geometry_edit::Edit{
+                    expected_source_sha256:hash,index:s.index,expected_name:s.item_name.clone(),changes:s.changes.clone()})?;
+                equal_intent(s,&b)?;
+                ("control_points",crate::geometry_edit::apply(&current,&next,relative,&b,|_|Ok(()))?)
+            }
+            Operation::ItemAppend(s)=>{
+                let b=if let Some(shape)=&s.geometry{
+                    crate::item_create::plan_geometry(&path,relative,&crate::geometry::Edit{
+                        expected_source_sha256:hash,name:s.item_name.clone(),geometry:shape.clone()})?
+                }else if let Some(origin)=&s.duplicate_origin{
+                    crate::item_create::plan_duplicate(&path,relative,&crate::item_create::DuplicateEdit{
+                        expected_source_sha256:hash,index:origin.index,expected_name:origin.name.clone(),
+                        name:s.item_name.clone(),x:s.x,y:s.y})?
+                }else{
+                    crate::item_create::plan(&path,relative,&crate::item_create::Edit{
+                        expected_source_sha256:hash,kind:s.kind,name:s.item_name.clone(),x:s.x,y:s.y})?
+                };
+                equal_intent(s,&b)?;
+                ("item_append",serde_json::to_value(crate::apply_item::apply(&current,&next,relative,&b,|_|Ok(()))?)?)
+            }
+            Operation::ItemRemove(s)=>{
+                let b=crate::item_remove::plan(&path,relative,&crate::item_remove::Edit{
+                    expected_source_sha256:hash,index:s.index,expected_name:s.item_name.clone()})?;
+                equal_intent(s,&b)?;
+                ("item_remove",crate::item_remove::apply(&current,&next,relative,&b,|_|Ok(()))?)
+            }
             Operation::Asset(s)=>{
                 let assets=assets.as_deref().context("Asset root required")?;
                 let b=asset_plan::plan_at(&path,relative,assets,s.asset_kind,&asset_plan::Edit {
@@ -152,6 +198,28 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,nam
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mixed_item_append_and_existing_property_are_atomic()->Result<()>{
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let mut t=vpx::read(&path)?;
+        let mut f=vpx::gameitem::flipper::Flipper::default();f.name="Existing".into();f.strength=2200.0;
+        t.add_game_item(vpx::gameitem::GameItemEnum::Flipper(f));vpx::write(&path,&t)?;
+        let before=change_plan::fingerprint(&path)?;
+        let property=Operation::ObjectProperty(property_plan::plan(&path,"source.vpx",&property_plan::Edit{
+            expected_source_sha256:before.sha256.clone(),index:0,expected_name:"Existing".into(),
+            property:property_plan::Property::FlipperStrength,expected_value:2200.0,new_value:2500.0})?);
+        let append=Operation::ItemAppend(crate::item_create::plan(&path,"source.vpx",&crate::item_create::Edit{
+            expected_source_sha256:before.sha256.clone(),kind:crate::item_create::Kind::Kicker,
+            name:"NewKicker".into(),x:100.0,y:200.0})?);
+        assert!(batch_plan::plan_at(&path,"source.vpx",&[append.clone(),append.clone()],None).is_err());
+        let p=batch_plan::plan_at(&path,"source.vpx",&[append,property],None)?;
+        assert!(apply(src.path(),out.path(),None,"blocked.vpx",&p,|_|bail!("Cancelled")).is_err());
+        assert!(!out.path().join("blocked.vpx").exists());
+        apply(src.path(),out.path(),None,"mixed.vpx",&p,|_|Ok(()))?;
+        assert!(matches_plan(&out.path().join("mixed.vpx"),&p)?);
+        assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
+    }
     #[test]
     fn cumulative_script_and_physics_with_no_partial_output() -> Result<()> {
         let source=tempfile::tempdir()?;

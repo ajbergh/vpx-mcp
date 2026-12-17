@@ -583,7 +583,7 @@ impl VpxServer {
         self.native_read(req.path, NativeOp::ValidateTableProperty(req.plan)).await
     }
 
-    #[tool(description = "Compose 2–8 already validated single-operation previews targeting the same exact source into an ordered batch. Reject duplicate targets and conflicting slope values. Each operation has kind and plan. Read-only.", annotations(read_only_hint = true))]
+    #[tool(description = "Compose 2–8 validated same-source previews into an ordered batch, including typed, reference, point and one item structural operation. Reject duplicate/exclusive stream conflicts and structural plus script combinations. Each operation has kind and plan. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_plan_batch(&self, Parameters(req): Parameters<BatchRequest>) -> Result<Json<batch_plan::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanBatch(req.operations)).await
     }

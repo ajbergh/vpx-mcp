@@ -107,12 +107,14 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #4: expanded tail removal to ramps, rubbers and triggers (eleven types), retained empty-script, canonical slot, collection/group gates and additionally refused grouped target objects. Wall removal deferred because surfaces may be referenced by other objects. Generated ramp copy-removal test and wall refusal. CI pending.
 
+- PR #4: extended existing reviewed 2–8 operation batch to typed properties, object references, control-point edits and one structural item append (default/geometry/duplicate) or tail removal. Same original source, strict exclusive item-stream and duplicate-origin conflict checks, no script+structure, per-step rebase/equal-intent, private intermediates and cumulative readback; Rust atomic cancellation/publication test. No new tools. CI pending; multiple structural operations, collection/asset structural batches and single-copy engine deferred.
+
 ### PR #4 remaining authoring milestones
 
 - Expand typed and numeric coverage to additional real object layouts.
 - Broaden modern material compatibility, existing material editing and table reference coverage only with preservation evidence.
 - Broader control-point geometry editing (trigger center coupling, insertion/deletion), expanded geometry reference compatibility; broaden collection compatibility and dependency analysis before scripted-table edits.
-- Broader asset removal compatibility (non-tail, material and scripted-table dependency policy), additional geometry-aware duplication, mixed structural transactions, single-copy optimization and broader format compatibility.
+- Broader asset removal compatibility (non-tail, material and scripted-table dependency policy), additional geometry-aware duplication, broader mixed structural transactions (multiple appends/removals, collections/assets), single-copy optimization and broader format compatibility.
 
 ## Milestone 3 — Runtime and compatibility
 

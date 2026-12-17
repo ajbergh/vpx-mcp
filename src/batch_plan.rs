@@ -17,20 +17,28 @@ pub enum Operation {
     ObjectProperty(property_plan::Plan),
     TableProperty(table_plan::Plan),
     Asset(asset_plan::Plan),
+    TypedProperty(crate::typed_property::Plan),
+    ObjectReference(crate::reference_edit::Plan),
+    ControlPoints(crate::geometry_edit::Plan),
+    ItemAppend(crate::item_create::Plan),
+    ItemRemove(crate::item_remove::Plan),
 }
 
 impl Operation {
     pub(crate) fn id(&self)->&str {
         match self { Self::Script(p)=>&p.plan_id,Self::ObjectProperty(p)=>&p.plan_id,
-            Self::TableProperty(p)=>&p.plan_id,Self::Asset(p)=>&p.plan_id }
+            Self::TableProperty(p)=>&p.plan_id,Self::Asset(p)=>&p.plan_id,
+            Self::TypedProperty(p)=>&p.plan_id, Self::ObjectReference(p)=>&p.plan_id, Self::ControlPoints(p)=>&p.plan_id, Self::ItemAppend(p)=>&p.plan_id, Self::ItemRemove(p)=>&p.plan_id }
     }
     fn path(&self)->&str {
         match self { Self::Script(p)=>&p.source_path,Self::ObjectProperty(p)=>&p.source_path,
-            Self::TableProperty(p)=>&p.source_path,Self::Asset(p)=>&p.source_path }
+            Self::TableProperty(p)=>&p.source_path,Self::Asset(p)=>&p.source_path,
+            Self::TypedProperty(p)=>&p.source_path, Self::ObjectReference(p)=>&p.source_path, Self::ControlPoints(p)=>&p.source_path, Self::ItemAppend(p)=>&p.source_path, Self::ItemRemove(p)=>&p.source_path }
     }
     fn source(&self)->&Fingerprint {
         match self { Self::Script(p)=>&p.source,Self::ObjectProperty(p)=>&p.source,
-            Self::TableProperty(p)=>&p.source,Self::Asset(p)=>&p.source }
+            Self::TableProperty(p)=>&p.source,Self::Asset(p)=>&p.source,
+            Self::TypedProperty(p)=>&p.source, Self::ObjectReference(p)=>&p.source, Self::ControlPoints(p)=>&p.source, Self::ItemAppend(p)=>&p.source, Self::ItemRemove(p)=>&p.source }
     }
     fn conflict_key(&self)->String {
         match self {
@@ -38,6 +46,23 @@ impl Operation {
             Self::ObjectProperty(p)=>format!("object:{}:{:?}",p.index,p.property),
             Self::TableProperty(p)=>format!("table:{:?}",p.property),
             Self::Asset(p)=>format!("asset:{:?}:{}",p.asset_kind,p.index),
+            Self::TypedProperty(p)=>format!("typed:{}:{:?}",p.index,p.field),
+            Self::ObjectReference(p)=>format!("reference:{}:{:?}",p.index,p.field),
+            Self::ControlPoints(p)=>format!("points:{}",p.index),
+            Self::ItemAppend(_)|Self::ItemRemove(_)=>"item_structure".into(),
+        }
+    }
+    // New byte-hash-bound object operations require exclusive ownership of
+    // their target stream. Legacy distinct numeric fields remain composable.
+    fn object_slot(&self)->Option<(usize,bool)>{
+        match self{
+            Self::ObjectProperty(p)=>Some((p.index,false)),
+            Self::TypedProperty(p)=>Some((p.index,true)),
+            Self::ObjectReference(p)=>Some((p.index,true)),
+            Self::ControlPoints(p)=>Some((p.index,true)),
+            Self::ItemRemove(p)=>Some((p.index,true)),
+            Self::ItemAppend(p)=>p.duplicate_origin.as_ref().map(|o|(o.index,true)),
+            _=>None,
         }
     }
     fn validate(&self,path:&Path,assets:Option<&Path>)->Result<()> {
@@ -46,6 +71,11 @@ impl Operation {
             Self::ObjectProperty(p)=>{property_plan::validate_plan(path,self.path(),p)?;}
             Self::TableProperty(p)=>{table_plan::validate_plan(path,self.path(),p)?;}
             Self::Asset(p)=>{asset_plan::validate_at(path,self.path(),assets.context("Asset root required")?,p)?;}
+            Self::TypedProperty(p)=>{crate::typed_property::validate_plan(path,self.path(),p)?;}
+            Self::ObjectReference(p)=>{crate::reference_edit::validate_plan(path,self.path(),p)?;}
+            Self::ControlPoints(p)=>{crate::geometry_edit::validate_plan(path,self.path(),p)?;}
+            Self::ItemAppend(p)=>{crate::item_create::validate_plan(path,self.path(),p)?;}
+            Self::ItemRemove(p)=>{crate::item_remove::validate_plan(path,self.path(),p)?;}
         }
         Ok(())
     }
@@ -83,7 +113,18 @@ pub(crate) fn plan_at(path:&Path,relative:&str,operations:&[Operation],assets:Op
     let data=vpx::open(path)?.read_gamedata()?;
     let (mut min,mut max)=(data.angle_tilt_min,data.angle_tilt_max);
     let mut slope_edited=false;
+    let mut slots=std::collections::BTreeMap::<usize,bool>::new();
+    let structural=operations.iter().filter(|o|matches!(o,Operation::ItemAppend(_)|Operation::ItemRemove(_))).count();
+    if structural>1{bail!("Initial structural batches permit only one item append or removal");}
+    if structural>0&&operations.iter().any(|o|matches!(o,Operation::Script(_))){
+        bail!("Initial structural batches do not combine item changes with script edits");
+    }
     for o in operations {
+        if let Some((index,exclusive))=o.object_slot(){
+            if let Some(previous)=slots.insert(index,exclusive){
+                if previous||exclusive{bail!("Conflicting operations on an exclusive object stream");}
+            }
+        }
         if o.path()!=relative || o.source()!=&source {bail!("All operations must target the same exact source and path");}
         if !keys.insert(o.conflict_key()) {bail!("Conflicting duplicate operation target");}
         o.validate(path,assets)?;

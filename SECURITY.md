@@ -79,3 +79,5 @@ Collection authoring requires an empty script, exact unique unlocked member name
 Asset removal is tail-only and requires an empty script, known item catalog, no linked images, exact unique name and no detected stored references/name occurrences in other streams. Conservative byte scans may refuse safe assets and do not prove absence of external/encoded/runtime dependencies. Existing approval, backup and exact unrelated-stream checks remain mandatory.
 
 Existing control-point edits require exact expected values and canonical sized nested records, preserve other bytes, refuse locked points and validate control path geometry. Runtime clearance and mesh behavior are not certified.
+
+Initial structural batches permit one item append or tail removal, no script edit alongside structure, exclusive ownership of hash-bound object streams and duplication origins, private intermediate copies, recomputed exact intent and final cumulative readback. No partial public output.
