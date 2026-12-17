@@ -1,10 +1,10 @@
 # VPX MCP
 
-Independent, general-purpose Model Context Protocol server for AI-assisted Visual Pinball table inspection, diagnostics and development. All MCP tools are read-only; experimental script and numeric object-property editing is available separately through explicit local operator transactions. No dependency on any particular table generator or asset extraction project.
+Independent, general-purpose Model Context Protocol server for AI-assisted Visual Pinball table inspection, diagnostics and development. Read-only by default; optional source-file editing is available through an explicitly enabled destructive MCP tool. Experimental script, numeric object-property, global table-property and supported asset editing also remain available through local copy-only operator transactions. No dependency on any particular table generator or asset extraction project.
 
 ## Status
 
-The project implements 47 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+The project implements 63 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -82,6 +82,22 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_plan_image_replacement` | Read-only compatible inline image replacement preview |
 | `vpx_plan_sound_replacement` | Read-only compatible PCM sound replacement preview |
 | `vpx_validate_asset_plan` | Recompute preview against both source and replacement |
+| `vpx_plan_table_property_edit` | Preview a source-bound global numeric table property edit |
+| `vpx_validate_table_property_plan` | Recompute the global property preview |
+| `vpx_plan_batch` | Compose ordered, nonconflicting source-bound previews |
+| `vpx_validate_batch_plan` | Recompute and validate a reviewed batch |
+| `vpx_get_write_capabilities` | Report opt-in source-write availability and backup policy |
+| `vpx_apply_source_edit` | **Destructive**, explicitly enabled source-file replacement using a reviewed manifest and mandatory backup |
+| `vpx_compare_native` | Paginated exact non-MAC stream hashes, decoded script and selected table-setting differences |
+| `vpx_list_backups` | List recorded source revisions for an exact table path |
+| `vpx_inspect_backup` | Verify backup and candidate hashes/MAC and current source relation |
+| `vpx_restore_backup` | **Destructive**, opt-in restore with a new recovery backup |
+| `vpx_compare_objects` | Compare named game items, flag ambiguous names and moved slots |
+| `vpx_compare_assets` | Compare named images and sounds by exact stored stream hashes |
+| `vpx_get_editable_properties` | Discover exact supported properties, values, bounds and record eligibility |
+| `vpx_compare_object_fields` | Compare selected fields of one uniquely named object |
+| `vpx_plan_create_game_item` | Preview appending a default flipper, bumper or kicker |
+| `vpx_validate_game_item_plan` | Recompute append-only object creation preview |
 | `vpx_version` | `vpxtool --version` |
 | `vpx_list_tables` | Bounded filesystem discovery |
 | `vpx_get_table_info` | `info show` |
@@ -253,7 +269,7 @@ Select a legacy-format table, a modern table with assets and complex geometry, a
 
 ## Read-only change planning (Milestone 2 foundation)
 
-No write operation is exposed through MCP. First call `vpx_get_table_fingerprint` for the source, then `vpx_plan_script_edit` with the exact expected SHA-256 and one uniquely occurring decoded VBScript fragment. For example:
+Planning is read-only. First call `vpx_get_table_fingerprint` for the source, then `vpx_plan_script_edit` with the exact expected SHA-256 and one uniquely occurring decoded VBScript fragment. For example:
 
 ```json
 {"path":"MyTable.vpx","edit":{"expected_source_sha256":"<lowercase SHA-256 from fingerprint tool>","old_text":"Const Value = 1","new_text":"Const Value = 2"}}
@@ -261,12 +277,12 @@ No write operation is exposed through MCP. First call `vpx_get_table_fingerprint
 
 This generates a deterministic versioned manifest with the source path, full-file SHA-256, original and proposed decoded script hashes and lengths, byte offset, line, and exact before/after fragments. Both fragments are capped at 4096 UTF-8 bytes. It rejects ambiguous or overlapping matches, missing fragments, no-op changes, stale hashes, editor-locked tables, NUL bytes and oversized scripts. Source bytes are hashed again after preview generation to detect ordinary concurrent edits.
 
-Pass the unchanged manifest back as `{"path":"MyTable.vpx","plan":<manifest>}` to `vpx_validate_change_plan`. The worker regenerates it and requires equality. Plan IDs are deterministic content fingerprints, not signed approval tokens, persistent server-side transactions or authorization to modify a table. Every response has `apply_enabled: false`. This stage does not verify syntax, encoding round trips, MACs, runtime behavior, or transitive dependencies of proposed code. There is no MCP apply endpoint, expiry or server-side approval state. The separate local operator CLI below supports a disjoint output workspace.
+Pass the unchanged manifest back as `{"path":"MyTable.vpx","plan":<manifest>}` to `vpx_validate_change_plan`. The worker regenerates it and requires equality. Plan IDs are deterministic content fingerprints, not signed approval tokens, persistent server-side transactions or authorization to modify a table. Every response has `apply_enabled: false`. This stage does not verify syntax, encoding round trips, MACs, runtime behavior, or transitive dependencies of proposed code. The preview has no implicit authorization or expiry; the separate opt-in MCP source editor accepts reviewed manifests. The separate local operator CLI below supports a disjoint output workspace.
 
 
 ## Experimental local operator-only script copy editing
 
-The MCP server and worker remain read-only. Local copy editing now requires a separate destination-bound approval followed by a single-use transaction. The former experimental `--apply-reviewed-plan` command is intentionally retired; it cannot bypass approval. Review the exact manifest from the MCP planning tools first.
+The local copy-only workflow remains separate from the optional MCP source-write workflow. Local copy editing now requires a separate destination-bound approval followed by a single-use transaction. The former experimental `--apply-reviewed-plan` command is intentionally retired; it cannot bypass approval. Review the exact manifest from the MCP planning tools first.
 
 ```powershell
 $env:VPX_TABLES_ROOT = 'D:/Tables'
@@ -301,10 +317,10 @@ Use `vpx_plan_property_edit` after obtaining the source hash and the stored item
 {"path":"MyTable.vpx","edit":{"expected_source_sha256":"<source SHA-256>","index":12,"expected_name":"LeftFlipper","property":"flipper_strength","expected_value":2200,"new_value":2400}}
 ```
 
-The initial allowlist contains 13 numeric properties: flipper strength, mass, elasticity, friction; bumper force, radius, threshold; light intensity, fade_speed_up, fade_speed_down; kicker radius, orientation, scatter. Enum names use the type prefix and snake_case (e.g. flipper_mass). All are stored f32 values; expected and proposed inputs are converted to f32. The tool validates exact source hash, revision-local index, exact object name, type/property match, table/object editor lock, expected value, finiteness, no-op and conservative policy bounds. These bounds are not authoritative VP engine limits or gameplay recommendations. A manifest contains the original/proposed value, policy range, source hash and deterministic content ID; `vpx_validate_property_plan` recomputes it. The MCP tools remain preview-only. The separate local operator transaction CLI now accepts the reviewed property manifest as well as a script manifest. All 13 properties use an exact, unique, existing four-byte BIFF field in the selected game-item stream; absent/defaulted, duplicated or unsupported raw layouts fail closed. No new record is inserted. The source is copied, the selected field is changed, the upstream MAC is recomputed, and the full expected target stream, unchanged GameData and all unrelated stream hashes are verified. Typed VPin readback, AST parser gate, expiry, candidate fingerprint and no-clobber publication are retained. The receipt records the property, values and tag. Transaction inspection reports property_matches_plan rather than script_matches_plan for property operations. This is experimental and not gameplay validation; legacy/noncanonical layouts or a preexisting script parser error may block editing.
+The expanded allowlist contains 54 numeric properties across flippers, bumpers, lights, kickers, primitives and flashers. Use vpx_get_editable_properties to discover the exact available enum names, stored values, policy bounds and raw-record eligibility for a selected object. Enum names use the type prefix and snake_case (e.g. flipper_mass). All are stored f32 values; expected and proposed inputs are converted to f32. The tool validates exact source hash, revision-local index, exact object name, type/property match, table/object editor lock, expected value, finiteness, no-op and conservative policy bounds. These bounds are not authoritative VP engine limits or gameplay recommendations. A manifest contains the original/proposed value, policy range, source hash and deterministic content ID; `vpx_validate_property_plan` recomputes it. The MCP tools remain preview-only. The separate local operator transaction CLI now accepts the reviewed property manifest as well as a script manifest. All 54 properties use an exact four-byte f32 payload in an explicitly sized, unique BIFF record in the selected game-item stream, including individual components of padded 16-byte primitive VPOS and VSIZ vectors; absent/defaulted, duplicated or unsupported raw layouts fail closed. No new record is inserted. The source is copied, the selected field is changed, the upstream MAC is recomputed, and the full expected target stream, unchanged GameData and all unrelated stream hashes are verified. Typed VPin readback, AST parser gate, expiry, candidate fingerprint and no-clobber publication are retained. The receipt records the property, values and tag. Transaction inspection reports property_matches_plan rather than script_matches_plan for property operations. This is experimental and not gameplay validation; legacy/noncanonical layouts or a preexisting script parser error may block editing.
 
 
-### Asset replacement previews (no asset writes)
+### Asset replacement previews and local copy publication
 
 Set `VPX_ASSETS_ROOT` explicitly to an existing trusted directory containing replacement media (for example, your own textures and sound files). Relative paths use forward slashes; traversal, absolute paths and escapes from the canonical root are refused. This optional configuration is not needed for existing tools. Use `vpx_inspect_replacement_asset` to obtain the candidate's file SHA-256, payload SHA-256 and format metadata. Then call the image or sound planner with the current table fingerprint, index and exact asset name, replacement relative path and expected replacement fingerprint.
 
@@ -312,6 +328,144 @@ Set `VPX_ASSETS_ROOT` explicitly to an existing trusted directory containing rep
 {"path":"MyTable.vpx","edit":{"expected_source_sha256":"<table SHA-256>","index":12,"expected_name":"PlayfieldTexture","replacement_path":"textures/playfield.png","expected_replacement_sha256":"<replacement SHA-256>"}}
 ```
 
-The first-generation image policy permits only existing inline PNG/JPEG, with matching actual format, stored/decoded dimensions, decoded 8-bit color type and transparency class. Images must be at most 4096x4096 and 32 MiB encoded; animated PNG, linked and LZW assets, inconsistent stored opacity/dimensions, and ambiguous names are rejected. The decoder uses bounded dimensions and allocation limits where supported. The WAV policy requires canonical 44-byte-header PCM WAV input, mono/stereo, 8/16-bit, 8–192 kHz and consistent lengths/alignment; no extra chunks or odd-byte payload. Match existing sample rate/channels/bit depth and record the existing cabinet routing and offsets. Duration may differ. These are deliberately restrictive preview policies, not a Visual Pinball engine compatibility guarantee.
+The first-generation image policy permits only existing inline PNG/JPEG, with matching actual format, stored/decoded dimensions, decoded 8-bit color type and transparency class. Images must be at most 4096x4096 and 32 MiB encoded; animated PNG, hashed (MD5H), linked and LZW assets, inconsistent stored opacity/dimensions, and ambiguous names are rejected. The decoder uses bounded dimensions and allocation limits where supported. The WAV policy requires canonical 44-byte-header PCM WAV input, mono/stereo, 8/16-bit, 8–192 kHz and consistent lengths/alignment; no extra chunks or odd-byte payload. Match existing sample rate/channels/bit depth and record the existing cabinet routing and offsets. Duration may differ. These are deliberately restrictive preview policies, not a Visual Pinball engine compatibility guarantee.
 
-The deterministic manifest binds both exact input fingerprints and payload hashes. `vpx_validate_asset_plan` recomputes the preview and rejects stale or altered inputs. Neither the operator transaction CLI nor MCP applies asset manifests yet. No binary payload is exposed; nothing is written. All parsing runs in the existing bounded worker process, which is not an OS memory or privilege sandbox. Media can be large and existing full asset catalogs are parsed in memory. Use trusted files and private roots.
+The deterministic manifest binds both exact input fingerprints and payload hashes. `vpx_validate_asset_plan` recomputes the preview and rejects stale or altered inputs. Asset planning never writes or exposes binary payloads. The separate operator transaction CLI can approve and apply supported asset manifests to a new VPX copy. MCP parsing runs in the existing bounded worker process, which is not an OS memory or privilege sandbox. Media can be large and existing full asset catalogs are parsed in memory. Use trusted files and private roots.
+
+
+#### Publish a reviewed asset replacement
+
+Keep the existing source and output roots disjoint, and set an existing asset root disjoint from the output root. Generate and review a manifest using the MCP asset planner, save the exact manifest JSON, then run the same local approval commands as for scripts and properties:
+
+```powershell
+$env:VPX_ASSETS_ROOT = 'D:/ReplacementMedia'
+$env:VPX_ENABLE_WRITES = '1'
+$approval = .\target\release\vpx-mcp.exe --approve-reviewed-plan .\reviewed-asset.json Table-edited.vpx ACTUAL_REVIEWED_PLAN_ID 600 | ConvertFrom-Json
+.\target\release\vpx-mcp.exe --apply-transaction $approval.transaction_id
+Remove-Item Env:VPX_ENABLE_WRITES
+.\target\release\vpx-mcp.exe --inspect-transaction $approval.transaction_id
+```
+
+Approval binds the canonical asset root as well as source/output roots, destination, plan and expiration. Apply revalidates both input files, reads the exact fingerprinted replacement payload, and patches only the selected ImageN or SoundN stream in a private copy. For supported inline images the nested PinBinary SIZE and DATA records are adjusted; for PCM WAV the raw sample length and sample bytes are adjusted. Existing asset names, import paths, image flags, WAV header and all routing/offset bytes are retained. Hashed images (MD5H), unsupported layouts, inconsistent record lengths or ambiguous payloads are rejected rather than normalized. A future revision may support hash recomputation. The engine compares the complete expected target stream, unchanged GameData and all unrelated stream hashes, verifies the recalculated MAC, typed asset readback and script parser status, then publishes without overwrite. Both source and replacement fingerprints are rechecked before publication.
+
+The receipt records source/replacement/output fingerprints, asset identity, old/new payload hashes and lengths, unchanged-stream count and audit status. Recovery inspection exposes asset_matches_plan. Existing script/property approvals remain compatible. Local asset publication is experimental, has no hard process deadline and cannot guarantee runtime/gameplay compatibility, crash-atomic state logging or security against hostile local filesystem changes. Planning and inspection tools remain read-only; source writes require the separate explicit opt-in described below. Latest asset-write CI must pass before relying on the new workflow; licensed table testing remains outstanding.
+
+
+### Global table physics editing
+
+Two read-only tools prepare and validate a single global stored property change. Obtain the current file fingerprint and `vpx_get_table_settings` first. For example:
+
+```json
+{"path":"MyTable.vpx","edit":{"expected_source_sha256":"<table SHA-256>","property":"friction","expected_value":0.3,"new_value":0.5}}
+```
+
+Supported properties: gravity_internal, friction, elasticity, elastic_falloff, slope_min_deg, slope_max_deg and global_difficulty. The expected value must match the stored f32 bits; the proposed value must be finite, different and within policy bounds. Slope proposals must preserve the stored min/max ordering. These values are illustrative, not recommended physics settings. Runtime overrides are not evaluated. Planning rejects locked tables, absent/duplicate records and unsupported GameData layouts. The operator CLI accepts the reviewed manifest via the same expiring local transaction workflow. The implementation patches only one explicit four-byte GameData field (plus recalculated MAC), preserves all other GameData bytes including CODE and unrelated stream hashes, and verifies typed readback, parser status and no-clobber publication. Recovery reports table_property_matches_plan. The preview itself never writes or executes script.
+
+### Local copy-edit regression
+
+A new opt-in runner checks global friction changes against trusted, licensed/user-owned real tables. It works exclusively on private temporary copies, uses the actual MCP preview and local transaction commands, validates receipt/candidate hashes, MAC, script preservation, independent readback and replay refusal, and deletes temporary copies at the end. Reports contain only fixture ordinals and pass/fail summaries, not table names or scripts. Unsupported inputs are nonpassing; there is no automatic fallback. This complements the existing read-only catalog regression, not a full gameplay or multi-edit test.
+
+```powershell
+python tests/copy_regression.py --allow-copy-edits --server target/release/vpx-mcp.exe --vpxtool C:/Tools/vpxtool.exe --tables-root D:/Tables --table "Table A.vpx" --table "Table B.vpx" --table "Table C.vpx" --report copy-regression.json
+```
+
+CI also exercises the runner against a synthetic minimal VPX through the release executable. Licensed fixtures are never uploaded or required by CI. PR #2's new asset and global physics editing paths require a fresh full CI pass and real-table compatibility validation.
+
+
+### Reviewed multi-operation transactions
+
+The read-only `vpx_plan_batch` tool accepts 2–8 individually generated script, object-property, global table-property or asset manifests for the same exact source path and SHA-256. For example, substitute the complete manifest objects for the placeholders:
+
+```json
+{"path":"MyTable.vpx","operations":[{"kind":"table_property","plan":"<complete global property manifest object>"},{"kind":"script","plan":"<complete script manifest object>"}]}
+```
+
+The four kind values are script, object_property, table_property and asset. The plan field must be a JSON object, not the placeholder string. Generate individual plans first, using the same source revision. Each is independently recomputed, duplicate operation targets (including multiple script edits) are rejected, and combined min/max slope ordering is checked. Operation order is preserved in the content fingerprint. Batch manifests are capped at 48 KiB before worker IPC. `vpx_validate_batch_plan` repeats these checks and rejects changed inputs, altered ordering or stale manifests.
+
+Save the full reviewed batch manifest and use the normal local approval/apply workflow. A batch containing assets binds the configured canonical asset root. The first implementation deliberately reuses the existing strict single-operation engines on alternating private temporary copies, rather than implementing an untested single-copy mutation engine. Each step is replanned against the preceding verified intermediate, allowing only source identity/path and derived plan ID to differ from the reviewed intent. All other fields must match. Every step retains its existing stream-preservation, MAC, typed readback and parser gates, so even a temporarily invalid intermediate is refused. At the end every operation is checked against the final output, original source and assets are revalidated, and a single final VPX is published without overwrite. No intermediate is publicly published at the requested destination.
+
+This approach trades extra I/O, temporary disk usage and repeated audits for preservation checks. Abnormal termination can leave scratch files; keep the output workspace private. A failing later step leaves no final output, and a consumed approval is never automatically retried. Expiry is enforced at claim and final publication, not as a hard per-step timeout. The batch receipt includes original reviewed IDs, ordered per-step receipts and final cumulative readback evidence. Intermediate fingerprints and rebased IDs are evidence of private steps, not separate approved/public transactions. Recovery inspection includes batch_matches_plan. Planning and inspection tools remain read-only; source writes require the separate explicit opt-in described below. CI uses generated script/global and image/sound/global batches; real-table batch compatibility and runtime behavior remain unvalidated.
+
+
+## Enable direct MCP source editing (opt-in)
+
+By default MCP is read-only in behavior: the destructive source tool is discoverable but rejects calls. To let a trusted MCP client edit the actual source VPX, configure **both** flags and an existing separate backup/output directory. Restart the MCP server after changing its environment. Example Codex configuration:
+
+```toml
+[mcp_servers.vpx]
+command = 'C:\Tools\vpx-mcp\target\release\vpx-mcp.exe'
+[mcp_servers.vpx.env]
+VPX_TABLES_ROOT = 'D:\VPX-Development\Tables'
+VPXTOOL_PATH = 'C:\Tools\vpxtool.exe'
+VPX_OUTPUT_ROOT = 'D:\VPX-Development\Backups'
+VPX_ENABLE_MCP_WRITES = '1'
+VPX_ENABLE_SOURCE_WRITES = '1'
+# Optional for asset replacement:
+VPX_ASSETS_ROOT = 'D:\VPX-Development\Media'
+```
+
+Keep the roots private and disjoint (output must not overlap tables or assets). Close Visual Pinball and any external editors before edits. A dedicated development copy/library is recommended. The original read-only sample configurations are unchanged; an additional opt-in example is provided at examples/codex.source-write.toml.
+
+1. Call `vpx_get_write_capabilities` and verify source_writes_enabled.
+2. Inspect the source, generate the appropriate single-operation or batch plan, and review the exact manifest and intended changes.
+3. Call `vpx_apply_source_edit` with the source path, the full manifest object, matching reviewed ID and explicit confirmation. Example shape (replace placeholders with the real object/ID):
+
+```json
+{"path":"MyTable.vpx","request":{"plan":"<complete reviewed manifest object>","reviewed_plan_id":"<exact plan ID>","confirm_source_write":true}}
+```
+
+The plan field must be an object. The tool has destructiveHint=true, readOnlyHint=false and is not idempotent. These hints and confirmation fields do **not** establish independent human authorization or authentication. Only enable this for a trusted client with suitable permission/approval settings. A manifest's apply_enabled=false denotes preview-only generation, not a prohibition on separately authorized application. The local copy-only approval CLI remains available and does not require either MCP write flag.
+
+The source writer obtains a cooperating per-file exclusive marker, refuses symlink/reparse-point source paths, Unix hard-linked sources and readonly files, revalidates the manifest and source hash, copies the original into a unique backup directory, runs the existing verified copy engine, then verifies the candidate fingerprint and MAC. It stages an adjacent temporary file and uses same-directory replacement (never truncate/write fallback). It rechecks source and replacement inputs immediately before replacement. It retains original.vpx, candidate.vpx and prepublication.json under the returned backup_directory in VPX_OUTPUT_ROOT. A successful response includes original/updated fingerprints. Replays against the changed source fail validation.
+
+This is experimental: the marker coordinates cooperating tool writes, not external editors; there is no filesystem-independent compare-and-swap, full metadata/ACL preservation guarantee, hostile-local-filesystem defense or crash-proof durability. It preserves basic file permissions but may change other filesystem metadata. Backup and candidate each require disk space. A crash/timeout can leave a stale marker or temporary files, and the outcome can be unknown if the source was replaced just before the response was lost. Inspect the source fingerprint and backup evidence before any retry; never blindly remove a live lock. Worker timeout is 600 seconds for source writes. No scripts are executed, no runtime testing is claimed, and restoration requires a separate explicit MCP call. Real-table validation and current cross-platform CI are required before production use.
+
+### Native structured comparison
+
+`vpx_compare_native` accepts `{"original":"Before.vpx","modified":"After.vpx","query":{"limit":25}}`. It returns file SHA-256 fingerprints, format versions, script hashes/lengths/first differing line, selected decoded setting changes, and paginated added/removed/modified stream slots with byte lengths and SHA-256. Use next_index with start_index to continue. MAC is excluded from stream comparison (file fingerprints still cover the entire file). Slot names are not stable object identities; reordering may appear as stream modifications. This is not a full object/asset semantic diff, nor a comparison of all compound-container metadata. Truncated strings and non-finite stored values limit decoded settings comparison. No source is changed, and both file fingerprints are rechecked after comparison.
+
+
+### Source backup history and verified restore
+
+`vpx_list_backups` accepts a relative table path and optional query (start_index, limit 1–100). The catalog is bounded to 10,000 directory entries and reads only small evidence records, not VPX bytes. Entries are sorted by recorded creation time descending, then ID; older records without timestamps appear last. This is prepublication evidence history, not a guarantee that each source replacement succeeded. Malformed records are counted as skipped. The backup directory must be configured even when writes are disabled.
+
+`vpx_inspect_backup` accepts path and backup_directory. It checks original/candidate fingerprints and VPX MAC, reports whether the current source matches the original, candidate or a different revision, and reports byte-level restore eligibility. It does not change state. Records made before source-root binding was added remain inspectable but cannot be restored automatically. The current source must exist; restoring missing files is not supported.
+
+```json
+{"path":"MyTable.vpx","request":{"backup_directory":"source-write-ABC123","expected_current_sha256":"<current candidate hash>","expected_backup_sha256":"<original backup hash>","confirm_restore":true}}
+```
+
+Use this request with `vpx_restore_backup` after reviewing inspection. Both source-write enablement flags are required. Restore refuses older backups whose candidate does not match the current source, wrong root/path, stale fingerprints, corrupt/missing backup bytes, invalid MAC, or missing confirmation. It uses the same cooperating source lock and adjacent staged replacement, makes a fresh verified backup of the current revision, retains the restore candidate and prepublication record, and rechecks inputs before replacement. The new record can be used to redo the change by restoring it. It does not delete historical backups or perform unattended rollback. No authenticated provenance, external-editor coordination, race-free CAS, crash-atomic history, runtime guarantee or complete filesystem metadata preservation.
+
+### Named object and asset comparison
+
+Use `vpx_compare_objects` or `vpx_compare_assets` with `{"original":"Before.vpx","modified":"After.vpx","query":{"limit":25,"include_unchanged":false}}`. These tools match unique ASCII-case-insensitive stored names within each catalog kind (game item, image, sound). Rows distinguish added, removed, modified, moved_only, unchanged and ambiguous name groups. Moved-only means the same stored stream bytes appear at another slot. Modified means the stream fingerprint or object type changed; it is not proof of a gameplay change. Duplicate/empty names are never paired and report group counts. Renames ordinarily appear as removal plus addition. Names are bounded for display, counts are name groups, and matching is based on complete names internally. Use next_index to continue. No media bytes or script text are returned. Selected property-level semantic diffs are available through vpx_compare_object_fields; current tests cover generated object and asset fixtures.
+
+
+### Expanded object editing and selected field comparison
+
+The 54-field allowlist covers:
+- Flipper (9): strength, mass, elasticity, friction, start/end angle, height, return and ramp-up.
+- Bumper (6): force, radius, threshold, height scale, orientation and ring speed.
+- Light (9): intensity, fade speeds, falloff radius/power, transmission scale, depth bias, mesh radius and bulb halo height.
+- Kicker (4): radius, orientation, scatter and hit accuracy.
+- Primitive (18): position and size XYZ, rotation XYZ, local translation XYZ, object rotation XYZ, elasticity, friction and depth bias.
+- Flasher (8): height, rotation XYZ, modulate-vs-add, depth bias and explicit position XY.
+
+Use `vpx_get_editable_properties` with path and zero-based index. The result includes the source fingerprint and each finite stored value with policy bounds and eligibility. Optional absent properties are omitted; unsupported/duplicate raw records are marked ineligible. Eligibility is not authorization or a guarantee of later publication. The property planner now preflights the exact stored record and compares expected f32 bits. The same existing edit/approval/source-write tools work with the expanded enum. No arbitrary property paths, color/boolean edits or mesh replacement. For vectors, only the selected component changes; the other components and ignored padding are preserved.
+
+Use `vpx_compare_object_fields` with original, modified, name, and optional query (start_index, limit). It requires a unique case-insensitive object name in each table, compares selected decoded geometry, physics, rendering, flags, mesh metadata and references for matching supported types, and returns raw stream hashes, selected field changes and pagination. Null may represent absent or nonfinite values; truncated or unrepresented fields can conceal differences. Raw hash evidence is not proof of semantic or runtime equivalence.
+
+### Append-only game-item authoring
+
+`vpx_plan_create_game_item` supports three initial default item types, flipper, bumper and kicker. Example:
+
+```json
+{"path":"MyTable.vpx","edit":{"expected_source_sha256":"<source SHA-256>","kind":"flipper","name":"NewFlipper","x":100.0,"y":200.0}}
+```
+
+Positions are in stored VP units and the center must lie within the playfield bounds. Names are 1–31 ASCII characters, begin with a letter, and contain only letters, digits or underscores. Existing item/collection names are checked ignoring ASCII case. Script namespace collisions, placement overlap and runtime behavior are not verified. The pinned default VPin template is version 1072; the initial append implementation requires the source version to match and refuses inconsistent/missing/extra game-item slots or a locked table. A private minimal table is used to generate one deterministic item stream, not to reserialize the source. The manifest binds its exact bytes/hash, source fingerprint, expected count, kind, name and position. Use vpx_validate_game_item_plan to recompute.
+
+Apply the reviewed manifest with the existing local copy transaction CLI or opt-in vpx_apply_source_edit. Only the exact SEDT count field, appended GameItemN stream and recalculated MAC may change. Existing object streams, other GameData bytes including CODE, and unrelated streams are verified unchanged. Typed readback, AST parser gate, staging and source hash checks remain in force. Direct source writes retain mandatory backups and are reversible through vpx_restore_backup. Local transaction recovery includes item_append_matches_plan.
+
+This is initial append-only authoring, not a fully wired playable table generator: no material assignment, collection membership, event handler generation, object removal or automatic collision avoidance. Append plans are not yet supported in mixed batches; generate a fresh plan after each successful append. Current 63-tool CI and licensed real-table validation remain outstanding.

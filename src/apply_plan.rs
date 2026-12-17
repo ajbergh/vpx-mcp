@@ -1,4 +1,4 @@
-//! Operator-only copy publication. Never reachable through MCP tools or worker IPC.
+//! Verified copy publication; reused by explicitly enabled MCP source editing.
 //! Uses VPin's public GameData writer, with a strict raw stream comparison gate.
 use anyhow::{Context, Result, bail};
 use crate::{change_plan::{self, Fingerprint, Plan}, workspace::Workspace};

@@ -1,5 +1,5 @@
 //! One-shot native parser subprocess. A process boundary is not an OS sandbox.
-use crate::{asset_plan, property_plan, change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
+use crate::{item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Plan}, structured_audit::{self, AuditQuery}, object_properties, assets::{self, AssetQuery}, catalog::{self, ItemQuery}, native,
     references::{self, ReferenceQuery, UnifiedQuery}, script_analysis::{self, ScanQuery}, workspace::Workspace};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -25,10 +25,24 @@ pub enum NativeOp {
     InspectReplacement,
     PlanAsset { kind: asset_plan::Kind, edit: asset_plan::Edit },
     ValidateAssetPlan(asset_plan::Plan),
+    PlanTableProperty(table_plan::Edit),
+    ValidateTableProperty(table_plan::Plan),
+    PlanBatch(Vec<batch_plan::Operation>),
+    ValidateBatch(batch_plan::Plan),
+    ApplySource(source_write::Request),
+    ListBackups(backup::Query),
+    InspectBackup { backup_directory: String },
+    RestoreBackup(backup::RestoreRequest),
+    CompareNative { modified: String, query: semantic_diff::Query },
+    CompareNamed { modified: String, assets: bool, query: named_diff::Query },
+    CompareFields { modified: String, name: String, query: field_diff::Query },
+    PlanItemAppend(item_create::Edit),
+    ValidateItemAppend(item_create::Plan),
     Script { start: usize, limit: usize, query: Option<String> },
     FindItems(ItemQuery),
     GetItem { index: usize },
     ObjectProperties { index: usize },
+    EditableFields { index: usize },
     StructuredAudit(AuditQuery),
     Collections { start: usize, limit: usize },
     Members { index: usize, start: usize, limit: usize },
@@ -67,12 +81,16 @@ impl Worker {
     }
 
     pub async fn run<T: DeserializeOwned>(&self, path: String, op: NativeOp) -> Result<T> {
+        let writing = matches!(&op, NativeOp::ApplySource(_) | NativeOp::RestoreBackup(_));
         let request = serde_json::to_vec(&Request { path, op })?;
         if request.len() > MAX_REQUEST { bail!("Native worker request exceeds limit"); }
         let _permit = self.slots.try_acquire().context("Native inspection busy; retry later")?;
         let mut command = Command::new(&self.exe);
         command.arg("--native-worker");
-        let output = run_child(command, request, DEADLINE).await?;
+        let deadline = if writing { Duration::from_secs(600) } else { DEADLINE };
+        let output = run_child(command, request, deadline).await.map_err(|e| {
+            if writing { e.context("Source-write outcome may be unknown after interruption; inspect source and retained backups before any retry") } else { e }
+        })?;
         serde_json::from_slice(&output).context("Invalid native worker response")
     }
 }
@@ -146,10 +164,28 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::InspectReplacement => unreachable!(),
         NativeOp::PlanAsset { kind, edit } => serde_json::to_value(asset_plan::plan(&path, &request.path, kind, &edit)?)?,
         NativeOp::ValidateAssetPlan(plan) => serde_json::to_value(asset_plan::validate_plan(&path, &request.path, &plan)?)?,
+        NativeOp::PlanTableProperty(edit) => serde_json::to_value(table_plan::plan(&path, &request.path, &edit)?)?,
+        NativeOp::ValidateTableProperty(plan) => serde_json::to_value(table_plan::validate_plan(&path, &request.path, &plan)?)?,
+        NativeOp::PlanBatch(ops) => serde_json::to_value(batch_plan::plan(&path, &request.path, &ops)?)?,
+        NativeOp::ValidateBatch(plan) => serde_json::to_value(batch_plan::validate_plan(&path, &request.path, &plan)?)?,
+        NativeOp::ApplySource(req) => serde_json::to_value(source_write::apply_from_env(&root, &request.path, &req)?)?,
+        NativeOp::ListBackups(q) => serde_json::to_value(backup::list(&root,&request.path,&q)?)?,
+        NativeOp::InspectBackup { backup_directory } => serde_json::to_value(backup::inspect(&root,&request.path,&backup_directory)?)?,
+        NativeOp::RestoreBackup(req) => serde_json::to_value(backup::restore(&root,&request.path,&req)?)?,
+        NativeOp::CompareNative { modified, query } => serde_json::to_value(semantic_diff::compare(&path, &workspace.resolve(&modified)?, &query)?)?,
+        NativeOp::CompareFields { modified, name, query } => serde_json::to_value(field_diff::compare(&path, &workspace.resolve(&modified)?, &name, &query)?)?,
+        NativeOp::PlanItemAppend(edit) => serde_json::to_value(item_create::plan(&path,&request.path,&edit)?)?,
+        NativeOp::ValidateItemAppend(plan) => serde_json::to_value(item_create::validate_plan(&path,&request.path,&plan)?)?,
+        NativeOp::CompareNamed { modified, assets, query } => {
+            let kinds: &[named_diff::Kind] = if assets { &[named_diff::Kind::Image, named_diff::Kind::Sound] }
+                else { &[named_diff::Kind::Object] };
+            serde_json::to_value(named_diff::compare(&path, &workspace.resolve(&modified)?, kinds, &query)?)?
+        },
         NativeOp::Script { start, limit, query } => serde_json::to_value(native::script(&path, start, limit, query.as_deref())?)?,
         NativeOp::FindItems(q) => serde_json::to_value(catalog::find_items(&path, &q)?)?,
         NativeOp::GetItem { index } => serde_json::to_value(catalog::get_item(&path, index)?)?,
         NativeOp::ObjectProperties { index } => serde_json::to_value(object_properties::get(&path, index)?)?,
+        NativeOp::EditableFields { index } => serde_json::to_value(property_plan::editable_fields(&path,index)?)?,
         NativeOp::StructuredAudit(q) => serde_json::to_value(structured_audit::audit(&path, &q)?)?,
         NativeOp::Collections { start, limit } => serde_json::to_value(catalog::collections(&path, start, limit)?)?,
         NativeOp::Members { index, start, limit } => serde_json::to_value(catalog::members(&path, index, start, limit)?)?,

@@ -48,6 +48,47 @@ fn tag(p: Property) -> &'static [u8; 4] {
         Property::LightFadeSpeedDown => b"FASD",
         Property::KickerOrientation => b"KORI",
         Property::KickerScatter => b"KSCT",
+        Property::FlipperStartAngle => b"ANGS",
+        Property::FlipperEndAngle => b"ANGE",
+        Property::FlipperHeight => b"FHGT",
+        Property::FlipperReturn => b"FRTN",
+        Property::FlipperRampUp => b"RPUP",
+        Property::BumperHeightScale => b"HISC",
+        Property::BumperOrientation => b"ORIN",
+        Property::BumperRingSpeed => b"RISP",
+        Property::LightFalloffRadius => b"RADI",
+        Property::LightFalloffPower => b"FAPO",
+        Property::LightTransmissionScale => b"TRMS",
+        Property::LightDepthBias => b"LIDB",
+        Property::LightMeshRadius => b"BMSC",
+        Property::LightBulbHaloHeight => b"BHHI",
+        Property::KickerHitAccuracy => b"KHAC",
+        Property::PrimitiveRotationX => b"RTV0",
+        Property::PrimitiveRotationY => b"RTV1",
+        Property::PrimitiveRotationZ => b"RTV2",
+        Property::PrimitiveTranslationX => b"RTV3",
+        Property::PrimitiveTranslationY => b"RTV4",
+        Property::PrimitiveTranslationZ => b"RTV5",
+        Property::PrimitiveObjectRotationX => b"RTV6",
+        Property::PrimitiveObjectRotationY => b"RTV7",
+        Property::PrimitiveObjectRotationZ => b"RTV8",
+        Property::PrimitiveElasticity => b"ELAS",
+        Property::PrimitiveFriction => b"RFCT",
+        Property::PrimitiveDepthBias => b"PIDB",
+        Property::FlasherHeight => b"FHEI",
+        Property::FlasherRotationX => b"FROX",
+        Property::FlasherRotationY => b"FROY",
+        Property::FlasherRotationZ => b"FROZ",
+        Property::FlasherModulateVsAdd => b"MOVA",
+        Property::FlasherDepthBias => b"FLDB",
+        Property::FlasherPositionX => b"FLAX",
+        Property::FlasherPositionY => b"FLAY",
+        Property::PrimitivePositionX => b"VPOS",
+        Property::PrimitivePositionY => b"VPOS",
+        Property::PrimitivePositionZ => b"VPOS",
+        Property::PrimitiveSizeX => b"VSIZ",
+        Property::PrimitiveSizeY => b"VSIZ",
+        Property::PrimitiveSizeZ => b"VSIZ",
     }
 }
 
@@ -60,7 +101,19 @@ fn u32_at(data: &[u8], at: usize) -> Result<u32> {
 /// supported record has a four-byte size (tag + payload), then a four-byte tag.
 /// Do not search raw bytes for a tag: embedded strings and child records can
 /// contain identical bytes. Refuse noncanonical layouts rather than guessing.
-fn payload_offset(data: &[u8], wanted: &[u8; 4]) -> Result<usize> {
+fn component_layout(p: Property) -> (usize, usize) {
+    match p {
+        Property::PrimitivePositionX => (16, 0),
+        Property::PrimitivePositionY => (16, 4),
+        Property::PrimitivePositionZ => (16, 8),
+        Property::PrimitiveSizeX => (16, 0),
+        Property::PrimitiveSizeY => (16, 4),
+        Property::PrimitiveSizeZ => (16, 8),
+        _ => (4, 0),
+    }
+}
+
+fn payload_offset(data: &[u8], wanted: &[u8; 4], layout: (usize, usize)) -> Result<usize> {
     u32_at(data, 0)?;
     let mut at = 4usize;
     let mut found = None;
@@ -77,8 +130,8 @@ fn payload_offset(data: &[u8], wanted: &[u8; 4]) -> Result<usize> {
             return found.context("Property has no explicit supported BIFF record");
         }
         if record_tag == wanted {
-            if size != 8 || found.is_some() { bail!("Ambiguous or non-f32 property record"); }
-            found = Some(payload);
+            if size != 4 + layout.0 || found.is_some() || layout.1 + 4 > layout.0 { bail!("Ambiguous or incorrectly sized property record"); }
+            found = Some(payload + layout.1);
         }
         at = end;
     }
@@ -97,6 +150,18 @@ fn read_item(path: &Path, stream: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+pub(crate) fn read_item_at(path: &Path, index: usize) -> Result<Vec<u8>> {
+    read_item(path, &item_path(index))
+}
+
+pub(crate) fn check_record(raw: &[u8], property: Property, value: f32) -> Result<usize> {
+    let offset = payload_offset(raw, tag(property), component_layout(property))?;
+    if u32_at(raw, offset)? != value.to_bits() {
+        bail!("Raw f32 differs from stored typed value");
+    }
+    Ok(offset)
+}
+
 fn verify_identity(item: &gameitem::GameItemEnum, plan: &Plan, expected: f32) -> Result<()> {
     if item.name() != plan.item_name || item.type_name() != plan.item_type
         || item.is_locked() != Some(false) {
@@ -110,10 +175,7 @@ fn verify_identity(item: &gameitem::GameItemEnum, plan: &Plan, expected: f32) ->
 
 fn patched(original: &[u8], plan: &Plan) -> Result<Vec<u8>> {
     verify_identity(&gameitem::read(original)?, plan, plan.old_value)?;
-    let offset = payload_offset(original, tag(plan.property))?;
-    if u32_at(original, offset)? != plan.old_value.to_bits() {
-        bail!("Raw f32 differs from reviewed stored value");
-    }
+    let offset = check_record(original, plan.property, plan.old_value)?;
     let mut bytes = original.to_vec();
     bytes[offset..offset+4].copy_from_slice(&plan.new_value.to_le_bytes());
     verify_identity(&gameitem::read(&bytes)?, plan, plan.new_value)?;
@@ -195,7 +257,7 @@ pub(crate) fn apply(source_root: &Path, output_root: &Path, name: &str, plan: &P
 mod tests {
     use super::*;
     use crate::property_plan::Edit;
-    use vpin::vpx::gameitem::{GameItemEnum, flipper::Flipper, bumper::Bumper, light::Light, kicker::Kicker};
+    use vpin::vpx::gameitem::{GameItemEnum, flipper::Flipper, bumper::Bumper, light::Light, kicker::Kicker, primitive::Primitive, flasher::Flasher};
 
     fn fixture(root: &Path) -> Result<PathBuf> {
         let path = root.join("source.vpx");
@@ -214,8 +276,16 @@ mod tests {
         let mut kicker = Kicker::default();
         kicker.name = "Kicker1".into();
         kicker.is_locked = false;
+        let mut primitive = Primitive::default();
+        primitive.name = "Primitive1".into();
+        primitive.is_locked = false;
+        let mut flasher = Flasher::default();
+        flasher.name = "Flasher1".into();
+        flasher.is_locked = false;
+        flasher.pos_x = Some(10.0);
+        flasher.pos_y = Some(20.0);
         for item in [GameItemEnum::Flipper(flipper), GameItemEnum::Bumper(bumper),
-                     GameItemEnum::Light(light), GameItemEnum::Kicker(kicker)] {
+                     GameItemEnum::Light(light), GameItemEnum::Kicker(kicker), GameItemEnum::Primitive(Box::new(primitive)), GameItemEnum::Flasher(flasher)] {
             table.add_game_item(item);
         }
         table.set_script("Option Explicit\r\nConst Value = 1\r\n".into());
@@ -230,10 +300,12 @@ mod tests {
         let fp = change_plan::fingerprint(&path)?;
         let items = vpx::open(&path)?.read_gameitems()?;
         for (index, props) in [
-            (0, vec![Property::FlipperStrength, Property::FlipperMass, Property::FlipperElasticity, Property::FlipperFriction]),
-            (1, vec![Property::BumperForce, Property::BumperRadius, Property::BumperThreshold]),
-            (2, vec![Property::LightIntensity, Property::LightFadeSpeedUp, Property::LightFadeSpeedDown]),
-            (3, vec![Property::KickerRadius, Property::KickerOrientation, Property::KickerScatter]),
+            (0, vec![Property::FlipperStrength, Property::FlipperMass, Property::FlipperElasticity, Property::FlipperFriction, Property::FlipperStartAngle, Property::FlipperEndAngle, Property::FlipperHeight, Property::FlipperReturn, Property::FlipperRampUp]),
+            (1, vec![Property::BumperForce, Property::BumperRadius, Property::BumperThreshold, Property::BumperHeightScale, Property::BumperOrientation, Property::BumperRingSpeed]),
+            (2, vec![Property::LightIntensity, Property::LightFadeSpeedUp, Property::LightFadeSpeedDown, Property::LightFalloffRadius, Property::LightFalloffPower, Property::LightTransmissionScale, Property::LightDepthBias, Property::LightMeshRadius, Property::LightBulbHaloHeight]),
+            (3, vec![Property::KickerRadius, Property::KickerOrientation, Property::KickerScatter, Property::KickerHitAccuracy]),
+            (4, vec![Property::PrimitiveRotationX, Property::PrimitiveRotationY, Property::PrimitiveRotationZ, Property::PrimitiveTranslationX, Property::PrimitiveTranslationY, Property::PrimitiveTranslationZ, Property::PrimitiveObjectRotationX, Property::PrimitiveObjectRotationY, Property::PrimitiveObjectRotationZ, Property::PrimitiveElasticity, Property::PrimitiveFriction, Property::PrimitiveDepthBias, Property::PrimitivePositionX, Property::PrimitivePositionY, Property::PrimitivePositionZ, Property::PrimitiveSizeX, Property::PrimitiveSizeY, Property::PrimitiveSizeZ]),
+            (5, vec![Property::FlasherHeight, Property::FlasherRotationX, Property::FlasherRotationY, Property::FlasherRotationZ, Property::FlasherModulateVsAdd, Property::FlasherDepthBias, Property::FlasherPositionX, Property::FlasherPositionY]),
         ] {
             for property in props {
                 let old = property.read(&items[index])?;
@@ -243,7 +315,7 @@ mod tests {
                     index, expected_name: items[index].name().into(), property, expected_value: old, new_value: new })?;
                 let raw = read_item(&path, &item_path(index))?;
                 let changed = patched(&raw, &plan)?;
-                let offset = payload_offset(&raw, tag(property))?;
+                let offset = payload_offset(&raw, tag(property), component_layout(property))?;
                 assert_eq!(raw.len(), changed.len());
                 assert_eq!(raw[..offset], changed[..offset]);
                 assert_eq!(raw[offset+4..], changed[offset+4..]);
@@ -285,13 +357,13 @@ mod tests {
         raw.extend_from_slice(&record);
         raw.extend_from_slice(&record);
         raw.extend_from_slice(&end);
-        assert!(payload_offset(&raw, b"STRG").is_err());
-        assert!(payload_offset(&raw, b"FORC").is_err());
+        assert!(payload_offset(&raw, b"STRG", (4, 0)).is_err());
+        assert!(payload_offset(&raw, b"FORC", (4, 0)).is_err());
         raw.truncate(raw.len()-1);
-        assert!(payload_offset(&raw, b"STRG").is_err());
+        assert!(payload_offset(&raw, b"STRG", (4, 0)).is_err());
         let mut nested = vec![0,0,0,0,16,0,0,0,b'N',b'A',b'M',b'E'];
         nested.extend_from_slice(&record);
         nested.extend_from_slice(&end);
-        assert!(payload_offset(&nested, b"STRG").is_err());
+        assert!(payload_offset(&nested, b"STRG", (4, 0)).is_err());
     }
 }

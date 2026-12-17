@@ -16,9 +16,106 @@ pub enum Property {
     BumperForce, BumperRadius, BumperThreshold,
     LightIntensity, LightFadeSpeedUp, LightFadeSpeedDown,
     KickerRadius, KickerOrientation, KickerScatter,
+    FlipperStartAngle,
+    FlipperEndAngle,
+    FlipperHeight,
+    FlipperReturn,
+    FlipperRampUp,
+    BumperHeightScale,
+    BumperOrientation,
+    BumperRingSpeed,
+    LightFalloffRadius,
+    LightFalloffPower,
+    LightTransmissionScale,
+    LightDepthBias,
+    LightMeshRadius,
+    LightBulbHaloHeight,
+    KickerHitAccuracy,
+    PrimitiveRotationX,
+    PrimitiveRotationY,
+    PrimitiveRotationZ,
+    PrimitiveTranslationX,
+    PrimitiveTranslationY,
+    PrimitiveTranslationZ,
+    PrimitiveObjectRotationX,
+    PrimitiveObjectRotationY,
+    PrimitiveObjectRotationZ,
+    PrimitiveElasticity,
+    PrimitiveFriction,
+    PrimitiveDepthBias,
+    FlasherHeight,
+    FlasherRotationX,
+    FlasherRotationY,
+    FlasherRotationZ,
+    FlasherModulateVsAdd,
+    FlasherDepthBias,
+    FlasherPositionX,
+    FlasherPositionY,
+    PrimitivePositionX,
+    PrimitivePositionY,
+    PrimitivePositionZ,
+    PrimitiveSizeX,
+    PrimitiveSizeY,
+    PrimitiveSizeZ,
 }
 
 impl Property {
+    const ALL: [Self; 54] = [
+        Self::FlipperStrength,
+        Self::FlipperMass,
+        Self::FlipperElasticity,
+        Self::FlipperFriction,
+        Self::BumperForce,
+        Self::BumperRadius,
+        Self::BumperThreshold,
+        Self::LightIntensity,
+        Self::LightFadeSpeedUp,
+        Self::LightFadeSpeedDown,
+        Self::KickerRadius,
+        Self::KickerOrientation,
+        Self::KickerScatter,
+        Self::FlipperStartAngle,
+        Self::FlipperEndAngle,
+        Self::FlipperHeight,
+        Self::FlipperReturn,
+        Self::FlipperRampUp,
+        Self::BumperHeightScale,
+        Self::BumperOrientation,
+        Self::BumperRingSpeed,
+        Self::LightFalloffRadius,
+        Self::LightFalloffPower,
+        Self::LightTransmissionScale,
+        Self::LightDepthBias,
+        Self::LightMeshRadius,
+        Self::LightBulbHaloHeight,
+        Self::KickerHitAccuracy,
+        Self::PrimitiveRotationX,
+        Self::PrimitiveRotationY,
+        Self::PrimitiveRotationZ,
+        Self::PrimitiveTranslationX,
+        Self::PrimitiveTranslationY,
+        Self::PrimitiveTranslationZ,
+        Self::PrimitiveObjectRotationX,
+        Self::PrimitiveObjectRotationY,
+        Self::PrimitiveObjectRotationZ,
+        Self::PrimitiveElasticity,
+        Self::PrimitiveFriction,
+        Self::PrimitiveDepthBias,
+        Self::FlasherHeight,
+        Self::FlasherRotationX,
+        Self::FlasherRotationY,
+        Self::FlasherRotationZ,
+        Self::FlasherModulateVsAdd,
+        Self::FlasherDepthBias,
+        Self::FlasherPositionX,
+        Self::FlasherPositionY,
+        Self::PrimitivePositionX,
+        Self::PrimitivePositionY,
+        Self::PrimitivePositionZ,
+        Self::PrimitiveSizeX,
+        Self::PrimitiveSizeY,
+        Self::PrimitiveSizeZ,
+    ];
     pub(crate) fn bounds(self) -> (f32, f32) {
         match self {
             Self::FlipperMass => (0.01, 100.0),
@@ -28,6 +125,47 @@ impl Property {
             Self::KickerOrientation => (-360.0, 360.0),
             Self::KickerScatter => (0.0, 360.0),
             Self::BumperThreshold => (0.0, 10000.0),
+            Self::FlipperStartAngle => (-360.00, 360.00),
+            Self::FlipperEndAngle => (-360.00, 360.00),
+            Self::FlipperHeight => (0.00, 1000.00),
+            Self::FlipperReturn => (0.00, 1.00),
+            Self::FlipperRampUp => (0.00, 100000.00),
+            Self::BumperHeightScale => (0.01, 1000.00),
+            Self::BumperOrientation => (-360.00, 360.00),
+            Self::BumperRingSpeed => (0.00, 10000.00),
+            Self::LightFalloffRadius => (0.10, 10000.00),
+            Self::LightFalloffPower => (0.00, 100.00),
+            Self::LightTransmissionScale => (0.00, 100.00),
+            Self::LightDepthBias => (-10000.00, 10000.00),
+            Self::LightMeshRadius => (0.00, 1000.00),
+            Self::LightBulbHaloHeight => (0.00, 10000.00),
+            Self::KickerHitAccuracy => (0.00, 1.00),
+            Self::PrimitiveRotationX => (-360.00, 360.00),
+            Self::PrimitiveRotationY => (-360.00, 360.00),
+            Self::PrimitiveRotationZ => (-360.00, 360.00),
+            Self::PrimitiveTranslationX => (-100000.00, 100000.00),
+            Self::PrimitiveTranslationY => (-100000.00, 100000.00),
+            Self::PrimitiveTranslationZ => (-100000.00, 100000.00),
+            Self::PrimitiveObjectRotationX => (-360.00, 360.00),
+            Self::PrimitiveObjectRotationY => (-360.00, 360.00),
+            Self::PrimitiveObjectRotationZ => (-360.00, 360.00),
+            Self::PrimitiveElasticity => (0.00, 2.00),
+            Self::PrimitiveFriction => (0.00, 1.00),
+            Self::PrimitiveDepthBias => (-10000.00, 10000.00),
+            Self::FlasherHeight => (-10000.00, 10000.00),
+            Self::FlasherRotationX => (-360.00, 360.00),
+            Self::FlasherRotationY => (-360.00, 360.00),
+            Self::FlasherRotationZ => (-360.00, 360.00),
+            Self::FlasherModulateVsAdd => (0.00, 1.00),
+            Self::FlasherDepthBias => (-10000.00, 10000.00),
+            Self::FlasherPositionX => (-100000.00, 100000.00),
+            Self::FlasherPositionY => (-100000.00, 100000.00),
+            Self::PrimitivePositionX => (-100000.00, 100000.00),
+            Self::PrimitivePositionY => (-100000.00, 100000.00),
+            Self::PrimitivePositionZ => (-100000.00, 100000.00),
+            Self::PrimitiveSizeX => (0.01, 100000.00),
+            Self::PrimitiveSizeY => (0.01, 100000.00),
+            Self::PrimitiveSizeZ => (0.01, 100000.00),
             _ => (0.0, 100000.0),
         }
     }
@@ -47,6 +185,47 @@ impl Property {
             (Self::KickerRadius, GameItemEnum::Kicker(v)) => v.radius,
             (Self::KickerOrientation, GameItemEnum::Kicker(v)) => v.orientation,
             (Self::KickerScatter, GameItemEnum::Kicker(v)) => v.scatter,
+            (Self::FlipperStartAngle, GameItemEnum::Flipper(v)) => v.start_angle,
+            (Self::FlipperEndAngle, GameItemEnum::Flipper(v)) => v.end_angle,
+            (Self::FlipperHeight, GameItemEnum::Flipper(v)) => v.height,
+            (Self::FlipperReturn, GameItemEnum::Flipper(v)) => v.return_,
+            (Self::FlipperRampUp, GameItemEnum::Flipper(v)) => v.ramp_up,
+            (Self::BumperHeightScale, GameItemEnum::Bumper(v)) => v.height_scale,
+            (Self::BumperOrientation, GameItemEnum::Bumper(v)) => v.orientation,
+            (Self::BumperRingSpeed, GameItemEnum::Bumper(v)) => v.ring_speed,
+            (Self::LightFalloffRadius, GameItemEnum::Light(v)) => v.falloff_radius,
+            (Self::LightFalloffPower, GameItemEnum::Light(v)) => v.falloff_power,
+            (Self::LightTransmissionScale, GameItemEnum::Light(v)) => v.transmission_scale,
+            (Self::LightDepthBias, GameItemEnum::Light(v)) => v.depth_bias,
+            (Self::LightMeshRadius, GameItemEnum::Light(v)) => v.mesh_radius,
+            (Self::LightBulbHaloHeight, GameItemEnum::Light(v)) => v.bulb_halo_height,
+            (Self::KickerHitAccuracy, GameItemEnum::Kicker(v)) => v.hit_accuracy,
+            (Self::PrimitiveRotationX, GameItemEnum::Primitive(v)) => v.rot_and_tra[0],
+            (Self::PrimitiveRotationY, GameItemEnum::Primitive(v)) => v.rot_and_tra[1],
+            (Self::PrimitiveRotationZ, GameItemEnum::Primitive(v)) => v.rot_and_tra[2],
+            (Self::PrimitiveTranslationX, GameItemEnum::Primitive(v)) => v.rot_and_tra[3],
+            (Self::PrimitiveTranslationY, GameItemEnum::Primitive(v)) => v.rot_and_tra[4],
+            (Self::PrimitiveTranslationZ, GameItemEnum::Primitive(v)) => v.rot_and_tra[5],
+            (Self::PrimitiveObjectRotationX, GameItemEnum::Primitive(v)) => v.rot_and_tra[6],
+            (Self::PrimitiveObjectRotationY, GameItemEnum::Primitive(v)) => v.rot_and_tra[7],
+            (Self::PrimitiveObjectRotationZ, GameItemEnum::Primitive(v)) => v.rot_and_tra[8],
+            (Self::PrimitiveElasticity, GameItemEnum::Primitive(v)) => v.elasticity,
+            (Self::PrimitiveFriction, GameItemEnum::Primitive(v)) => v.friction,
+            (Self::PrimitiveDepthBias, GameItemEnum::Primitive(v)) => v.depth_bias,
+            (Self::FlasherHeight, GameItemEnum::Flasher(v)) => v.height,
+            (Self::FlasherRotationX, GameItemEnum::Flasher(v)) => v.rot_x,
+            (Self::FlasherRotationY, GameItemEnum::Flasher(v)) => v.rot_y,
+            (Self::FlasherRotationZ, GameItemEnum::Flasher(v)) => v.rot_z,
+            (Self::FlasherModulateVsAdd, GameItemEnum::Flasher(v)) => v.modulate_vs_add,
+            (Self::FlasherDepthBias, GameItemEnum::Flasher(v)) => v.depth_bias,
+            (Self::FlasherPositionX, GameItemEnum::Flasher(v)) => v.pos_x.context("Stored position absent")?,
+            (Self::FlasherPositionY, GameItemEnum::Flasher(v)) => v.pos_y.context("Stored position absent")?,
+            (Self::PrimitivePositionX, GameItemEnum::Primitive(v)) => v.position.x,
+            (Self::PrimitivePositionY, GameItemEnum::Primitive(v)) => v.position.y,
+            (Self::PrimitivePositionZ, GameItemEnum::Primitive(v)) => v.position.z,
+            (Self::PrimitiveSizeX, GameItemEnum::Primitive(v)) => v.size.x,
+            (Self::PrimitiveSizeY, GameItemEnum::Primitive(v)) => v.size.y,
+            (Self::PrimitiveSizeZ, GameItemEnum::Primitive(v)) => v.size.z,
             _ => bail!("Property is not supported for this game-item type"),
         };
         if !value.is_finite() { bail!("Stored property is not finite"); }
@@ -115,9 +294,10 @@ pub fn plan(path: &Path, relative: &str, edit: &Edit) -> Result<Plan> {
     let items = file.read_gameitems()?;
     let item = items.get(edit.index).context("Game item index out of range")?;
     if item.name() != edit.expected_name { bail!("Stored item name does not match expected_name"); }
-    if item.is_locked() == Some(true) { bail!("Game item is editor-locked"); }
+    if item.is_locked() != Some(false) { bail!("Game item is editor-locked or lock state unavailable"); }
     let old = edit.property.read(item)?;
-    if old != edit.expected_value { bail!("Stored property differs from expected_value"); }
+    if old.to_bits() != edit.expected_value.to_bits() { bail!("Stored property differs from expected_value"); }
+    crate::apply_property::check_record(&crate::apply_property::read_item_at(path, edit.index)?, edit.property, old)?;
     let (min, max) = edit.property.bounds();
     let mut plan = Plan { schema_version: 1, plan_id: String::new(),
         operation: "preview_object_property_replace".into(), source_path: relative.into(),
@@ -147,6 +327,57 @@ pub fn validate_plan(path: &Path, relative: &str, supplied: &Plan) -> Result<cha
         apply_enabled: false })
 }
 
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct EditableField {
+    pub property: Property,
+    pub stored_value: f32,
+    pub policy_min: f32,
+    pub policy_max: f32,
+    pub explicit_record_verified: bool,
+    pub eligible_for_preview: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct EditableFields {
+    pub schema_version: u32,
+    pub source: Fingerprint,
+    pub index: usize,
+    pub item_name: String,
+    pub item_type: String,
+    pub table_locked: bool,
+    pub object_unlocked: bool,
+    pub fields: Vec<EditableField>,
+}
+
+/// Enumerate finite stored values, not a generic writable field dictionary.
+/// Missing optional values are not synthesized; raw record eligibility is
+/// checked separately from value presence.
+pub fn editable_fields(path: &Path, index: usize) -> Result<EditableFields> {
+    let source = change_plan::fingerprint(path)?;
+    let mut f = vpx::open(path)?;
+    let table_locked = f.read_gamedata()?.locked.unwrap_or(0) & 1 != 0;
+    let items = f.read_gameitems()?;
+    let item = items.get(index).context("Game item index out of range")?;
+    let raw = crate::apply_property::read_item_at(path, index)?;
+    let object_unlocked = item.is_locked() == Some(false);
+    let identity_usable = !item.name().is_empty() && item.name().len() <= 256 && !item.name().contains('\0');
+    let mut fields = Vec::new();
+    for property in Property::ALL {
+        if let Ok(stored_value) = property.read(item) {
+            let (policy_min, policy_max) = property.bounds();
+            let explicit_record_verified = crate::apply_property::check_record(&raw, property, stored_value).is_ok();
+            fields.push(EditableField { property, stored_value, policy_min, policy_max,
+                explicit_record_verified, eligible_for_preview: explicit_record_verified &&
+                    !table_locked && object_unlocked && identity_usable });
+        }
+    }
+    if change_plan::fingerprint(path)? != source { bail!("Source changed during inspection"); }
+    let mut end = item.name().len().min(256);
+    while !item.name().is_char_boundary(end) { end -= 1; }
+    Ok(EditableFields { schema_version: 1, source, index, item_name: item.name()[..end].into(),
+        item_type: item.type_name(), table_locked, object_unlocked, fields })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,6 +399,9 @@ mod tests {
         let mut edit = Edit { expected_source_sha256: before.sha256.clone(),
             index: 0, expected_name: "LeftFlipper".into(), property: Property::FlipperStrength,
             expected_value: 2200.0, new_value: 2400.0 };
+        let fields = editable_fields(&path, 0)?;
+        assert_eq!(fields.fields.len(), 9);
+        assert!(fields.fields.iter().all(|f| f.eligible_for_preview));
         let p = plan(&path, "source.vpx", &edit)?;
         assert_eq!(p.old_value, 2200.0);
         assert_eq!(p.new_value, 2400.0);

@@ -1,7 +1,7 @@
 //! Persistent, local-only operator approvals. Not authentication, not MCP IPC.
 //! Claim markers are intentionally never reused; interrupted work fails closed.
 use anyhow::{Context, Result, bail};
-use crate::{apply_plan, apply_property, property_plan, change_plan::{self, Fingerprint, Plan}, workspace::Workspace};
+use crate::{apply_item, item_create, apply_batch, batch_plan, apply_table, table_plan, apply_plan, apply_property, apply_asset, asset_plan, property_plan, change_plan::{self, Fingerprint, Plan}, workspace::Workspace};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{env, ffi::{OsStr, OsString}, fs::{self, File, OpenOptions}, io::{Read, Write},
     path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
@@ -13,27 +13,38 @@ const MAX_TTL: u64 = 3600;
 /// Preserve the original script manifest JSON shape for existing approvals.
 /// Both variants deny unknown fields; a property preview cannot be treated as
 /// a script plan, and the selected validator checks the operation discriminator.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(untagged)]
-enum ReviewedPlan {
+pub(crate) enum ReviewedPlan {
     Script(Plan),
     Property(property_plan::Plan),
+    Asset(asset_plan::Plan),
+    Table(table_plan::Plan),
+    Batch(batch_plan::Plan),
+    ItemAppend(item_create::Plan),
 }
 
 impl ReviewedPlan {
-    fn id(&self) -> &str {
-        match self { Self::Script(p) => &p.plan_id, Self::Property(p) => &p.plan_id }
+    pub(crate) fn id(&self) -> &str {
+        match self { Self::Script(p) => &p.plan_id, Self::Property(p) => &p.plan_id, Self::Asset(p) => &p.plan_id, Self::Table(p) => &p.plan_id, Self::Batch(p) => &p.plan_id, Self::ItemAppend(p) => &p.plan_id }
     }
-    fn path(&self) -> &str {
-        match self { Self::Script(p) => &p.source_path, Self::Property(p) => &p.source_path }
+    pub(crate) fn path(&self) -> &str {
+        match self { Self::Script(p) => &p.source_path, Self::Property(p) => &p.source_path, Self::Asset(p) => &p.source_path, Self::Table(p) => &p.source_path, Self::Batch(p) => &p.source_path, Self::ItemAppend(p) => &p.source_path }
     }
-    fn source(&self) -> &Fingerprint {
-        match self { Self::Script(p) => &p.source, Self::Property(p) => &p.source }
+    pub(crate) fn source(&self) -> &Fingerprint {
+        match self { Self::Script(p) => &p.source, Self::Property(p) => &p.source, Self::Asset(p) => &p.source, Self::Table(p) => &p.source, Self::Batch(p) => &p.source, Self::ItemAppend(p) => &p.source }
     }
-    fn validate(&self, source: &Path) -> Result<()> {
+    pub(crate) fn needs_assets(&self) -> bool {
+        match self { Self::Asset(_) => true, Self::Batch(p) => p.needs_assets(), _ => false }
+    }
+    pub(crate) fn validate(&self, source: &Path, assets: Option<&Path>) -> Result<()> {
         match self {
             Self::Script(p) => { change_plan::validate_plan(source, self.path(), p)?; }
             Self::Property(p) => { property_plan::validate_plan(source, self.path(), p)?; }
+            Self::Asset(p) => { asset_plan::validate_at(source, self.path(), assets.context("Asset root required")?, p)?; }
+            Self::Table(p) => { table_plan::validate_plan(source, self.path(), p)?; }
+            Self::Batch(p) => { batch_plan::validate_at(source, self.path(), p, assets)?; }
+            Self::ItemAppend(p) => { item_create::validate_plan(source,self.path(),p)?; }
         }
         Ok(())
     }
@@ -50,6 +61,8 @@ struct Approval {
     approved_at: u64,
     expires_at: u64,
     plan: ReviewedPlan,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    assets_root: Option<PathBuf>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -90,6 +103,10 @@ struct Inspection {
     mac_verified: Option<bool>,
     script_matches_plan: Option<bool>,
     property_matches_plan: Option<bool>,
+    asset_matches_plan: Option<bool>,
+    table_property_matches_plan: Option<bool>,
+    batch_matches_plan: Option<bool>,
+    item_append_matches_plan: Option<bool>,
     advisory: String,
 }
 
@@ -166,18 +183,29 @@ fn check_time(a: &Approval, time: u64) -> Result<()> {
 }
 
 fn approve(source_root: &Path, output_root: &Path, name: &str, plan: ReviewedPlan, ttl: u64) -> Result<Status> {
+    let configured = if plan.needs_assets() {
+        Some(asset_plan::configured_root()?)
+    } else { None };
+    approve_with_assets(source_root, output_root, name, plan, ttl, configured.as_deref())
+}
+
+fn approve_with_assets(source_root: &Path, output_root: &Path, name: &str, plan: ReviewedPlan,
+    ttl: u64, configured: Option<&Path>) -> Result<Status> {
     if !(1..=MAX_TTL).contains(&ttl) { bail!("Approval lifetime must be 1–3600 seconds"); }
     let source_root = dunce::canonicalize(source_root)?;
     let output_root = apply_plan::output_directory(&source_root, output_root)?;
     apply_plan::output_path(&output_root, name)?;
     let source = Workspace::new(&source_root)?.resolve(plan.path())?;
-    plan.validate(&source)?;
+    let assets_root = if plan.needs_assets() {
+        Some(apply_asset::asset_root(&source_root, &output_root, configured.context("Asset root required")?)?)
+    } else { None };
+    plan.validate(&source, assets_root.as_deref())?;
     let state = state_directory(&output_root, true)?;
     let temp = tempfile::Builder::new().prefix("txn-").rand_bytes(16).tempdir_in(&state)?;
     let id = temp.path().file_name().and_then(OsStr::to_str).context("Invalid transaction ID")?.to_owned();
     let approved_at = now()?;
     let approval = Approval { schema_version: 1, transaction_id: id, source_root,
-        output_root, output_name: name.into(), approved_at, expires_at: approved_at + ttl, plan };
+        output_root, output_name: name.into(), approved_at, expires_at: approved_at + ttl, plan, assets_root };
     persist_json(temp.path(), "approval.json", &approval)?;
     let _ = temp.keep();
     Ok(status_value(&approval, "approved", None))
@@ -195,6 +223,9 @@ fn load(source_root: &Path, output_root: &Path, id: &str) -> Result<(PathBuf, Ap
     if a.schema_version != 1 || a.transaction_id != id || a.source_root != source_root
         || a.output_root != output_root {
         bail!("Transaction does not match configured roots or schema");
+    }
+    if a.plan.needs_assets() != a.assets_root.is_some() {
+        bail!("Approval asset root does not match plan kind");
     }
     Ok((dir, a))
 }
@@ -230,6 +261,17 @@ fn claim(dir: &Path, action: &str) -> Result<()> {
 }
 
 fn apply_transaction(dir: &Path, a: &Approval) -> Result<Status> {
+    let configured = if a.plan.needs_assets() {
+        Some(asset_plan::configured_root()?)
+    } else { None };
+    apply_with_assets(dir, a, configured.as_deref())
+}
+
+fn apply_with_assets(dir: &Path, a: &Approval, configured: Option<&Path>) -> Result<Status> {
+    if let Some(approved) = &a.assets_root {
+        let actual = apply_asset::asset_root(&a.source_root, &a.output_root, configured.context("Asset root required")?)?;
+        if &actual != approved { bail!("Configured asset root differs from approval"); }
+    }
     check_time(a, now()?)?;
     claim(dir, "apply")?;
     let before_publish = |output: &Fingerprint| {
@@ -238,12 +280,7 @@ fn apply_transaction(dir: &Path, a: &Approval) -> Result<Status> {
             transaction_id: a.transaction_id.clone(), plan_id: a.plan.id().to_owned(), output: output.clone() })?;
         check_time(a, now()?)
     };
-    let result = match &a.plan {
-        ReviewedPlan::Script(p) => apply_plan::apply(&a.source_root, &a.output_root, &a.output_name, p, before_publish)
-            .and_then(|r| Ok(serde_json::to_value(r)?)),
-        ReviewedPlan::Property(p) => apply_property::apply(&a.source_root, &a.output_root, &a.output_name, p, before_publish)
-            .and_then(|r| Ok(serde_json::to_value(r)?)),
-    };
+    let result = apply_reviewed(&a.plan, &a.source_root, &a.output_root, a.assets_root.as_deref(), &a.output_name, before_publish);
     match result {
         Ok(receipt) => {
             persist_json(dir, "outcome.json", &Outcome { status: "published".into(),
@@ -257,6 +294,26 @@ fn apply_transaction(dir: &Path, a: &Approval) -> Result<Status> {
                 .context("Apply failed and outcome could not be persisted; inspect transaction")?;
             Err(error)
         }
+    }
+}
+
+/// Shared copy-only publication engine. Source overwrite, if explicitly enabled,
+/// is a separate final publication operation and never performed here.
+pub(crate) fn apply_reviewed(plan: &ReviewedPlan, source_root: &Path, output_root: &Path,
+    assets: Option<&Path>, name: &str, before_publish: impl FnOnce(&Fingerprint) -> Result<()>) -> Result<serde_json::Value> {
+    match plan {
+        ReviewedPlan::Script(p) => apply_plan::apply(source_root, output_root, name, p, before_publish)
+            .and_then(|r| Ok(serde_json::to_value(r)?)),
+        ReviewedPlan::Property(p) => apply_property::apply(source_root, output_root, name, p, before_publish)
+            .and_then(|r| Ok(serde_json::to_value(r)?)),
+        ReviewedPlan::Asset(p) => apply_asset::apply(source_root, output_root, assets.context("Approved asset root missing")?, name, p, before_publish)
+            .and_then(|r| Ok(serde_json::to_value(r)?)),
+        ReviewedPlan::Table(p) => apply_table::apply(source_root, output_root, name, p, before_publish)
+            .and_then(|r| Ok(serde_json::to_value(r)?)),
+        ReviewedPlan::Batch(p) => apply_batch::apply(source_root, output_root, assets, name, p, before_publish)
+            .and_then(|r| Ok(serde_json::to_value(r)?)),
+        ReviewedPlan::ItemAppend(p) => apply_item::apply(source_root,output_root,name,p,before_publish)
+            .and_then(|r| Ok(serde_json::to_value(r)?)),
     }
 }
 
@@ -287,7 +344,7 @@ fn inspect(dir: &Path, a: &Approval) -> Result<Inspection> {
         recorded_status: recorded.status, source_matches_approved: source_matches,
         output_status: "missing".into(), output: None,
         matches_prepublication_candidate: None, matches_recorded_receipt: None,
-        mac_verified: None, script_matches_plan: None, property_matches_plan: None,
+        mac_verified: None, script_matches_plan: None, property_matches_plan: None, asset_matches_plan: None, table_property_matches_plan: None, batch_matches_plan: None, item_append_matches_plan: None,
         advisory: "Inspection only; never replay a consumed transaction. Retain state records.".into() };
     match fs::symlink_metadata(&target) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(report),
@@ -317,6 +374,10 @@ fn inspect(dir: &Path, a: &Approval) -> Result<Inspection> {
                     && d.code.string.len() == p.proposed_script_bytes);
         }
         ReviewedPlan::Property(p) => { report.property_matches_plan = apply_property::matches_plan(&resolved, p).ok(); }
+        ReviewedPlan::Asset(p) => { report.asset_matches_plan = apply_asset::matches_plan(&resolved, p).ok(); }
+        ReviewedPlan::Table(p) => { report.table_property_matches_plan = apply_table::matches_plan(&resolved, p).ok(); }
+        ReviewedPlan::Batch(p) => { report.batch_matches_plan = apply_batch::matches_plan(&resolved, p).ok(); }
+        ReviewedPlan::ItemAppend(p) => { report.item_append_matches_plan = apply_item::matches_plan(&resolved,p).ok(); }
     }
     if change_plan::fingerprint(&resolved).ok().as_ref() != Some(&fp) {
         report.output_status = "changed_during_inspection".into();
@@ -325,12 +386,16 @@ fn inspect(dir: &Path, a: &Approval) -> Result<Inspection> {
         report.mac_verified = None;
         report.script_matches_plan = None;
         report.property_matches_plan = None;
+        report.asset_matches_plan = None;
+        report.table_property_matches_plan = None;
+        report.batch_matches_plan = None;
+        report.item_append_matches_plan = None;
         return Ok(report);
     }
     report.output_status = "present".into();
     report.output = Some(fp);
     if report.matches_prepublication_candidate == Some(true) && report.mac_verified == Some(true)
-        && (report.script_matches_plan == Some(true) || report.property_matches_plan == Some(true)) {
+        && (report.script_matches_plan == Some(true) || report.property_matches_plan == Some(true) || report.asset_matches_plan == Some(true) || report.table_property_matches_plan == Some(true) || report.batch_matches_plan == Some(true) || report.item_append_matches_plan == Some(true)) {
         report.advisory = "Destination matches prepublication candidate; this is evidence, not a recovered receipt or proof of publication by this transaction.".into();
     }
     Ok(report)
@@ -500,6 +565,167 @@ mod tests {
         assert_eq!(evidence.matches_recorded_receipt, Some(true));
         assert!(apply_transaction(&dir, &a).is_err());
         assert_eq!(change_plan::fingerprint(&path)?, fp);
+        Ok(())
+    }
+
+    fn asset_fixture(source: &Path, assets: &Path) -> Result<(asset_plan::Plan, asset_plan::Plan)> {
+        use image::{DynamicImage, RgbImage, Rgb, ImageFormat};
+        use std::io::Cursor;
+        use vpin::vpx::{image::ImageData, pinbinary::PinBinary, sound::{SoundData, WaveForm, OutputTarget}};
+        fn png(v: u8) -> Result<Vec<u8>> {
+            let mut out = Cursor::new(Vec::new());
+            DynamicImage::ImageRgb8(RgbImage::from_pixel(2,2,Rgb([v,0,0]))).write_to(&mut out,ImageFormat::Png)?;
+            Ok(out.into_inner())
+        }
+        let path = source.join("source.vpx");
+        vpx::new_minimal_vpx(&path)?;
+        let mut table = vpx::read(&path)?;
+        table.add_or_replace_image(ImageData { name: "Texture".into(), path: "texture.png".into(),
+            width: 2, height: 2, jpeg: Some(PinBinary { name: "Texture".into(), internal_name: None,
+                path: "texture.png".into(), data: png(1)? }), ..Default::default() });
+        table.sounds.push(SoundData { name: "Bell".into(), path: "bell.wav".into(),
+            wave_form: WaveForm::default(), data: vec![0,0,1,0], internal_name: String::new(),
+            fade: -10, volume: 20, balance: 5, output_target: OutputTarget::Backglass });
+        table.gamedata.sounds_size = 1;
+        vpx::write(&path,&table)?;
+        fs::write(assets.join("new.png"), png(200)?)?;
+        let mut wav = b"RIFF".to_vec();
+        wav.extend(42u32.to_le_bytes()); wav.extend(b"WAVEfmt "); wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes()); wav.extend(1u16.to_le_bytes()); wav.extend(44100u32.to_le_bytes());
+        wav.extend(88200u32.to_le_bytes()); wav.extend(2u16.to_le_bytes()); wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data"); wav.extend(6u32.to_le_bytes()); wav.extend([2,0,3,0,4,0]);
+        fs::write(assets.join("new.wav"),wav)?;
+        let source = change_plan::fingerprint(&path)?;
+        let plan = |name: &str, replacement: &str, kind| -> Result<asset_plan::Plan> {
+            asset_plan::plan_at(&path,"source.vpx",assets,kind,&asset_plan::Edit {
+                expected_source_sha256: source.sha256.clone(), index: 0, expected_name: name.into(),
+                replacement_path: replacement.into(),
+                expected_replacement_sha256: change_plan::fingerprint(&assets.join(replacement))?.sha256 })
+        };
+        Ok((plan("Texture","new.png",asset_plan::Kind::Image)?,plan("Bell","new.wav",asset_plan::Kind::Sound)?))
+    }
+
+    #[test]
+    fn asset_transactions_preserve_source_and_bind_replacement_and_root() -> Result<()> {
+        let source = tempfile::tempdir()?;
+        let output = tempfile::tempdir()?;
+        let assets = tempfile::tempdir()?;
+        let other = tempfile::tempdir()?;
+        let (image,sound) = asset_fixture(source.path(),assets.path())?;
+        let before = image.source.clone();
+        for (p,name) in [(image,"image.vpx"),(sound.clone(),"sound.vpx")] {
+            let decoded: ReviewedPlan = serde_json::from_slice(&serde_json::to_vec(&p)?)?;
+            assert!(matches!(&decoded,ReviewedPlan::Asset(_)));
+            let approval = approve_with_assets(source.path(),output.path(),name,decoded,60,Some(assets.path()))?;
+            let (dir,a) = load(source.path(),output.path(),&approval.transaction_id)?;
+            assert!(apply_with_assets(&dir,&a,Some(other.path())).is_err());
+            assert_eq!(status(&dir,&a)?.status,"approved");
+            let result = apply_with_assets(&dir,&a,Some(assets.path()))?;
+            assert_eq!(result.status,"published");
+            let receipt = result.receipt.context("Missing asset receipt")?;
+            assert_eq!(receipt["new_payload_sha256"],p.replacement.payload_sha256);
+            assert_eq!(receipt["gamedata_unchanged"],true);
+            let evidence = inspect(&dir,&a)?;
+            assert_eq!(evidence.asset_matches_plan,Some(true));
+            assert_eq!(evidence.matches_recorded_receipt,Some(true));
+            assert_eq!(evidence.matches_prepublication_candidate,Some(true));
+            assert!(apply_with_assets(&dir,&a,Some(assets.path())).is_err());
+            assert_eq!(change_plan::fingerprint(&source.path().join("source.vpx"))?,before);
+        }
+        let approved = approve_with_assets(source.path(),output.path(),"stale.vpx",
+            ReviewedPlan::Asset(sound),60,Some(assets.path()))?;
+        let (dir,a) = load(source.path(),output.path(),&approved.transaction_id)?;
+        fs::write(assets.path().join("new.wav"),b"changed")?;
+        assert!(apply_with_assets(&dir,&a,Some(assets.path())).is_err());
+        assert_eq!(status(&dir,&a)?.status,"failed");
+        assert!(!output.path().join("stale.vpx").exists());
+        assert_eq!(change_plan::fingerprint(&source.path().join("source.vpx"))?,before);
+        Ok(())
+    }
+
+    #[test]
+    fn global_property_uses_single_use_approval_and_recovery() -> Result<()> {
+        let source=tempfile::tempdir()?;
+        let output=tempfile::tempdir()?;
+        let script=fixture(source.path())?;
+        let path=source.path().join("source.vpx");
+        let old=vpx::open(&path)?.read_gamedata()?.friction;
+        let new=if old==0.25 {0.5} else {0.25};
+        let p=table_plan::plan(&path,"source.vpx",&table_plan::Edit{
+            expected_source_sha256:script.source.sha256.clone(),
+            property:table_plan::Property::Friction,expected_value:old,new_value:new})?;
+        let decoded:ReviewedPlan=serde_json::from_slice(&serde_json::to_vec(&p)?)?;
+        assert!(matches!(&decoded,ReviewedPlan::Table(_)));
+        let approved=approve(source.path(),output.path(),"global.vpx",decoded,60)?;
+        let (dir,a)=load(source.path(),output.path(),&approved.transaction_id)?;
+        let published=apply_transaction(&dir,&a)?;
+        assert_eq!(published.status,"published");
+        let report=inspect(&dir,&a)?;
+        assert_eq!(report.table_property_matches_plan,Some(true));
+        assert_eq!(report.matches_prepublication_candidate,Some(true));
+        assert_eq!(report.matches_recorded_receipt,Some(true));
+        assert_eq!(report.script_matches_plan,None);
+        assert!(apply_transaction(&dir,&a).is_err());
+        assert_eq!(change_plan::fingerprint(&path)?,script.source);
+        Ok(())
+    }
+
+    #[test]
+    fn mixed_batch_with_assets_uses_bound_root_and_single_claim() -> Result<()> {
+        let source=tempfile::tempdir()?;
+        let output=tempfile::tempdir()?;
+        let assets=tempfile::tempdir()?;
+        let other=tempfile::tempdir()?;
+        let (image,sound)=asset_fixture(source.path(),assets.path())?;
+        let path=source.path().join("source.vpx");
+        let before=change_plan::fingerprint(&path)?;
+        let old=vpx::open(&path)?.read_gamedata()?.friction;
+        let new=if old==0.25 {0.5} else {0.25};
+        let physics=table_plan::plan(&path,"source.vpx",&table_plan::Edit{
+            expected_source_sha256:before.sha256.clone(),property:table_plan::Property::Friction,
+            expected_value:old,new_value:new})?;
+        let p=batch_plan::plan_at(&path,"source.vpx",&[
+            batch_plan::Operation::Asset(image),batch_plan::Operation::TableProperty(physics),
+            batch_plan::Operation::Asset(sound)],Some(assets.path()))?;
+        let decoded:ReviewedPlan=serde_json::from_slice(&serde_json::to_vec(&p)?)?;
+        assert!(matches!(&decoded,ReviewedPlan::Batch(_)));
+        let approved=approve_with_assets(source.path(),output.path(),"batch.vpx",decoded,60,Some(assets.path()))?;
+        let (dir,a)=load(source.path(),output.path(),&approved.transaction_id)?;
+        assert!(apply_with_assets(&dir,&a,Some(other.path())).is_err());
+        assert_eq!(status(&dir,&a)?.status,"approved");
+        let published=apply_with_assets(&dir,&a,Some(assets.path()))?;
+        assert_eq!(published.status,"published");
+        let receipt=published.receipt.context("Missing batch receipt")?;
+        assert_eq!(receipt["steps"].as_array().context("Missing steps")?.len(),3);
+        assert_eq!(receipt["all_operations_readback"],true);
+        let report=inspect(&dir,&a)?;
+        assert_eq!(report.batch_matches_plan,Some(true));
+        assert_eq!(report.matches_recorded_receipt,Some(true));
+        assert!(apply_with_assets(&dir,&a,Some(assets.path())).is_err());
+        assert_eq!(change_plan::fingerprint(&path)?,before);
+        assert_eq!(fs::read_dir(output.path())?.count(),2);
+        Ok(())
+    }
+
+    #[test]
+    fn append_item_uses_existing_transaction_engine()->Result<()>{
+        let source=tempfile::tempdir()?;let output=tempfile::tempdir()?;
+        let path=source.path().join("source.vpx");
+        vpx::new_minimal_vpx(&path)?;
+        let before=change_plan::fingerprint(&path)?;
+        let p=item_create::plan(&path,"source.vpx",&item_create::Edit{
+            expected_source_sha256:before.sha256.clone(),kind:item_create::Kind::Kicker,
+            name:"NewKicker".into(),x:100.0,y:200.0})?;
+        let decoded:ReviewedPlan=serde_json::from_slice(&serde_json::to_vec(&p)?)?;
+        assert!(matches!(&decoded,ReviewedPlan::ItemAppend(_)));
+        let approved=approve(source.path(),output.path(),"append.vpx",decoded,60)?;
+        let (dir,a)=load(source.path(),output.path(),&approved.transaction_id)?;
+        assert_eq!(apply_transaction(&dir,&a)?.status,"published");
+        let evidence=inspect(&dir,&a)?;
+        assert_eq!(evidence.item_append_matches_plan,Some(true));
+        assert_eq!(evidence.matches_recorded_receipt,Some(true));
+        assert!(apply_transaction(&dir,&a).is_err());
+        assert_eq!(change_plan::fingerprint(&path)?,before);
         Ok(())
     }
 

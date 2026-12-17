@@ -57,6 +57,34 @@ impl Workspace {
         Ok(path)
     }
 
+    /// Source publication deliberately rejects aliases and reparse points.
+    /// This is not an adversarial filesystem race defense.
+    pub(crate) fn resolve_for_write(&self, input: &str) -> Result<PathBuf> {
+        let canonical = self.resolve(input)?;
+        let mut path = self.root.clone();
+        for part in Path::new(input).components() {
+            let Component::Normal(part) = part else { bail!("Invalid source path"); };
+            path.push(part);
+            let metadata = std::fs::symlink_metadata(&path)?;
+            if metadata.file_type().is_symlink() { bail!("Source write through symlink refused"); }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if metadata.file_attributes() & 0x400 != 0 { bail!("Source write through reparse point refused"); }
+            }
+        }
+        let metadata = std::fs::symlink_metadata(&canonical)?;
+        if !metadata.is_file() || metadata.permissions().readonly() {
+            bail!("Source must be a writable regular file");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if metadata.nlink() != 1 { bail!("Source write through hard-linked file refused"); }
+        }
+        Ok(canonical)
+    }
+
     pub fn list(&self, max_depth: usize, limit: usize) -> Result<TableList> {
         if !(1..=20).contains(&max_depth) || !(1..=1000).contains(&limit) {
             bail!("max_depth must be 1–20 and limit must be 1–1000");

@@ -49,6 +49,23 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 - Use plan/apply with user-reviewed change manifest, source SHA-256, expiring plan IDs, atomic output staging, verification and semantic diff. Refuse stale plans or target collisions. Preserve unknown data and original files.
 - Add opt-in image and sound replacements and game item changes, each with round-trip validation. Test backups and crash recovery. Never execute embedded VBScript in the MCP process.
 
+- PR #2 implements conservative raw image/PCM payload replacement, staged publication, dual-input hash verification, canonical asset-root binding, existing expiring local approval, typed readback and recovery evidence. Refuses hashed images, linked/bitmap images, malformed layouts, and mismatched metadata. Generated fixture tests exercise both asset transactions and stale/root mismatch rejection; MCP smoke covers positive media inspection and invalid files. No MCP write endpoint. Latest CI and licensed-table testing pending.
+
+- Added typed global table-property planning and validation (seven stored physics fields, exact expected f32 bits, finite policy bounds, slope ordering and explicit raw record check). Two new read-only MCP tools (49 total). Local single-use transaction can patch the exact four-byte GameData field, preserving script and all other bytes/streams, verify MAC and typed readback and expose global property recovery evidence. Generated unit tests and executable protocol tests; CI pending.
+- Added opt-in local copy-edit regression runner using temporary copies of three or more licensed/user-owned fixtures. Tests stored friction preview, approval, apply, candidate/receipt/MAC/readback and replay protection without runtime execution or original modifications; sanitized local report. Synthetic release smoke uses the same runner. Real-table execution outstanding.
+
+- Implemented ordered batch manifests and two read-only MCP tools (51 total), 2–8 operations/48 KiB, one source revision, unique target conflict detection, combined slope checks and full manifest revalidation. Local operator transactions apply each operation to verified private alternating copies, compare regenerated intent excluding only source identity and derived ID, check cumulative final readback, revalidate inputs and publish a single final output with no-clobber and ordered receipts. Batch approvals bind the asset root where applicable. Generated mixed-asset and script/global tests cover success, replay, duplicate targets and failure after an earlier successful private step. Single-copy optimization, real-table batch regression and complete latest CI remain outstanding.
+
+- Added explicit opt-in direct MCP source replacement (53 tools: 52 read-only, one destructive). Separate VPX_ENABLE_MCP_WRITES and VPX_ENABLE_SOURCE_WRITES flags, disjoint backup root, matching reviewed plan ID and explicit source-write confirmation. Source lock, path/alias policy, verified original backup, reuse of strict copy engines for all single-operation/batch plans, adjacent staged replacement, prepublication evidence and fingerprint rechecks. Read-only default and local copy CLI retained. Worker deadline 600s; unknown outcome/stale lock/manual recovery and filesystem race/metadata limitations documented. Generated source-write unit and release protocol tests. Latest CI and real-table tests pending.
+
+- Added native structured comparison (54 total tools): paginated exact non-MAC stream differences, selected decoded stored settings and script hashes/first differing line, input rehash. Slot-level evidence rather than stable semantic object identities; full named-object/asset diff remains planned. Generated fixture and MCP tests pending CI.
+
+- Added bounded backup catalog, root-bound evidence and timestamped history, original/candidate SHA-256 and MAC verification, source relation and guarded restore/redo via three MCP tools. Restore requires both write flags, explicit confirmation and exact current/candidate and original backup fingerprints, retains a new recovery record, and refuses legacy unbound or corrupted records. Missing-source recovery and arbitrary historical overwrite are not supported. Generated restore/redo, stale and corrupt backup tests; CI pending.
+- Added named object and image/sound comparisons using unique ASCII-case-insensitive catalog names and raw stream hashes. Added/removed/modified/moved-only/unchanged/ambiguous groups, bounded pagination, source rehash and duplicate refusal. 59 total MCP tools (57 read-only, two opt-in destructive). Field-level semantic changes and expanded property allowlist remain next. Latest CI and licensed real-table testing pending.
+
+- Expanded the numeric object allowlist from 13 to 54 properties (six item types), including primitive XYZ position/size/rotation/translation/object rotation and flasher geometry/rendering. Exact scalar or padded vector-component checks, preflight eligibility and vpx_get_editable_properties. Generated per-property byte-preservation tests. Added vpx_compare_object_fields for unique named objects with selected decoded fields, raw hashes and pagination; not full runtime equivalence.
+- Added initial append-only game-item authoring (flipper, bumper, kicker), two preview/validation tools, pinned version-1072 template generation, source/count/name/position checks and exact generated stream binding. Selectively patch SEDT and append GameItemN, preserving all existing streams/script; verify typed readback/MAC/AST and reuse local/source transaction engines and backup restoration. 63 tools total (61 read-only, two opt-in destructive). Generated and executable tests pending current CI. No mixed append batches, removal, auto-wiring or gameplay certification.
+
 ## Milestone 3 — Runtime and compatibility
 
 - Explicit permission for launching trusted Visual Pinball executables and capturing playfield images; use a controlled runtime, never auto-launch unknown scripts.
@@ -63,9 +80,9 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 ## Next development priorities
 
-1. Selective image and sound stream replacement through the existing local approval workflow, with exact metadata preservation, input fingerprints, typed readback and no-clobber publication.
+1. Validate the implemented selective image and sound stream replacement through the existing local approval workflow, with exact metadata preservation, input fingerprints, typed readback and no-clobber publication. Complete current cross-platform CI.
 2. Licensed real-table inspection and copy-edit regression; expand compatibility only when validated.
-3. Global table property editing and reviewed multi-operation transactions.
+3. Validate the implemented seven global table physics fields and local copy-edit regression. Validate reviewed multi-operation transactions with explicit conflict detection, private intermediate copies and one final publication. Optimize to a single staging copy only after strict cumulative preservation gates are established.
 4. Native table creation, asset insertion, and standalone distribution.
 
 ## Design principles
