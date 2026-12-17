@@ -115,3 +115,5 @@ Primitive mesh edits bind exact source and external OBJ fingerprints, use bounde
 Flasher structural authoring is restricted to ordinary playfield polygons with no display links or deprecated stored center records. Removal additionally checks other streams for name occurrences. Runtime rendering is not certified.
 
 Named surface edits require a unique exact unlocked wall destination or an explicit empty reference; all other reference policies remain unchanged. Wall dependency removal checks recognize these stored references. Runtime surface selection and collision height are not certified.
+
+Native mesh inspection bounds raw item reads, declared counts, inflation output and response pages; rejects nonfinite vertices, out-of-range indices and incomplete/mixed storage. Animation payloads are never inflated. Mesh inspection does not certify collision geometry.

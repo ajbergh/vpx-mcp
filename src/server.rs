@@ -311,6 +311,9 @@ struct ValidateMeshEditRequest {path:String,plan:crate::mesh_edit::Plan}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ControlPointPageRequest { path:String,index:usize,start:Option<usize>,limit:Option<usize> }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PrimitiveMeshQueryRequest {path:String,query:crate::mesh_inspect::Query}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -719,6 +722,11 @@ impl VpxServer {
     #[tool(description = "Read a bounded page of stored control points for walls, ramps, rubbers, triggers, lights or flashers. Returns coordinates, smoothing, texture/slingshot flags and source fingerprint; no generated mesh. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_get_control_points(&self, Parameters(req): Parameters<ControlPointPageRequest>) -> Result<Json<crate::geometry::PointPage>, ErrorData> {
         self.native_read(req.path, NativeOp::ControlPoints {index:req.index,start:req.start.unwrap_or(0),limit:req.limit.unwrap_or(64)}).await
+    }
+
+    #[tool(description = "Inspect an existing primitive base mesh by index and exact name; optional source hash and bounded vertex/triangle pages. Returns native bounds, hashes and index topology diagnostics. No animation decoding, export files or runtime validation. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_get_primitive_mesh(&self, Parameters(req): Parameters<PrimitiveMeshQueryRequest>) -> Result<Json<crate::mesh_inspect::Page>, ErrorData> {
+        self.native_read(req.path, NativeOp::InspectPrimitiveMesh(req.query)).await
     }
 
     #[tool(description = "Preview creating a wall polygon, flat ramp path, rubber loop, ordinary flasher polygon or invisible trigger polygon from bounded XY control points. Checks dimensions, playfield bounds and control segment intersections; no runtime mesh or gameplay certification. Validate with vpx_validate_game_item_plan. Read-only.", annotations(read_only_hint = true))]

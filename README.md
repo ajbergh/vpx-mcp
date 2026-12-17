@@ -4,7 +4,7 @@ Independent, general-purpose Model Context Protocol server for AI-assisted Visua
 
 ## Status
 
-The project implements 94 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+The project implements 95 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -650,3 +650,5 @@ Example mesh workflow: `vpx_inspect_mesh_asset` → `vpx_plan_primitive_mesh` �
 Ordinary playfield flashers now support geometry creation (`kind: flasher`, points, height, alpha, visible, smooth), point and topology edits, first-point anchored duplication and conservative tail removal. Display/DMD/backglass, linked and deprecated stored-center layouts are excluded. Six editable geometry types and thirteen creatable/duplicatable/removable types subject to existing gates. CI pending.
 
 The object reference planner now supports both flasher images and nine named surface fields (bumper, decal, flipper, gate, kicker, light, plunger, spinner, trigger). Surface assignment requires a unique exact unlocked wall with finite top height and stored points; clearing a surface is allowed. This is a stored-name check, not runtime height or containment certification. 30 reference fields, 169 combined editable object fields. CI pending.
+
+`vpx_get_primitive_mesh` inspects a stored primitive by `{path, query:{index,expected_name,expected_source_sha256?,part?,start?,limit?}}`. Omit part for summary, or use `vertices`/`triangles` with 1–256 rows. Supports bounded compressed and uncompressed base meshes, including 32-bit indices, up to 131,072 vertices and 100,000 triangles. Returns exact decoded-buffer hashes, local bounds, unused vertices, degeneracy, duplicate triangles, index boundary/nonmanifold edges and nonunit normal counts. Index topology is not welded across UV seams; animation frames are counted but not decoded. No runtime or collision certification. CI pending.

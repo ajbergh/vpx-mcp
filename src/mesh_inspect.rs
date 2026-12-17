@@ -1,0 +1,179 @@
+//! Bounded read-only inspection of native primitive base meshes.
+use anyhow::{Context,Result,bail};
+use schemars::JsonSchema;
+use serde::{Deserialize,Serialize};
+use std::{collections::{BTreeMap,BTreeSet},io::Read,path::Path};
+use vpin::vpx::{self,gameitem::GameItemEnum};
+use crate::{apply_property,change_plan::{self,Fingerprint}};
+const MAX_VERTICES:usize=131072;
+const MAX_TRIANGLES:usize=100000;
+#[derive(Debug,Clone,Copy,Serialize,Deserialize,JsonSchema)]
+#[serde(rename_all="snake_case")]
+pub enum Part{Vertices,Triangles}
+#[derive(Debug,Clone,Serialize,Deserialize,JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Query{
+    pub index:usize,
+    pub expected_name:String,
+    pub expected_source_sha256:Option<String>,
+    pub part:Option<Part>,
+    pub start:Option<usize>,
+    pub limit:Option<usize>,
+}
+#[derive(Debug,Serialize,Deserialize,JsonSchema)]
+pub struct Vertex{pub index:usize,pub position:[f32;3],pub normal:[f32;3],pub uv:[f32;2]}
+#[derive(Debug,Serialize,Deserialize,JsonSchema)]
+pub struct Triangle{pub index:usize,pub vertices:[u32;3]}
+#[derive(Debug,Serialize,Deserialize,JsonSchema)]
+pub struct Summary{
+    pub vertices:usize,pub triangles:usize,pub index_bytes_per_element:usize,
+    pub storage:String,pub animation_frames:usize,
+    pub vertex_bytes_sha256:String,pub index_bytes_sha256:String,
+    pub vpx_min:[f32;3],pub vpx_max:[f32;3],
+    pub unused_vertices:usize,pub degenerate_triangles:usize,pub duplicate_index_triangles:usize,
+    pub boundary_index_edges:usize,pub nonmanifold_index_edges:usize,pub nonunit_normals:usize,
+    pub topology_policy:String,
+}
+#[derive(Debug,Serialize,Deserialize,JsonSchema)]
+pub struct Page{
+    pub schema_version:u32,pub source:Fingerprint,pub index:usize,pub item_name:String,
+    pub use_3d_mesh:bool,pub summary:Option<Summary>,pub part:Option<Part>,
+    pub start:usize,pub next_start:Option<usize>,
+    pub vertices:Vec<Vertex>,pub triangles:Vec<Triangle>,
+}
+fn inflate(data:&[u8],declared:Option<u32>,expected:usize)->Result<Vec<u8>>{
+    if declared!=Some(u32::try_from(data.len())?){bail!("Compressed buffer length mismatch");}
+    let mut decoder=flate2::read::ZlibDecoder::new(data);
+    let mut bytes=Vec::new();
+    decoder.by_ref().take(expected as u64+1).read_to_end(&mut bytes)?;
+    if bytes.len()!=expected||decoder.total_in()!=data.len() as u64{bail!("Mesh inflation length or trailing bytes mismatch");}
+    Ok(bytes)
+}
+fn vertex(bytes:&[u8],index:usize)->Result<Vertex>{
+    let raw=bytes.get(index*32..index*32+32).context("Vertex outside buffer")?;
+    let mut f=[0f32;8];
+    for (i,b) in raw.chunks_exact(4).enumerate(){f[i]=f32::from_le_bytes(b.try_into()?);}
+    if f.iter().any(|x|!x.is_finite()){bail!("Nonfinite stored mesh vertex");}
+    Ok(Vertex{index,position:[f[0],f[1],f[2]],normal:[f[3],f[4],f[5]],uv:[f[6],f[7]]})
+}
+fn triangle(bytes:&[u8],stride:usize,index:usize,n:usize)->Result<Triangle>{
+    let raw=bytes.get(index*3*stride..(index+1)*3*stride).context("Triangle outside buffer")?;
+    let mut v=[0u32;3];
+    for (i,b) in raw.chunks_exact(stride).enumerate(){
+        v[i]=if stride==2{u16::from_le_bytes(b.try_into()?) as u32}else{u32::from_le_bytes(b.try_into()?)};
+        if v[i] as usize>=n{bail!("Stored mesh index outside vertex buffer");}
+    }
+    Ok(Triangle{index,vertices:v})
+}
+fn area2(a:[f32;3],b:[f32;3],c:[f32;3])->f64{
+    let u=std::array::from_fn::<_,3,_>(|i|b[i] as f64-a[i] as f64);
+    let v=std::array::from_fn::<_,3,_>(|i|c[i] as f64-a[i] as f64);
+    let cross=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+    cross.iter().map(|x|x*x).sum()
+}
+pub fn inspect(path:&Path,q:&Query)->Result<Page>{
+    let limit=q.limit.unwrap_or(64);let start=q.start.unwrap_or(0);
+    if !(1..=256).contains(&limit)||q.expected_name.is_empty()||q.expected_name.len()>256
+        ||(q.part.is_none()&&start!=0){bail!("Invalid mesh inspection query");}
+    let source=change_plan::fingerprint(path)?;
+    if q.expected_source_sha256.as_ref().is_some_and(|h|h!=&source.sha256){bail!("Source revision mismatch");}
+    if q.index>=vpx::open(path)?.read_gamedata()?.gameitems_size as usize{bail!("Item index out of range");}
+    let raw=apply_property::read_item_at(path,q.index)?;
+    let GameItemEnum::Primitive(p)=vpx::gameitem::read(&raw)? else{bail!("Target is not a primitive");};
+    if p.name!=q.expected_name{bail!("Primitive name mismatch");}
+    let mut page=Page{schema_version:1,source,index:q.index,item_name:p.name.clone(),
+        use_3d_mesh:p.use_3d_mesh,summary:None,part:q.part,start,next_start:None,vertices:vec![],triangles:vec![]};
+    let storage=match (&p.compressed_vertices_data,&p.compressed_indices_data,&p.vertices_data,&p.indices_data){
+        (None,None,None,None) if !p.use_3d_mesh&&p.num_vertices.is_none()&&p.num_indices.is_none()
+            &&p.compressed_vertices_len.is_none()&&p.compressed_indices_len.is_none()=>{
+            if start!=0{bail!("Built-in primitive has no embedded mesh");}
+            if change_plan::fingerprint(path)?!=page.source{bail!("Source changed during inspection");}
+            return Ok(page)
+        }
+        (Some(_),Some(_),None,None)=>"zlib",
+        (None,None,Some(_),Some(_)) if p.compressed_vertices_len.is_none()&&p.compressed_indices_len.is_none()=>"uncompressed",
+        _=>bail!("Incomplete or mixed native mesh storage"),
+    };
+    let n=p.num_vertices.context("Missing vertex count")? as usize;
+    let i=p.num_indices.context("Missing index count")? as usize;
+    if !(3..=MAX_VERTICES).contains(&n)||i<3||i%3!=0||i/3>MAX_TRIANGLES{bail!("Native mesh count outside inspection policy");}
+    let stride=if n>65535{4}else{2};
+    let (vbytes,ibytes)=if storage=="zlib"{
+        (inflate(p.compressed_vertices_data.as_ref().context("Missing vertices")?,p.compressed_vertices_len,n*32)?,
+         inflate(p.compressed_indices_data.as_ref().context("Missing indices")?,p.compressed_indices_len,i*stride)?)
+    }else{
+        let v=p.vertices_data.as_ref().context("Missing vertices")?;
+        let b=p.indices_data.as_ref().context("Missing indices")?;
+        if v.len()!=n*32||b.len()!=i*stride{bail!("Uncompressed mesh length mismatch");}
+        (v.clone(),b.clone())
+    };
+    let frames=match (&p.compressed_animation_vertices_data,&p.compressed_animation_vertices_len){
+        (None,None)=>0,
+        (Some(a),Some(b)) if a.len()==b.len()=>a.len(),
+        _=>bail!("Incomplete animation frame metadata"),
+    };
+    let mut verts=Vec::with_capacity(n);let mut min=[f32::INFINITY;3];let mut max=[f32::NEG_INFINITY;3];
+    let mut nonunit=0;
+    for k in 0..n{
+        let v=vertex(&vbytes,k)?;
+        for d in 0..3{min[d]=min[d].min(v.position[d]);max[d]=max[d].max(v.position[d]);}
+        let norm=v.normal.iter().map(|x|(*x as f64).powi(2)).sum::<f64>().sqrt();
+        if !(0.999..=1.001).contains(&norm){nonunit+=1;}
+        verts.push(v);
+    }
+    let mut used=vec![false;n];let mut faces=BTreeSet::new();let mut edges=BTreeMap::<(u32,u32),usize>::new();
+    let mut degenerate=0;let mut duplicates=0;
+    for k in 0..i/3{
+        let t=triangle(&ibytes,stride,k,n)?;
+        let [a,b,c]=t.vertices;
+        if area2(verts[a as usize].position,verts[b as usize].position,verts[c as usize].position)<=1e-16{degenerate+=1;}
+        let mut key=t.vertices;key.sort_unstable();if !faces.insert(key){duplicates+=1;}
+        for v in t.vertices{used[v as usize]=true;}
+        for (a,b) in [(a,b),(b,c),(c,a)]{if a!=b{*edges.entry((a.min(b),a.max(b))).or_default()+=1;}}
+    }
+    page.summary=Some(Summary{vertices:n,triangles:i/3,index_bytes_per_element:stride,storage:storage.into(),
+        animation_frames:frames,vertex_bytes_sha256:change_plan::sha(&vbytes),index_bytes_sha256:change_plan::sha(&ibytes),
+        vpx_min:min,vpx_max:max,unused_vertices:used.iter().filter(|v|!**v).count(),
+        degenerate_triangles:degenerate,duplicate_index_triangles:duplicates,
+        boundary_index_edges:edges.values().filter(|v|**v==1).count(),nonmanifold_index_edges:edges.values().filter(|v|**v>2).count(),
+        nonunit_normals:nonunit,topology_policy:"index_topology_not_welded_uv_seams_or_runtime_collision".into()});
+    if let Some(part)=q.part{
+        let count=match part{Part::Vertices=>n,Part::Triangles=>i/3};
+        if start>count{bail!("Mesh page start out of range");}
+        let end=start.saturating_add(limit).min(count);
+        match part{
+            Part::Vertices=>page.vertices=verts.into_iter().skip(start).take(end-start).collect(),
+            Part::Triangles=>{for k in start..end{page.triangles.push(triangle(&ibytes,stride,k,n)?);}}
+        }
+        page.next_start=(end<count).then_some(end);
+    }
+    if change_plan::fingerprint(path)?!=page.source{bail!("Source changed during inspection");}
+    Ok(page)
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn native_mesh_summary_and_pages_are_bounded_and_source_bound()->Result<()>{
+        let dir=tempfile::tempdir()?;let path=dir.path().join("source.vpx");
+        vpx::new_minimal_vpx(&path)?;let mut t=vpx::read(&path)?;
+        let mut p=vpx::gameitem::primitive::Primitive::default();p.name="Mesh".into();
+        p.use_3d_mesh=true;p.num_vertices=Some(4);p.num_indices=Some(3);
+        let mut v=Vec::new();
+        for (x,y) in [(0f32,0f32),(1.,0.),(0.,1.),(2.,2.)]{
+            for f in [x,y,0.,0.,0.,1.,0.,0.]{v.extend(f.to_le_bytes());}
+        }
+        p.vertices_data=Some(v);p.indices_data=Some(vec![0,0,1,0,2,0]);
+        t.add_game_item(GameItemEnum::Primitive(Box::new(p)));vpx::write(&path,&t)?;
+        let before=change_plan::fingerprint(&path)?;
+        let mut q=Query{index:0,expected_name:"Mesh".into(),expected_source_sha256:Some(before.sha256.clone()),
+            part:Some(Part::Vertices),start:Some(1),limit:Some(2)};
+        let page=inspect(&path,&q)?;let summary=page.summary.context("Missing summary")?;
+        assert_eq!(summary.vertices,4);assert_eq!(summary.unused_vertices,1);assert_eq!(summary.boundary_index_edges,3);
+        assert_eq!(summary.degenerate_triangles,0);assert_eq!(page.next_start,Some(3));assert_eq!(page.vertices[0].position,[1.,0.,0.]);
+        q.part=Some(Part::Triangles);q.start=Some(0);
+        assert_eq!(inspect(&path,&q)?.triangles[0].vertices,[0,1,2]);
+        q.limit=Some(257);assert!(inspect(&path,&q).is_err());
+        assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
+    }
+}
