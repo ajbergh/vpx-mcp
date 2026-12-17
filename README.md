@@ -628,3 +628,5 @@ The ordered step kinds are item_append, geometry_append, item_duplicate, item_re
 Sequence replay rejects malformed IDs, broken state-chain links, stale paths/revisions and oversize manifests before private simulation. Table size is capped at 512 MiB per stage and 2 GiB cumulative stage sizes (not measured I/O), with 32 MiB per reviewed media input. Evidence is bounded incrementally. These are conservative resource policies, not a security sandbox.
 
 Sequential authoring also supports reviewed image/sound replacement after earlier imports, and final exact script fragment replacement. All asset input fingerprints are checked before and after replay. Multiple tail removals are supported in descending current-slot order if each dependency gate passes; no arbitrary slot reindexing. CI pending.
+
+For the local approval workflow, sequences use the same persistent approval, single-claim apply, inspection and no-clobber publication mechanism as other plans. Inspection exposes `sequence_matches_plan` as logical stream-state evidence; a receipt/candidate fingerprint is independently checked and no interrupted transaction is automatically resumed.

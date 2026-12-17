@@ -801,6 +801,39 @@ mod tests {
     }
 
     #[test]
+    fn sequential_authoring_approval_replays_and_reports_recovery_evidence()->Result<()>{
+        use crate::sequence_plan::{self,Step};
+        let source=tempfile::tempdir()?;let output=tempfile::tempdir()?;
+        let path=source.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let before=change_plan::fingerprint(&path)?;let hash=before.sha256.clone();
+        let p=sequence_plan::plan_at(&path,"source.vpx",&sequence_plan::Edit{
+            expected_source_sha256:hash.clone(),steps:vec![
+                Step::ItemAppend(item_create::Edit{expected_source_sha256:hash.clone(),
+                    kind:item_create::Kind::Kicker,name:"NewKicker".into(),x:100.0,y:200.0}),
+                Step::Collection(crate::collection_edit::Edit{expected_source_sha256:hash.clone(),expected_collection:None,
+                    collection:crate::collection_edit::Spec{name:"Switches".into(),items:vec!["NewKicker".into()],
+                        fire_events:false,stop_single_events:false,group_elements:false}}),
+            ]},None)?;
+        let decoded:ReviewedPlan=serde_json::from_slice(&serde_json::to_vec(&p)?)?;
+        assert!(matches!(&decoded,ReviewedPlan::Sequence(_)));
+        let approved=approve(source.path(),output.path(),"sequence.vpx",decoded,60)?;
+        let (dir,a)=load(source.path(),output.path(),&approved.transaction_id)?;
+        assert_eq!(status(&dir,&a)?.status,"approved");
+        assert!(!output.path().join("sequence.vpx").exists());
+        let published=apply_transaction(&dir,&a)?;
+        assert_eq!(published.status,"published");
+        let receipt=published.receipt.context("Missing sequence receipt")?;
+        assert_eq!(receipt["final_state_sha256"],p.final_state_sha256);
+        assert_eq!(receipt["all_steps_verified"],true);
+        let report=inspect(&dir,&a)?;
+        assert_eq!(report.sequence_matches_plan,Some(true));
+        assert_eq!(report.matches_recorded_receipt,Some(true));
+        assert!(apply_transaction(&dir,&a).is_err());
+        assert_eq!(change_plan::fingerprint(&path)?,before);
+        Ok(())
+    }
+
+    #[test]
     fn append_item_uses_existing_transaction_engine()->Result<()>{
         let source=tempfile::tempdir()?;let output=tempfile::tempdir()?;
         let path=source.path().join("source.vpx");

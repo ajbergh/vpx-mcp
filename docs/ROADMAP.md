@@ -137,7 +137,7 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 ### PR #4 merged baseline
 
-- PR #4 squash merged into main at d5a0cbf15236eb8d571fb6a8e39a9225bc765993; PR CI run 50124569922 succeeded. Main post-merge CI was queued at PR #5 branch creation. Historical pending notes above refer to earlier revisions.
+- PR #4 squash merged into main at d5a0cbf15236eb8d571fb6a8e39a9225bc765993; PR CI run 50124569922 succeeded. Main post-merge CI run 50129221506 passed Linux and Windows, but macOS was cancelled; the macOS job was explicitly retried without source changes. Historical pending notes above refer to earlier revisions.
 
 ### PR #5 — dependency-aware autonomous authoring
 
@@ -145,6 +145,7 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 - Added generated end-to-end media/material/wall/texture and material assignment/collection/final-script regression, stale-media and early-script/order refusal, release MCP sequence preview/validate/tamper/source publication/restore coverage. CI pending.
 - Sequence replay hardening: preflight manifest ID/schema/path/revision and state-chain continuity, early size checks (512 MiB table, 32 MiB media), cumulative 2 GiB stage size and incremental evidence cap, explicit self-consistent chain tamper regression. CI pending.
 - Expanded sequence to 20 typed step kinds with image/sound replacement and final script fragment edit. Media input revalidation covers inserts and replacements, and generated regression checks import-then-replace plus multiple descending tail removals and wrong-order refusal. CI pending.
+- Local persistent approval regression: sequence manifest deserialization, approval without public output, single-claim application, final state/receipt recovery inspection and replay refusal. CI pending.
 - Next: single-copy structural optimization, broader light/topology/mesh support, licensed real-table regression and benchmarks.
 
 ### Remaining authoring milestones
