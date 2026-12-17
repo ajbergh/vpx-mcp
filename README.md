@@ -24,6 +24,10 @@ Written in Rust, it combines native [VPin](https://github.com/francisdb/vpin) pa
 
 This implementation exposes **103 MCP tools: 100 read-only and three opt-in write-capable tools**. See [capability and format matrix](docs/CAPABILITIES.md) and the [complete tool reference](docs/TOOL_REFERENCE.md).
 
+## Public beta
+
+The first public prerelease, `v0.1.0-beta.1`, is being prepared. When published, select the archive for your OS and CPU from [GitHub Releases](https://github.com/ajbergh/vpx-mcp/releases), verify its SHA-256 and follow the [beta installation guide](docs/BETA_INSTALL.md). VPXTool is installed separately. Source writes are experimental; use trusted disposable copies and leave writes disabled initially. Generated CI fixtures do not certify gameplay or universal table compatibility.
+
 ## Quick start
 
 Requirements: Git, current stable Rust (edition 2024), a compatible VPXTool executable, a local stdio-capable MCP client and a private directory containing trusted VPX copies. Windows, Linux and macOS are covered by CI. Python is needed only for the test harnesses; Node, Docker and WSL are not required by the server.
