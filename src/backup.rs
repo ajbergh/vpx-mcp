@@ -3,7 +3,7 @@
 use anyhow::{Context,Result,bail};
 use schemars::JsonSchema;
 use serde::{Deserialize,Serialize};
-use std::{fs::{self,File},io::Read,path::{Path,PathBuf}};
+use std::{fs::{self,File,OpenOptions},io::{Read,Write},path::{Path,PathBuf}};
 use crate::{change_plan::{self,Fingerprint},apply_plan,source_write,workspace::Workspace};
 
 const MAX_RECORD:u64=256*1024;
@@ -161,4 +161,92 @@ pub fn list(root:&Path,relative:&str,q:&Query)->Result<Page>{
 }
 pub fn inspect(root:&Path,relative:&str,id:&str)->Result<Inspection>{
     inspect_at(root,&source_write::output_root(root)?,relative,id)
+}
+
+
+#[derive(Debug,Deserialize,Serialize,JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreRequest {
+    pub backup_directory:String,
+    pub expected_current_sha256:String,
+    pub expected_backup_sha256:String,
+    pub confirm_restore:bool,
+}
+#[derive(Debug,Deserialize,Serialize,JsonSchema)]
+pub struct RestoreReceipt {
+    pub schema_version:u32,
+    pub operation:String,
+    pub source_path:String,
+    pub restored_from:String,
+    pub backup_directory:String,
+    pub previous:Fingerprint,
+    pub restored:Fingerprint,
+    pub mac_verified:bool,
+    pub runtime_tested:bool,
+}
+
+/// Restore only the immediately preceding revision represented by a verified
+/// backup: the current file must still equal that backup's candidate.
+pub(crate) fn restore_at(root:&Path,output:&Path,relative:&str,req:&RestoreRequest)->Result<RestoreReceipt>{
+    if !req.confirm_restore||!hash_ok(&req.expected_current_sha256)||!hash_ok(&req.expected_backup_sha256){
+        bail!("Explicit restore confirmation and both SHA-256 fingerprints required");
+    }
+    let root=dunce::canonicalize(root)?;
+    let output=apply_plan::output_directory(&root,output)?;
+    let workspace=Workspace::new(&root)?;
+    let source=workspace.resolve_for_write(relative)?;
+    let _lock=source_write::SourceLock::acquire(&source)?;
+    let dir=directory(&output,&req.backup_directory)?;
+    let inspection=inspect_at(&root,&output,relative,&req.backup_directory)?;
+    if !inspection.restore_eligible||inspection.current.sha256!=req.expected_current_sha256
+        ||inspection.entry.original.sha256!=req.expected_backup_sha256{
+        bail!("Backup is not eligible, or reviewed fingerprints differ");
+    }
+    let previous=inspection.current;
+    let restored=inspection.entry.original;
+    if previous==restored {bail!("Restore would be a no-op");}
+    let scratch=tempfile::Builder::new().prefix("source-write-").tempdir_in(&output)?;
+    let original=scratch.path().join("original.vpx");
+    let candidate=scratch.path().join("candidate.vpx");
+    for (from,to,expected) in [(&source,&original,&previous),(&dir.join("original.vpx"),&candidate,&restored)]{
+        regular(from)?;
+        let mut file=OpenOptions::new().write(true).create_new(true).open(to)?;
+        source_write::copy_sync(from,&mut file)?;
+        if change_plan::fingerprint(to)?!=*expected {bail!("Recovery copy fingerprint mismatch");}
+        apply_plan::require_mac(to)?;
+    }
+    let mut adjacent=tempfile::Builder::new().prefix(".vpx-mcp-restore-").suffix(".tmp")
+        .tempfile_in(source.parent().context("Missing source parent")?)?;
+    source_write::copy_sync(&candidate,adjacent.as_file_mut())?;
+    if change_plan::fingerprint(adjacent.path())?!=restored{bail!("Restore stage fingerprint mismatch");}
+    adjacent.as_file().set_permissions(fs::metadata(&source)?.permissions())?;
+    adjacent.as_file().sync_all()?;
+    let id=change_plan::sha(&serde_json::to_vec(&("vpx-mcp-restore-v1",relative,
+        &req.backup_directory,&previous,&restored))?);
+    let evidence=Evidence{schema_version:1,source_path:relative.into(),source_root:Some(root.clone()),
+        plan_id:id,original:previous.clone(),candidate:restored.clone()};
+    {
+        let mut file=OpenOptions::new().create_new(true).write(true).open(scratch.path().join("prepublication.json"))?;
+        let mut value=serde_json::to_value(&evidence)?;
+        value["operation"]=serde_json::json!("restore_backup");
+        value["restored_from"]=serde_json::json!(&req.backup_directory);
+        serde_json::to_writer_pretty(&mut file,&value)?;
+        file.flush()?;
+        file.sync_all()?;
+    }
+    let retained=scratch.keep();
+    let backup_directory=retained.file_name().and_then(|s|s.to_str()).context("Invalid recovery directory")?.to_owned();
+    let latest=inspect_at(&root,&output,relative,&req.backup_directory)?;
+    if !latest.restore_eligible||latest.current!=previous||latest.entry.original!=restored
+        ||workspace.resolve_for_write(relative)?!=source||change_plan::fingerprint(&source)?!=previous{
+        bail!("Source or backup changed before restore; recovery copies retained");
+    }
+    adjacent.persist(&source).map_err(|e|e.error).context("Restore replacement failed; recovery copies retained")?;
+    Ok(RestoreReceipt{schema_version:1,operation:"restore_backup".into(),source_path:relative.into(),
+        restored_from:req.backup_directory.clone(),backup_directory,previous,restored,
+        mac_verified:true,runtime_tested:false})
+}
+pub fn restore(root:&Path,relative:&str,req:&RestoreRequest)->Result<RestoreReceipt>{
+    if !source_write::enabled(){bail!("Source writes disabled");}
+    restore_at(root,&source_write::output_root(root)?,relative,req)
 }

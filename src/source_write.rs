@@ -33,7 +33,7 @@ pub(crate) fn capabilities(root:&Path)->Capabilities {
     let active=enabled() && output_root(root).is_ok();
     Capabilities {schema_version:1,source_writes_enabled:active,backup_required:true,
         requires_reviewed_plan_id:true,requires_explicit_confirmation:true,worker_deadline_seconds:600,
-        modes:if active {vec!["replace_source_with_backup".into()]} else {vec![]}}
+        modes:if active {vec!["replace_source_with_backup".into(),"restore_backup".into()]} else {vec![]}}
 }
 
 #[derive(Debug,Serialize,Deserialize,JsonSchema)]
@@ -200,6 +200,26 @@ mod tests {
         assert!(backup.join("prepublication.json").is_file());
         assert!(apply(root.path(),output.path(),None,"source.vpx",&req).is_err());
         assert_eq!(fs::read_dir(root.path())?.count(),1);
+        let page=crate::backup::list_at(root.path(),output.path(),"source.vpx",&Default::default())?;
+        assert_eq!(page.total_matching,1);
+        let i=crate::backup::inspect_at(root.path(),output.path(),"source.vpx",&receipt.backup_directory)?;
+        assert!(i.restore_eligible && i.entry.root_bound);
+        let mut restore=crate::backup::RestoreRequest{backup_directory:receipt.backup_directory,
+            expected_current_sha256:receipt.updated.sha256.clone(),expected_backup_sha256:before.sha256.clone(),
+            confirm_restore:false};
+        assert!(crate::backup::restore_at(root.path(),output.path(),"source.vpx",&restore).is_err());
+        restore.confirm_restore=true;
+        let recovered=crate::backup::restore_at(root.path(),output.path(),"source.vpx",&restore)?;
+        assert_eq!(change_plan::fingerprint(&path)?,before);
+        assert_eq!(recovered.restored,before);
+        assert!(crate::backup::restore_at(root.path(),output.path(),"source.vpx",&restore).is_err());
+        let undo=crate::backup::RestoreRequest{backup_directory:recovered.backup_directory,
+            expected_current_sha256:before.sha256.clone(),expected_backup_sha256:receipt.updated.sha256.clone(),
+            confirm_restore:true};
+        let redo=crate::backup::restore_at(root.path(),output.path(),"source.vpx",&undo)?;
+        assert_eq!(redo.restored,receipt.updated);
+        assert_eq!(change_plan::fingerprint(&path)?,receipt.updated);
+        assert_eq!(crate::backup::list_at(root.path(),output.path(),"source.vpx",&Default::default())?.total_matching,3);
         Ok(())
     }
 }
