@@ -413,6 +413,10 @@ Use `vpx_get_primitive_mesh`:
 
 Omit part for summary, or choose vertices/triangles. Continue with next_start, keeping the same source hash. The summary includes buffer hashes, local bounds, unused vertices, degenerate/duplicate triangles, boundary/nonmanifold index edges and nonunit normals. Index seams are not spatially welded; do not infer watertightness or collision safety. Animation frames are counted but not decoded.
 
+### Audit mesh complexity across a table
+
+Call `vpx_audit_meshes` with `{path, query: {expected_source_sha256, start_index: 0, limit: 8}}`. Continue at `next_index` with the same hash. Sum only disjoint `page_totals`, retain failed slot counts, and prioritize large vertex/triangle counts or explicit degeneracy and unused-vertex diagnostics. Do not equate an index boundary with a physical hole or count it as a collision failure.
+
 ### Export an OBJ for external editing
 
 Call `vpx_get_primitive_obj_page` with the same query shape and mandatory source hash. Fetch all vertex pages followed by all triangle pages. Concatenate the returned `obj_text` chunks in order and save the result yourself as a trusted OBJ file. The tool itself writes no files.

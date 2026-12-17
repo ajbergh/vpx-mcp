@@ -314,6 +314,9 @@ struct ControlPointPageRequest { path:String,index:usize,start:Option<usize>,lim
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct PrimitiveMeshQueryRequest {path:String,query:crate::mesh_inspect::Query}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct MeshAuditRequest {path:String,query:crate::mesh_inspect::AuditQuery}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -727,6 +730,11 @@ impl VpxServer {
     #[tool(description = "Inspect an existing primitive base mesh by index and exact name; optional source hash and bounded vertex/triangle pages. Returns native bounds, hashes and index topology diagnostics. No animation decoding, export files or runtime validation. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_get_primitive_mesh(&self, Parameters(req): Parameters<PrimitiveMeshQueryRequest>) -> Result<Json<crate::mesh_inspect::Page>, ErrorData> {
         self.native_read(req.path, NativeOp::InspectPrimitiveMesh(req.query)).await
+    }
+
+    #[tool(description = "Audit a bounded page of stored item slots for primitive base-mesh complexity and index topology diagnostics. Returns page-only aggregates, per-primitive evidence, failed slot counts and a source-bound cursor. No runtime or collision certification. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_audit_meshes(&self, Parameters(req): Parameters<MeshAuditRequest>) -> Result<Json<crate::mesh_inspect::AuditPage>, ErrorData> {
+        self.native_read(req.path, NativeOp::AuditMeshes(req.query)).await
     }
 
     #[tool(description = "Return a bounded read-only OBJ text page for a static primitive base mesh. Requires exact source SHA-256 and part vertices or triangles; concatenate all vertex pages then triangle pages. No filesystem output, material library, animation or runtime execution.", annotations(read_only_hint = true))]

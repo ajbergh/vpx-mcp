@@ -29,7 +29,7 @@ The following are proposed priorities for the next implementation branch. They a
 | 5 | Decals (lifecycle, three numeric and two added references implemented; CI pending) | Native creation, supported rendering fields and image/surface references, conservative dependency checks. |
 | 6 | Material and collection removal | Exact dependency analysis, canonical catalog/count edits, refusal of unresolved/scripted/ambiguous cases; no unsafe cascade. |
 | 7 | Dependency-aware object rename | Review stored references, collections and script evidence; refuse unmodeled/dynamic cases; preserve unrelated records and prove final identity. |
-| 8 | Table-wide mesh complexity audit | Bounded per-object metrics, aggregate counts/size and prioritized diagnostics; separate index topology from spatial welding and collision validity. |
+| 8 | Table-wide mesh complexity audit (implemented as paginated scan; CI pending) | Bounded per-object metrics, aggregate counts/size and prioritized diagnostics; separate index topology from spatial welding and collision validity. |
 | 9 | Mesh optimization previews | Deterministic, reviewable deduplication/repair estimates; preserve UV/normal seams, winding, material and geometry semantics; no unapproved modification. |
 | 10 | GLTF/GLB import | Bounded self-contained static subset, explicit coordinate/material policy, no implicit external fetch; deterministic native encoding and preservation tests. |
 | 11 | Broader rendering/physics fields (partial: targets, decals, timer; CI pending) | Typed allowlists, explicit record layout, coupled-value validation, exact byte preservation. |

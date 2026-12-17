@@ -80,6 +80,11 @@ pub fn inspect(path:&Path,q:&Query)->Result<Page>{
     if q.index>=vpx::open(path)?.read_gamedata()?.gameitems_size as usize{bail!("Item index out of range");}
     let raw=apply_property::read_item_at(path,q.index)?;
     let GameItemEnum::Primitive(p)=vpx::gameitem::read(&raw)? else{bail!("Target is not a primitive");};
+    let page=inspect_decoded(&p,q,source,limit,start)?;
+    if change_plan::fingerprint(path)?!=page.source{bail!("Source changed during inspection");}
+    Ok(page)
+}
+fn inspect_decoded(p:&vpx::gameitem::primitive::Primitive,q:&Query,source:Fingerprint,limit:usize,start:usize)->Result<Page>{
     if p.name!=q.expected_name{bail!("Primitive name mismatch");}
     let mut page=Page{schema_version:1,source,index:q.index,item_name:p.name.clone(),
         use_3d_mesh:p.use_3d_mesh,summary:None,part:q.part,start,next_start:None,vertices:vec![],triangles:vec![]};
@@ -87,7 +92,6 @@ pub fn inspect(path:&Path,q:&Query)->Result<Page>{
         (None,None,None,None) if !p.use_3d_mesh&&p.num_vertices.is_none()&&p.num_indices.is_none()
             &&p.compressed_vertices_len.is_none()&&p.compressed_indices_len.is_none()=>{
             if start!=0{bail!("Built-in primitive has no embedded mesh");}
-            if change_plan::fingerprint(path)?!=page.source{bail!("Source changed during inspection");}
             return Ok(page)
         }
         (Some(_),Some(_),None,None)=>"zlib",
@@ -147,8 +151,88 @@ pub fn inspect(path:&Path,q:&Query)->Result<Page>{
         }
         page.next_start=(end<count).then_some(end);
     }
-    if change_plan::fingerprint(path)?!=page.source{bail!("Source changed during inspection");}
     Ok(page)
+}
+/// Bounded audit across stored item slots. Totals describe this page only,
+/// so clients may aggregate without double counting or implying full coverage.
+#[derive(Debug,Clone,Serialize,Deserialize,JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AuditQuery{
+    pub expected_source_sha256:Option<String>,
+    pub start_index:Option<usize>,
+    pub limit:Option<usize>,
+}
+#[derive(Debug,Serialize,Deserialize,JsonSchema)]
+pub struct AuditRow{
+    pub index:usize,pub name:Option<String>,pub status:String,pub stream_bytes:Option<usize>,
+    pub use_3d_mesh:Option<bool>,pub summary:Option<Summary>,pub diagnostics:Vec<String>,
+}
+#[derive(Debug,Default,Serialize,Deserialize,JsonSchema)]
+pub struct AuditTotals{
+    pub scanned_slots:usize,pub non_primitive_slots:usize,pub primitive_slots:usize,
+    pub built_in_primitives:usize,pub inspected_meshes:usize,pub unreadable_slots:usize,
+    pub unsupported_meshes:usize,pub mesh_vertices:usize,pub mesh_triangles:usize,
+    pub decoded_mesh_bytes:usize,pub primitive_stream_bytes:usize,pub unused_vertices:usize,
+    pub degenerate_triangles:usize,pub duplicate_index_triangles:usize,pub nonmanifold_index_edges:usize,
+    pub nonunit_normals:usize,pub animation_frames:usize,
+}
+#[derive(Debug,Serialize,Deserialize,JsonSchema)]
+pub struct AuditPage{
+    pub schema_version:u32,pub source:Fingerprint,pub stored_item_count:usize,pub start_index:usize,
+    pub next_index:Option<usize>,pub page_totals:AuditTotals,pub entries:Vec<AuditRow>,pub diagnostic_policy:String,
+}
+pub fn audit(path:&Path,q:&AuditQuery)->Result<AuditPage>{
+    let source=change_plan::fingerprint(path)?;
+    if q.expected_source_sha256.as_ref().is_some_and(|h|h!=&source.sha256){bail!("Source revision mismatch");}
+    let count=vpx::open(path)?.read_gamedata()?.gameitems_size as usize;
+    let start=q.start_index.unwrap_or(0);let limit=q.limit.unwrap_or(8);
+    if count>10000||start>count||!(1..=16).contains(&limit){bail!("Mesh audit count or page outside policy");}
+    let mut totals=AuditTotals::default();let mut entries=Vec::new();let mut index=start;let mut raw_bytes=0usize;
+    while index<count&&index-start<limit{
+        let raw=match apply_property::read_item_at(path,index){
+            Ok(raw)=>raw,
+            Err(_)=>{entries.push(AuditRow{index,name:None,status:"unreadable_slot".into(),stream_bytes:None,
+                use_3d_mesh:None,summary:None,diagnostics:vec!["slot_missing_unreadable_or_over_limit".into()]});
+                totals.unreadable_slots+=1;totals.scanned_slots+=1;index+=1;continue;}
+        };
+        if raw_bytes+raw.len()>128*1024*1024{break;}
+        raw_bytes+=raw.len();totals.scanned_slots+=1;
+        let item=match vpx::gameitem::read(&raw){
+            Ok(item)=>item,
+            Err(_)=>{entries.push(AuditRow{index,name:None,status:"unreadable_slot".into(),stream_bytes:Some(raw.len()),
+                use_3d_mesh:None,summary:None,diagnostics:vec!["item_parse_failed".into()]});
+                totals.unreadable_slots+=1;index+=1;continue;}
+        };
+        let GameItemEnum::Primitive(p)=item else{totals.non_primitive_slots+=1;index+=1;continue;};
+        totals.primitive_slots+=1;totals.primitive_stream_bytes+=raw.len();
+        let mut name=p.name.clone();let mut end=name.len().min(256);
+        while !name.is_char_boundary(end){end-=1;}name.truncate(end);
+        let query=Query{index,expected_name:p.name.clone(),expected_source_sha256:Some(source.sha256.clone()),part:None,start:None,limit:None};
+        let mut row=AuditRow{index,name:Some(name),status:"unsupported_mesh".into(),stream_bytes:Some(raw.len()),
+            use_3d_mesh:Some(p.use_3d_mesh),summary:None,diagnostics:vec![]};
+        match inspect_decoded(&p,&query,source.clone(),64,0){
+            Ok(page)=>if let Some(s)=page.summary{
+                row.status="inspected_mesh".into();totals.inspected_meshes+=1;
+                totals.mesh_vertices+=s.vertices;totals.mesh_triangles+=s.triangles;
+                totals.decoded_mesh_bytes+=s.vertices*32+s.triangles*3*s.index_bytes_per_element;
+                totals.unused_vertices+=s.unused_vertices;totals.degenerate_triangles+=s.degenerate_triangles;
+                totals.duplicate_index_triangles+=s.duplicate_index_triangles;totals.nonmanifold_index_edges+=s.nonmanifold_index_edges;
+                totals.nonunit_normals+=s.nonunit_normals;totals.animation_frames+=s.animation_frames;
+                if s.degenerate_triangles>0{row.diagnostics.push("degenerate_triangles".into());}
+                if s.duplicate_index_triangles>0{row.diagnostics.push("duplicate_index_triangles".into());}
+                if s.unused_vertices>0{row.diagnostics.push("unused_vertices".into());}
+                if s.nonmanifold_index_edges>0{row.diagnostics.push("nonmanifold_index_edges".into());}
+                if s.nonunit_normals>0{row.diagnostics.push("nonunit_normals".into());}
+                if s.animation_frames>0{row.diagnostics.push("animation_not_decoded".into());}
+                row.summary=Some(s);
+            }else{row.status="built_in_primitive".into();totals.built_in_primitives+=1;},
+            Err(_)=>{totals.unsupported_meshes+=1;row.diagnostics.push("mesh_incomplete_malformed_or_over_limit".into());}
+        }
+        entries.push(row);index+=1;
+    }
+    if change_plan::fingerprint(path)?!=source{bail!("Source changed during mesh audit");}
+    Ok(AuditPage{schema_version:1,source,stored_item_count:count,start_index:start,next_index:(index<count).then_some(index),
+        page_totals:totals,entries,diagnostic_policy:"base_mesh_index_topology_only_page_totals_not_runtime_cost".into()})
 }
 /// Read-only OBJ text pages. Caller concatenates all vertex pages first,
 /// followed by all triangle pages, binding every request to one source.
@@ -224,6 +308,9 @@ mod tests{
         assert_eq!(imported.summary.triangles,1);assert_eq!(imported.summary.vertices,3); // unused vertex is discarded by importer
         q.expected_source_sha256=None;assert!(obj_page(&path,&q).is_err());
         q.limit=Some(257);assert!(inspect(&path,&q).is_err());
+        let audit_page=audit(&path,&AuditQuery{expected_source_sha256:Some(before.sha256.clone()),start_index:Some(0),limit:Some(1)})?;
+        assert_eq!(audit_page.page_totals.inspected_meshes,1);assert_eq!(audit_page.page_totals.mesh_vertices,4);
+        assert_eq!(audit_page.page_totals.unused_vertices,1);assert_eq!(audit_page.next_index,None);
         assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
     }
 }

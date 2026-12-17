@@ -1,6 +1,6 @@
 # Capabilities and compatibility
 
-Baseline: merged PR #5 (1be370b), with 96 MCP tools, 93 read-only and three write-capable. Counts are allowlist sizes, not promises that all fields are present or editable in every table. Use the live MCP schema and preview eligibility; unsupported, missing or noncanonical raw records fail closed.
+Baseline: merged PR #5 (1be370b), with 97 MCP tools, 94 read-only and three write-capable. Counts are allowlist sizes, not promises that all fields are present or editable in every table. Use the live MCP schema and preview eligibility; unsupported, missing or noncanonical raw records fail closed.
 
 ## Object lifecycle
 
@@ -220,6 +220,8 @@ Media insertion uses generated names/metadata and neutral sound routing offsets.
 | OBJ text export | Exact source hash, vertex pages then triangle pages; local base geometry, inverse coordinate conversion, no files written, no animation/material/transform export. |
 
 Diagnostics are index topology, not welded topology or runtime collision proof. Export may not reimport byte-identically; imported vertex order and deduplication can differ. GLTF/GLB, FBX, animated mesh import and automated optimization are not implemented.
+
+Table mesh audit (`vpx_audit_meshes`) scans 1–16 stored slots per page, with a 10,000-slot cap and bounded raw item reads. Returns per-primitive status, summary and page-only totals (mesh vertices/triangles, decoded/stream sizes and quality diagnostics); failures remain visible. Aggregate disjoint pages at the same source hash for table totals. These counts do not predict runtime rendering cost.
 
 ## Transactions
 
