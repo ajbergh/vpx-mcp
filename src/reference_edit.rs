@@ -169,7 +169,7 @@ mod tests{
         let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
         let mut t=vpx::read(&path)?;
         let mut material=Material::default();material.name="NewMaterial".into();
-        t.gamedata.materials=Some(vec![material.clone()]);
+        t.gamedata.materials=Some(vec![material]);
         let mut primitive=Primitive::default();primitive.name="PrimitiveObject".into();
         let mut flipper=Flipper::default();flipper.name="FlipperObject".into();
         let mut kicker=Kicker::default();kicker.name="KickerObject".into();
@@ -189,7 +189,7 @@ mod tests{
             assert!(matches_plan(&out.path().join(name),&p)?);
         }
         assert_eq!(change_plan::fingerprint(&path)?,before);
-        material.name="NEWMATERIAL".into();
+        let mut material=Material::default();material.name="NEWMATERIAL".into();
         t.gamedata.materials.as_mut().unwrap().push(material);
         vpx::write(&path,&t)?;
         let e=Edit{expected_source_sha256:change_plan::fingerprint(&path)?.sha256,index:0,
