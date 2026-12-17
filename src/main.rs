@@ -11,6 +11,7 @@ mod object_properties;
 mod structured_audit;
 mod change_plan;
 mod apply_plan;
+mod transaction;
 
 use anyhow::Result;
 use rmcp::{ServiceExt, transport::stdio};
@@ -21,7 +22,11 @@ async fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     if let Some(arg) = args.next() {
         if arg == "--apply-reviewed-plan" {
-            return apply_plan::cli(args);
+            anyhow::bail!("Use --approve-reviewed-plan followed by --apply-transaction");
+        }
+        if ["--approve-reviewed-plan", "--apply-transaction", "--transaction-status", "--discard-transaction"]
+            .iter().any(|command| arg == *command) {
+            return transaction::cli(&arg, args);
         }
         if arg == "--native-worker" && args.next().is_none() {
             return worker::entry();

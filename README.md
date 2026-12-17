@@ -260,22 +260,24 @@ Pass the unchanged manifest back as `{"path":"MyTable.vpx","plan":<manifest>}` t
 
 ## Experimental local operator-only script copy editing
 
-The MCP server and its internal worker remain read-only. A separate, explicitly invoked local executable mode can apply a reviewed script preview to a new file. This is experimental and must not be used against untrusted tables or considered a production release until cross-platform and real-table regression gates pass.
-
-1. Generate and review a manifest with the MCP planning tools. Save the exact manifest JSON locally.
-2. Configure two **existing, disjoint** directories. Set the opt-in variable only for the local apply command.
-3. Pass the full reviewed plan ID as an explicit argument (not an authentication token).
+The MCP server and worker remain read-only. Local copy editing now requires a separate destination-bound approval followed by a single-use transaction. The former experimental `--apply-reviewed-plan` command is intentionally retired; it cannot bypass approval. Review the exact manifest from the MCP planning tools first.
 
 ```powershell
 $env:VPX_TABLES_ROOT = 'D:/Tables'
 $env:VPX_OUTPUT_ROOT = 'D:/EditedTables'
 $env:VPX_ENABLE_WRITES = '1'
-.\target\release\vpx-mcp.exe --apply-reviewed-plan .\reviewed-plan.json MyTable-edited.vpx <reviewed-plan-id>
+$approval = .\target\release\vpx-mcp.exe --approve-reviewed-plan .\reviewed-plan.json MyTable-edited.vpx ACTUAL_REVIEWED_PLAN_ID 600 | ConvertFrom-Json
+.\target\release\vpx-mcp.exe --apply-transaction $approval.transaction_id
 Remove-Item Env:VPX_ENABLE_WRITES
+.\target\release\vpx-mcp.exe --transaction-status $approval.transaction_id
 ```
 
-Replace the plan-ID placeholder with the actual value. The command revalidates the plan and source MAC, copies the source into a temporary file in the output directory, applies the unique edit using VPin's GameData writer, then verifies the output MAC and decoded script hash. It compares all other stream names, byte lengths and SHA-256 hashes, and checks that the GameData bytes outside its CODE length/payload are unchanged. Unsupported layouts, writer normalization or any unrelated byte change fail closed. The original source is never opened read-write. Existing targets are refused and publication uses no-clobber persistence. Before publication it runs the pinned VPin full-table audit, refuses reported script parser errors, and includes aggregate severity counts and parser status in the receipt. Other audit findings are informational for review and do not by themselves block publication. A receipt reports hashes and verification status, not gameplay validation.
+Replace the example paths and reviewed plan ID. Roots must be existing, disjoint, private directories. Approval lifetime is 1–3600 seconds; expiry is checked before claiming and immediately before publication. Approval binds the canonical roots, output filename and exact reviewed plan. Apply accepts only the transaction ID. To cancel an unclaimed transaction, enable writes and run `--discard-transaction ID`. Status is read-only and does not require write opt-in.
 
-This mode does not provide a trusted approval UI, server-side transaction store, expiry, runtime VBScript compilation certification, OS sandbox, process-level timeout, full compound-container metadata comparison or crash-proof filesystem durability. Local operators must review scripts and use private trusted directories. No script is run and no MCP apply endpoint is registered. A valid MAC is a format integrity check, not a security signature or guarantee that a table will play. The direct CLI process runs under the operator's permissions. Temporary stage cleanup is best effort after abnormal termination.
+Transaction records are stored under `VPX_OUTPUT_ROOT/.vpx-mcp-transactions` (approval includes the script fragments). Keep this directory private and retain records to prevent replay. A create-new claim file allows exactly one cooperating apply/discard process to consume an approval. Outcomes are published, failed or discarded; a claim without outcome is reported as claimed_outcome_unknown and is never automatically retried. Inspect the output and state manually after interruption. Status describes the recorded outcome, not current output integrity. Approval IDs are not secrets or authentication tokens. A new independent approval is possible, but no existing VPX destination is overwritten.
 
-The protocol smoke test now also exercises the local apply command with a generated VPX/script fixture: disabled-write rejection, mismatched reviewed ID, successful reviewed copy, output collision, syntax-error refusal, and source preservation. It verifies the published script through a second read-only MCP session. No licensed or user-owned table is modified by CI.
+Apply revalidates the plan, source MAC and fingerprint, stages a separate copy, checks exact script round-trip, unchanged non-CODE GameData bytes and other stream names/hashes, output MAC and the pinned AST audit's parser status before publishing without overwrite. The persistent receipt includes source/output hashes and aggregate audit counts. Other diagnostic findings are not automatic rejection. The source is never opened read-write. No script is executed.
+
+This is experimental local operator control, not authenticated approval, a privileged security boundary, an OS sandbox, crash-proof durability or a runtime syntax/gameplay guarantee. Local CLI has no hard timeout. State and publication cannot be made atomic together by this implementation. An interruption after publishing but before recording the outcome may leave a valid output and unknown transaction status. Private trusted directories and manual review are required; do not give an agent unrestricted shell access. Licensed real-table tests and latest cross-platform checks remain release gates.
+
+The release smoke test exercises write opt-in, reviewed ID validation, approved copy publication, persisted status, replay refusal, discard, collision and parser-error rejection, original preservation and independent read-only MCP script readback. No licensed tables are modified by CI.

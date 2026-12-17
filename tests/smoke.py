@@ -119,29 +119,55 @@ def check_local_apply(server, vpxtool):
             client.close()
         manifest = base / 'reviewed.json'
         manifest.write_text(json.dumps(plan), encoding='utf-8')
-        cmd = [server, '--apply-reviewed-plan', str(manifest), 'Edited.vpx', plan['plan_id']]
+        cmd = [server, '--approve-reviewed-plan', str(manifest), 'Edited.vpx', plan['plan_id'], '600']
         def run(command, environment):
             return subprocess.run(command, env=environment, capture_output=True,
                                   text=True, encoding='utf-8', timeout=140)
         denied = run(cmd, env)
         assert denied.returncode != 0 and not list(output.iterdir()), denied
         allowed = {**env, 'VPX_ENABLE_WRITES': '1'}
-        wrong_id = run([*cmd[:-1], '0' * 64], allowed)
+        wrong_id = run([*cmd[:-2], '0' * 64, '600'], allowed)
         assert wrong_id.returncode != 0 and not list(output.iterdir()), wrong_id
-        successful = run(cmd, allowed)
+        approved = run(cmd, allowed)
+        assert approved.returncode == 0, approved.stderr
+        approval = json.loads(approved.stdout)
+        txn = approval['transaction_id']
+        assert approval['status'] == 'approved' and not (output / 'Edited.vpx').exists()
+        apply_cmd = [server, '--apply-transaction', txn]
+        denied = run(apply_cmd, env)
+        assert denied.returncode != 0, denied
+        successful = run(apply_cmd, allowed)
         assert successful.returncode == 0, successful.stderr
-        receipt = json.loads(successful.stdout)
+        published = json.loads(successful.stdout)
+        assert published['status'] == 'published'
+        receipt = published['receipt']
         target = output / 'Edited.vpx'
         assert receipt['source']['sha256'] == before and receipt['output']['sha256'] == digest(target)
         assert receipt['mac_verified'] and receipt['source_unchanged'] and not receipt['runtime_tested']
         assert receipt['script_parse_status'] == 'no_parser_error_reported'
         assert receipt['script_sha256'] == plan['proposed_script_sha256']
+        status = run([server, '--transaction-status', txn], env)
+        assert status.returncode == 0 and json.loads(status.stdout) == published, status
+        replay = run(apply_cmd, allowed)
+        assert replay.returncode != 0 and digest(target) == receipt['output']['sha256'], replay
         collision = run(cmd, allowed)
-        assert collision.returncode != 0 and digest(target) == receipt['output']['sha256'], collision
+        assert collision.returncode != 0, collision
+        discard_cmd = [server, '--approve-reviewed-plan', str(manifest), 'Discard.vpx', plan['plan_id'], '600']
+        approved = run(discard_cmd, allowed)
+        assert approved.returncode == 0, approved.stderr
+        discard_id = json.loads(approved.stdout)['transaction_id']
+        discarded = run([server, '--discard-transaction', discard_id], allowed)
+        assert discarded.returncode == 0 and json.loads(discarded.stdout)['status'] == 'discarded', discarded
+        assert run([server, '--apply-transaction', discard_id], allowed).returncode != 0
         manifest.write_text(json.dumps(bad), encoding='utf-8')
-        syntax = run([server, '--apply-reviewed-plan', str(manifest), 'Invalid.vpx', bad['plan_id']], allowed)
+        approved = run([server, '--approve-reviewed-plan', str(manifest), 'Invalid.vpx', bad['plan_id'], '600'], allowed)
+        assert approved.returncode == 0, approved.stderr
+        bad_id = json.loads(approved.stdout)['transaction_id']
+        syntax = run([server, '--apply-transaction', bad_id], allowed)
         assert syntax.returncode != 0 and 'parser error' in syntax.stderr, syntax
-        assert set(output.iterdir()) == {target}
+        failed = run([server, '--transaction-status', bad_id], env)
+        assert failed.returncode == 0 and json.loads(failed.stdout)['status'] == 'failed', failed
+        assert set(output.iterdir()) == {target, output / '.vpx-mcp-transactions'}
         assert digest(table) == before and set(root.iterdir()) == {table}
         # Independently read the published script over the unchanged read-only MCP interface.
         verifier = Client(server, {**env, 'VPX_TABLES_ROOT': str(output)})
@@ -154,7 +180,7 @@ def check_local_apply(server, vpxtool):
             assert any(row['text'] == 'Const TestValue = 2' for row in result['lines']), result
         finally:
             verifier.close()
-    print('PASS: operator opt-in, reviewed ID, verified copy, syntax rejection and no-clobber')
+    print('PASS: local approval, single-use transaction, status, discard, verified copy, syntax rejection and no-clobber')
 
 
 def main():

@@ -4,11 +4,10 @@ use anyhow::{Context, Result, bail};
 use crate::{change_plan::{self, Fingerprint, Plan}, workspace::Workspace};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, env, ffi::OsString, fs::{self, File},
+use std::{collections::BTreeMap, fs::{self, File},
     io::{self, Read, Write}, path::{Component, Path, PathBuf}};
 use vpin::vpx::{self, VerifyResult};
 
-const MAX_MANIFEST: u64 = 64 * 1024;
 const MAX_GAME_DATA: usize = 64 * 1024 * 1024;
 const MAX_STREAMS: usize = 100_000;
 const GAME_DATA: &str = "/GameStg/GameData";
@@ -30,7 +29,7 @@ pub struct Receipt {
     pub runtime_tested: bool,
 }
 
-fn output_directory(source_root: &Path, output_root: &Path) -> Result<PathBuf> {
+pub(crate) fn output_directory(source_root: &Path, output_root: &Path) -> Result<PathBuf> {
     let source = dunce::canonicalize(source_root)?;
     let output = dunce::canonicalize(output_root)?;
     if !source.is_dir() || !output.is_dir() || output.starts_with(&source) || source.starts_with(&output) {
@@ -39,7 +38,7 @@ fn output_directory(source_root: &Path, output_root: &Path) -> Result<PathBuf> {
     Ok(output)
 }
 
-fn output_path(root: &Path, name: &str) -> Result<PathBuf> {
+pub(crate) fn output_path(root: &Path, name: &str) -> Result<PathBuf> {
     let path = Path::new(name);
     let mut components = path.components();
     if !matches!(components.next(), Some(Component::Normal(_))) || components.next().is_some()
@@ -145,7 +144,8 @@ fn check_only_code(before: &[u8], after: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn apply(source_root: &Path, output_root: &Path, name: &str, plan: &Plan) -> Result<Receipt> {
+pub(crate) fn apply(source_root: &Path, output_root: &Path, name: &str, plan: &Plan,
+    before_publish: impl FnOnce() -> Result<()>) -> Result<Receipt> {
     let workspace = Workspace::new(source_root)?;
     let source = workspace.resolve(&plan.source_path)?;
     let root = output_directory(source_root, output_root)?;
@@ -215,34 +215,13 @@ fn apply(source_root: &Path, output_root: &Path, name: &str, plan: &Plan) -> Res
     if change_plan::fingerprint(&source)? != plan.source { bail!("Source changed before publication"); }
     // persist_noclobber will not replace an existing file, including a racing
     // target creation. Filesystem-specific atomicity/durability is not guaranteed.
+    before_publish()?;
     stage.persist_noclobber(&target).map_err(|e| e.error).context("Cannot publish staged table without overwrite")?;
     Ok(Receipt { schema_version: 1, plan_id: plan.plan_id.clone(), output_name: name.into(),
         source: plan.source.clone(), output, script_sha256: plan.proposed_script_sha256.clone(),
         unchanged_other_streams: before_streams.len(), mac_verified: true,
         source_unchanged: true, script_parse_status: parse_status.into(),
         audit_counts: audit.total_counts, runtime_tested: false })
-}
-
-pub fn cli(mut args: impl Iterator<Item = OsString>) -> Result<()> {
-    if env::var("VPX_ENABLE_WRITES").ok().as_deref() != Some("1") {
-        bail!("Local copy editing requires explicit VPX_ENABLE_WRITES=1");
-    }
-    let manifest = args.next().context("Expected manifest JSON file")?;
-    let output = args.next().context("Expected output filename")?.into_string()
-        .map_err(|_| anyhow::anyhow!("Output filename must be Unicode"))?;
-    let reviewed_id = args.next().context("Expected reviewed plan ID")?.into_string()
-        .map_err(|_| anyhow::anyhow!("Plan ID must be Unicode"))?;
-    if args.next().is_some() { bail!("Usage: --apply-reviewed-plan <manifest.json> <output.vpx> <plan_id>"); }
-    let mut json = Vec::new();
-    File::open(manifest)?.take(MAX_MANIFEST + 1).read_to_end(&mut json)?;
-    if json.len() as u64 > MAX_MANIFEST { bail!("Manifest exceeds limit"); }
-    let plan: Plan = serde_json::from_slice(&json).context("Invalid change plan")?;
-    if plan.plan_id != reviewed_id { bail!("Reviewed plan ID does not match manifest"); }
-    let source = PathBuf::from(env::var_os("VPX_TABLES_ROOT").context("Set VPX_TABLES_ROOT")?);
-    let output_root = PathBuf::from(env::var_os("VPX_OUTPUT_ROOT").context("Set VPX_OUTPUT_ROOT")?);
-    let result = apply(&source, &output_root, &output, &plan)?;
-    println!("{}", serde_json::to_string_pretty(&result)?);
-    Ok(())
 }
 
 #[cfg(test)]
@@ -266,7 +245,7 @@ mod tests {
         let source = tempfile::tempdir()?;
         let output = tempfile::tempdir()?;
         let p = fixture(source.path())?;
-        let receipt = apply(source.path(), output.path(), "new.vpx", &p)?;
+        let receipt = apply(source.path(), output.path(), "new.vpx", &p, || Ok(()))?;
         assert!(receipt.mac_verified && receipt.source_unchanged);
         assert_ne!(receipt.source.sha256, receipt.output.sha256);
         assert_eq!(change_plan::fingerprint(&source.path().join("source.vpx"))?, p.source);
@@ -274,7 +253,7 @@ mod tests {
         let mut file = vpx::open(&target)?;
         assert_eq!(file.read_gamedata()?.code.string, "Option Explicit\r\nConst Value = 2\r\n");
         drop(file);
-        assert!(apply(source.path(), output.path(), "new.vpx", &p).is_err());
+        assert!(apply(source.path(), output.path(), "new.vpx", &p, || Ok(())).is_err());
         assert_eq!(change_plan::fingerprint(&target)?, receipt.output);
         assert_eq!(fs::read_dir(output.path())?.count(), 1);
         Ok(())
@@ -285,17 +264,17 @@ mod tests {
         let source = tempfile::tempdir()?;
         let output = tempfile::tempdir()?;
         let p = fixture(source.path())?;
-        assert!(apply(source.path(), source.path(), "new.vpx", &p).is_err());
-        assert!(apply(source.path(), output.path(), "../new.vpx", &p).is_err());
+        assert!(apply(source.path(), source.path(), "new.vpx", &p, || Ok(())).is_err());
+        assert!(apply(source.path(), output.path(), "../new.vpx", &p, || Ok(())).is_err());
         let mut bad = p.clone();
         bad.new_text = "Value = 3".into();
-        assert!(apply(source.path(), output.path(), "new.vpx", &bad).is_err());
+        assert!(apply(source.path(), output.path(), "new.vpx", &bad, || Ok(())).is_err());
         let mut file = vpx::open_rw(source.path().join("source.vpx"))?;
         let mut data = file.read_gamedata()?;
         data.set_code("Option Explicit\r\nConst Value = 4\r\n".into());
         file.write_gamedata(&data)?;
         drop(file);
-        assert!(apply(source.path(), output.path(), "new.vpx", &p).is_err());
+        assert!(apply(source.path(), output.path(), "new.vpx", &p, || Ok(())).is_err());
         assert_eq!(fs::read_dir(output.path())?.count(), 0);
         Ok(())
     }
@@ -311,7 +290,7 @@ mod tests {
             old_text: "Const Value = 1".into(),
             new_text: "Sub (".into(),
         })?;
-        let error = match apply(source.path(), output.path(), "invalid.vpx", &bad) {
+        let error = match apply(source.path(), output.path(), "invalid.vpx", &bad, || Ok(())) {
             Err(error) => error,
             Ok(_) => panic!("Invalid script was published"),
         };
