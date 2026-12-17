@@ -721,7 +721,7 @@ impl VpxServer {
         self.native_read(req.path, NativeOp::ControlPoints {index:req.index,start:req.start.unwrap_or(0),limit:req.limit.unwrap_or(64)}).await
     }
 
-    #[tool(description = "Preview creating a wall polygon, flat ramp path, rubber loop or invisible trigger polygon from bounded XY control points. Checks dimensions, playfield bounds and control segment intersections; no runtime mesh or gameplay certification. Validate with vpx_validate_game_item_plan. Read-only.", annotations(read_only_hint = true))]
+    #[tool(description = "Preview creating a wall polygon, flat ramp path, rubber loop, ordinary flasher polygon or invisible trigger polygon from bounded XY control points. Checks dimensions, playfield bounds and control segment intersections; no runtime mesh or gameplay certification. Validate with vpx_validate_game_item_plan. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_plan_create_geometry(&self, Parameters(req): Parameters<GeometryAppendRequest>) -> Result<Json<item_create::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanGeometryAppend(req.edit)).await
     }
@@ -770,7 +770,7 @@ impl VpxServer {
         self.native_read(req.path, NativeOp::PlanItemDuplicate(req.edit)).await
     }
 
-    #[tool(description = "Preview assigning an existing uniquely named embedded image, rendering material or physics material to a supported explicit object field. Requires exact current value and source hash; absent BIFF tags are refused. Read-only.", annotations(read_only_hint = true))]
+    #[tool(description = "Preview assigning an existing uniquely named embedded image, rendering/physics material or named unlocked wall surface to a supported explicit object field (empty surface clears assignment). Requires exact current value and source hash; absent BIFF tags are refused. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_plan_assign_reference(&self, Parameters(req): Parameters<AssignReferenceRequest>) -> Result<Json<reference_edit::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanReference(req.edit)).await
     }

@@ -113,3 +113,5 @@ OBJ inspection uses the existing rooted regular-file resolver with an explicit O
 Primitive mesh edits bind exact source and external OBJ fingerprints, use bounded zlib inflation and typed readback, refuse animated/playfield/explicitly bounded or partial/mixed mesh records, and preserve all nonmesh records. Existing asset-root, approval and backup gates apply. No runtime physics safety certification.
 
 Flasher structural authoring is restricted to ordinary playfield polygons with no display links or deprecated stored center records. Removal additionally checks other streams for name occurrences. Runtime rendering is not certified.
+
+Named surface edits require a unique exact unlocked wall destination or an explicit empty reference; all other reference policies remain unchanged. Wall dependency removal checks recognize these stored references. Runtime surface selection and collision height are not certified.

@@ -10,19 +10,23 @@ use crate::{apply_plan,apply_property,item_create,item_patch,change_plan::{self,
 #[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize,JsonSchema)]
 #[serde(rename_all="snake_case")]
 pub enum Field{PrimitiveImage,PrimitiveMaterial,FlipperImage,FlipperMaterial,FlipperRubberMaterial,KickerMaterial,BumperCapMaterial,
-    WallTopImage,WallSideImage,WallTopMaterial,WallSideMaterial,WallSlingshotMaterial,RampImage,RampMaterial,RubberImage,RubberMaterial,WallPhysicsMaterial,RampPhysicsMaterial,RubberPhysicsMaterial}
+    WallTopImage,WallSideImage,WallTopMaterial,WallSideMaterial,WallSlingshotMaterial,RampImage,RampMaterial,RubberImage,RubberMaterial,WallPhysicsMaterial,RampPhysicsMaterial,RubberPhysicsMaterial,
+    FlasherImageA,FlasherImageB,BumperSurface,DecalSurface,FlipperSurface,GateSurface,KickerSurface,LightSurface,PlungerSurface,SpinnerSurface,TriggerSurface}
 impl Field{
     fn tag(self)->&'static [u8;4]{
         match self{
             Self::PrimitiveImage|Self::FlipperImage|Self::WallTopImage|Self::RampImage|Self::RubberImage=>b"IMAG",
             Self::FlipperRubberMaterial=>b"RUMA",
+            Self::FlasherImageA=>b"IMAG",Self::FlasherImageB=>b"IMAB",
+            Self::BumperSurface|Self::DecalSurface|Self::FlipperSurface|Self::GateSurface|Self::KickerSurface|Self::LightSurface|Self::PlungerSurface|Self::SpinnerSurface|Self::TriggerSurface=>b"SURF",
             Self::WallSideImage=>b"SIMG",Self::WallTopMaterial=>b"TOMA",Self::WallSideMaterial=>b"SIMA",
             Self::WallSlingshotMaterial=>b"SLMA",
             Self::WallPhysicsMaterial|Self::RampPhysicsMaterial|Self::RubberPhysicsMaterial=>b"MAPH",
             _=>b"MATR"
         }
     }
-    fn image(self)->bool{matches!(self,Self::PrimitiveImage|Self::FlipperImage|Self::WallTopImage|Self::WallSideImage|Self::RampImage|Self::RubberImage)}
+    fn image(self)->bool{matches!(self,Self::PrimitiveImage|Self::FlipperImage|Self::WallTopImage|Self::WallSideImage|Self::RampImage|Self::RubberImage|Self::FlasherImageA|Self::FlasherImageB)}
+    fn surface(self)->bool{matches!(self,Self::BumperSurface|Self::DecalSurface|Self::FlipperSurface|Self::GateSurface|Self::KickerSurface|Self::LightSurface|Self::PlungerSurface|Self::SpinnerSurface|Self::TriggerSurface)}
     fn physics(self)->bool{matches!(self,Self::WallPhysicsMaterial|Self::RampPhysicsMaterial|Self::RubberPhysicsMaterial)}
     fn read(self,item:&GameItemEnum)->Result<&str>{
         Ok(match (self,item){
@@ -45,6 +49,17 @@ impl Field{
             (Self::WallPhysicsMaterial,GameItemEnum::Wall(v))=>v.physics_material.as_deref().context("Explicit physics material absent")?,
             (Self::RampPhysicsMaterial,GameItemEnum::Ramp(v))=>v.physics_material.as_deref().context("Explicit physics material absent")?,
             (Self::RubberPhysicsMaterial,GameItemEnum::Rubber(v))=>v.physics_material.as_deref().context("Explicit physics material absent")?,
+            (Self::FlasherImageA,GameItemEnum::Flasher(v))=>&v.image_a,
+            (Self::FlasherImageB,GameItemEnum::Flasher(v))=>&v.image_b,
+            (Self::BumperSurface,GameItemEnum::Bumper(v))=>&v.surface,
+            (Self::DecalSurface,GameItemEnum::Decal(v))=>&v.surface,
+            (Self::FlipperSurface,GameItemEnum::Flipper(v))=>&v.surface,
+            (Self::GateSurface,GameItemEnum::Gate(v))=>&v.surface,
+            (Self::KickerSurface,GameItemEnum::Kicker(v))=>&v.surface,
+            (Self::LightSurface,GameItemEnum::Light(v))=>&v.surface,
+            (Self::PlungerSurface,GameItemEnum::Plunger(v))=>&v.surface,
+            (Self::SpinnerSurface,GameItemEnum::Spinner(v))=>&v.surface,
+            (Self::TriggerSurface,GameItemEnum::Trigger(v))=>&v.surface,
             _=>bail!("Reference field does not match object type"),
         })
     }
@@ -90,8 +105,8 @@ fn patch(raw:&[u8],p:&Plan)->Result<Vec<u8>>{
 }
 pub fn plan(path:&Path,relative:&str,e:&Edit)->Result<Plan>{
     if e.expected_name.is_empty()||e.expected_name.len()>256||e.expected_name.contains('\0')
-        ||e.new_value.is_empty()||e.expected_value==e.new_value{
-        bail!("Expected exact item name and a distinct nonempty reference");
+        ||(!e.field.surface()&&e.new_value.is_empty())||e.expected_value==e.new_value{
+        bail!("Expected exact item name and a distinct reference; only surface references may be cleared");
     }
     let source=change_plan::fingerprint(path)?;
     if source.sha256!=e.expected_source_sha256{bail!("Source fingerprint mismatch");}
@@ -105,6 +120,18 @@ pub fn plan(path:&Path,relative:&str,e:&Edit)->Result<Plan>{
         bail!("Object identity ambiguous or locked");
     }
     if e.field.read(item)?!=e.expected_value{bail!("Stored reference differs from expected value");}
+    if e.field.surface(){
+        // Surface references are restricted to uniquely named, unlocked
+        // wall objects; empty means return to the ordinary playfield.
+        if !e.new_value.is_empty(){
+            let candidates:Vec<_>=items.iter().filter(|v|v.name().eq_ignore_ascii_case(&e.new_value)).collect();
+            if candidates.len()!=1||candidates[0].name()!=e.new_value
+                ||!matches!(candidates[0],GameItemEnum::Wall(v) if !v.drag_points.is_empty()&&v.height_top.is_finite())
+                ||candidates[0].is_locked()!=Some(false){
+                bail!("Surface destination must identify one unlocked wall exactly");
+            }
+        }
+    }else{
     let names:Vec<String>=if e.field.image(){
         f.read_images()?.into_iter().map(|i|i.name).collect()
     }else if let Some(modern)=&d.materials{
@@ -117,6 +144,7 @@ pub fn plan(path:&Path,relative:&str,e:&Edit)->Result<Plan>{
     if names.iter().filter(|n|n.eq_ignore_ascii_case(&e.new_value)).count()!=1
         ||!names.iter().any(|n|n==&e.new_value){
         bail!("New reference must match one existing catalog entry exactly");
+    }
     }
     let raw=apply_property::read_item_at(path,e.index)?;
     let mut p=Plan{schema_version:1,plan_id:String::new(),operation:"preview_reference_assignment".into(),
@@ -185,6 +213,36 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,name:&str,p:&Plan,
 mod tests{
     use super::*;
     use vpin::vpx::{gameitem::primitive::Primitive,image::ImageData,pinbinary::PinBinary};
+    #[test]
+    fn surface_assignment_and_clear_preserve_bytes_and_block_wall_removal()->Result<()>{
+        use crate::geometry::{Shape,Point};
+        use vpin::vpx::gameitem::flipper::Flipper;
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;let mut t=vpx::read(&path)?;
+        let mut f=Flipper::default();f.name="ElevatedFlipper".into();f.center.x=150.0;f.center.y=150.0;
+        t.add_game_item(GameItemEnum::Flipper(f));
+        t.add_game_item(Shape::Wall{points:vec![Point{x:100.0,y:100.0},Point{x:200.0,y:100.0},Point{x:200.0,y:200.0}],
+            height_bottom:0.0,height_top:50.0,collidable:true}.item("UpperDeck"));
+        vpx::write(&path,&t)?;
+        let before=change_plan::fingerprint(&path)?;
+        let mut e=Edit{expected_source_sha256:before.sha256.clone(),index:0,expected_name:"ElevatedFlipper".into(),
+            field:Field::FlipperSurface,expected_value:"".into(),new_value:"UpperDeck".into()};
+        let p=plan(&path,"source.vpx",&e)?;
+        let old=apply_property::read_item_at(&path,0)?;
+        let changed=patch(&old,&p)?;
+        assert_eq!(item_patch::narrow_string(&changed,b"SURF","UpperDeck","")?,old);
+        apply(src.path(),out.path(),"assigned.vpx",&p,|_|Ok(()))?;
+        let assigned=out.path().join("assigned.vpx");
+        assert!(matches_plan(&assigned,&p)?);
+        let fp=change_plan::fingerprint(&assigned)?;
+        assert!(crate::item_remove::plan(&assigned,"assigned.vpx",&crate::item_remove::Edit{
+            expected_source_sha256:fp.sha256.clone(),index:1,expected_name:"UpperDeck".into()}).is_err());
+        e.expected_source_sha256=fp.sha256;e.expected_value="UpperDeck".into();e.new_value="".into();
+        let q=plan(&assigned,"assigned.vpx",&e)?;
+        assert_eq!(patch(&changed,&q)?,old);
+        e.new_value="ElevatedFlipper".into();assert!(plan(&assigned,"assigned.vpx",&e).is_err());
+        assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
+    }
     #[test]
     fn geometry_references_preserve_nested_points_and_other_bytes()->Result<()>{
         use crate::geometry::{Shape,Point};
