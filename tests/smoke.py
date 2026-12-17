@@ -669,7 +669,10 @@ def check_structural_authoring(server, vpxtool):
             renamed = apply(rename)
             props = c.call('vpx_get_object_properties', {'path': table.name, 'index': index})
             assert props['properties']['timer']['interval_ms'] == 250
-            assert c.call('vpx_get_game_item', {'path': table.name, 'index': index})['name'] == 'RoadmapClockRenamed'
+            assert props['name'] == 'RoadmapClockRenamed'
+            detail = c.call('vpx_get_game_item', {'path': table.name, 'index': index})
+            assert detail['item']['index'] == index
+            assert detail['item']['name'] == 'RoadmapClockRenamed'
             for receipt, expected in [(renamed, timer_hash), (timer_receipt, before)]:
                 c.call('vpx_restore_backup', {'path': table.name, 'request': {
                     'backup_directory': receipt['backup_directory'], 'expected_current_sha256': digest(table),
