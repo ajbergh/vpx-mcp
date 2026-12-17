@@ -38,7 +38,7 @@ pub(crate) fn output_directory(source_root: &Path, output_root: &Path) -> Result
     Ok(output)
 }
 
-pub(crate) fn output_path(root: &Path, name: &str) -> Result<PathBuf> {
+pub(crate) fn validate_output_name(name: &str) -> Result<()> {
     let path = Path::new(name);
     let mut components = path.components();
     if !matches!(components.next(), Some(Component::Normal(_))) || components.next().is_some()
@@ -47,7 +47,12 @@ pub(crate) fn output_path(root: &Path, name: &str) -> Result<PathBuf> {
         || name.chars().any(char::is_control) || name.trim() != name
         || !path.extension().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("vpx"))
     { bail!("Output must be a single safe .vpx filename"); }
-    let target = root.join(path);
+    Ok(())
+}
+
+pub(crate) fn output_path(root: &Path, name: &str) -> Result<PathBuf> {
+    validate_output_name(name)?;
+    let target = root.join(name);
     match fs::symlink_metadata(&target) {
         Ok(_) => bail!("Output already exists"),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {},
@@ -145,7 +150,7 @@ fn check_only_code(before: &[u8], after: &[u8]) -> Result<()> {
 }
 
 pub(crate) fn apply(source_root: &Path, output_root: &Path, name: &str, plan: &Plan,
-    before_publish: impl FnOnce() -> Result<()>) -> Result<Receipt> {
+    before_publish: impl FnOnce(&Fingerprint) -> Result<()>) -> Result<Receipt> {
     let workspace = Workspace::new(source_root)?;
     let source = workspace.resolve(&plan.source_path)?;
     let root = output_directory(source_root, output_root)?;
@@ -215,7 +220,7 @@ pub(crate) fn apply(source_root: &Path, output_root: &Path, name: &str, plan: &P
     if change_plan::fingerprint(&source)? != plan.source { bail!("Source changed before publication"); }
     // persist_noclobber will not replace an existing file, including a racing
     // target creation. Filesystem-specific atomicity/durability is not guaranteed.
-    before_publish()?;
+    before_publish(&output)?;
     stage.persist_noclobber(&target).map_err(|e| e.error).context("Cannot publish staged table without overwrite")?;
     Ok(Receipt { schema_version: 1, plan_id: plan.plan_id.clone(), output_name: name.into(),
         source: plan.source.clone(), output, script_sha256: plan.proposed_script_sha256.clone(),
@@ -245,7 +250,7 @@ mod tests {
         let source = tempfile::tempdir()?;
         let output = tempfile::tempdir()?;
         let p = fixture(source.path())?;
-        let receipt = apply(source.path(), output.path(), "new.vpx", &p, || Ok(()))?;
+        let receipt = apply(source.path(), output.path(), "new.vpx", &p, |_| Ok(()))?;
         assert!(receipt.mac_verified && receipt.source_unchanged);
         assert_ne!(receipt.source.sha256, receipt.output.sha256);
         assert_eq!(change_plan::fingerprint(&source.path().join("source.vpx"))?, p.source);
@@ -253,7 +258,7 @@ mod tests {
         let mut file = vpx::open(&target)?;
         assert_eq!(file.read_gamedata()?.code.string, "Option Explicit\r\nConst Value = 2\r\n");
         drop(file);
-        assert!(apply(source.path(), output.path(), "new.vpx", &p, || Ok(())).is_err());
+        assert!(apply(source.path(), output.path(), "new.vpx", &p, |_| Ok(())).is_err());
         assert_eq!(change_plan::fingerprint(&target)?, receipt.output);
         assert_eq!(fs::read_dir(output.path())?.count(), 1);
         Ok(())
@@ -264,17 +269,17 @@ mod tests {
         let source = tempfile::tempdir()?;
         let output = tempfile::tempdir()?;
         let p = fixture(source.path())?;
-        assert!(apply(source.path(), source.path(), "new.vpx", &p, || Ok(())).is_err());
-        assert!(apply(source.path(), output.path(), "../new.vpx", &p, || Ok(())).is_err());
+        assert!(apply(source.path(), source.path(), "new.vpx", &p, |_| Ok(())).is_err());
+        assert!(apply(source.path(), output.path(), "../new.vpx", &p, |_| Ok(())).is_err());
         let mut bad = p.clone();
         bad.new_text = "Value = 3".into();
-        assert!(apply(source.path(), output.path(), "new.vpx", &bad, || Ok(())).is_err());
+        assert!(apply(source.path(), output.path(), "new.vpx", &bad, |_| Ok(())).is_err());
         let mut file = vpx::open_rw(source.path().join("source.vpx"))?;
         let mut data = file.read_gamedata()?;
         data.set_code("Option Explicit\r\nConst Value = 4\r\n".into());
         file.write_gamedata(&data)?;
         drop(file);
-        assert!(apply(source.path(), output.path(), "new.vpx", &p, || Ok(())).is_err());
+        assert!(apply(source.path(), output.path(), "new.vpx", &p, |_| Ok(())).is_err());
         assert_eq!(fs::read_dir(output.path())?.count(), 0);
         Ok(())
     }
@@ -290,7 +295,7 @@ mod tests {
             old_text: "Const Value = 1".into(),
             new_text: "Sub (".into(),
         })?;
-        let error = match apply(source.path(), output.path(), "invalid.vpx", &bad, || Ok(())) {
+        let error = match apply(source.path(), output.path(), "invalid.vpx", &bad, |_| Ok(())) {
             Err(error) => error,
             Ok(_) => panic!("Invalid script was published"),
         };

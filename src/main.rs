@@ -24,7 +24,7 @@ async fn main() -> Result<()> {
         if arg == "--apply-reviewed-plan" {
             anyhow::bail!("Use --approve-reviewed-plan followed by --apply-transaction");
         }
-        if ["--approve-reviewed-plan", "--apply-transaction", "--transaction-status", "--discard-transaction"]
+        if ["--approve-reviewed-plan", "--apply-transaction", "--transaction-status", "--discard-transaction", "--inspect-transaction"]
             .iter().any(|command| arg == *command) {
             return transaction::cli(&arg, args);
         }

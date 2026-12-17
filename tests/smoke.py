@@ -148,6 +148,12 @@ def check_local_apply(server, vpxtool):
         assert receipt['script_sha256'] == plan['proposed_script_sha256']
         status = run([server, '--transaction-status', txn], env)
         assert status.returncode == 0 and json.loads(status.stdout) == published, status
+        inspected = run([server, '--inspect-transaction', txn], env)
+        assert inspected.returncode == 0, inspected.stderr
+        evidence = json.loads(inspected.stdout)
+        assert evidence['recorded_status'] == 'published'
+        assert evidence['matches_prepublication_candidate'] and evidence['matches_recorded_receipt']
+        assert evidence['mac_verified'] and evidence['script_matches_plan'] and evidence['source_matches_approved']
         replay = run(apply_cmd, allowed)
         assert replay.returncode != 0 and digest(target) == receipt['output']['sha256'], replay
         collision = run(cmd, allowed)
