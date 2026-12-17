@@ -316,6 +316,32 @@ mod tests{
     use super::*;
     use vpin::vpx;
     #[test]
+    fn sequence_creates_primitive_and_installs_mesh_before_collection()->Result<()>{
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;let assets=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let obj=assets.path().join("triangle.obj");fs::write(&obj,crate::mesh_asset::tests::TRIANGLE)?;
+        let before=change_plan::fingerprint(&path)?;let hash=before.sha256.clone();
+        let edit=Edit{expected_source_sha256:hash.clone(),steps:vec![
+            Step::ItemAppend(item_create::Edit{expected_source_sha256:hash.clone(),kind:item_create::Kind::Primitive,
+                name:"CustomModel".into(),x:100.0,y:200.0}),
+            Step::PrimitiveMesh(crate::mesh_edit::Edit{expected_source_sha256:hash.clone(),index:0,
+                expected_name:"CustomModel".into(),expected_use_3d_mesh:false,mesh_path:"triangle.obj".into(),
+                expected_mesh_sha256:change_plan::fingerprint(&obj)?.sha256}),
+            Step::Collection(collection_edit::Edit{expected_source_sha256:hash.clone(),expected_collection:None,
+                collection:collection_edit::Spec{name:"Models".into(),items:vec!["CustomModel".into()],
+                    fire_events:false,stop_single_events:false,group_elements:false}}),
+        ]};
+        let p=plan_at(&path,"source.vpx",&edit,Some(assets.path()))?;
+        assert_eq!(validate_at(&path,"source.vpx",&p,Some(assets.path()))?.plan_id,p.plan_id);
+        apply(src.path(),out.path(),Some(assets.path()),"result.vpx",&p,|_|Ok(()))?;
+        let result=out.path().join("result.vpx");assert!(matches_plan(&result,&p)?);
+        let mut file=vpx::open(&result)?;let items=file.read_gameitems()?;
+        let vpx::gameitem::GameItemEnum::Primitive(v)=&items[0] else{bail!("Unexpected item");};
+        assert!(v.use_3d_mesh);assert_eq!(v.num_vertices,Some(3));assert_eq!(v.num_indices,Some(3));
+        assert_eq!(file.read_collections()?[0].items,vec!["CustomModel"]);
+        assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
+    }
+    #[test]
     fn sequence_replaces_new_image_and_removes_multiple_tail_items()->Result<()>{
         let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;let assets=tempfile::tempdir()?;
         let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;

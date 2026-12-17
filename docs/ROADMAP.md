@@ -137,7 +137,7 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 ### PR #4 merged baseline
 
-- PR #4 squash merged into main at d5a0cbf15236eb8d571fb6a8e39a9225bc765993; PR CI run 50124569922 succeeded. Main post-merge CI run 50129221506 passed Linux and Windows, but macOS was cancelled; the macOS job was explicitly retried without source changes. Historical pending notes above refer to earlier revisions.
+- PR #4 squash merged into main at d5a0cbf15236eb8d571fb6a8e39a9225bc765993; PR CI run 50124569922 succeeded. Main post-merge CI run 50129221506 passed Linux and Windows; cancelled macOS job was retried, and the full workflow now reports success. Historical pending notes above refer to earlier revisions.
 
 ### PR #5 — dependency-aware autonomous authoring
 
@@ -152,6 +152,7 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 - Opt-in generated authoring benchmark compares eight equivalent independent append operations through the single-copy batch and sequential simulation paths, emitting separate planning/apply durations and output sizes, asserting identical logical state and unchanged source. No measured results yet.
 - Initial OBJ mesh asset inspection and native vertex/index encoding: strict rooted self-contained triangle policy, finite bounds, unit normals, duplicate/degenerate rejection, deterministic tuple deduplication and VPin coordinate conversion, generated parser regression. One read-only tool (92 total). CI pending.
 - Reviewed static primitive OBJ installation/replacement via canonical mesh record splicing and bounded zlib/typed readback, existing approval/source backup/recovery integration; create+install via sequential primitive_mesh step (21 kinds). Two additional read-only tools (94 total); generated install/replace/nonmesh preservation/stale input test. CI pending.
+- Added sequential create→mesh install→collection Rust regression and MCP rooted OBJ inspect/plan/validate/source publication/restore coverage. Strengthened index/name identity before reading raw mesh stream. CI pending.
 - Next: single-copy dependent structural optimization, broader mesh and geometry layout support, licensed real-table regression and performance measurements.
 
 ### Remaining authoring milestones

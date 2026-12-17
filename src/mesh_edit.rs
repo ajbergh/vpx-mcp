@@ -133,7 +133,7 @@ pub(crate) fn plan_at(path:&Path,relative:&str,assets:&Path,e:&Edit)->Result<Pla
     let mut f=vpx::open(path)?;let version=f.read_version()?.u32();
     if !matches!(version,1072|1080)||f.read_gamedata()?.locked.unwrap_or(0)&1!=0{bail!("Unsupported format or locked table");}
     let items=f.read_gameitems()?;
-    if items.iter().filter(|v|v.name().eq_ignore_ascii_case(&e.expected_name)).count()!=1{bail!("Ambiguous primitive identity");}
+    if items.get(e.index).is_none_or(|v|v.name()!=e.expected_name)||items.iter().filter(|v|v.name().eq_ignore_ascii_case(&e.expected_name)).count()!=1{bail!("Ambiguous primitive identity");}
     let raw=apply_property::read_item_at(path,e.index)?;
     let GameItemEnum::Primitive(p)=vpx::gameitem::read(&raw)? else{bail!("Target is not a primitive");};
     if p.name!=e.expected_name||p.use_3d_mesh!=e.expected_use_3d_mesh{bail!("Primitive identity or mesh flag changed");}

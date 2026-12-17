@@ -558,6 +558,26 @@ def check_structural_authoring(server, vpxtool):
                 'backup_directory': changed['backup_directory'], 'expected_current_sha256': digest(table),
                 'expected_backup_sha256': before, 'confirm_restore': True}})
             assert digest(table) == before
+            # Mesh inspection and reviewed installation on an existing primitive.
+            obj = assets / 'triangle.obj'
+            obj.write_text('v 0 0 1\nv 1 0 1\nv 0 1 1\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 1\nf 1/1/1 2/2/1 3/3/1\n', encoding='utf-8')
+            mesh = c.call('vpx_inspect_mesh_asset', {'path': obj.name})
+            assert mesh['fingerprint']['sha256'] == digest(obj)
+            assert mesh['vertices'] == 3 and mesh['triangles'] == 1
+            c.call('vpx_inspect_mesh_asset', {'path': '../triangle.obj'}, expect_error=True)
+            before = digest(table)
+            edit = {'expected_source_sha256': before, 'index': 4, 'expected_name': 'Item4',
+                    'expected_use_3d_mesh': False, 'mesh_path': obj.name,
+                    'expected_mesh_sha256': digest(obj)}
+            p = c.call('vpx_plan_primitive_mesh', {'path': table.name, 'edit': edit})
+            assert c.call('vpx_validate_primitive_mesh_plan', {'path': table.name, 'plan': p})['plan_id'] == p['plan_id']
+            assert digest(table) == before
+            changed = apply(p)
+            c.call('vpx_validate_primitive_mesh_plan', {'path': table.name, 'plan': p}, expect_error=True)
+            c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                'backup_directory': changed['backup_directory'], 'expected_current_sha256': digest(table),
+                'expected_backup_sha256': before, 'confirm_restore': True}})
+            assert digest(table) == before
             # Ordered authoring with dependencies: import texture, create a
             # material and object, bind both references and a collection.
             # The source is untouched until a single reviewed replacement.
