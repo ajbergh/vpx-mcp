@@ -30,26 +30,6 @@ jobs:
           python-version: '3.12'
       - name: Regression harness unit tests
         run: python -m unittest discover -s tests -p test_regression.py
-      - name: Resolve dependencies when no lockfile exists
-        shell: bash
-        run: |
-          if [ ! -f Cargo.lock ]; then
-            cargo generate-lockfile
-          fi
-      - name: Upload resolved lockfile for review
-        if: matrix.os == 'ubuntu-latest'
-        uses: actions/upload-artifact@v4
-        with:
-          name: cargo-lock
-          path: Cargo.lock
-          if-no-files-found: error
-      - name: Emit lockfile transfer checksum and chunks when uncommitted
-        if: matrix.os == 'ubuntu-latest'
-        shell: bash
-        run: |
-          if ! git ls-files --error-unmatch Cargo.lock >/dev/null 2>&1; then
-            python -c "import base64, hashlib, pathlib; b=pathlib.Path('Cargo.lock').read_bytes(); s=base64.b64encode(b).decode(); print('VPXMCP_LOCK_SHA256:'+hashlib.sha256(b).hexdigest()); [print('VPXMCP_LOCK_CHUNK:'+str(i//4096)+':'+s[i:i+4096]) for i in range(0,len(s),4096)]"
-          fi
       - run: cargo test --locked
       - run: cargo build --release --locked
       - name: Install pinned upstream VPXTool
