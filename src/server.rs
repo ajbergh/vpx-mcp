@@ -329,6 +329,13 @@ struct ValidateTableReferenceEditRequest { path: String, plan: table_reference::
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct CollectionEditRequest { path:String,edit:crate::collection_edit::Edit }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateCollectionEditRequest { path:String,plan:crate::collection_edit::Plan }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CreateLegacyMaterialRequest { path: String, edit: material_create::Edit }
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -405,6 +412,16 @@ impl VpxServer {
     #[tool(description = "Inspect selected type-specific stored geometry, physics, rendering, flags and asset names of a game item by file index. Supported: flipper, bumper, light, flasher, primitive, kicker, ramp, wall, plunger and trigger. Never returns meshes or full drag-point arrays.", annotations(read_only_hint = true))]
     async fn vpx_get_object_properties(&self, Parameters(req): Parameters<ItemIndexRequest>) -> Result<Json<ObjectProperties>, ErrorData> {
         self.native_read(req.path, NativeOp::ObjectProperties { index: req.index }).await
+    }
+
+    #[tool(description = "Preview appending a collection or replacing its exact ordered membership and event/group flags without renaming. Requires empty script, exact source and canonical target, unique unlocked member objects. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_collection_edit(&self, Parameters(req): Parameters<CollectionEditRequest>) -> Result<Json<crate::collection_edit::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanCollection(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a reviewed collection edit against the exact current source. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_validate_collection_plan(&self, Parameters(req): Parameters<ValidateCollectionEditRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateCollection(req.plan)).await
     }
 
     #[tool(description = "List collections with member counts and event/group flags; follow next_index for more rows.", annotations(read_only_hint = true))]

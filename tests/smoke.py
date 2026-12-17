@@ -34,7 +34,7 @@ EXPECTED = {
     'vpx_list_backups', 'vpx_inspect_backup', 'vpx_restore_backup',
     'vpx_compare_objects', 'vpx_compare_assets', 'vpx_get_editable_properties', 'vpx_compare_object_fields',
     'vpx_plan_create_game_item', 'vpx_validate_game_item_plan', 'vpx_plan_create_geometry', 'vpx_get_control_points',
-    'vpx_plan_remove_game_item', 'vpx_validate_remove_game_item_plan', 'vpx_create_table', 'vpx_plan_insert_asset', 'vpx_validate_insert_asset_plan', 'vpx_plan_full_script', 'vpx_plan_duplicate_game_item', 'vpx_plan_assign_reference', 'vpx_validate_reference_plan', 'vpx_plan_create_material', 'vpx_validate_material_plan', 'vpx_plan_typed_property_edit', 'vpx_validate_typed_property_plan', 'vpx_plan_modern_material_edit', 'vpx_validate_modern_material_plan', 'vpx_plan_table_reference_edit', 'vpx_validate_table_reference_plan',
+    'vpx_plan_remove_game_item', 'vpx_validate_remove_game_item_plan', 'vpx_create_table', 'vpx_plan_insert_asset', 'vpx_validate_insert_asset_plan', 'vpx_plan_full_script', 'vpx_plan_duplicate_game_item', 'vpx_plan_assign_reference', 'vpx_validate_reference_plan', 'vpx_plan_create_material', 'vpx_validate_material_plan', 'vpx_plan_typed_property_edit', 'vpx_validate_typed_property_plan', 'vpx_plan_modern_material_edit', 'vpx_validate_modern_material_plan', 'vpx_plan_table_reference_edit', 'vpx_validate_table_reference_plan', 'vpx_plan_collection_edit', 'vpx_validate_collection_plan',
 }
 
 
@@ -561,7 +561,7 @@ def check_structural_authoring(server, vpxtool):
                 'is_metal': False, 'shininess': 0.5, 'friction': 0.3, 'elasticity': 0.8}
             edit = {'expected_source_sha256': before_material, 'material': material}
             p = c.call('vpx_plan_create_material', {'path': table.name, 'edit': edit})
-            assert c.call('vpx_validate_material_plan', 'vpx_plan_typed_property_edit', 'vpx_validate_typed_property_plan', {'path': table.name, 'plan': p})['plan_id'] == p['plan_id']
+            assert c.call('vpx_validate_material_plan', {'path': table.name, 'plan': p})['plan_id'] == p['plan_id']
             apply(p)
             c.call('vpx_plan_create_material', {'path': table.name, 'edit': {
                 **edit, 'expected_source_sha256': digest(table)}}, expect_error=True)
@@ -601,7 +601,7 @@ def check_structural_authoring(server, vpxtool):
             for shape in shapes:
                 before = digest(table)
                 edit = {'expected_source_sha256': before, 'name': 'Geometry' + shape['kind'], 'geometry': shape}
-                p = c.call('vpx_plan_create_geometry', 'vpx_get_control_points', {'path': table.name, 'edit': edit})
+                p = c.call('vpx_plan_create_geometry', {'path': table.name, 'edit': edit})
                 assert c.call('vpx_validate_game_item_plan', {'path': table.name, 'plan': p})['plan_id'] == p['plan_id']
                 changed = apply(p)
                 assert c.call('vpx_table_summary', {'path': table.name})['stored_game_items'] == p['new_index'] + 1
@@ -653,6 +653,29 @@ def check_structural_authoring(server, vpxtool):
                 'backup_directory': changed['backup_directory'], 'expected_current_sha256': digest(table),
                 'expected_backup_sha256': before_flag, 'confirm_restore': True}})
             assert digest(table) == before_flag
+            # Collection append and canonical membership replacement with rollback.
+            before = digest(table)
+            spec = {'name': 'TestGroup', 'items': ['Item0', 'Item1'], 'fire_events': False,
+                'stop_single_events': False, 'group_elements': False}
+            edit = {'expected_source_sha256': before, 'collection': spec}
+            c.call('vpx_plan_collection_edit', {'path': table.name, 'edit': {
+                **edit, 'collection': {**spec, 'items': ['Missing']}}}, expect_error=True)
+            plan = c.call('vpx_plan_collection_edit', {'path': table.name, 'edit': edit})
+            assert c.call('vpx_validate_collection_plan', {'path': table.name, 'plan': plan})['plan_id'] == plan['plan_id']
+            added = apply(plan)
+            first = digest(table)
+            updated = {**spec, 'items': ['Item2', 'Item0'], 'fire_events': True}
+            p = c.call('vpx_plan_collection_edit', {'path': table.name, 'edit': {
+                'expected_source_sha256': first, 'expected_collection': spec, 'collection': updated}})
+            changed = apply(p)
+            members = c.call('vpx_get_collection_members', {'path': table.name, 'collection_index': plan['index']})
+            assert [m['name'] for m in members['members']] == updated['items']
+            assert members['collection']['fire_events']
+            for receipt, expected in [(changed, first), (added, before)]:
+                c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                    'backup_directory': receipt['backup_directory'], 'expected_current_sha256': digest(table),
+                    'expected_backup_sha256': expected, 'confirm_restore': True}})
+                assert digest(table) == expected
             # Clone a configured item while the script is still empty.
             count = c.call('vpx_table_summary', {'path': table.name})['stored_game_items']
             original = c.call('vpx_plan_create_game_item', {'path': table.name, 'edit': {
@@ -739,7 +762,7 @@ def main():
             assert client.call('vpx_version', {})['exit_success']
             tables = client.call('vpx_list_tables', {'limit': 10})['tables']
             assert {t['path'] for t in tables} == {original.name, modified.name}, tables
-            for tool in sorted(EXPECTED - {'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary', 'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items', 'vpx_get_game_item', 'vpx_get_object_properties', 'vpx_collection_catalog', 'vpx_get_collection_members', 'vpx_image_catalog', 'vpx_sound_catalog', 'vpx_material_catalog', 'vpx_physics_material_catalog', 'vpx_get_table_settings', 'vpx_get_dependency_graph', 'vpx_find_asset_references', 'vpx_find_missing_references', 'vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies', 'vpx_audit_structured', 'vpx_get_unified_dependency_graph', 'vpx_find_script_references', 'vpx_get_table_fingerprint', 'vpx_plan_script_edit', 'vpx_validate_change_plan', 'vpx_plan_property_edit', 'vpx_validate_property_plan', 'vpx_inspect_replacement_asset', 'vpx_plan_image_replacement', 'vpx_plan_sound_replacement', 'vpx_validate_asset_plan', 'vpx_plan_table_property_edit', 'vpx_validate_table_property_plan', 'vpx_plan_batch', 'vpx_validate_batch_plan', 'vpx_get_write_capabilities', 'vpx_apply_source_edit', 'vpx_compare_native', 'vpx_list_backups', 'vpx_inspect_backup', 'vpx_restore_backup', 'vpx_compare_objects', 'vpx_compare_assets', 'vpx_get_editable_properties', 'vpx_compare_object_fields', 'vpx_plan_create_game_item', 'vpx_validate_game_item_plan', 'vpx_plan_create_geometry', 'vpx_get_control_points', 'vpx_plan_remove_game_item', 'vpx_validate_remove_game_item_plan', 'vpx_create_table', 'vpx_plan_insert_asset', 'vpx_validate_insert_asset_plan', 'vpx_plan_full_script', 'vpx_plan_duplicate_game_item', 'vpx_plan_assign_reference', 'vpx_validate_reference_plan', 'vpx_plan_create_material', 'vpx_validate_material_plan', 'vpx_plan_typed_property_edit', 'vpx_validate_typed_property_plan', 'vpx_plan_modern_material_edit', 'vpx_validate_modern_material_plan', 'vpx_plan_table_reference_edit', 'vpx_validate_table_reference_plan'}):
+            for tool in sorted(EXPECTED - {'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary', 'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items', 'vpx_get_game_item', 'vpx_get_object_properties', 'vpx_collection_catalog', 'vpx_get_collection_members', 'vpx_image_catalog', 'vpx_sound_catalog', 'vpx_material_catalog', 'vpx_physics_material_catalog', 'vpx_get_table_settings', 'vpx_get_dependency_graph', 'vpx_find_asset_references', 'vpx_find_missing_references', 'vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies', 'vpx_audit_structured', 'vpx_get_unified_dependency_graph', 'vpx_find_script_references', 'vpx_get_table_fingerprint', 'vpx_plan_script_edit', 'vpx_validate_change_plan', 'vpx_plan_property_edit', 'vpx_validate_property_plan', 'vpx_inspect_replacement_asset', 'vpx_plan_image_replacement', 'vpx_plan_sound_replacement', 'vpx_validate_asset_plan', 'vpx_plan_table_property_edit', 'vpx_validate_table_property_plan', 'vpx_plan_batch', 'vpx_validate_batch_plan', 'vpx_get_write_capabilities', 'vpx_apply_source_edit', 'vpx_compare_native', 'vpx_list_backups', 'vpx_inspect_backup', 'vpx_restore_backup', 'vpx_compare_objects', 'vpx_compare_assets', 'vpx_get_editable_properties', 'vpx_compare_object_fields', 'vpx_plan_create_game_item', 'vpx_validate_game_item_plan', 'vpx_plan_create_geometry', 'vpx_get_control_points', 'vpx_plan_remove_game_item', 'vpx_validate_remove_game_item_plan', 'vpx_create_table', 'vpx_plan_insert_asset', 'vpx_validate_insert_asset_plan', 'vpx_plan_full_script', 'vpx_plan_duplicate_game_item', 'vpx_plan_assign_reference', 'vpx_validate_reference_plan', 'vpx_plan_create_material', 'vpx_validate_material_plan', 'vpx_plan_typed_property_edit', 'vpx_validate_typed_property_plan', 'vpx_plan_modern_material_edit', 'vpx_validate_modern_material_plan', 'vpx_plan_table_reference_edit', 'vpx_validate_table_reference_plan', 'vpx_plan_collection_edit', 'vpx_validate_collection_plan'}):
                 report = client.call(tool, {'path': original.name})
                 assert not report['truncated'], report
                 # A fresh minimal table may lack a ROM and may contain audit findings.
@@ -883,7 +906,7 @@ def main():
             assert set(root.iterdir()) == set(hashes), 'Unexpected sidecar files'
         finally:
             client.close()
-    print('PASS: MCP handshake, 82 tools, path checks, worker failure recovery, and unchanged fixture hashes')
+    print('PASS: MCP handshake, 84 tools, path checks, worker failure recovery, and unchanged fixture hashes')
     check_local_apply(server, vpxtool)
     check_external_asset_inspection(server, vpxtool)
     check_source_write(server, vpxtool)

@@ -4,7 +4,7 @@ Independent, general-purpose Model Context Protocol server for AI-assisted Visua
 
 ## Status
 
-The project implements 82 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
+The project implements 84 MCP tools using the official Rust SDK (`rmcp`), a narrowly allowlisted VPXTool command adapter, and selective native VPin parsing. It is not a released binary or an audited security sandbox. The merged 47-tool baseline passed Windows, Linux and macOS CI (run 49954562013). Real-table regression and runtime compatibility testing remain outstanding. No upstream project is forked. See [roadmap](docs/ROADMAP.md) for the native `vpin` integration roadmap.
 
 ## Requirements
 
@@ -115,6 +115,8 @@ Each table parameter is a path relative to `VPX_TABLES_ROOT`. Both files in a co
 | `vpx_validate_modern_material_plan` | Recompute a reviewed modern material edit |
 | `vpx_plan_table_reference_edit` | Preview an existing table-level image or material assignment |
 | `vpx_validate_table_reference_plan` | Recompute a reviewed table reference assignment |
+| `vpx_plan_collection_edit` | Preview collection append or ordered membership/event/group replacement |
+| `vpx_validate_collection_plan` | Recompute a reviewed collection edit |
 | `vpx_plan_create_material` | Preview appending a version-1072 legacy material |
 | `vpx_validate_material_plan` | Recompute a reviewed legacy material append |
 | `vpx_version` | `vpxtool --version` |
@@ -586,3 +588,7 @@ For format 1080 tables only, use `vpx_plan_modern_material_edit` with `path` and
 Use `vpx_plan_create_geometry` with `path`, `edit.expected_source_sha256`, `edit.name` and `edit.geometry` (tagged by kind: wall, ramp, rubber, trigger). Supply 2–128 XY points for a flat ramp or 3–128 for closed polygons/loops, without a repeated closing point. Wall fields: height_bottom, height_top, collidable. Ramp fields: height_bottom, height_top, width_bottom, width_top, left_wall_height, right_wall_height, smooth, collidable. Rubber fields: height, thickness (integer), smooth, collidable. Trigger fields: hit_height, enabled (invisible polygon). All coordinates must be inside stored playfield bounds; duplicate, intersecting or degenerate control geometry is refused. Smooth curves, physical width/clearance and resulting collision meshes are not validated by these control-polygon checks. Only the pinned 1072 template format is supported. Validate with the existing game-item plan tool, then apply through approved copy/source transactions. No automatic script wiring or material assignment. CI pending.
 
 Use `vpx_get_control_points` with `path`, zero-based `index`, optional `start` and `limit` (1–128, default 64) to inspect existing wall/ramp/rubber/trigger/light/flasher geometry. The read-only page includes source fingerprint, stored XYZ, smoothing, slingshot, texture and point lock flags; nonfinite values are null. This is not a tessellated mesh or runtime validation.
+
+## Collection authoring (experimental)
+
+Use `vpx_plan_collection_edit` with `path`, `edit.expected_source_sha256`, `edit.collection` (name, ordered items, fire_events, stop_single_events, group_elements) and optional `edit.expected_collection` for replacement. Omit the latter to append; replacement retains the exact name and index. Initial support is format 1072/1080 with empty script, unique names and unlocked exact object references, at most 1024 members, and canonical old target bytes. Suppression of single events requires collection events enabled. Validate with `vpx_validate_collection_plan`; use existing reviewed copy/source workflow and backups. Only the target CollectionN stream and, on append, SCOL count are changed (plus MAC). No rename/deletion or runtime event certification. CI pending.

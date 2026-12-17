@@ -73,3 +73,5 @@ Modern material authoring is restricted to format 1080, complete aligned unique 
 Table-level references require exact source, original value, explicit unique canonical GameData record and exact unique catalog destination. No arbitrary record paths, external paths, absent tags or reference clearing. Script, unrelated records/streams, MAC and existing publication/backup gates remain protected.
 
 Control-point geometry creation uses bounded typed dimensions and coordinates, unique names, validated control segments and exact generated stream hashes. It reuses existing append-only publication and backup gates; no runtime mesh, script execution or gameplay safety guarantee.
+
+Collection authoring requires an empty script, exact unique unlocked member names, canonical stream slots, exact old target records for replacement and no rename. Changes are limited to one collection stream, SCOL on append and MAC. Event behavior remains untested; existing review and backup gates apply.
