@@ -75,6 +75,73 @@ VPX MCP is an independent, general-purpose Visual Pinball inspection and authori
 
 - PR #3: version-1072 legacy material append with paired MATE/PHMA rows and exact MASI increment; bounded record scanner preserves unsized CODE and all unrelated bytes, source and proposed GameData hashes, typed readback and existing reviewed copy/source transaction and recovery integration. Name, RGB, metal flag, shininess, friction and elasticity supported. Two tools (74 total, 71 read-only, three write-capable); generated and executable create/assign tests. Modern/mixed material catalogs refused; material editing and typed color/boolean object edits remain next. Fixed reported request-type collision and non-Clone Material fixture compilation errors; final CI pending.
 
+- PR #4 (feature/geometry-rendering-authoring): implemented initial typed boolean (22 fields) and RGB (three fields) edits for existing canonical BIFF records. Strict JSON value types, exact old value and unique unlocked object, preserve unused COLORREF byte, original/proposed stream hashes, MAC/AST gates, existing local and source transactions, copy recovery evidence, Rust tests and source-edit/restore MCP smoke coverage. Two read-only tools (76 total, 73 read-only, three write-capable). Cross-platform CI and real-table validation pending. Nested layouts, absent tags and structural mode switches remain unsupported.
+
+- PR #4: expanded numeric allowlist from 54 to 84 across nine types, adding 18 plunger, five spinner and seven gate fields. Spinner/gate stored property inspection and generated exact four-byte patch coverage added. Optional gate physics requires explicit stored records. Coupled angle limits deferred; existing numeric API and transaction schema unchanged. CI pending.
+
+- PR #4: extended existing editable-property discovery with a separate typed_fields array, including exact stored value and canonical-record eligibility without copying streams; executable smoke tests exercise numeric edits on plunger/spinner/gate and RGB source edits with wrong-type refusal. Existing numeric fields and tool count unchanged. CI pending.
+
+- PR #4: initial format-1080 modern material append and canonical full-spec replacement. Seventeen material settings plus name (colors, shininess, opacity, shading, physics), exact parallel MATR/MATE/PHMA rows and MASI update on append only, canonical old-row gate on replacement, no rename/upgrade, original/proposed GameData hashes, existing reviewed transactions and recovery. Two read-only tools (78 total; 75 read-only, three write-capable). Generated copy tests and MCP legacy refusal added. CI and real-table validation pending.
+
+- PR #4: table-level assignment of eight image references and playfield material, additive stored table-settings discovery, exact unique target catalog check and canonical narrow-string replacement in GameData (including unsized CODE preservation). Two read-only tools (80 total, 77 read-only, three write-capable); existing reviewed transaction/recovery, generated copy and MCP source-edit/restore tests. CI pending; absent optional records and clearing references remain unsupported.
+
+- PR #4: added lossless modern_edit_spec discovery to existing material catalog rows, with policy and typed round-trip checks; no extra tool. Raw canonical-row eligibility is still verified separately at preview time. CI pending.
+
+- PR #4 CI run 50111160787 failed on all platforms at compilation: VPin Material.refraction_tint is private. Corrected construction and discovery to use the public Material/Color serde representation and retain typed equality. Revalidation pending.
+
+- PR #4: bounded native XY control-point model for closed walls, flat ramps, rubber loops and invisible polygon triggers. Explicit dimensions, duplicate/intersection/degeneracy checks, playfield bounds, deterministic pinned-template generation and typed geometry readback; existing item append plan, SEDT, MAC, audit, copy/source and recovery gates reused. One read-only tool (81 total, 78 read-only, three write-capable); 12 creatable types. Generated and MCP append/restore tests added. CI pending; no swept mesh, curved path clearance, runtime or material assignment certification.
+
+- PR #4: paginated read-only control-point discovery for wall, ramp, rubber, trigger, light and flasher (stored XYZ and flags, source fingerprint, bounded pages); Rust and executable pagination tests. 82 tools total (79 read-only, three write-capable). CI pending.
+
+- PR #4: native collection append and canonical in-place membership/order/event/group replacement for 1072/1080 with empty script; explicit expected old spec, unique names, exact unlocked member identity, bounded catalog, SCOL and selected CollectionN stream verification, existing transactions and recovery. Two read-only tools (84 total, 81 read-only, three write-capable). Rust and MCP copy/source/rollback tests added. Also corrected two malformed executable smoke calls introduced by previous tool-list substitutions. CI pending; scripted tables, rename, deletion and unknown target records refused.
+
+- PR #4: expanded byte-preserving simple-object duplication from three to six types (plunger, spinner, gate added); exact NAME/VCEN changes only, original lock/group/collection/empty-script and source checks retained. Reverse-patch tests verify every other byte and MCP source-edit/restore tests added. No tool count change. CI pending.
+
+- PR #4: conservative dependency-aware tail image/sound removal, format 1072/1080, empty script, known items/no linked images, exact unique asset identity, decoded table/object checks and supplementary ASCII/wide name scan of other streams, exact SIMG/SSND count and target stream removal with unrelated-stream verification and recovery. Expanded static table image reference graph. Two read-only tools (86 total, 83 read-only, three write-capable). Rust and MCP removal/restore tests added. CI pending; encoded/external/runtime dependency absence not certified; false-positive refusal intentional.
+
+- PR #4: expanded object reference allowlist from seven to nineteen, including wall top/side images and materials, slingshot material, ramp/rubber image and rendering material, and explicit wall/ramp/rubber physics material. Legacy physics targets resolve against the physics catalog, not rendering; modern uses the combined catalog. Exact canonical patch, nested-point preservation and reverse-patch tests; no tool count change. CI pending.
+
+- PR #4: selective existing wall/ramp/rubber control-point XY/smoothing and ramp Z editing, multi-point same-object proposals, exact nested VCEN/POSZ/SMTH patches with canonical DPNT framing, lock/identity/bounds/intersection checks, typed readback and transaction recovery. Two read-only tools (88 total, 85 read-only, three write-capable), Rust and MCP tests. CI pending; trigger center coupling and insertion/deletion deferred.
+
+- PR #4: expanded numeric allowlist from 84 to 114 fields across thirteen types, including seven wall physics/slingshot, thirteen ramp dimensions/physics, nine rubber physics/rotation and trigger hit height. Explicit optional records required; wall coupled heights and integer thickness deferred. Generated exact four-byte tests for each field, no new tool. Also corrected a borrow-sensitive reverse-patch test. CI pending.
+
+- PR #4: expanded tail removal to ramps, rubbers and triggers (eleven types), retained empty-script, canonical slot, collection/group gates and additionally refused grouped target objects. Wall removal deferred because surfaces may be referenced by other objects. Generated ramp copy-removal test and wall refusal. CI pending.
+
+- PR #4: extended existing reviewed 2–8 operation batch to typed properties, object references, control-point edits and one structural item append (default/geometry/duplicate) or tail removal. Same original source, strict exclusive item-stream and duplicate-origin conflict checks, no script+structure, per-step rebase/equal-intent, private intermediates and cumulative readback; Rust atomic cancellation/publication test. No new tools. CI pending; multiple structural operations, collection/asset structural batches and single-copy engine deferred.
+
+- PR #4: geometry-aware duplication of walls, ramps and rubbers (nine total duplicatable types), exact NAME and nested VCEN translation from first-point anchor, source/target control path and bounds validation, locked-point refusal, existing transaction and backup path, Rust reverse-patch and MCP clone/restore tests. Geometry duplication supports 1072/1080 without reserializing source. CI pending; trigger center coupling deferred.
+
+- PR #4: release MCP smoke now exercises initial mixed structural batch source publication, two-append conflict refusal, cumulative property/append readback, stale batch rejection and exact backup restoration. Updated tool inventory and geometry duplication documentation. CI pending.
+
+- PR #4 CI run 50118185397: Linux compiled successfully, 97 tests passed, three failed and one ignored; geometry point editing, duplication and reference assignment failed due to tag-only DPNT nested framing. Added shared structural walker that recognizes tag-only and exactly sized DPNT children, verifies nested terminators, and excludes nested fields from top-level lookups; reused by numeric, reference and geometry patchers. Added malformed/truncated framing regression. Revalidation pending.
+
+- PR #4: multiple same-source reviewed item appends within existing 2–8 operation batches. Case-insensitive unique names, deterministic ordered count/index offset only on rebase, unchanged generated stream hashes and original identity, cumulative exact slot and final count checks; Rust and MCP multi-append/cancellation/rollback tests. Tail removal remains exclusive of other item structural operations. CI pending.
+
+- PR #4: added reviewed asset_append batch category (ten total), supports multiple same-kind images/sounds with per-catalog ordered offsets alongside item appends, exact generated hashes and media fingerprints, final typed slot/count checks, and revalidation of inputs before publication. MCP source batch/restore regression added. CI pending; no new tools.
+
+- PR #4: batch categories expanded to fifteen with collection, legacy/modern material, table reference and tail asset removal. Full GameData-hash-bound operations remain exclusive of other GameData writers; asset removal also excludes reference assignment/media replacement. Exact full hash, nested expected-source rebase only where necessary, cumulative readback retained. Rust collection/property and MCP collection batch/restore coverage. CI pending; multiple GameData writers require a reviewed cumulative delta design.
+
+- PR #4: added stored surface edges to static/unified dependency graphs for nine known object types and surface dependency refusal for all tail removals. Wall tail removal (twelve types total) additionally requires known items, ASCII identity and conservative narrow/wide name scan of other streams; Rust graph/refusal/publication regression. CI pending; dynamic/encoded dependencies and runtime surface resolution not certified.
+
+- PR #4: initial single-copy optimization for numeric-only batches (object and global table f32 edits). Builds cumulative exact expected bytes in memory from the original snapshot, writes each touched stream once, recomputes MAC once, verifies full GameData and all stream hashes, cumulative typed readback and script/parser/slope gates; no partial output on cancellation. Receipt execution_strategy distinguishes this path from existing private intermediate copies. Rust cancellation/no-clobber/cumulative bytes test. CI pending; structural, script and media batches retain the previous engine.
+
+- PR #4: extended exact duplication to primitives and lights without control points (eleven supported types). Primitive VPOS XY patch preserves Z/reserved bytes; point-free light uses VCEN; existing source, dependency and format gates retained. Generated reverse-byte tests. CI pending; custom mesh record compatibility and shaped lights not certified.
+
+- PR #4: initial invisible polygon trigger point edits and duplication with explicit center coupling, contiguous markerless DPNT handling, exact stored mean precondition, deterministic new center, bounds and reverse-byte tests. Twelve duplicatable types and four editable geometry types; other trigger layouts and float rounding mismatch refused. CI pending.
+
+- PR #4: control-point topology preview (one insert/delete), exact source/count/point guards, canonical deletion and adjacent framing-aware insertion, retained-point byte preservation, auto-texture/non-slingshot/lock checks, trigger center coupling, existing plan validation, batch and backup integration. Added Rust roundtrip and MCP insertion/restore tests. 89 tools (86 read-only, three write-capable). CI pending; complex manual texture/slingshot topology and multi-point topology changes deferred.
+
+- PR #4 follow-up: use public VPin minimal-table writer for isolated canonical point generation (upstream BIFF module is crate-private), verify the generated point before splicing, and exercise center-coupled trigger source edits/duplication/restore in MCP smoke. Updated older README restrictions. CI pending.
+
+- PR #4: version-matched isolated template generation for default objects, custom geometry and embedded image/sound appends (1072/1080). Apply regenerates against reviewed version; source Version stream is preserved and unsupported versions fail closed. Rust 1080 object/geometry/image copy tests added; 1080 sound and licensed real-table/runtime compatibility still pending. CI pending.
+
+### PR #4 remaining authoring milestones
+
+- Expand typed and numeric coverage to additional real object layouts.
+- Broaden modern material compatibility, existing material editing and table reference coverage only with preservation evidence.
+- Broader control-point geometry editing (multi-point topology, manual texture/slingshot semantics, additional trigger layouts), expanded geometry reference compatibility; broaden collection compatibility and dependency analysis before scripted-table edits.
+- Broader asset removal compatibility (non-tail, material and scripted-table dependency policy), additional trigger layouts and shaped-light duplication, broader mixed structural transactions (multiple removals, collections/assets), single-copy optimization and broader format compatibility.
+
 ## Milestone 3 — Runtime and compatibility
 
 - Explicit permission for launching trusted Visual Pinball executables and capturing playfield images; use a controlled runtime, never auto-launch unknown scripts.

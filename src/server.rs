@@ -1,4 +1,4 @@
-use crate::{material_create, reference_edit, asset_create, table_create, item_remove, item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{table_reference, modern_material, typed_property, material_create, reference_edit, asset_create, table_create, item_remove, item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -293,10 +293,63 @@ struct DuplicateItemRequest { path: String, edit: item_create::DuplicateEdit }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct GeometryAppendRequest { path: String, edit: crate::geometry::Edit }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ControlPointPageRequest { path:String,index:usize,start:Option<usize>,limit:Option<usize> }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct AssignReferenceRequest { path: String, edit: reference_edit::Edit }
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ValidateReferenceRequest { path: String, plan: reference_edit::Plan }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct TypedObjectPropertyRequest { path: String, edit: typed_property::Edit }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateTypedObjectPropertyRequest { path: String, plan: typed_property::Plan }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ModernMaterialEditRequest { path: String, edit: modern_material::Edit }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateModernMaterialEditRequest { path: String, plan: modern_material::Plan }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct TableReferenceEditRequest { path: String, edit: table_reference::Edit }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateTableReferenceEditRequest { path: String, plan: table_reference::Plan }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CollectionEditRequest { path:String,edit:crate::collection_edit::Edit }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateCollectionEditRequest { path:String,plan:crate::collection_edit::Plan }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AssetRemoveRequest { path:String,edit:crate::asset_remove::Edit }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateAssetRemoveRequest { path:String,plan:crate::asset_remove::Plan }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct GeometryEditRequest { path:String,edit:crate::geometry_edit::Edit }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct GeometryTopologyRequest { path:String,edit:crate::geometry_edit::TopologyEdit }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateGeometryEditRequest { path:String,plan:crate::geometry_edit::Plan }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -376,6 +429,26 @@ impl VpxServer {
     #[tool(description = "Inspect selected type-specific stored geometry, physics, rendering, flags and asset names of a game item by file index. Supported: flipper, bumper, light, flasher, primitive, kicker, ramp, wall, plunger and trigger. Never returns meshes or full drag-point arrays.", annotations(read_only_hint = true))]
     async fn vpx_get_object_properties(&self, Parameters(req): Parameters<ItemIndexRequest>) -> Result<Json<ObjectProperties>, ErrorData> {
         self.native_read(req.path, NativeOp::ObjectProperties { index: req.index }).await
+    }
+
+    #[tool(description = "Preview removing only the last embedded image or sound. Requires empty script, unique exact name, no linked images or unknown items, and no detected stored reference or name occurrence in other streams. Conservative refusal, not proof of runtime dependency absence. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_remove_asset(&self, Parameters(req): Parameters<AssetRemoveRequest>) -> Result<Json<crate::asset_remove::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanAssetRemove(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a reviewed tail asset removal against current source and dependency policy. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_validate_remove_asset_plan(&self, Parameters(req): Parameters<ValidateAssetRemoveRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateAssetRemove(req.plan)).await
+    }
+
+    #[tool(description = "Preview appending a collection or replacing its exact ordered membership and event/group flags without renaming. Requires empty script, exact source and canonical target, unique unlocked member objects. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_collection_edit(&self, Parameters(req): Parameters<CollectionEditRequest>) -> Result<Json<crate::collection_edit::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanCollection(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a reviewed collection edit against the exact current source. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_validate_collection_plan(&self, Parameters(req): Parameters<ValidateCollectionEditRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateCollection(req.plan)).await
     }
 
     #[tool(description = "List collections with member counts and event/group flags; follow next_index for more rows.", annotations(read_only_hint = true))]
@@ -513,7 +586,7 @@ impl VpxServer {
         self.native_read(req.path, NativeOp::ValidateTableProperty(req.plan)).await
     }
 
-    #[tool(description = "Compose 2–8 already validated single-operation previews targeting the same exact source into an ordered batch. Reject duplicate targets and conflicting slope values. Each operation has kind and plan. Read-only.", annotations(read_only_hint = true))]
+    #[tool(description = "Compose 2–8 validated same-source previews into an ordered batch, including typed, reference, point, multiple item/media appends, one tail item removal, or an exclusive GameData-bound collection/material/table-reference/asset-removal operation. Reject duplicate/exclusive stream conflicts and structural plus script combinations. Each operation has kind and plan. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_plan_batch(&self, Parameters(req): Parameters<BatchRequest>) -> Result<Json<batch_plan::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanBatch(req.operations)).await
     }
@@ -590,6 +663,31 @@ impl VpxServer {
         self.native_read(req.path, NativeOp::PlanItemAppend(req.edit)).await
     }
 
+    #[tool(description = "Preview selective XY and smoothing changes to existing wall/ramp/rubber/invisible polygon trigger points, plus ramp Z. Requires explicit sized nested records, exact source and point values, unlocked points and valid proposed control geometry. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_control_point_edit(&self, Parameters(req): Parameters<GeometryEditRequest>) -> Result<Json<crate::geometry_edit::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanGeometryEdit(req.edit)).await
+    }
+
+    #[tool(description = "Preview inserting one point before an index (or at the end), or deleting one exact stored point, on a supported control polygon/path. Requires unlocked auto-textured non-slingshot points and canonical deleted records. Use existing point-plan validation and reviewed apply. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_control_point_topology(&self, Parameters(req): Parameters<GeometryTopologyRequest>) -> Result<Json<crate::geometry_edit::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanGeometryTopology(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a reviewed control point edit against current source. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_validate_control_point_plan(&self, Parameters(req): Parameters<ValidateGeometryEditRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateGeometryEdit(req.plan)).await
+    }
+
+    #[tool(description = "Read a bounded page of stored control points for walls, ramps, rubbers, triggers, lights or flashers. Returns coordinates, smoothing, texture/slingshot flags and source fingerprint; no generated mesh. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_get_control_points(&self, Parameters(req): Parameters<ControlPointPageRequest>) -> Result<Json<crate::geometry::PointPage>, ErrorData> {
+        self.native_read(req.path, NativeOp::ControlPoints {index:req.index,start:req.start.unwrap_or(0),limit:req.limit.unwrap_or(64)}).await
+    }
+
+    #[tool(description = "Preview creating a wall polygon, flat ramp path, rubber loop or invisible trigger polygon from bounded XY control points. Checks dimensions, playfield bounds and control segment intersections; no runtime mesh or gameplay certification. Validate with vpx_validate_game_item_plan. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_create_geometry(&self, Parameters(req): Parameters<GeometryAppendRequest>) -> Result<Json<item_create::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanGeometryAppend(req.edit)).await
+    }
+
     #[tool(description = "Recompute a reviewed append-only object creation manifest. Checks exact source, generated stream fingerprint, count and name uniqueness. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_validate_game_item_plan(&self, Parameters(req): Parameters<ValidateItemAppendRequest>) -> Result<Json<PlanValidation>, ErrorData> {
         self.native_read(req.path, NativeOp::ValidateItemAppend(req.plan)).await
@@ -629,12 +727,12 @@ impl VpxServer {
         self.native_read(req.path, NativeOp::PlanFullScript(req.edit)).await
     }
 
-    #[tool(description = "Preview duplicating a configured flipper, bumper or kicker in an empty-script table. Changes only the clone's explicit name and XY center; original stream and other bytes preserved. Grouped or collected originals refused. Use existing item-plan validation and reviewed apply workflow.", annotations(read_only_hint = true))]
+    #[tool(description = "Preview duplicating a configured flipper, bumper, kicker, plunger, spinner, gate, light without control points, primitive, wall, ramp, rubber or invisible polygon trigger in an empty-script table. Changes only clone name and XY center or translates every geometry point from the first-point anchor (or stored polygon trigger center); original stream and other bytes preserved. Grouped or collected originals refused. Use existing item-plan validation and reviewed apply workflow.", annotations(read_only_hint = true))]
     async fn vpx_plan_duplicate_game_item(&self, Parameters(req): Parameters<DuplicateItemRequest>) -> Result<Json<item_create::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanItemDuplicate(req.edit)).await
     }
 
-    #[tool(description = "Preview assigning an existing uniquely named embedded image or rendering material to a supported explicit object field. Requires exact current value and source hash; absent BIFF tags are refused. Read-only.", annotations(read_only_hint = true))]
+    #[tool(description = "Preview assigning an existing uniquely named embedded image, rendering material or physics material to a supported explicit object field. Requires exact current value and source hash; absent BIFF tags are refused. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_plan_assign_reference(&self, Parameters(req): Parameters<AssignReferenceRequest>) -> Result<Json<reference_edit::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanReference(req.edit)).await
     }
@@ -642,6 +740,36 @@ impl VpxServer {
     #[tool(description = "Recompute a reviewed image/material reference assignment against current source and catalog. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_validate_reference_plan(&self, Parameters(req): Parameters<ValidateReferenceRequest>) -> Result<Json<PlanValidation>, ErrorData> {
         self.native_read(req.path, NativeOp::ValidateReference(req.plan)).await
+    }
+
+    #[tool(description = "Preview changing an explicit stored boolean or RGB object field. Values must be JSON booleans or arrays of three bytes. Exact source hash, old value and unique unlocked object required; noncanonical or absent records refused. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_typed_property_edit(&self, Parameters(req): Parameters<TypedObjectPropertyRequest>) -> Result<Json<typed_property::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanTypedProperty(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a reviewed typed boolean or RGB object property plan against the current source. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_validate_typed_property_plan(&self, Parameters(req): Parameters<ValidateTypedObjectPropertyRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateTypedProperty(req.plan)).await
+    }
+
+    #[tool(description = "Preview appending or replacing a modern material in a format-1080 table with complete parallel compatibility rows. Omit expected_material to append; supply the complete expected original material to replace without renaming. Noncanonical target records refused. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_modern_material_edit(&self, Parameters(req): Parameters<ModernMaterialEditRequest>) -> Result<Json<modern_material::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanModernMaterial(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a reviewed modern material append or replacement against exact source bytes. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_validate_modern_material_plan(&self, Parameters(req): Parameters<ValidateModernMaterialEditRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateModernMaterial(req.plan)).await
+    }
+
+    #[tool(description = "Preview assigning an existing embedded image or rendering material to an explicit table-level reference. Requires exact old reference and source hash, unique exact catalog name, and canonical stored record. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_plan_table_reference_edit(&self, Parameters(req): Parameters<TableReferenceEditRequest>) -> Result<Json<table_reference::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanTableReference(req.edit)).await
+    }
+
+    #[tool(description = "Recompute a reviewed table reference assignment against current source and catalog. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_validate_table_reference_plan(&self, Parameters(req): Parameters<ValidateTableReferenceEditRequest>) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateTableReference(req.plan)).await
     }
 
     #[tool(description = "Preview creating a new legacy rendering/physics material in a version-1072 table with canonical legacy material arrays. Binds source and exact GameData changes. Modern/mixed material catalogs refused. Read-only.", annotations(read_only_hint = true))]

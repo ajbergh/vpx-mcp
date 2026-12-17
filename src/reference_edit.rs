@@ -9,12 +9,21 @@ use crate::{apply_plan,apply_property,item_create,item_patch,change_plan::{self,
 
 #[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize,JsonSchema)]
 #[serde(rename_all="snake_case")]
-pub enum Field{PrimitiveImage,PrimitiveMaterial,FlipperImage,FlipperMaterial,FlipperRubberMaterial,KickerMaterial,BumperCapMaterial}
+pub enum Field{PrimitiveImage,PrimitiveMaterial,FlipperImage,FlipperMaterial,FlipperRubberMaterial,KickerMaterial,BumperCapMaterial,
+    WallTopImage,WallSideImage,WallTopMaterial,WallSideMaterial,WallSlingshotMaterial,RampImage,RampMaterial,RubberImage,RubberMaterial,WallPhysicsMaterial,RampPhysicsMaterial,RubberPhysicsMaterial}
 impl Field{
     fn tag(self)->&'static [u8;4]{
-        match self{Self::PrimitiveImage|Self::FlipperImage=>b"IMAG",Self::FlipperRubberMaterial=>b"RUMA",_=>b"MATR"}
+        match self{
+            Self::PrimitiveImage|Self::FlipperImage|Self::WallTopImage|Self::RampImage|Self::RubberImage=>b"IMAG",
+            Self::FlipperRubberMaterial=>b"RUMA",
+            Self::WallSideImage=>b"SIMG",Self::WallTopMaterial=>b"TOMA",Self::WallSideMaterial=>b"SIMA",
+            Self::WallSlingshotMaterial=>b"SLMA",
+            Self::WallPhysicsMaterial|Self::RampPhysicsMaterial|Self::RubberPhysicsMaterial=>b"MAPH",
+            _=>b"MATR"
+        }
     }
-    fn image(self)->bool{matches!(self,Self::PrimitiveImage|Self::FlipperImage)}
+    fn image(self)->bool{matches!(self,Self::PrimitiveImage|Self::FlipperImage|Self::WallTopImage|Self::WallSideImage|Self::RampImage|Self::RubberImage)}
+    fn physics(self)->bool{matches!(self,Self::WallPhysicsMaterial|Self::RampPhysicsMaterial|Self::RubberPhysicsMaterial)}
     fn read(self,item:&GameItemEnum)->Result<&str>{
         Ok(match (self,item){
             (Self::PrimitiveImage,GameItemEnum::Primitive(v))=>&v.image,
@@ -24,6 +33,18 @@ impl Field{
             (Self::FlipperRubberMaterial,GameItemEnum::Flipper(v))=>&v.rubber_material,
             (Self::KickerMaterial,GameItemEnum::Kicker(v))=>&v.material,
             (Self::BumperCapMaterial,GameItemEnum::Bumper(v))=>&v.cap_material,
+            (Self::WallTopImage,GameItemEnum::Wall(v))=>&v.image,
+            (Self::WallSideImage,GameItemEnum::Wall(v))=>&v.side_image,
+            (Self::WallTopMaterial,GameItemEnum::Wall(v))=>&v.top_material,
+            (Self::WallSideMaterial,GameItemEnum::Wall(v))=>&v.side_material,
+            (Self::WallSlingshotMaterial,GameItemEnum::Wall(v))=>&v.slingshot_material,
+            (Self::RampImage,GameItemEnum::Ramp(v))=>&v.image,
+            (Self::RampMaterial,GameItemEnum::Ramp(v))=>&v.material,
+            (Self::RubberImage,GameItemEnum::Rubber(v))=>&v.image,
+            (Self::RubberMaterial,GameItemEnum::Rubber(v))=>&v.material,
+            (Self::WallPhysicsMaterial,GameItemEnum::Wall(v))=>v.physics_material.as_deref().context("Explicit physics material absent")?,
+            (Self::RampPhysicsMaterial,GameItemEnum::Ramp(v))=>v.physics_material.as_deref().context("Explicit physics material absent")?,
+            (Self::RubberPhysicsMaterial,GameItemEnum::Rubber(v))=>v.physics_material.as_deref().context("Explicit physics material absent")?,
             _=>bail!("Reference field does not match object type"),
         })
     }
@@ -88,6 +109,8 @@ pub fn plan(path:&Path,relative:&str,e:&Edit)->Result<Plan>{
         f.read_images()?.into_iter().map(|i|i.name).collect()
     }else if let Some(modern)=&d.materials{
         modern.iter().map(|m|m.name.clone()).collect()
+    }else if e.field.physics(){
+        d.materials_physics_old.as_ref().context("Legacy physics material catalog unavailable")?.iter().map(|m|m.name.clone()).collect()
     }else{
         d.materials_old.iter().map(|m|m.name.clone()).collect()
     };
@@ -162,6 +185,46 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,name:&str,p:&Plan,
 mod tests{
     use super::*;
     use vpin::vpx::{gameitem::primitive::Primitive,image::ImageData,pinbinary::PinBinary};
+    #[test]
+    fn geometry_references_preserve_nested_points_and_other_bytes()->Result<()>{
+        use crate::geometry::{Shape,Point};
+        use vpin::vpx::material::{SaveMaterial,SavePhysicsMaterial};
+        let dir=tempfile::tempdir()?;let path=dir.path().join("source.vpx");
+        vpx::new_minimal_vpx(&path)?;let mut t=vpx::read(&path)?;
+        t.gamedata.materials_size=1;
+        t.gamedata.materials_old=vec![SaveMaterial{name:"Surface".into(),..Default::default()}];
+        t.gamedata.materials_physics_old=Some(vec![SavePhysicsMaterial{name:"Physics".into(),..Default::default()}]);
+        let pts=vec![Point{x:100.0,y:100.0},Point{x:200.0,y:100.0},Point{x:200.0,y:200.0}];
+        let shapes=[Shape::Wall{points:pts.clone(),height_bottom:0.0,height_top:50.0,collidable:true},
+            Shape::Ramp{points:pts.clone(),height_bottom:0.0,height_top:50.0,width_bottom:80.0,width_top:60.0,
+                left_wall_height:20.0,right_wall_height:20.0,smooth:true,collidable:true},
+            Shape::Rubber{points:pts,height:25.0,thickness:8,smooth:true,collidable:true}];
+        for (i,s) in shapes.iter().enumerate(){
+            let mut item=s.item(&format!("Geometry{i}"));
+            match &mut item{
+                GameItemEnum::Wall(v)=>v.physics_material=Some(String::new()),
+                GameItemEnum::Ramp(v)=>v.physics_material=Some(String::new()),
+                GameItemEnum::Rubber(v)=>v.physics_material=Some(String::new()),
+                _=>bail!("Wrong type"),
+            }
+            t.add_game_item(item);
+        }
+        vpx::write(&path,&t)?;let before=change_plan::fingerprint(&path)?;
+        for (index,field,dest) in [(0,Field::WallTopMaterial,"Surface"),(0,Field::WallSideMaterial,"Surface"),
+            (0,Field::WallSlingshotMaterial,"Surface"),(1,Field::RampMaterial,"Surface"),
+            (2,Field::RubberMaterial,"Surface"),(0,Field::WallPhysicsMaterial,"Physics"),
+            (1,Field::RampPhysicsMaterial,"Physics"),(2,Field::RubberPhysicsMaterial,"Physics")]{
+            let raw=apply_property::read_item_at(&path,index)?;
+            let item=vpx::gameitem::read(&raw)?;
+            let e=Edit{expected_source_sha256:before.sha256.clone(),index,expected_name:format!("Geometry{index}"),
+                field,expected_value:field.read(&item)?.into(),new_value:dest.into()};
+            let p=plan(&path,"source.vpx",&e)?;
+            let changed=patch(&raw,&p)?;
+            assert!(shapes[index].matches(&vpx::gameitem::read(&changed)?,&e.expected_name));
+            assert_eq!(item_patch::narrow_string(&changed,field.tag(),dest,&e.expected_value)?,raw);
+        }
+        assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
+    }
     #[test]
     fn material_assignments_cover_supported_fields_and_refuse_ambiguous_catalog()->Result<()>{
         use vpin::vpx::{material::Material,gameitem::{flipper::Flipper,kicker::Kicker,bumper::Bumper}};

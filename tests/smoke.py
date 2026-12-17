@@ -33,8 +33,8 @@ EXPECTED = {
     'vpx_get_write_capabilities', 'vpx_apply_source_edit', 'vpx_compare_native',
     'vpx_list_backups', 'vpx_inspect_backup', 'vpx_restore_backup',
     'vpx_compare_objects', 'vpx_compare_assets', 'vpx_get_editable_properties', 'vpx_compare_object_fields',
-    'vpx_plan_create_game_item', 'vpx_validate_game_item_plan',
-    'vpx_plan_remove_game_item', 'vpx_validate_remove_game_item_plan', 'vpx_create_table', 'vpx_plan_insert_asset', 'vpx_validate_insert_asset_plan', 'vpx_plan_full_script', 'vpx_plan_duplicate_game_item', 'vpx_plan_assign_reference', 'vpx_validate_reference_plan', 'vpx_plan_create_material', 'vpx_validate_material_plan',
+    'vpx_plan_create_game_item', 'vpx_validate_game_item_plan', 'vpx_plan_create_geometry', 'vpx_get_control_points',
+    'vpx_plan_remove_game_item', 'vpx_validate_remove_game_item_plan', 'vpx_create_table', 'vpx_plan_insert_asset', 'vpx_validate_insert_asset_plan', 'vpx_plan_full_script', 'vpx_plan_duplicate_game_item', 'vpx_plan_assign_reference', 'vpx_validate_reference_plan', 'vpx_plan_create_material', 'vpx_validate_material_plan', 'vpx_plan_typed_property_edit', 'vpx_validate_typed_property_plan', 'vpx_plan_modern_material_edit', 'vpx_validate_modern_material_plan', 'vpx_plan_table_reference_edit', 'vpx_validate_table_reference_plan', 'vpx_plan_collection_edit', 'vpx_validate_collection_plan', 'vpx_plan_remove_asset', 'vpx_validate_remove_asset_plan', 'vpx_plan_control_point_edit', 'vpx_validate_control_point_plan', 'vpx_plan_control_point_topology',
 }
 
 
@@ -535,6 +535,41 @@ def check_structural_authoring(server, vpxtool):
                 c.call('vpx_plan_insert_asset', {'path': table.name, 'edit': {
                     **edit, 'expected_source_sha256': digest(table), 'asset_name': name.lower()}}, expect_error=True)
                 assert digest(asset) == edit['expected_asset_sha256']
+            # Bulk media insertion and item append share a reviewed source and
+            # deterministic per-catalog offsets. Restore the single publication.
+            before = digest(table)
+            ops = []
+            for filename, name in [('texture.png', 'ExtraTextureA'), ('texture.png', 'ExtraTextureB'), ('bell.wav', 'ExtraBell')]:
+                p = c.call('vpx_plan_insert_asset', {'path': table.name, 'edit': {
+                    'expected_source_sha256': before, 'asset_name': name, 'asset_path': filename,
+                    'expected_asset_sha256': digest(assets / filename)}})
+                ops.append({'kind': 'asset_append', 'plan': p})
+            item = c.call('vpx_plan_create_game_item', {'path': table.name, 'edit': {
+                'expected_source_sha256': before, 'kind': 'kicker', 'name': 'MediaBatchKicker', 'x': 150.0, 'y': 250.0}})
+            ops.append({'kind': 'item_append', 'plan': item})
+            p = c.call('vpx_plan_batch', {'path': table.name, 'operations': ops})
+            assert c.call('vpx_validate_batch_plan', {'path': table.name, 'plan': p})['plan_id'] == p['plan_id']
+            changed = apply(p)
+            images = c.call('vpx_image_catalog', {'path': table.name})['entries']
+            sounds = c.call('vpx_sound_catalog', {'path': table.name})['entries']
+            assert [v['name'] for v in images][-2:] == ['ExtraTextureA', 'ExtraTextureB']
+            assert sounds[-1]['name'] == 'ExtraBell'
+            c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                'backup_directory': changed['backup_directory'], 'expected_current_sha256': digest(table),
+                'expected_backup_sha256': before, 'confirm_restore': True}})
+            assert digest(table) == before
+            # Tail asset removal uses reviewed source backups and exact restoration.
+            for kind, name in [('image', 'Texture'), ('sound', 'Bell')]:
+                before = digest(table)
+                edit = {'expected_source_sha256': before, 'asset_kind': kind, 'index': 0, 'expected_name': name}
+                p = c.call('vpx_plan_remove_asset', {'path': table.name, 'edit': edit})
+                assert c.call('vpx_validate_remove_asset_plan', {'path': table.name, 'plan': p})['plan_id'] == p['plan_id']
+                removed = apply(p)
+                c.call('vpx_validate_remove_asset_plan', {'path': table.name, 'plan': p}, expect_error=True)
+                c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                    'backup_directory': removed['backup_directory'], 'expected_current_sha256': digest(table),
+                    'expected_backup_sha256': before, 'confirm_restore': True}})
+                assert digest(table) == before
             # Assign the imported image to the existing primitive.
             edit = {'expected_source_sha256': digest(table), 'index': 4, 'expected_name': 'Item4',
                 'field': 'primitive_image', 'expected_value': '', 'new_value': 'Texture'}
@@ -544,7 +579,20 @@ def check_structural_authoring(server, vpxtool):
             assert c.call('vpx_validate_reference_plan', {'path': table.name, 'plan': assignment})['plan_id'] == assignment['plan_id']
             assigned = apply(assignment)
             assert assigned['updated']['sha256'] == digest(table)
+            c.call('vpx_plan_remove_asset', {'path': table.name, 'edit': {
+                'expected_source_sha256': digest(table), 'asset_kind': 'image', 'index': 0,
+                'expected_name': 'Texture'}}, expect_error=True)
             c.call('vpx_validate_reference_plan', {'path': table.name, 'plan': assignment}, expect_error=True)
+            # Modern authoring must not silently upgrade the native 1072 template.
+            modern = {'name': 'Glass', 'base_rgb': 0x123456, 'glossy_rgb': 0, 'clearcoat_rgb': 0,
+                'refraction_tint_rgb': 0xffffff, 'is_metal': False, 'wrap_lighting': 0.2, 'shininess': 0.5,
+                'glossy_image_lerp': 1.0, 'thickness': 0.05, 'edge': 1.0, 'edge_alpha': 1.0,
+                'opacity': 0.5, 'opacity_active': True, 'elasticity': 0.8,
+                'elasticity_falloff': 0.0, 'friction': 0.3, 'scatter_angle': 0.0}
+            before = digest(table)
+            c.call('vpx_plan_modern_material_edit', {'path': table.name, 'edit': {
+                'expected_source_sha256': before, 'material': modern}}, expect_error=True)
+            assert digest(table) == before
             # Create a legacy material and assign it to the existing primitive.
             before_material = digest(table)
             material = {'name': 'PlayfieldMaterial', 'base_rgb': 0x334455,
@@ -561,6 +609,208 @@ def check_structural_authoring(server, vpxtool):
                 'expected_source_sha256': digest(table), 'index': 4, 'expected_name': 'Item4',
                 'field': 'primitive_material', 'expected_value': '', 'new_value': material['name']}})
             apply(assignment)
+            # Table-level references preserve the asset catalog and reuse source backups.
+            for field, name in [('playfield_image', 'Texture'), ('playfield_material', material['name'])]:
+                settings = c.call('vpx_get_table_settings', {'path': table.name})
+                before = digest(table)
+                edit = {'expected_source_sha256': before, 'field': field,
+                    'expected_value': settings[field], 'new_value': name}
+                c.call('vpx_plan_table_reference_edit', {'path': table.name, 'edit': {
+                    **edit, 'new_value': 'NoSuchAsset'}}, expect_error=True)
+                p = c.call('vpx_plan_table_reference_edit', {'path': table.name, 'edit': edit})
+                assert c.call('vpx_validate_table_reference_plan', {'path': table.name, 'plan': p})['plan_id'] == p['plan_id']
+                changed = apply(p)
+                assert c.call('vpx_get_table_settings', {'path': table.name})[field] == name
+                c.call('vpx_validate_table_reference_plan', {'path': table.name, 'plan': p}, expect_error=True)
+                c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                    'backup_directory': changed['backup_directory'], 'expected_current_sha256': digest(table),
+                    'expected_backup_sha256': before, 'confirm_restore': True}})
+                assert digest(table) == before
+            # Structural batch: same original revision, two appended objects,
+            # one distinct stored property, one public source replacement.
+            before = digest(table)
+            row = next(f for f in c.call('vpx_get_editable_properties', {'path': table.name, 'index': 1})['fields']
+                if f['property'] == 'plunger_stroke')
+            value = row['policy_min'] if row['stored_value'] != row['policy_min'] else row['policy_max']
+            property_plan = c.call('vpx_plan_property_edit', {'path': table.name, 'edit': {
+                'expected_source_sha256': before, 'index': 1, 'expected_name': 'Item1',
+                'property': 'plunger_stroke', 'expected_value': row['stored_value'], 'new_value': value}})
+            append_plan = c.call('vpx_plan_create_game_item', {'path': table.name, 'edit': {
+                'expected_source_sha256': before, 'kind': 'kicker', 'name': 'BatchKicker', 'x': 150.0, 'y': 250.0}})
+            other_append = c.call('vpx_plan_create_game_item', {'path': table.name, 'edit': {
+                'expected_source_sha256': before, 'kind': 'bumper', 'name': 'BatchBumper', 'x': 200.0, 'y': 250.0}})
+            ops = [{'kind': 'item_append', 'plan': append_plan}, {'kind': 'object_property', 'plan': property_plan}]
+            c.call('vpx_plan_batch', {'path': table.name, 'operations': [ops[0], ops[0]]}, expect_error=True)
+            ops.append({'kind': 'item_append', 'plan': other_append})
+            p = c.call('vpx_plan_batch', {'path': table.name, 'operations': ops})
+            assert c.call('vpx_validate_batch_plan', {'path': table.name, 'plan': p})['plan_id'] == p['plan_id']
+            changed = apply(p)
+            assert c.call('vpx_table_summary', {'path': table.name})['stored_game_items'] == append_plan['new_index'] + 2
+            fields = c.call('vpx_get_editable_properties', {'path': table.name, 'index': 1})['fields']
+            assert abs(next(f['stored_value'] for f in fields if f['property'] == 'plunger_stroke') - value) < 0.0001
+            c.call('vpx_validate_batch_plan', {'path': table.name, 'plan': p}, expect_error=True)
+            c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                'backup_directory': changed['backup_directory'], 'expected_current_sha256': digest(table),
+                'expected_backup_sha256': before, 'confirm_restore': True}})
+            assert digest(table) == before
+            # Geometry append uses the existing reviewed item plan and backup path.
+            points = [{'x': 100.0, 'y': 100.0}, {'x': 200.0, 'y': 100.0},
+                {'x': 200.0, 'y': 200.0}, {'x': 100.0, 'y': 200.0}]
+            shapes = [
+                {'kind': 'wall', 'points': points, 'height_bottom': 0.0, 'height_top': 50.0, 'collidable': True},
+                {'kind': 'ramp', 'points': points[:3], 'height_bottom': 0.0, 'height_top': 80.0,
+                    'width_bottom': 80.0, 'width_top': 60.0, 'left_wall_height': 20.0,
+                    'right_wall_height': 30.0, 'smooth': True, 'collidable': True},
+                {'kind': 'rubber', 'points': points, 'height': 25.0, 'thickness': 8, 'smooth': True, 'collidable': True},
+                {'kind': 'trigger', 'points': points, 'hit_height': 50.0, 'enabled': True}]
+            for shape in shapes:
+                before = digest(table)
+                edit = {'expected_source_sha256': before, 'name': 'Geometry' + shape['kind'], 'geometry': shape}
+                p = c.call('vpx_plan_create_geometry', {'path': table.name, 'edit': edit})
+                assert c.call('vpx_validate_game_item_plan', {'path': table.name, 'plan': p})['plan_id'] == p['plan_id']
+                changed = apply(p)
+                assert c.call('vpx_table_summary', {'path': table.name})['stored_game_items'] == p['new_index'] + 1
+                page = c.call('vpx_get_control_points', {'path': table.name, 'index': p['new_index'], 'limit': 2})
+                assert page['total_points'] == len(shape['points'])
+                assert page['next_start'] == 2 and page['points'][0]['x'] == shape['points'][0]['x']
+                tail = c.call('vpx_get_control_points', {'path': table.name, 'index': p['new_index'], 'start': 2})
+                assert tail['next_start'] is None
+                if shape['kind'] in ('wall', 'ramp', 'rubber', 'trigger'):
+                    geometry_before = digest(table)
+                    old = {k: page['points'][0][k] for k in ('x', 'y', 'z', 'smooth')}
+                    new = {**old, 'x': old['x'] + 10.0, 'smooth': not old['smooth']}
+                    if shape['kind'] == 'ramp':
+                        new['z'] = 5.0
+                    ep = c.call('vpx_plan_control_point_edit', {'path': table.name, 'edit': {
+                        'expected_source_sha256': geometry_before, 'index': p['new_index'],
+                        'expected_name': p['item_name'], 'changes': [{'point_index': 0, 'expected': old, 'proposed': new}]}})
+                    assert c.call('vpx_validate_control_point_plan', {'path': table.name, 'plan': ep})['plan_id'] == ep['plan_id']
+                    edited = apply(ep)
+                    row = c.call('vpx_get_control_points', {'path': table.name, 'index': p['new_index'], 'limit': 1})['points'][0]
+                    assert all(row[k] == v for k, v in new.items())
+                    c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                        'backup_directory': edited['backup_directory'], 'expected_current_sha256': digest(table),
+                        'expected_backup_sha256': geometry_before, 'confirm_restore': True}})
+                    assert digest(table) == geometry_before
+                    if shape['kind'] == 'wall':
+                        a, b = page['points'][0], page['points'][1]
+                        point = {'x': (a['x'] + b['x']) / 2, 'y': (a['y'] + b['y']) / 2, 'z': 0.0, 'smooth': False}
+                        topology = c.call('vpx_plan_control_point_topology', {'path': table.name, 'edit': {
+                            'expected_source_sha256': geometry_before, 'index': p['new_index'],
+                            'expected_name': p['item_name'], 'topology': {'action': 'insert', 'before_index': 1,
+                                'expected_count': len(shape['points']), 'point': point}}})
+                        assert c.call('vpx_validate_control_point_plan', {'path': table.name, 'plan': topology})['plan_id'] == topology['plan_id']
+                        inserted = apply(topology)
+                        new_page = c.call('vpx_get_control_points', {'path': table.name, 'index': p['new_index']})
+                        assert new_page['total_points'] == len(shape['points']) + 1
+                        assert all(new_page['points'][1][k] == v for k, v in point.items())
+                        c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                            'backup_directory': inserted['backup_directory'], 'expected_current_sha256': digest(table),
+                            'expected_backup_sha256': geometry_before, 'confirm_restore': True}})
+                        assert digest(table) == geometry_before
+                    duplicate = c.call('vpx_plan_duplicate_game_item', {'path': table.name, 'edit': {
+                        'expected_source_sha256': geometry_before, 'index': p['new_index'],
+                        'expected_name': p['item_name'], 'name': 'CloneGeometry' + shape['kind'],
+                        'x': 300.0, 'y': 400.0}})
+                    cloned = apply(duplicate)
+                    clone_page = c.call('vpx_get_control_points', {'path': table.name, 'index': duplicate['new_index']})
+                    assert clone_page['total_points'] == len(shape['points'])
+                    if shape['kind'] == 'trigger':
+                        assert clone_page['points'][0]['x'] == 250.0 and clone_page['points'][0]['y'] == 350.0
+                    else:
+                        assert clone_page['points'][0]['x'] == 300.0 and clone_page['points'][0]['y'] == 400.0
+                    c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                        'backup_directory': cloned['backup_directory'], 'expected_current_sha256': digest(table),
+                        'expected_backup_sha256': geometry_before, 'confirm_restore': True}})
+                    assert digest(table) == geometry_before
+                c.call('vpx_validate_game_item_plan', {'path': table.name, 'plan': p}, expect_error=True)
+                c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                    'backup_directory': changed['backup_directory'], 'expected_current_sha256': digest(table),
+                    'expected_backup_sha256': before, 'confirm_restore': True}})
+                assert digest(table) == before
+            # Numeric authoring on newly supported object types, then RGB source editing.
+            for index, field in [(1, 'plunger_stroke'), (2, 'spinner_length'), (3, 'gate_friction')]:
+                fields = c.call('vpx_get_editable_properties', {'path': table.name, 'index': index})
+                f = next(f for f in fields['fields'] if f['property'] == field)
+                assert f['eligible_for_preview']
+                value = f['policy_min'] if f['stored_value'] != f['policy_min'] else f['policy_max']
+                p = c.call('vpx_plan_property_edit', {'path': table.name, 'edit': {
+                    'expected_source_sha256': digest(table), 'index': index, 'expected_name': 'Item' + str(index),
+                    'property': field, 'expected_value': f['stored_value'], 'new_value': value}})
+                apply(p)
+                updated = c.call('vpx_get_editable_properties', {'path': table.name, 'index': index})
+                assert abs(next(f['stored_value'] for f in updated['fields'] if f['property'] == field) - value) < 0.0001
+            fields = c.call('vpx_get_editable_properties', {'path': table.name, 'index': 0})
+            rgb = next(f for f in fields['typed_fields'] if f['field'] == 'light_color')
+            assert rgb['eligible_for_preview']
+            value = [1, 2, 3] if rgb['stored_value'] != [1, 2, 3] else [4, 5, 6]
+            edit = {'expected_source_sha256': digest(table), 'index': 0, 'expected_name': 'Item0',
+                'field': 'light_color', 'expected_value': rgb['stored_value'], 'new_value': value}
+            c.call('vpx_plan_typed_property_edit', {'path': table.name, 'edit': {**edit, 'new_value': True}}, expect_error=True)
+            p = c.call('vpx_plan_typed_property_edit', {'path': table.name, 'edit': edit})
+            apply(p)
+            assert c.call('vpx_get_object_properties', {'path': table.name, 'index': 0})['properties']['rendering']['color_rgb'] == value
+            # Typed flags reuse the approved source-write and recovery path.
+            props = c.call('vpx_get_object_properties', {'path': table.name, 'index': 4})
+            visible = props['properties']['flags']['is_visible']
+            before_flag = digest(table)
+            edit = {'expected_source_sha256': before_flag, 'index': 4, 'expected_name': 'Item4',
+                'field': 'primitive_visible', 'expected_value': visible, 'new_value': not visible}
+            flag = c.call('vpx_plan_typed_property_edit', {'path': table.name, 'edit': edit})
+            assert c.call('vpx_validate_typed_property_plan', {'path': table.name, 'plan': flag})['plan_id'] == flag['plan_id']
+            assert digest(table) == before_flag
+            changed = apply(flag)
+            assert c.call('vpx_get_object_properties', {'path': table.name, 'index': 4})['properties']['flags']['is_visible'] == (not visible)
+            c.call('vpx_validate_typed_property_plan', {'path': table.name, 'plan': flag}, expect_error=True)
+            c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                'backup_directory': changed['backup_directory'], 'expected_current_sha256': digest(table),
+                'expected_backup_sha256': before_flag, 'confirm_restore': True}})
+            assert digest(table) == before_flag
+            # Collection append and canonical membership replacement with rollback.
+            before = digest(table)
+            spec = {'name': 'TestGroup', 'items': ['Item0', 'Item1'], 'fire_events': False,
+                'stop_single_events': False, 'group_elements': False}
+            edit = {'expected_source_sha256': before, 'collection': spec}
+            c.call('vpx_plan_collection_edit', {'path': table.name, 'edit': {
+                **edit, 'collection': {**spec, 'items': ['Missing']}}}, expect_error=True)
+            plan = c.call('vpx_plan_collection_edit', {'path': table.name, 'edit': edit})
+            assert c.call('vpx_validate_collection_plan', {'path': table.name, 'plan': plan})['plan_id'] == plan['plan_id']
+            row = next(f for f in c.call('vpx_get_editable_properties', {'path': table.name, 'index': 1})['fields']
+                if f['property'] == 'plunger_stroke')
+            value = row['policy_min'] if row['stored_value'] != row['policy_min'] else row['policy_max']
+            property_plan = c.call('vpx_plan_property_edit', {'path': table.name, 'edit': {
+                'expected_source_sha256': before, 'index': 1, 'expected_name': 'Item1',
+                'property': 'plunger_stroke', 'expected_value': row['stored_value'], 'new_value': value}})
+            batch = c.call('vpx_plan_batch', {'path': table.name, 'operations': [
+                {'kind': 'object_property', 'plan': property_plan}, {'kind': 'collection', 'plan': plan}]})
+            added = apply(batch)
+            first = digest(table)
+            updated = {**spec, 'items': ['Item2', 'Item0'], 'fire_events': True}
+            p = c.call('vpx_plan_collection_edit', {'path': table.name, 'edit': {
+                'expected_source_sha256': first, 'expected_collection': spec, 'collection': updated}})
+            changed = apply(p)
+            members = c.call('vpx_get_collection_members', {'path': table.name, 'collection_index': plan['index']})
+            assert [m['name'] for m in members['members']] == updated['items']
+            assert members['collection']['fire_events']
+            for receipt, expected in [(changed, first), (added, before)]:
+                c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                    'backup_directory': receipt['backup_directory'], 'expected_current_sha256': digest(table),
+                    'expected_backup_sha256': expected, 'confirm_restore': True}})
+                assert digest(table) == expected
+            # Expanded duplication retains the configured original and supports rollback.
+            for index, kind in [(1, 'plunger'), (2, 'spinner'), (3, 'gate')]:
+                before = digest(table)
+                p = c.call('vpx_plan_duplicate_game_item', {'path': table.name, 'edit': {
+                    'expected_source_sha256': before, 'index': index, 'expected_name': 'Item' + str(index),
+                    'name': 'Clone' + kind, 'x': 250.0, 'y': 300.0}})
+                assert p['kind'] == kind and p['duplicate_origin']['index'] == index
+                assert c.call('vpx_validate_game_item_plan', {'path': table.name, 'plan': p})['plan_id'] == p['plan_id']
+                changed = apply(p)
+                assert c.call('vpx_table_summary', {'path': table.name})['stored_game_items'] == p['new_index'] + 1
+                c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                    'backup_directory': changed['backup_directory'], 'expected_current_sha256': digest(table),
+                    'expected_backup_sha256': before, 'confirm_restore': True}})
+                assert digest(table) == before
             # Clone a configured item while the script is still empty.
             count = c.call('vpx_table_summary', {'path': table.name})['stored_game_items']
             original = c.call('vpx_plan_create_game_item', {'path': table.name, 'edit': {
@@ -647,7 +897,7 @@ def main():
             assert client.call('vpx_version', {})['exit_success']
             tables = client.call('vpx_list_tables', {'limit': 10})['tables']
             assert {t['path'] for t in tables} == {original.name, modified.name}, tables
-            for tool in sorted(EXPECTED - {'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary', 'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items', 'vpx_get_game_item', 'vpx_get_object_properties', 'vpx_collection_catalog', 'vpx_get_collection_members', 'vpx_image_catalog', 'vpx_sound_catalog', 'vpx_material_catalog', 'vpx_physics_material_catalog', 'vpx_get_table_settings', 'vpx_get_dependency_graph', 'vpx_find_asset_references', 'vpx_find_missing_references', 'vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies', 'vpx_audit_structured', 'vpx_get_unified_dependency_graph', 'vpx_find_script_references', 'vpx_get_table_fingerprint', 'vpx_plan_script_edit', 'vpx_validate_change_plan', 'vpx_plan_property_edit', 'vpx_validate_property_plan', 'vpx_inspect_replacement_asset', 'vpx_plan_image_replacement', 'vpx_plan_sound_replacement', 'vpx_validate_asset_plan', 'vpx_plan_table_property_edit', 'vpx_validate_table_property_plan', 'vpx_plan_batch', 'vpx_validate_batch_plan', 'vpx_get_write_capabilities', 'vpx_apply_source_edit', 'vpx_compare_native', 'vpx_list_backups', 'vpx_inspect_backup', 'vpx_restore_backup', 'vpx_compare_objects', 'vpx_compare_assets', 'vpx_get_editable_properties', 'vpx_compare_object_fields', 'vpx_plan_create_game_item', 'vpx_validate_game_item_plan', 'vpx_plan_remove_game_item', 'vpx_validate_remove_game_item_plan', 'vpx_create_table', 'vpx_plan_insert_asset', 'vpx_validate_insert_asset_plan', 'vpx_plan_full_script', 'vpx_plan_duplicate_game_item', 'vpx_plan_assign_reference', 'vpx_validate_reference_plan', 'vpx_plan_create_material', 'vpx_validate_material_plan'}):
+            for tool in sorted(EXPECTED - {'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary', 'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items', 'vpx_get_game_item', 'vpx_get_object_properties', 'vpx_collection_catalog', 'vpx_get_collection_members', 'vpx_image_catalog', 'vpx_sound_catalog', 'vpx_material_catalog', 'vpx_physics_material_catalog', 'vpx_get_table_settings', 'vpx_get_dependency_graph', 'vpx_find_asset_references', 'vpx_find_missing_references', 'vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies', 'vpx_audit_structured', 'vpx_get_unified_dependency_graph', 'vpx_find_script_references', 'vpx_get_table_fingerprint', 'vpx_plan_script_edit', 'vpx_validate_change_plan', 'vpx_plan_property_edit', 'vpx_validate_property_plan', 'vpx_inspect_replacement_asset', 'vpx_plan_image_replacement', 'vpx_plan_sound_replacement', 'vpx_validate_asset_plan', 'vpx_plan_table_property_edit', 'vpx_validate_table_property_plan', 'vpx_plan_batch', 'vpx_validate_batch_plan', 'vpx_get_write_capabilities', 'vpx_apply_source_edit', 'vpx_compare_native', 'vpx_list_backups', 'vpx_inspect_backup', 'vpx_restore_backup', 'vpx_compare_objects', 'vpx_compare_assets', 'vpx_get_editable_properties', 'vpx_compare_object_fields', 'vpx_plan_create_game_item', 'vpx_validate_game_item_plan', 'vpx_plan_create_geometry', 'vpx_get_control_points', 'vpx_plan_remove_game_item', 'vpx_validate_remove_game_item_plan', 'vpx_create_table', 'vpx_plan_insert_asset', 'vpx_validate_insert_asset_plan', 'vpx_plan_full_script', 'vpx_plan_duplicate_game_item', 'vpx_plan_assign_reference', 'vpx_validate_reference_plan', 'vpx_plan_create_material', 'vpx_validate_material_plan', 'vpx_plan_typed_property_edit', 'vpx_validate_typed_property_plan', 'vpx_plan_modern_material_edit', 'vpx_validate_modern_material_plan', 'vpx_plan_table_reference_edit', 'vpx_validate_table_reference_plan', 'vpx_plan_collection_edit', 'vpx_validate_collection_plan', 'vpx_plan_remove_asset', 'vpx_validate_remove_asset_plan', 'vpx_plan_control_point_edit', 'vpx_validate_control_point_plan', 'vpx_plan_control_point_topology'}):
                 report = client.call(tool, {'path': original.name})
                 assert not report['truncated'], report
                 # A fresh minimal table may lack a ROM and may contain audit findings.
@@ -791,7 +1041,7 @@ def main():
             assert set(root.iterdir()) == set(hashes), 'Unexpected sidecar files'
         finally:
             client.close()
-    print('PASS: MCP handshake, 74 tools, path checks, worker failure recovery, and unchanged fixture hashes')
+    print('PASS: MCP handshake, 89 tools, path checks, worker failure recovery, and unchanged fixture hashes')
     check_local_apply(server, vpxtool)
     check_external_asset_inspection(server, vpxtool)
     check_source_write(server, vpxtool)

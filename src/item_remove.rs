@@ -45,9 +45,11 @@ pub fn plan(path:&Path,relative:&str,e:&Edit)->Result<Plan>{
     if item.name()!=e.expected_name||items.iter().filter(|i|i.name().eq_ignore_ascii_case(item.name())).count()!=1
         ||item.is_locked()!=Some(false) {bail!("Item identity ambiguous or locked");}
     if !matches!(item,GameItemEnum::Flipper(_)|GameItemEnum::Bumper(_)|GameItemEnum::Kicker(_)
-        |GameItemEnum::Light(_)|GameItemEnum::Plunger(_)|GameItemEnum::Spinner(_)|GameItemEnum::Gate(_)|GameItemEnum::Primitive(_)){
+        |GameItemEnum::Light(_)|GameItemEnum::Plunger(_)|GameItemEnum::Spinner(_)|GameItemEnum::Gate(_)|GameItemEnum::Primitive(_)
+        |GameItemEnum::Ramp(_)|GameItemEnum::Rubber(_)|GameItemEnum::Trigger(_)|GameItemEnum::Wall(_)){
         bail!("Item type outside initial removal policy");
     }
+    if item.part_group_name().is_some_and(|n|!n.is_empty()){bail!("Grouped item removal unsupported");}
     // An empty/whitespace script is required, rather than claiming dynamic
     // VBScript references can be proven absent. Also reject collection membership
     // and same-name collections, and any item group-name reference.
@@ -59,7 +61,28 @@ pub fn plan(path:&Path,relative:&str,e:&Edit)->Result<Plan>{
     if items.iter().any(|i|i.part_group_name().is_some_and(|n|n.eq_ignore_ascii_case(item.name()))){
         bail!("Stored group dependency blocks removal");
     }
+    if items.iter().enumerate().any(|(index,i)|index!=e.index&&crate::references::surface(i)
+        .is_some_and(|n|n.eq_ignore_ascii_case(item.name()))){
+        bail!("Stored surface reference blocks removal");
+    }
     let (raw,streams)=apply_plan::snapshot(path)?;
+    // Named surfaces can have dependencies not represented by the typed
+    // catalog. For walls, require known item types and a conservative
+    // supplementary name scan outside the target stream.
+    if matches!(item,GameItemEnum::Wall(_)){
+        if !item.name().is_ascii()||items.iter().any(|i|matches!(i,GameItemEnum::Generic(_, _))){
+            bail!("Wall removal requires ASCII identity and known item types");
+        }
+        if crate::asset_remove::contains_name(&raw,item.name()){bail!("Wall name occurs in GameData");}
+        let target=item_create::item_path(e.index);
+        for (slot,(size,_)) in &streams{
+            if slot==&target{continue;}
+            if *size>128*1024*1024{bail!("Wall dependency scan stream exceeds policy");}
+            if crate::asset_remove::contains_name(&crate::apply_asset::read_stream(path,slot)?,item.name()){
+                bail!("Wall name occurs in another stored stream");
+            }
+        }
+    }
     let prefix=PathBuf::from(std::path::MAIN_SEPARATOR_STR).join("GameStg");
     let n=streams.keys().filter(|p|p.parent()==Some(prefix.as_path())&&p.file_name().and_then(|s|s.to_str())
         .is_some_and(|s|s.to_ascii_lowercase().starts_with("gameitem"))).count();
@@ -71,7 +94,7 @@ pub fn plan(path:&Path,relative:&str,e:&Edit)->Result<Plan>{
     let mut p=Plan{schema_version:1,plan_id:String::new(),operation:"preview_item_remove_tail".into(),
         source_path:relative.into(),source,index:e.index,item_name:e.expected_name.clone(),item_type:item.type_name(),
         original_item_count:d.gameitems_size,removed_stream_sha256:change_plan::sha(&removed),
-        removed_stream_bytes:removed.len(),dependency_policy:"empty_script_no_collection_or_group_reference_tail_only".into(),apply_enabled:false};
+        removed_stream_bytes:removed.len(),dependency_policy:if matches!(item,GameItemEnum::Wall(_)){"empty_script_known_items_no_surface_or_name_occurrence_tail_only"}else{"empty_script_no_collection_group_or_surface_reference_tail_only"}.into(),apply_enabled:false};
     if change_plan::fingerprint(path)?!=p.source {bail!("Source changed during planning");}
     let mut bytes=b"vpx-mcp-item-remove-v1\0".to_vec();bytes.extend(serde_json::to_vec(&p)?);
     p.plan_id=change_plan::sha(&bytes);Ok(p)
@@ -133,6 +156,44 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,name:&str,p:&Plan,
 mod tests{
     use super::*;
     use vpin::vpx::gameitem::flipper::Flipper;
+    #[test]
+    fn geometry_tail_removal_checks_wall_dependencies_and_supports_ramp()->Result<()>{
+        use crate::geometry::{Shape,Point};
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let mut t=vpx::read(&path)?;
+        let pts=vec![Point{x:100.0,y:100.0},Point{x:200.0,y:100.0},Point{x:200.0,y:200.0}];
+        let w=Shape::Wall{points:pts.clone(),height_bottom:0.0,height_top:50.0,collidable:true};
+        let mut f=vpin::vpx::gameitem::flipper::Flipper::default();f.name="ExistingFlipper".into();f.surface="WallOne".into();
+        t.add_game_item(GameItemEnum::Flipper(f));
+        t.add_game_item(w.item("WallOne"));vpx::write(&path,&t)?;
+        let mut e=Edit{expected_source_sha256:change_plan::fingerprint(&path)?.sha256,index:1,expected_name:"WallOne".into()};
+        let graph=crate::references::graph(&path,&crate::references::ReferenceQuery{
+            target_name:Some("WallOne".into()),..Default::default()})?;
+        assert!(graph.edges.iter().any(|edge|edge.relation=="surface"&&edge.source_name=="ExistingFlipper"));
+        assert!(plan(&path,"source.vpx",&e).is_err());
+        let mut clean=vpin::vpx::gameitem::flipper::Flipper::default();clean.name="ExistingFlipper".into();
+        // Rebuild a separate fixture so no old stream or metadata survives.
+        let clean_dir=tempfile::tempdir()?;let clean_path=clean_dir.path().join("clean.vpx");
+        vpx::new_minimal_vpx(&clean_path)?;let mut unreferenced=vpx::read(&clean_path)?;
+        unreferenced.add_game_item(GameItemEnum::Flipper(clean));unreferenced.add_game_item(w.item("WallOne"));
+        vpx::write(&clean_path,&unreferenced)?;
+        let clean_before=change_plan::fingerprint(&clean_path)?;
+        e.expected_source_sha256=clean_before.sha256.clone();
+        let wall_plan=plan(&clean_path,"clean.vpx",&e)?;
+        apply(clean_dir.path(),out.path(),"wall_removed.vpx",&wall_plan,|_|Ok(()))?;
+        assert!(matches_plan(&out.path().join("wall_removed.vpx"),&wall_plan)?);
+        assert_eq!(change_plan::fingerprint(&clean_path)?,clean_before);
+        let ramp=Shape::Ramp{points:pts,height_bottom:0.0,height_top:50.0,width_bottom:70.0,width_top:50.0,
+            left_wall_height:20.0,right_wall_height:20.0,smooth:false,collidable:true};
+        t.add_game_item(ramp.item("RampOne"));vpx::write(&path,&t)?;
+        let before=change_plan::fingerprint(&path)?;
+        e.expected_source_sha256=before.sha256.clone();e.index=2;e.expected_name="RampOne".into();
+        let p=plan(&path,"source.vpx",&e)?;
+        apply(src.path(),out.path(),"removed.vpx",&p,|_|Ok(()))?;
+        assert!(matches_plan(&out.path().join("removed.vpx"),&p)?);
+        assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
+    }
     #[test]
     fn tail_removal_preserves_previous_slot_and_blocks_script()->Result<()>{
         let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;

@@ -28,17 +28,22 @@ pub struct Receipt{
     pub runtime_tested:bool,
 }
 pub(crate) fn matches_plan(path:&Path,p:&Plan)->Result<bool>{
+    matches_at(path,p,p.new_index,p.original_item_count+1)
+}
+pub(crate) fn matches_at(path:&Path,p:&Plan,index:usize,final_count:u32)->Result<bool>{
     let mut f=vpx::open(path)?;
-    if f.read_version()?.u32()!=p.version || f.read_gamedata()?.gameitems_size!=p.original_item_count+1{
+    if f.read_version()?.u32()!=p.version || f.read_gamedata()?.gameitems_size!=final_count{
         return Ok(false);
     }
     let items=f.read_gameitems()?;
-    if items.len()!=p.new_index+1||items.iter().filter(|i|i.name().eq_ignore_ascii_case(&p.item_name)).count()!=1{
+    if items.len()!=final_count as usize||items.iter().filter(|i|i.name().eq_ignore_ascii_case(&p.item_name)).count()!=1{
         return Ok(false);
     }
-    let item=items.get(p.new_index).context("Appended slot missing")?;
-    let raw=apply_property::read_item_at(path,p.new_index)?;
-    Ok(item_create::matches_item(item,p.kind,&p.item_name,p.x,p.y)
+    let item=items.get(index).context("Appended slot missing")?;
+    let raw=apply_property::read_item_at(path,index)?;
+    let typed=if let Some(shape)=&p.geometry{shape.kind()==p.kind&&shape.matches(item,&p.item_name)}
+        else{item_create::matches_item(item,p.kind,&p.item_name,p.x,p.y)};
+    Ok(typed
         &&item.type_name()==p.item_type&&raw.len()==p.new_stream_bytes
         &&change_plan::sha(&raw)==p.new_stream_sha256)
 }
@@ -93,7 +98,7 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,name:&str,p:&Plan,
     if change_plan::fingerprint(&source)?!=p.source{bail!("Source changed before publication");}
     before_publish(&output)?;
     stage.persist_noclobber(&target).map_err(|e|e.error).context("Cannot publish item append without overwrite")?;
-    Ok(Receipt{schema_version:1,operation:if p.duplicate_origin.is_some(){"item_duplicate".into()}else{"item_append".into()},plan_id:p.plan_id.clone(),output_name:name.into(),
+    Ok(Receipt{schema_version:1,operation:if p.duplicate_origin.is_some(){"item_duplicate".into()}else if p.geometry.is_some(){"geometry_append".into()}else{"item_append".into()},plan_id:p.plan_id.clone(),output_name:name.into(),
         source:p.source.clone(),output,kind:p.kind,item_name:p.item_name.clone(),new_index:p.new_index,
         new_item_count:p.original_item_count+1,new_stream_sha256:p.new_stream_sha256.clone(),
         unchanged_other_streams:streams.len(),script_unchanged:true,source_unchanged:true,mac_verified:true,
@@ -103,6 +108,24 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,name:&str,p:&Plan,
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn geometry_publication_preserves_source_and_rejects_tampering()->Result<()>{
+        use crate::geometry::{Edit,Shape,Point};
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let before=change_plan::fingerprint(&path)?;
+        let e=Edit{expected_source_sha256:before.sha256.clone(),name:"Boundary".into(),
+            geometry:Shape::Wall{points:vec![Point{x:100.0,y:100.0},Point{x:200.0,y:100.0},
+                Point{x:200.0,y:200.0}],height_bottom:0.0,height_top:50.0,collidable:true}};
+        let p=item_create::plan_geometry(&path,"source.vpx",&e)?;
+        let mut bad=p.clone();bad.x+=1.0;
+        assert!(item_create::validate_plan(&path,"source.vpx",&bad).is_err());
+        let r=apply(src.path(),out.path(),"wall.vpx",&p,|_|Ok(()))?;
+        assert_eq!(r.operation,"geometry_append");
+        assert!(matches_plan(&out.path().join("wall.vpx"),&p)?);
+        assert_eq!(change_plan::fingerprint(&path)?,before);
+        Ok(())
+    }
     #[test]
     fn duplicate_publication_preserves_original_and_copies_strength()->Result<()>{
         let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;

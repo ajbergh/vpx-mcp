@@ -65,3 +65,35 @@ Asset insertion reuses bounded trusted media loading, exact source and input SHA
 Configured-object duplication is limited to canonical simple streams, empty-script tables and unlocked, unique, ungrouped originals outside collections. It preserves every stored byte outside NAME and VCEN, but does not certify runtime dependencies or duplicate event wiring. Reference assignment binds exact source and old/new stream fingerprints, requires a unique existing image or rendering material and an explicit supported ASCII reference record, and verifies unrelated bytes and MAC. Absent fields, arbitrary string paths, ambiguous names and missing references are refused. Existing source-write flags, backup and transaction limits apply. No runtime execution.
 
 Legacy material creation supports only the pinned format and complete canonical parallel rendering/physics arrays. It appends generated fixed-size rows and updates the explicit MASI count without rewriting unrelated GameData records; modern/mixed representations, invalid bounds and duplicate names are refused. Reviewed hashes, typed readback, MAC/AST checks, source-write opt-in and backups remain required. New material defaults are not certified for gameplay.
+
+Typed boolean/RGB object edits use a fixed allowlist and strict value types, unique canonical records, exact old values and source/stream hashes. The unused color byte is preserved. Existing approval, source-write opt-in, backup, MAC, script and no-clobber gates apply; missing or unsupported nested records fail closed. Runtime behavior remains unverified.
+
+Modern material authoring is restricted to format 1080, complete aligned unique catalogs or empty catalogs, and exact canonical target records for replacement. No automatic upgrade, rename, or dropping unknown target bytes. New compatibility rows use pinned VPin conversion; exact GameData hashes, unrelated stream verification and existing transaction/backup safeguards apply.
+
+Table-level references require exact source, original value, explicit unique canonical GameData record and exact unique catalog destination. No arbitrary record paths, external paths, absent tags or reference clearing. Script, unrelated records/streams, MAC and existing publication/backup gates remain protected.
+
+Control-point geometry creation uses bounded typed dimensions and coordinates, unique names, validated control segments and exact generated stream hashes. It reuses existing append-only publication and backup gates; no runtime mesh, script execution or gameplay safety guarantee.
+
+Collection authoring requires an empty script, exact unique unlocked member names, canonical stream slots, exact old target records for replacement and no rename. Changes are limited to one collection stream, SCOL on append and MAC. Event behavior remains untested; existing review and backup gates apply.
+
+Asset removal is tail-only and requires an empty script, known item catalog, no linked images, exact unique name and no detected stored references/name occurrences in other streams. Conservative byte scans may refuse safe assets and do not prove absence of external/encoded/runtime dependencies. Existing approval, backup and exact unrelated-stream checks remain mandatory.
+
+Existing control-point edits require exact expected values and canonical sized nested records, preserve other bytes, refuse locked points and validate control path geometry. Runtime clearance and mesh behavior are not certified.
+
+Structural batches permit multiple uniquely named item appends or one tail removal (not mixed), no script edit alongside structure, exclusive ownership of hash-bound object streams and duplication origins, private intermediate copies, recomputed exact intent and final cumulative readback. No partial public output.
+
+Geometry duplication is limited to known canonical wall/ramp/rubber records, empty script, ungrouped/uncollected unlocked source and points, bounded translated control geometry and exact stream fingerprint. No runtime path clearance certification.
+
+Batch media insertion binds independent catalog slot offsets, exact reviewed external media fingerprints and generated stream hashes, rechecks inputs before publication, and preserves the same approved asset-root restrictions.
+
+Full GameData-hash-bound collection/material/reference/removal operations are exclusive of other GameData writers in a batch; asset removal also excludes reference assignment and replacement. Full original/proposed hash evidence is retained rather than ignored on rebase.
+
+Tail removal rejects decoded named surface references. Wall removal additionally refuses unknown item types and any narrow/wide name occurrence outside the target stream; conservative false positives and unmodeled runtime/encoded references remain possible.
+
+Single-copy numeric batches are limited to validated fixed-width object/global properties. Cumulative expected bytes are built independently, every stream hash and full GameData are checked after mutation, and MAC, typed readback, parser, source freshness and no-clobber publication remain mandatory. No fallback on failed validation.
+
+Invisible polygon trigger edits/duplication require an exact canonical stored center equal to the point mean and patch that center together with nested points; other trigger shapes and rounding mismatches are refused.
+
+Point topology changes require unlocked auto-textured non-slingshot points, exact reviewed source/count and canonical removed child bytes. Retained point records are never reserialized. Runtime geometry and texture interpolation are not certified.
+
+Object/geometry/media append generation is restricted to exact source format 1072 or 1080, using version-matched isolated templates. This is not source version conversion or a claim of runtime compatibility.

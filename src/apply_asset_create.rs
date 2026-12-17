@@ -6,14 +6,17 @@ use crate::{apply_plan,apply_asset,asset_create::{self,Plan},asset_plan::{self,K
 use vpin::vpx;
 
 pub(crate) fn matches_plan(path:&Path,p:&Plan)->Result<bool>{
+    matches_at(path,p,p.new_index,p.original_asset_count+1)
+}
+pub(crate) fn matches_at(path:&Path,p:&Plan,index:usize,final_count:u32)->Result<bool>{
     let mut f=vpx::open(path)?;
     if f.read_version()?.u32()!=p.version{return Ok(false);}
     let d=f.read_gamedata()?;
     let count=match p.asset_kind{Kind::Image=>d.images_size,Kind::Sound=>d.sounds_size};
-    if count!=p.original_asset_count+1||p.new_index!=p.original_asset_count as usize{return Ok(false);}
-    let raw=apply_asset::read_stream(path,&asset_create::slot(p.asset_kind,p.new_index))?;
+    if count!=final_count||index>=final_count as usize{return Ok(false);}
+    let raw=apply_asset::read_stream(path,&asset_create::slot(p.asset_kind,index))?;
     Ok(raw.len()==p.new_stream_bytes&&change_plan::sha(&raw)==p.new_stream_sha256
-        &&asset_create::matches_payload(path,p.asset_kind,p.new_index,&p.asset_name,&p.media_input)?)
+        &&asset_create::matches_payload(path,p.asset_kind,index,&p.asset_name,&p.media_input)?)
 }
 
 pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:&Path,name:&str,p:&Plan,
@@ -24,7 +27,7 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:&Path,name:&str,p
     let target=apply_plan::output_path(&root,name)?;
     asset_create::validate_at(&source,&p.source_path,&assets,p)?;
     apply_plan::require_mac(&source)?;
-    let (version,kind,new_stream)=asset_create::generate(&assets,&p.asset_name,&p.media_input)?;
+    let (version,kind,new_stream)=asset_create::generate(&assets,&p.asset_name,&p.media_input,p.version)?;
     if version!=p.version||kind!=p.asset_kind||new_stream.len()!=p.new_stream_bytes
         ||change_plan::sha(&new_stream)!=p.new_stream_sha256{bail!("Generated stream differs from reviewed manifest");}
     let mut stage=tempfile::Builder::new().prefix(".vpx-mcp-stage-").suffix(".vpx").tempfile_in(&root)?;
@@ -68,6 +71,23 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:&Path,name:&str,p
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn format_1080_image_append_preserves_version_and_source()->Result<()>{
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;let assets=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let mut t=vpx::read(&path)?;t.version=vpx::version::Version::new(1080);vpx::write(&path,&t)?;
+        let image_path=assets.path().join("new.png");
+        image::RgbImage::from_pixel(2,2,image::Rgb([1,2,3])).save(&image_path)?;
+        let before=change_plan::fingerprint(&path)?;
+        let p=asset_create::plan_at(&path,"source.vpx",assets.path(),&asset_create::Edit{
+            expected_source_sha256:before.sha256.clone(),asset_name:"Texture1080".into(),asset_path:"new.png".into(),
+            expected_asset_sha256:change_plan::fingerprint(&image_path)?.sha256})?;
+        assert_eq!(p.version,1080);
+        apply(src.path(),out.path(),assets.path(),"result.vpx",&p,|_|Ok(()))?;
+        let target=out.path().join("result.vpx");assert!(matches_plan(&target,&p)?);
+        assert_eq!(vpx::open(&target)?.read_version()?.u32(),1080);
+        assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
+    }
     #[test]
     fn png_jpeg_and_pcm_append_preserve_source_and_refuse_stale_media()->Result<()>{
         use image::{DynamicImage,RgbImage,Rgb,ImageFormat};

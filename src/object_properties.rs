@@ -281,6 +281,26 @@ pub(crate) fn properties(index: usize, item: &GameItemEnum) -> ObjectProperties 
                 "image": bounded(&v.image, &mut truncated),
                 "surface": bounded(&v.surface, &mut truncated)}
         }),
+        GameItemEnum::Spinner(v) => json!({
+            "geometry": {"center_vpu": [v.center.x, v.center.y], "rotation": v.rotation,
+                "height": v.height, "length": v.length, "angle_max": v.angle_max, "angle_min": v.angle_min},
+            "physics": {"damping": v.damping, "elasticity": v.elasticity},
+            "flags": {"is_visible": v.is_visible, "show_bracket": v.show_bracket,
+                "is_reflection_enabled": v.is_reflection_enabled},
+            "references": {"material": bounded(&v.material, &mut truncated),
+                "image": bounded(&v.image, &mut truncated), "surface": bounded(&v.surface, &mut truncated)}
+        }),
+        GameItemEnum::Gate(v) => json!({
+            "geometry": {"center_vpu": [v.center.x, v.center.y], "rotation": v.rotation,
+                "height": v.height, "length": v.length, "angle_max": v.angle_max, "angle_min": v.angle_min},
+            "physics": {"damping": v.damping, "elasticity": v.elasticity, "friction": v.friction,
+                "gravity_factor": v.gravity_factor},
+            "flags": {"is_visible": v.is_visible, "show_bracket": v.show_bracket,
+                "is_collidable": v.is_collidable, "two_way": v.two_way,
+                "is_reflection_enabled": v.is_reflection_enabled},
+            "references": {"material": bounded(&v.material, &mut truncated),
+                "surface": bounded(&v.surface, &mut truncated)}
+        }),
         GameItemEnum::Trigger(v) => json!({
             "geometry": {"center_vpu": [v.center.x, v.center.y],
                 "radius": v.radius,

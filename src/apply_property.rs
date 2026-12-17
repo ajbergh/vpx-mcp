@@ -89,6 +89,66 @@ fn tag(p: Property) -> &'static [u8; 4] {
         Property::PrimitiveSizeX => b"VSIZ",
         Property::PrimitiveSizeY => b"VSIZ",
         Property::PrimitiveSizeZ => b"VSIZ",
+        Property::PlungerWidth => b"WDTH",
+        Property::PlungerHeight => b"HIGH",
+        Property::PlungerZAdjust => b"ZADJ",
+        Property::PlungerStroke => b"HPSL",
+        Property::PlungerSpeedPull => b"SPDP",
+        Property::PlungerSpeedFire => b"SPDF",
+        Property::PlungerMechStrength => b"MEST",
+        Property::PlungerParkPosition => b"MPRK",
+        Property::PlungerScatterVelocity => b"PSCV",
+        Property::PlungerMomentumXfer => b"MOMX",
+        Property::PlungerRodDiam => b"RODD",
+        Property::PlungerRingGap => b"RNGG",
+        Property::PlungerRingDiam => b"RNGD",
+        Property::PlungerRingWidth => b"RNGW",
+        Property::PlungerSpringDiam => b"SPRD",
+        Property::PlungerSpringGauge => b"SPRG",
+        Property::PlungerSpringLoops => b"SPRL",
+        Property::PlungerSpringEndLoops => b"SPRE",
+        Property::SpinnerRotation => b"ROTA",
+        Property::SpinnerHeight => b"HIGH",
+        Property::SpinnerLength => b"LGTH",
+        Property::SpinnerDamping => b"AFRC",
+        Property::SpinnerElasticity => b"SELA",
+        Property::GateLength => b"LGTH",
+        Property::GateHeight => b"HGTH",
+        Property::GateRotation => b"ROTA",
+        Property::GateElasticity => b"ELAS",
+        Property::GateFriction => b"GFRC",
+        Property::GateDamping => b"AFRC",
+        Property::GateGravityFactor => b"GGFC",
+        Property::WallThreshold => b"THRS",
+        Property::WallSlingshotForce => b"SLGF",
+        Property::WallSlingshotThreshold => b"SLTH",
+        Property::WallElasticity => b"ELAS",
+        Property::WallElasticityFalloff => b"ELFO",
+        Property::WallFriction => b"WFCT",
+        Property::WallScatter => b"WSCT",
+        Property::RampHeightBottom => b"HTBT",
+        Property::RampHeightTop => b"HTTP",
+        Property::RampWidthBottom => b"WDBT",
+        Property::RampWidthTop => b"WDTP",
+        Property::RampLeftWallHeight => b"WLHL",
+        Property::RampRightWallHeight => b"WLHR",
+        Property::RampLeftWallHeightVisible => b"WVHL",
+        Property::RampRightWallHeightVisible => b"WVHR",
+        Property::RampThreshold => b"THRS",
+        Property::RampElasticity => b"ELAS",
+        Property::RampFriction => b"RFCT",
+        Property::RampScatter => b"RSCT",
+        Property::RampDepthBias => b"RADB",
+        Property::RubberHeight => b"HTTP",
+        Property::RubberHitHeight => b"HTHI",
+        Property::RubberElasticity => b"ELAS",
+        Property::RubberElasticityFalloff => b"ELFO",
+        Property::RubberFriction => b"RFCT",
+        Property::RubberScatter => b"RSCT",
+        Property::RubberRotationX => b"ROTX",
+        Property::RubberRotationY => b"ROTY",
+        Property::RubberRotationZ => b"ROTZ",
+        Property::TriggerHitHeight => b"THOT",
     }
 }
 
@@ -114,28 +174,9 @@ fn component_layout(p: Property) -> (usize, usize) {
 }
 
 fn payload_offset(data: &[u8], wanted: &[u8; 4], layout: (usize, usize)) -> Result<usize> {
-    u32_at(data, 0)?;
-    let mut at = 4usize;
-    let mut found = None;
-    while at < data.len() {
-        let size = u32_at(data, at)? as usize;
-        if size < 4 { bail!("Invalid item BIFF record size"); }
-        let start = at.checked_add(4).context("BIFF offset overflow")?;
-        let payload = start.checked_add(4).context("BIFF offset overflow")?;
-        let end = start.checked_add(size).context("BIFF size overflow")?;
-        let record_tag = data.get(start..payload).context("Truncated item BIFF tag")?;
-        if end > data.len() { bail!("Truncated item BIFF record"); }
-        if record_tag == b"ENDB" {
-            if size != 4 || end != data.len() { bail!("Noncanonical item ENDB"); }
-            return found.context("Property has no explicit supported BIFF record");
-        }
-        if record_tag == wanted {
-            if size != 4 + layout.0 || found.is_some() || layout.1 + 4 > layout.0 { bail!("Ambiguous or incorrectly sized property record"); }
-            found = Some(payload + layout.1);
-        }
-        at = end;
-    }
-    bail!("Missing item ENDB")
+    let r=crate::item_patch::record(data,wanted)?;
+    if r.len()!=8+layout.0||layout.1+4>layout.0{bail!("Incorrectly sized property record");}
+    Ok(r.start+8+layout.1)
 }
 
 fn item_path(index: usize) -> PathBuf {
@@ -173,7 +214,7 @@ fn verify_identity(item: &gameitem::GameItemEnum, plan: &Plan, expected: f32) ->
     Ok(())
 }
 
-fn patched(original: &[u8], plan: &Plan) -> Result<Vec<u8>> {
+pub(crate) fn patched(original: &[u8], plan: &Plan) -> Result<Vec<u8>> {
     verify_identity(&gameitem::read(original)?, plan, plan.old_value)?;
     let offset = check_record(original, plan.property, plan.old_value)?;
     let mut bytes = original.to_vec();
@@ -257,7 +298,7 @@ pub(crate) fn apply(source_root: &Path, output_root: &Path, name: &str, plan: &P
 mod tests {
     use super::*;
     use crate::property_plan::Edit;
-    use vpin::vpx::gameitem::{GameItemEnum, flipper::Flipper, bumper::Bumper, light::Light, kicker::Kicker, primitive::Primitive, flasher::Flasher};
+    use vpin::vpx::gameitem::{GameItemEnum, flipper::Flipper, bumper::Bumper, light::Light, kicker::Kicker, primitive::Primitive, flasher::Flasher, plunger::Plunger, spinner::Spinner, gate::Gate};
 
     fn fixture(root: &Path) -> Result<PathBuf> {
         let path = root.join("source.vpx");
@@ -284,8 +325,20 @@ mod tests {
         flasher.is_locked = false;
         flasher.pos_x = Some(10.0);
         flasher.pos_y = Some(20.0);
+        let mut plunger = Plunger::default();
+        plunger.name = "Plunger1".into(); plunger.is_locked = false;
+        let mut spinner = Spinner::default();
+        spinner.name = "Spinner1".into(); spinner.is_locked = false;
+        let mut gate = Gate::default();
+        gate.name = "Gate1".into(); gate.is_locked = false;
+        gate.damping = Some(0.985); gate.gravity_factor = Some(0.25);
+        let mut wall=vpin::vpx::gameitem::wall::Wall::default();wall.name="Wall1".into();wall.elasticity_falloff=Some(0.1);
+        let mut ramp=vpin::vpx::gameitem::ramp::Ramp::default();ramp.name="Ramp1".into();ramp.threshold=Some(1.0);
+        let mut rubber=vpin::vpx::gameitem::rubber::Rubber::default();rubber.name="Rubber1".into();rubber.hit_height=Some(25.0);
+        let mut trigger=vpin::vpx::gameitem::trigger::Trigger::default();trigger.name="Trigger1".into();
         for item in [GameItemEnum::Flipper(flipper), GameItemEnum::Bumper(bumper),
-                     GameItemEnum::Light(light), GameItemEnum::Kicker(kicker), GameItemEnum::Primitive(Box::new(primitive)), GameItemEnum::Flasher(flasher)] {
+                     GameItemEnum::Light(light), GameItemEnum::Kicker(kicker), GameItemEnum::Primitive(Box::new(primitive)), GameItemEnum::Flasher(flasher),
+                     GameItemEnum::Plunger(plunger), GameItemEnum::Spinner(spinner), GameItemEnum::Gate(gate), GameItemEnum::Wall(wall), GameItemEnum::Ramp(ramp), GameItemEnum::Rubber(rubber), GameItemEnum::Trigger(trigger)] {
             table.add_game_item(item);
         }
         table.set_script("Option Explicit\r\nConst Value = 1\r\n".into());
@@ -306,6 +359,13 @@ mod tests {
             (3, vec![Property::KickerRadius, Property::KickerOrientation, Property::KickerScatter, Property::KickerHitAccuracy]),
             (4, vec![Property::PrimitiveRotationX, Property::PrimitiveRotationY, Property::PrimitiveRotationZ, Property::PrimitiveTranslationX, Property::PrimitiveTranslationY, Property::PrimitiveTranslationZ, Property::PrimitiveObjectRotationX, Property::PrimitiveObjectRotationY, Property::PrimitiveObjectRotationZ, Property::PrimitiveElasticity, Property::PrimitiveFriction, Property::PrimitiveDepthBias, Property::PrimitivePositionX, Property::PrimitivePositionY, Property::PrimitivePositionZ, Property::PrimitiveSizeX, Property::PrimitiveSizeY, Property::PrimitiveSizeZ]),
             (5, vec![Property::FlasherHeight, Property::FlasherRotationX, Property::FlasherRotationY, Property::FlasherRotationZ, Property::FlasherModulateVsAdd, Property::FlasherDepthBias, Property::FlasherPositionX, Property::FlasherPositionY]),
+            (6, vec![Property::PlungerWidth, Property::PlungerHeight, Property::PlungerZAdjust, Property::PlungerStroke, Property::PlungerSpeedPull, Property::PlungerSpeedFire, Property::PlungerMechStrength, Property::PlungerParkPosition, Property::PlungerScatterVelocity, Property::PlungerMomentumXfer, Property::PlungerRodDiam, Property::PlungerRingGap, Property::PlungerRingDiam, Property::PlungerRingWidth, Property::PlungerSpringDiam, Property::PlungerSpringGauge, Property::PlungerSpringLoops, Property::PlungerSpringEndLoops]),
+            (7, vec![Property::SpinnerRotation, Property::SpinnerHeight, Property::SpinnerLength, Property::SpinnerDamping, Property::SpinnerElasticity]),
+            (8, vec![Property::GateLength, Property::GateHeight, Property::GateRotation, Property::GateElasticity, Property::GateFriction, Property::GateDamping, Property::GateGravityFactor]),
+            (9, vec![Property::WallThreshold, Property::WallSlingshotForce, Property::WallSlingshotThreshold, Property::WallElasticity, Property::WallElasticityFalloff, Property::WallFriction, Property::WallScatter]),
+            (10, vec![Property::RampHeightBottom, Property::RampHeightTop, Property::RampWidthBottom, Property::RampWidthTop, Property::RampLeftWallHeight, Property::RampRightWallHeight, Property::RampLeftWallHeightVisible, Property::RampRightWallHeightVisible, Property::RampThreshold, Property::RampElasticity, Property::RampFriction, Property::RampScatter, Property::RampDepthBias]),
+            (11, vec![Property::RubberHeight, Property::RubberHitHeight, Property::RubberElasticity, Property::RubberElasticityFalloff, Property::RubberFriction, Property::RubberScatter, Property::RubberRotationX, Property::RubberRotationY, Property::RubberRotationZ]),
+            (12, vec![Property::TriggerHitHeight]),
         ] {
             for property in props {
                 let old = property.read(&items[index])?;
