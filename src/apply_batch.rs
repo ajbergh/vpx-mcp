@@ -78,7 +78,12 @@ pub(crate) fn apply(source_root:&Path,output_root:&Path,assets:Option<&Path>,nam
     fs::create_dir(&current)?;
     fs::create_dir(&next)?;
     let relative="stage.vpx";
-    fs::copy(&source,current.join(relative))?;
+    {
+        let mut input=File::open(&source)?;
+        let mut copy=File::create(current.join(relative))?;
+        io::copy(&mut input,&mut copy)?;
+        copy.sync_all()?;
+    }
     if change_plan::fingerprint(&current.join(relative))?!=p.source {bail!("Private copy differs from reviewed source");}
     let mut steps=Vec::new();
     for o in &p.operations {

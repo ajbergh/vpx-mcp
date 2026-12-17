@@ -121,6 +121,19 @@ def check_local_apply(server, vpxtool):
             bad = client.call('vpx_plan_script_edit', {'path': table.name,
                 'edit': {'expected_source_sha256': before,
                          'old_text': 'Const TestValue = 1', 'new_text': 'Sub ('}})
+            settings = client.call('vpx_get_table_settings', {'path': table.name})
+            old_friction = settings['friction']
+            new_friction = 0.25 if old_friction != 0.25 else 0.5
+            physics = client.call('vpx_plan_table_property_edit', {'path': table.name, 'edit': {
+                'expected_source_sha256': before, 'property': 'friction',
+                'expected_value': old_friction, 'new_value': new_friction}})
+            operations = [{'kind': 'table_property', 'plan': physics},
+                          {'kind': 'script', 'plan': plan}]
+            batch = client.call('vpx_plan_batch', {'path': table.name, 'operations': operations})
+            assert client.call('vpx_validate_batch_plan', {'path': table.name, 'plan': batch})['plan_id'] == batch['plan_id']
+            client.call('vpx_plan_batch', {'path': table.name, 'operations': [operations[0], operations[0]]}, expect_error=True)
+            bad_batch = client.call('vpx_plan_batch', {'path': table.name, 'operations': [
+                operations[0], {'kind': 'script', 'plan': bad}]})
         finally:
             client.close()
         manifest = base / 'reviewed.json'
@@ -179,7 +192,30 @@ def check_local_apply(server, vpxtool):
         assert syntax.returncode != 0 and 'parser error' in syntax.stderr, syntax
         failed = run([server, '--transaction-status', bad_id], env)
         assert failed.returncode == 0 and json.loads(failed.stdout)['status'] == 'failed', failed
+        # A later failing step must not publish an earlier successful change.
+        manifest.write_text(json.dumps(bad_batch), encoding='utf-8')
+        approved = run([server, '--approve-reviewed-plan', str(manifest), 'FailedBatch.vpx', bad_batch['plan_id'], '600'], allowed)
+        assert approved.returncode == 0, approved.stderr
+        failed_batch_id = json.loads(approved.stdout)['transaction_id']
+        failed_batch = run([server, '--apply-transaction', failed_batch_id], allowed)
+        assert failed_batch.returncode != 0 and 'parser error' in failed_batch.stderr, failed_batch
+        assert not (output / 'FailedBatch.vpx').exists()
         assert set(output.iterdir()) == {target, output / '.vpx-mcp-transactions'}
+        manifest.write_text(json.dumps(batch), encoding='utf-8')
+        approved = run([server, '--approve-reviewed-plan', str(manifest), 'Batch.vpx', batch['plan_id'], '600'], allowed)
+        assert approved.returncode == 0, approved.stderr
+        batch_id = json.loads(approved.stdout)['transaction_id']
+        applied_batch = run([server, '--apply-transaction', batch_id], allowed)
+        assert applied_batch.returncode == 0, applied_batch.stderr
+        batch_receipt = json.loads(applied_batch.stdout)['receipt']
+        batch_target = output / 'Batch.vpx'
+        assert batch_receipt['all_operations_readback'] and len(batch_receipt['steps']) == 2
+        assert batch_receipt['output']['sha256'] == digest(batch_target)
+        assert [step['reviewed_plan_id'] for step in batch_receipt['steps']] == [physics['plan_id'], plan['plan_id']]
+        evidence = run([server, '--inspect-transaction', batch_id], env)
+        assert evidence.returncode == 0 and json.loads(evidence.stdout)['batch_matches_plan']
+        assert run([server, '--apply-transaction', batch_id], allowed).returncode != 0
+        assert set(output.iterdir()) == {target, batch_target, output / '.vpx-mcp-transactions'}
         assert digest(table) == before and set(root.iterdir()) == {table}
         # Independently read the published script over the unchanged read-only MCP interface.
         verifier = Client(server, {**env, 'VPX_TABLES_ROOT': str(output)})
@@ -190,9 +226,12 @@ def check_local_apply(server, vpxtool):
             verifier.send({'method': 'notifications/initialized'})
             result = verifier.call('vpx_read_script_page', {'path': target.name})
             assert any(row['text'] == 'Const TestValue = 2' for row in result['lines']), result
+            result = verifier.call('vpx_read_script_page', {'path': batch_target.name})
+            assert any(row['text'] == 'Const TestValue = 2' for row in result['lines']), result
+            assert verifier.call('vpx_get_table_settings', {'path': batch_target.name})['friction'] == new_friction
         finally:
             verifier.close()
-    print('PASS: local approval, single-use transaction, status, discard, verified copy, syntax rejection and no-clobber')
+    print('PASS: local approval, single-use transaction, status, discard, verified copy, batch readback, late-failure rollback and no-clobber')
 
 
 def check_external_asset_inspection(server, vpxtool):
