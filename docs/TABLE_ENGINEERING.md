@@ -89,7 +89,7 @@ directory = "build"
 filename = "Example Table.vpx"
 
 [toolchain]
-vpxtool = "0.40.5"
+vpxtool = "0.40.6"
 vpx_target = "10.9"
 
 [validation]
@@ -105,13 +105,13 @@ require_backup = true
 
 These versions illustrate a test combination. Require independent compatibility evidence. Resolve relative paths under an approved root, reject traversal, link escapes and source/output overlap. A repository manifest cannot choose an arbitrary executable or relax host policy.
 
-R12–R16 provide strict schema-version-1 TOML through `vpx_project_discover` / `vpx_project_open`, private staged extraction and assembly, round-trip comparison, aggregate semantic coverage, and editor-save review. `VPX_PROJECTS_ROOT` must be a separate existing directory; project paths are relative to it. Source and build directories must be safe, disjoint relative paths, the build filename must be a single `.vpx` name, and existing declared paths cannot traverse symlinks or reparse points. Manifest toolchain values are descriptive only. Unknown fields, unsupported schema versions, and policies that weaken host write/backup safeguards are rejected. Extraction and assembly require `VPX_ENABLE_PROJECT_WRITES=1`, use VPXTool 0.40.5, validate private staging and refuse existing destinations; neither modifies a source table.
+R12–R16 provide strict schema-version-1 TOML through `vpx_project_discover` / `vpx_project_open`, private staged extraction and assembly, round-trip comparison, aggregate semantic coverage, and editor-save review. `VPX_PROJECTS_ROOT` must be a separate existing directory; project paths are relative to it. Source and build directories must be safe, disjoint relative paths, the build filename must be a single `.vpx` name, and existing declared paths cannot traverse symlinks or reparse points. Manifest toolchain values are descriptive only. Unknown fields, unsupported schema versions, and policies that weaken host write/backup safeguards are rejected. Extraction and assembly require `VPX_ENABLE_PROJECT_WRITES=1`, use VPXTool 0.40.6, validate private staging and refuse existing destinations; neither modifies a source table.
 
 | Candidate operations | Contract |
 | --- | --- |
 | `vpx_project_init`, `vpx_project_open` | Initialize an empty workspace or validate a versioned manifest without overwriting user files. |
 | `vpx_project_status`, `vpx_project_manifest` | Report source/build drift, inventory, fingerprints and toolchain identity. |
-| `vpx_project_extract`, `vpx_project_assemble` | Implemented. Use VPXTool 0.40.5 in private staging; extraction/build outputs require explicit opt-in and no-clobber publication. |
+| `vpx_project_extract`, `vpx_project_assemble` | Implemented. Use VPXTool 0.40.6 in private staging; extraction/build outputs require explicit opt-in and no-clobber publication. |
 | `vpx_project_roundtrip` | Implemented as a private extraction/assembly/re-extraction check against an exact table base. Reports exact tree/native evidence and leaves unverified normalizations and raw differences visible. |
 | `vpx_compare_coverage` | Implemented aggregate comparison over exact streams, named objects/assets and optional selected fields; reports coverage gaps instead of claiming semantic equality. |
 | `vpx_project_review_editor_save` | Implemented read-only review against a caller-pinned base SHA-256 and expected scope. Reports incidental, ambiguous and unclassified changes; does not apply them. |

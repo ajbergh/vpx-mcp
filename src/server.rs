@@ -530,9 +530,9 @@ impl VpxServer {
         let version = crate::doctor::extract_version(&report.stdout)
             .context("VPXTool returned an unrecognized version")
             .map_err(internal)?;
-        if version != "0.40.5" {
+        if version != "0.40.6" {
             return Err(internal(anyhow::anyhow!(
-                "Project extraction and assembly require the pinned VPXTool version 0.40.5; found {version}"
+                "Project extraction and assembly require the pinned VPXTool version 0.40.6; found {version}"
             )));
         }
         Ok(version)
@@ -745,7 +745,7 @@ impl VpxServer {
         }))
     }
 
-    #[tool(description = "Run a private extraction/assembly/re-extraction check against an exact table base and the project's source tree. No project outputs are published. Reports exact tree and native comparisons, selected semantic drift, verified normalizations separately, and unknown stream differences; VPXTool 0.40.5 is required.", annotations(read_only_hint = true))]
+    #[tool(description = "Run a private extraction/assembly/re-extraction check against an exact table base and the project's source tree. No project outputs are published. Reports exact tree and native comparisons, selected semantic drift, verified normalizations separately, and unknown stream differences; VPXTool 0.40.6 is required.", annotations(read_only_hint = true))]
     async fn vpx_project_roundtrip(&self, Parameters(req): Parameters<ProjectRoundTripRequest>) -> Result<Json<ProjectRoundTripReport>, ErrorData> {
         let version = self.project_tool_version().await?;
         let source_table = self.workspace.resolve(&req.table).map_err(invalid)?;
@@ -896,7 +896,7 @@ impl VpxServer {
             unknown_file_level_difference: !native_comparison.exact_file_match
                 && native_comparison.total_changed_streams == 0,
             known_serialization_changes: Vec::new(),
-            classification_note: "No serialization-normalization allowlist has been validated for VPXTool 0.40.5; all non-exact tree and stream changes remain visible as differences, and the native comparison is limited to exact streams, script, and selected stored settings.".into(),
+            classification_note: "No serialization-normalization allowlist has been validated for VPXTool 0.40.6; all non-exact tree and stream changes remain visible as differences, and the native comparison is limited to exact streams, script, and selected stored settings.".into(),
             source_matches_fresh_extraction,
             reextraction_matches_initial_extraction,
             native_comparison,

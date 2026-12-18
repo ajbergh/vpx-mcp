@@ -30,7 +30,7 @@ cargo test --locked
 cargo install --git https://github.com/francisdb/vpxtool --rev baf64e0c63affb31b5bba51554026efc4e7095a6 --locked vpxtool
 ```
 
-The last command installs the VPXTool CLI tested by the repository (upstream package 0.40.5). A compatible installed executable can be used instead. Both the native backend and CLI adapter are available, but a valid VPXTool path is currently required at server startup, even for native-only use.
+The last command installs the VPXTool CLI tested by the repository (upstream package 0.40.6). A compatible installed executable can be used instead. Both the native backend and CLI adapter are available, but a valid VPXTool path is currently required at server startup, even for native-only use.
 
 Locate the installed tools:
 
@@ -140,7 +140,7 @@ See [examples/claude_desktop.json](../examples/claude_desktop.json). Other clien
 | `VPX_ENABLE_SOURCE_WRITES` | MCP writes only | Must be `1` together with the previous flag. |
 | `VPX_ENABLE_PROJECT_WRITES` | Project extraction/assembly only | Set to the exact string `1` to create project source/build outputs. Never enables source-table replacement. |
 
-Leave all write flags unset for initial inspection. Providing an asset or output root does not enable writes by itself. Project extraction/assembly also require the configured VPXTool version to be exactly 0.40.5; their destination paths must not already exist. These operations never modify the source table. Restart the client/server after configuration changes. Use forward-slash relative paths in requests, e.g. `Development.vpx` for tables under `VPX_TABLES_ROOT` or `Example` for projects under `VPX_PROJECTS_ROOT`; no drive letters, absolute paths, traversal or wildcard paths.
+Leave all write flags unset for initial inspection. Providing an asset or output root does not enable writes by itself. Project extraction/assembly also require the configured VPXTool version to be exactly 0.40.6; their destination paths must not already exist. These operations never modify the source table. Restart the client/server after configuration changes. Use forward-slash relative paths in requests, e.g. `Development.vpx` for tables under `VPX_TABLES_ROOT` or `Example` for projects under `VPX_PROJECTS_ROOT`; no drive letters, absolute paths, traversal or wildcard paths.
 
 ## 5. Verify the connection
 

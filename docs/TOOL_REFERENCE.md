@@ -30,9 +30,9 @@ Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, 
 | `vpx_optimize_preview` | `path` | Preview optimization via forced dry-run; does not rewrite the table. |
 | `vpx_project_discover` | `max_depth?, limit?` | Discover valid versioned project manifests under `VPX_PROJECTS_ROOT` (`max_depth` 1–8, default 4; `limit` 1–1000, default 100); report invalid manifests separately. |
 | `vpx_project_open` | `path` | Validate and read a `vpx-project.toml` using a root-relative project path. Does not execute manifest values. |
-| `vpx_project_extract` | `project, table` | Extract a table-root-relative VPX into the manifest source directory using VPXTool 0.40.5 and private staging. Requires `VPX_ENABLE_PROJECT_WRITES=1`; validates the tree, refuses existing destinations and never modifies the table. |
+| `vpx_project_extract` | `project, table` | Extract a table-root-relative VPX into the manifest source directory using VPXTool 0.40.6 and private staging. Requires `VPX_ENABLE_PROJECT_WRITES=1`; validates the tree, refuses existing destinations and never modifies the table. |
 | `vpx_project_assemble` | `project` | Assemble the manifest source directory to its build filename; VPXTool and native parser verify the staged candidate before no-clobber publication. Requires `VPX_ENABLE_PROJECT_WRITES=1`. |
-| `vpx_project_roundtrip` | `project, table` | Privately extract, assemble, verify and re-extract against an exact table base. Reports exact tree/native matches, selected semantic drift and unclassified differences; no output is published. Requires VPXTool 0.40.5. |
+| `vpx_project_roundtrip` | `project, table` | Privately extract, assemble, verify and re-extract against an exact table base. Reports exact tree/native matches, selected semantic drift and unclassified differences; no output is published. Requires VPXTool 0.40.6. |
 | `vpx_project_review_editor_save` | `project, base_table, edited_table, expected_base_sha256, scope, query?` | Compare an editor save against a caller-pinned base. Classifies named changes against expected object/asset/field/script/setting scope; incidental, ambiguous and raw-stream changes remain visible. Read-only and never applies changes. |
 
 ## Objects, geometry and meshes

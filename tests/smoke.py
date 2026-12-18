@@ -186,7 +186,7 @@ directory = "build"
 filename = "Example Table.vpx"
 
 [toolchain]
-vpxtool = "0.40.5"
+vpxtool = "0.40.6"
 vpx_target = "10.9"
 
 [validation]
@@ -1424,7 +1424,7 @@ def main():
             assert set(root.iterdir()) == set(hashes), 'Unexpected sidecar files'
         finally:
             client.close()
-    print('PASS: MCP handshake, 105 tools, path checks, worker failure recovery, and unchanged fixture hashes')
+    print('PASS: MCP handshake, 110 tools, path checks, worker failure recovery, and unchanged fixture hashes')
     check_local_apply(server, vpxtool)
     check_external_asset_inspection(server, vpxtool)
     check_source_write(server, vpxtool)

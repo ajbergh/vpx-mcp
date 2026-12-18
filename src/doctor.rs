@@ -198,7 +198,10 @@ pub async fn cli() -> Result<()> {
 
 pub(crate) fn extract_version(output: &str) -> Option<String> {
     for raw in output.split_whitespace() {
-        let token = raw.trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && !".+-".contains(ch));
+        let token = raw
+            .strip_prefix("git:")
+            .unwrap_or(raw)
+            .trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && !".+-".contains(ch));
         let token = token.strip_prefix('v').unwrap_or(token);
         let numeric = token.split(['-', '+']).next().unwrap_or_default();
         let parts: Vec<_> = numeric.split('.').collect();
@@ -226,6 +229,10 @@ mod tests {
         assert_eq!(
             extract_version("vpxtool 0.40.6-beta.1"),
             Some("0.40.6-beta.1".into())
+        );
+        assert_eq!(
+            extract_version("vpxtool git:v0.40.6"),
+            Some("0.40.6".into())
         );
         assert_eq!(extract_version("version unavailable"), None);
     }

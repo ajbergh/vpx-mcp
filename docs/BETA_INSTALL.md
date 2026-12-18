@@ -27,7 +27,7 @@ VPX MCP requires a trusted, absolute VPXTool executable path at startup. VPXTool
 cargo install --git https://github.com/francisdb/vpxtool --rev baf64e0c63affb31b5bba51554026efc4e7095a6 --locked vpxtool
 ```
 
-The fallback build requires Rust and native build tools. The tested upstream package version is 0.40.5; other upstream versions are not certified. Run `vpxtool --version` and locate the absolute executable path using `Get-Command vpxtool` on Windows or `command -v vpxtool` on Unix.
+The fallback build requires Rust and native build tools. The tested upstream package version is 0.40.6; other upstream versions are not certified. Run `vpxtool --version` and locate the absolute executable path using `Get-Command vpxtool` on Windows or `command -v vpxtool` on Unix.
 
 ## Connect your client
 
