@@ -7,10 +7,10 @@ This is a public developer prerelease, not a stable release. Do not publish sole
 | Gate | Evidence |
 | --- | --- |
 | Exact source | Merged main SHA, matching Cargo.toml/Cargo.lock/MCP version; no unreviewed changes |
-| Standard CI | Locked Rust tests, release builds and MCP smoke on Windows, Linux and macOS |
-| Release validation | Native x64 Windows/Linux, ARM64/x64 macOS; archive extraction, executable version and full packaged MCP smoke |
+| Standard CI | Locked Rust tests, release build and MCP smoke on Windows only; Linux/macOS runners are temporarily disabled |
+| Release validation | Native x64 Windows package; archive extraction, executable version and full packaged MCP smoke |
 | Dependencies | cargo-audit warnings/errors gate, cargo-about accepted license/notice report, CycloneDX resolved Cargo graph inventory |
-| Benchmarks | Both generated opt-in workloads pass with logical-state equality; record Linux runner timing and sizes without generalizing |
+| Benchmarks | Run both generated opt-in workloads manually with logical-state equality; report timing only for the measured host |
 | Real-table acceptance | At least three trusted, licensed/user-owned fixtures; run inspection and copy-only regressions, record sanitized evidence privately, no unexplained failures |
 | Documentation | Beta guide, known limitations, security, changelog and issue templates reviewed |
 | Publication | Explicit maintainer approval; exact validated main SHA; no tag or asset overwrite; prerelease only |
@@ -21,7 +21,7 @@ Controlled VPX runtime testing is an outstanding separate acceptance gate for st
 
 The Beta release validation workflow runs on pushes to release branches; standard PR CI also lints workflow definitions. No branch push or PR can publish a release. On merged main, open Actions → Beta release validation → Run workflow with publish unchecked to validate without publishing.
 
-After the real-table gate and checklist are actually reviewed, dispatch on main with both publish and acceptance_reviewed checked. The workflow rebuilds and tests every native package, audits dependencies, generates the license notice and SBOM, executes both benchmarks on Linux, validates the checksum files, and publishes the prerelease only when all jobs pass. It refuses existing release/tag names. If a prior attempt left a tag or release, investigate rather than silently overwrite.
+After the real-table gate and checklist are actually reviewed, dispatch on main with both publish and acceptance_reviewed checked. The workflow rebuilds and tests the Windows package, audits dependencies, generates the license notice and SBOM, validates the checksum, and publishes the prerelease only when all jobs pass. Linux and macOS runners and packages are temporarily disabled; run the benchmarks manually as documented in [Development](DEVELOPMENT.md) before making performance claims. The workflow refuses existing release/tag names. If a prior attempt left a tag or release, investigate rather than silently overwrite.
 
 CLI equivalent (requires authenticated GitHub CLI with workflow access):
 
@@ -31,7 +31,7 @@ gh workflow run release.yml --ref main -f publish=false -f acceptance_reviewed=f
 gh workflow run release.yml --ref main -f publish=true -f acceptance_reviewed=true
 ```
 
-The aggregate SHA256SUMS.txt and four archives are uploaded together. Individual archives contain the MIT license, generated third-party license report, CycloneDX SBOM, BUILD.json with source/target/hash metadata, docs and examples. The SBOM is a resolved Cargo graph inventory including build/test dependencies; it is not an attestation of the exact linked binary contents. Check the published release target and compare uploaded hashes; do not label a workflow artifact a release.
+The aggregate SHA256SUMS.txt and Windows archive are uploaded together. The archive contains the MIT license, generated third-party license report, CycloneDX SBOM, BUILD.json with source/target/hash metadata, docs and examples. The SBOM is a resolved Cargo graph inventory including build/test dependencies; it is not an attestation of the exact linked binary contents. Check the published release target and compare uploaded hashes; do not label a workflow artifact a release.
 
 VPXTool is separately installed: the tested upstream revision declares MIT in Cargo.toml but its LICENSE file contains Apache-2.0. Redistribution is deferred pending upstream license clarification and a separate dependency notice audit. CI installs the pinned revision for smoke tests only. Packages are unsigned and not notarized.
 

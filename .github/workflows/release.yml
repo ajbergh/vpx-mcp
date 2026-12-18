@@ -23,7 +23,7 @@ env:
   VERSION: 0.1.0-beta.1
 jobs:
   compliance:
-    runs-on: ubuntu-24.04
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -34,8 +34,14 @@ jobs:
       - run: cargo install cargo-audit --version 0.23.0 --locked
       - run: cargo audit --deny warnings
       - run: cargo install cargo-about --version 0.9.3 --locked --features cli
-      - run: cargo about generate about.hbs > THIRD_PARTY_LICENSES.html
-      - run: test -s THIRD_PARTY_LICENSES.html && git diff --exit-code -- Cargo.lock
+      - name: Generate third-party license report
+        run: cargo about generate about.hbs --locked --output-file THIRD_PARTY_LICENSES.html
+      - name: Verify generated report and locked dependencies
+        run: |
+          if ((Get-Item THIRD_PARTY_LICENSES.html).Length -eq 0) {
+            throw "Generated third-party license report is empty"
+          }
+          git diff --exit-code -- Cargo.lock
       - uses: actions/upload-artifact@v4
         with:
           name: third-party-notices
@@ -43,27 +49,7 @@ jobs:
           if-no-files-found: error
   package:
     needs: compliance
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-2025
-            target: x86_64-pc-windows-msvc
-            binary: vpx-mcp.exe
-            label: windows-x64
-          - os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            binary: vpx-mcp
-            label: linux-x64
-          - os: macos-15
-            target: aarch64-apple-darwin
-            binary: vpx-mcp
-            label: macos-arm64
-          - os: macos-13
-            target: x86_64-apple-darwin
-            binary: vpx-mcp
-            label: macos-x64
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -74,38 +60,27 @@ jobs:
         with:
           name: third-party-notices
       - name: Verify native target
-        shell: bash
         run: |
-          test "$(rustc -vV | sed -n 's/^host: //p')" = "${{ matrix.target }}"
+          $hostTarget = (rustc -vV | Select-String '^host: ').Line -replace '^host: ', ''
+          if ($hostTarget -ne 'x86_64-pc-windows-msvc') {
+            throw "Unexpected Rust host target: $hostTarget"
+          }
       - run: cargo test --locked
-      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - run: cargo build --release --locked --target x86_64-pc-windows-msvc
       - run: cargo install --git https://github.com/francisdb/vpxtool --rev baf64e0c63affb31b5bba51554026efc4e7095a6 --locked vpxtool
       - name: Package and verify extraction
-        run: python scripts/release_package.py --target ${{ matrix.target }} --version ${{ env.VERSION }} --revision ${{ github.sha }} --binary target/${{ matrix.target }}/release/${{ matrix.binary }} --notices THIRD_PARTY_LICENSES.html --out dist --extracted extracted
+        run: python scripts/release_package.py --target x86_64-pc-windows-msvc --version ${{ env.VERSION }} --revision ${{ github.sha }} --binary target/x86_64-pc-windows-msvc/release/vpx-mcp.exe --notices THIRD_PARTY_LICENSES.html --out dist --extracted extracted
       - name: Smoke test the extracted release binary
-        run: python tests/smoke.py --server extracted/${{ matrix.binary }}
-      - name: Generated performance evidence (Linux)
-        if: matrix.label == 'linux-x64'
-        shell: bash
-        run: |
-          set -o pipefail
-          cargo test --release --locked benchmark_independent_append_vs_sequence -- --ignored --nocapture | tee benchmark-independent.txt
-          cargo test --release --locked benchmark_single_stage_vs_copy_sequence -- --ignored --nocapture | tee benchmark-sequence.txt
-      - uses: actions/upload-artifact@v4
-        if: matrix.label == 'linux-x64'
-        with:
-          name: benchmark-evidence
-          path: benchmark-*.txt
-          if-no-files-found: error
+        run: python tests/smoke.py --server extracted/vpx-mcp.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: beta-${{ matrix.label }}
+          name: beta-windows-x64
           path: dist/*
           if-no-files-found: error
   publish:
     needs: [compliance, package]
     if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true && inputs.acceptance_reviewed == true }}
-    runs-on: ubuntu-24.04
+    runs-on: windows-2025
     permissions:
       contents: write
     steps:
@@ -115,17 +90,23 @@ jobs:
           pattern: beta-*
           path: dist
           merge-multiple: true
-      - name: Verify all four release archives and checksums
-        shell: bash
+      - name: Verify Windows release archive and checksum
         run: |
-          cd dist
-          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 8
-          for name in windows-x64.zip linux-x64.tar.gz macos-arm64.tar.gz macos-x64.tar.gz; do
-            archive="vpx-mcp-$VERSION-$name"
-            test -f "$archive"
-            sha256sum --check "$archive.sha256"
-          done
-          cat *.sha256 > SHA256SUMS.txt
+          $files = @(Get-ChildItem dist -File)
+          if ($files.Count -ne 2) {
+            throw "Expected one Windows archive and its checksum; found $($files.Count) files"
+          }
+          $archive = "vpx-mcp-$($env:VERSION)-windows-x64.zip"
+          $checksumFile = "$archive.sha256"
+          if (-not (Test-Path "dist/$archive") -or -not (Test-Path "dist/$checksumFile")) {
+            throw "Windows release archive or checksum is missing"
+          }
+          $expected = ((Get-Content "dist/$checksumFile" -Raw).Trim() -split '\s+')[0]
+          $actual = (Get-FileHash "dist/$archive" -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "Windows release archive checksum does not match"
+          }
+          Get-Content "dist/$checksumFile" | Set-Content dist/SHA256SUMS.txt -Encoding ascii
       - name: Publish immutable-version prerelease
         env:
           GH_TOKEN: ${{ github.token }}
@@ -142,4 +123,4 @@ jobs:
             status=$?
             test "$status" -eq 2
           fi
-          gh release create "v$VERSION" --target "$GITHUB_SHA" --prerelease --title "VPX MCP $VERSION" --notes-file docs/BETA_RELEASE_NOTES.md dist/*.zip dist/*.tar.gz dist/SHA256SUMS.txt
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --prerelease --title "VPX MCP $VERSION" --notes-file docs/BETA_RELEASE_NOTES.md dist/*.zip dist/SHA256SUMS.txt

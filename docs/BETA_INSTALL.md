@@ -4,14 +4,9 @@ Use a trusted local table **copy** and leave all write flags unset. This is a de
 
 ## Download and verify
 
-When available, open [GitHub Releases](https://github.com/ajbergh/vpx-mcp/releases) and select the prerelease matching your computer:
+The beta currently provides a Windows x64 package only. Open [GitHub Releases](https://github.com/ajbergh/vpx-mcp/releases) and download:
 
-| OS / processor | Archive suffix |
-| --- | --- |
-| Windows x64 | windows-x64.zip |
-| Linux x64 | linux-x64.tar.gz |
-| macOS Apple Silicon | macos-arm64.tar.gz |
-| macOS Intel | macos-x64.tar.gz |
+`vpx-mcp-0.1.0-beta.1-windows-x64.zip`
 
 Download SHA256SUMS.txt from the same release. Compare the file hash before extracting. For example, on Windows PowerShell:
 
@@ -22,17 +17,7 @@ Expand-Archive .\vpx-mcp-0.1.0-beta.1-windows-x64.zip -DestinationPath C:\Tools\
 C:\Tools\VPXMCP\vpx-mcp.exe --version
 ```
 
-Linux:
-
-```sh
-sha256sum vpx-mcp-0.1.0-beta.1-linux-x64.tar.gz
-grep linux-x64 SHA256SUMS.txt
-mkdir -p "$HOME/vpx-mcp"
-tar -xzf vpx-mcp-0.1.0-beta.1-linux-x64.tar.gz -C "$HOME/vpx-mcp"
-"$HOME/vpx-mcp/vpx-mcp" --version
-```
-
-On macOS use `shasum -a 256 archive.tar.gz`, compare the corresponding checksum, then extract as on Linux using the appropriate archive name. The packages are not signed/notarized; do not bypass OS security warnings for unverified downloads. Checksums detect corruption but are not an independent signature. Use only the official repository release.
+The package is not signed; do not bypass OS security warnings for unverified downloads. Checksums detect corruption but are not an independent signature. Use only the official repository release. Linux and macOS users can build from source, but those platforms are not currently covered by CI or packaged releases.
 
 ## Install the separate VPXTool prerequisite
 

@@ -48,14 +48,14 @@ See [release checklist](RELEASING.md) for the package, dependency, compatibility
 
 - Broaden real format/layout coverage only with preservation evidence; no automatic format upgrade. Investigate 1072/1080 variations, legacy/defaulted fields, additional trigger and backglass geometry, manual texture/slingshot topology, non-tail deletion and collection/script dependency semantics.
 - Evaluate DOF, B2S, PinMAME, FlexDMD and external script dependencies as static evidence before proposing any cabinet-specific remediation.
-- PR #8 prepares v0.1.0-beta.1: four native platform builds, archive and checksum verification, dependency audit/license notices and SBOM, packaged smoke tests and explicit publication gate. Release validation and publication are not implied by the PR.
+- PR #8 prepares v0.1.0-beta.1: a Windows x64 package, archive and checksum verification, dependency audit/license notices and SBOM, packaged smoke tests and explicit publication gate. Linux and macOS CI runners and packages are temporarily disabled; release validation and publication are not implied by the PR.
 - Keep reusable upstream changes upstream where appropriate; avoid project-specific generators and external asset-extraction dependencies.
 
 ## Validation gates
 
 PR #7 CI [50162318167](https://github.com/ajbergh/vpx-mcp/actions/runs/50162318167) compiled on all three platforms. Rust tests reported one shared failure: the default flipper discovery test still expected nine numeric fields after the explicit elasticity-falloff field was added. Updated the Rust assertion and the corresponding release MCP smoke assertion to the ten-field default contract, retaining refusal of absent optional fields. The corrective revision passed Rust tests and release builds on Ubuntu and Windows in [50165271062](https://github.com/ajbergh/vpx-mcp/actions/runs/50165271062), but both failed the newly added rename smoke assertion: `vpx_get_game_item` returns a nested `item` object, not a top-level name. The test now checks the documented nested identity and independent object-property readback; macOS was cancelled on that run. The subsequent run 50168759647 passed on all three platforms.
 
-Every implementation increment should update this roadmap and the relevant documentation. Require locked Rust tests and cross-platform release-build/MCP smoke tests on the actual revision. Exercise rejection, exact unrelated-byte preservation, stale input, cancellation and recovery in mutation changes.
+Every implementation increment should update this roadmap and the relevant documentation. Require locked Rust tests and Windows release-build/MCP smoke tests on the actual revision while the other platform runners are disabled. Restore cross-platform validation before claiming CI coverage for Linux or macOS. Exercise rejection, exact unrelated-byte preservation, stale input, cancellation and recovery in mutation changes.
 
 Generated fixtures establish deterministic correctness for covered layouts, not broad real-table compatibility. Real-table, performance and controlled runtime evidence remain separate release gates. Do not claim a measurement or runtime result unless it was actually obtained.
 

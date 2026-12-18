@@ -11,29 +11,21 @@ permissions:
   contents: read
 jobs:
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            binary: vpx-mcp
-          - os: windows-latest
-            binary: vpx-mcp.exe
-          - os: macos-latest
-            binary: vpx-mcp
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
       - name: Validate GitHub Actions workflow definitions
-        if: runner.os == 'Linux'
-        shell: bash
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
-          "$(go env GOPATH)/bin/actionlint" -color -shellcheck= -pyflakes=
+          $actionlint = Join-Path (go env GOPATH) 'bin\actionlint.exe'
+          & $actionlint -color -shellcheck= -pyflakes=
       - name: Regression harness unit tests
         run: python -m unittest discover -s tests -p test_regression.py
       - run: cargo test --locked
@@ -41,10 +33,10 @@ jobs:
       - name: Install pinned upstream VPXTool
         run: cargo install --git https://github.com/francisdb/vpxtool --rev baf64e0c63affb31b5bba51554026efc4e7095a6 --locked vpxtool
       - name: Protocol smoke test (release binary)
-        run: python tests/smoke.py --server target/release/${{ matrix.binary }}
+        run: python tests/smoke.py --server target/release/vpx-mcp.exe
       - name: Upload validated binary
         uses: actions/upload-artifact@v4
         with:
-          name: vpx-mcp-${{ matrix.os }}
-          path: target/release/${{ matrix.binary }}
+          name: vpx-mcp-windows
+          path: target/release/vpx-mcp.exe
           if-no-files-found: error
