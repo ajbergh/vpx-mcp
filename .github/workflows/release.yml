@@ -1,0 +1,126 @@
+name: Beta release validation
+'on':
+  push:
+    branches:
+      - 'release/**'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the verified beta as a GitHub prerelease (main only)
+        type: boolean
+        default: false
+      acceptance_reviewed:
+        description: Real-table copy/inspection acceptance and release checklist reviewed
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: beta-release-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: always
+  VERSION: 0.1.0-beta.1
+jobs:
+  compliance:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p test_release_package.py
+      - run: cargo install cargo-audit --version 0.23.0 --locked
+      - run: cargo audit --deny warnings
+      - run: cargo install cargo-about --version 0.9.3 --locked --features cli
+      - name: Generate third-party license report
+        run: cargo about generate about.hbs --locked --output-file THIRD_PARTY_LICENSES.html
+      - name: Verify generated report and locked dependencies
+        run: |
+          if ((Get-Item THIRD_PARTY_LICENSES.html).Length -eq 0) {
+            throw "Generated third-party license report is empty"
+          }
+          git diff --exit-code -- Cargo.lock
+      - uses: actions/upload-artifact@v4
+        with:
+          name: third-party-notices
+          path: THIRD_PARTY_LICENSES.html
+          if-no-files-found: error
+  package:
+    needs: compliance
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: third-party-notices
+      - name: Verify native target
+        run: |
+          $hostTarget = (rustc -vV | Select-String '^host: ').Line -replace '^host: ', ''
+          if ($hostTarget -ne 'x86_64-pc-windows-msvc') {
+            throw "Unexpected Rust host target: $hostTarget"
+          }
+      - run: cargo test --locked
+      - run: cargo build --release --locked --target x86_64-pc-windows-msvc
+      - run: cargo install --git https://github.com/francisdb/vpxtool --rev baf64e0c63affb31b5bba51554026efc4e7095a6 --locked vpxtool
+      - name: Package and verify extraction
+        run: python scripts/release_package.py --target x86_64-pc-windows-msvc --version ${{ env.VERSION }} --revision ${{ github.sha }} --binary target/x86_64-pc-windows-msvc/release/vpx-mcp.exe --notices THIRD_PARTY_LICENSES.html --out dist --extracted extracted
+      - name: Smoke test the extracted release binary
+        run: python tests/smoke.py --server extracted/vpx-mcp.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beta-windows-x64
+          path: dist/*
+          if-no-files-found: error
+  publish:
+    needs: [compliance, package]
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true && inputs.acceptance_reviewed == true }}
+    runs-on: windows-2025
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: beta-*
+          path: dist
+          merge-multiple: true
+      - name: Verify Windows release archive and checksum
+        run: |
+          $files = @(Get-ChildItem dist -File)
+          if ($files.Count -ne 2) {
+            throw "Expected one Windows archive and its checksum; found $($files.Count) files"
+          }
+          $archive = "vpx-mcp-$($env:VERSION)-windows-x64.zip"
+          $checksumFile = "$archive.sha256"
+          if (-not (Test-Path "dist/$archive") -or -not (Test-Path "dist/$checksumFile")) {
+            throw "Windows release archive or checksum is missing"
+          }
+          $expected = ((Get-Content "dist/$checksumFile" -Raw).Trim() -split '\s+')[0]
+          $actual = (Get-FileHash "dist/$archive" -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "Windows release archive checksum does not match"
+          }
+          Get-Content "dist/$checksumFile" | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+      - name: Publish immutable-version prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Release already exists; refusing overwrite" >&2
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION"; then
+            echo "Tag already exists; refusing reuse" >&2
+            exit 1
+          else
+            status=$?
+            test "$status" -eq 2
+          fi
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --prerelease --title "VPX MCP $VERSION" --notes-file docs/BETA_RELEASE_NOTES.md dist/*.zip dist/SHA256SUMS.txt

@@ -16,7 +16,9 @@ Create separate private directories. For example:
 
 Use absolute expanded paths in configuration; do not rely on shell expansion of `~` or environment variables in client JSON/TOML. Create the directories yourself. Copy a trusted table to the table directory and name it `Development.vpx` for the examples. Do not point the server at your entire drive or a production cabinet library.
 
-## 2. Build from source
+## 2. Install a release or build from source
+
+If a public beta is available, use [the binary installation guide](BETA_INSTALL.md) instead of compiling the server. VPXTool remains a separately installed prerequisite.
 
 ```sh
 git clone https://github.com/ajbergh/vpx-mcp.git
@@ -115,7 +117,7 @@ See [examples/claude_desktop.json](../examples/claude_desktop.json). Other clien
 | --- | --- | --- |
 | `VPX_TABLES_ROOT` | Yes | Existing local table directory; all table requests are rooted here. |
 | `VPXTOOL_PATH` | Yes for MCP | Absolute trusted executable path. |
-| `VPX_ASSETS_ROOT` | For external media/OBJ | Existing local directory for reviewed external files. |
+| `VPX_ASSETS_ROOT` | For external media/OBJ/glTF/GLB | Existing local directory for reviewed external files. |
 | `VPX_OUTPUT_ROOT` | For writes or backup inspection | Existing directory disjoint from tables and assets. Holds copy outputs, approval records or source backups. |
 | `VPX_ENABLE_WRITES` | Local CLI apply only | Set to the exact string `1` for approval/apply/discard. Not the MCP source-write flag. |
 | `VPX_ENABLE_MCP_WRITES` | MCP writes only | Must be `1` together with the next flag. |
@@ -136,7 +138,7 @@ Ask the client to call these tools in order. The JSON below shows tool arguments
 | `vpx_get_table_fingerprint` | `{"path":"Development.vpx"}` | Exact file SHA-256 and size |
 | `vpx_verify_table` | `{"path":"Development.vpx"}` | Integrity report; not a gameplay test |
 
-If tools are missing, inspect the client connection status and confirm it launched the new executable, not an old copy. The PR #7 implementation exposes 102 tool names; merged PR #5 exposed 96.
+If tools are missing, inspect the client connection status and confirm it launched the new executable, not an old copy. The PR #7 baseline exposes 103 tool names; check the executable with `vpx-mcp --version` on the beta.
 
 ## 6. Troubleshooting
 
