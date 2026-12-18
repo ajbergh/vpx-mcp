@@ -196,7 +196,7 @@ pub async fn cli() -> Result<()> {
     Ok(())
 }
 
-fn extract_version(output: &str) -> Option<String> {
+pub(crate) fn extract_version(output: &str) -> Option<String> {
     for raw in output.split_whitespace() {
         let token = raw.trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && !".+-".contains(ch));
         let token = token.strip_prefix('v').unwrap_or(token);

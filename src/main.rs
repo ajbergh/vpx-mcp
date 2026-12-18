@@ -28,6 +28,8 @@ mod semantic_diff;
 mod backup;
 mod named_diff;
 mod field_diff;
+mod coverage_diff;
+mod editor_review;
 mod item_create;
 mod geometry;
 mod geometry_edit;

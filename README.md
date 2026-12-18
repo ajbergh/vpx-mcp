@@ -23,7 +23,7 @@ Written in Rust, it combines native [VPin](https://github.com/francisdb/vpin) pa
 | Recover | Inspect source backup history and restore an eligible prior revision with explicit confirmation. |
 | Organize projects | Discover and validate versioned project manifests under a separate, confined workspace root; extraction and assembly are not yet implemented. |
 
-The current working tree exposes **105 MCP tools: 102 read-only and three opt-in write-capable tools**. See [capability and format matrix](docs/CAPABILITIES.md) and the [complete tool reference](docs/TOOL_REFERENCE.md).
+The current working tree exposes **110 MCP tools: 105 read-only and five write-capable tools**. Project extraction/assembly require the separate `VPX_ENABLE_PROJECT_WRITES=1` opt-in and never modify source tables. See [capability and format matrix](docs/CAPABILITIES.md) and the [complete tool reference](docs/TOOL_REFERENCE.md).
 
 ## Public beta
 
@@ -85,7 +85,7 @@ Start with the [step-by-step how-to guide](docs/HOW_TO.md). For enabling writes,
 | [Getting started](docs/GETTING_STARTED.md) | Install, build, configure clients and verify connectivity |
 | [How-to guide](docs/HOW_TO.md) | Inspection, editing, table construction, media, mesh and sequence recipes |
 | [Capabilities](docs/CAPABILITIES.md) | Supported object types, field allowlists, format restrictions and limits |
-| [Tool reference](docs/TOOL_REFERENCE.md) | All 105 tools and input conventions |
+| [Tool reference](docs/TOOL_REFERENCE.md) | All 110 tools and input conventions |
 | [Reviewed writes and recovery](docs/WRITES_AND_RECOVERY.md) | Copy-only approval, opt-in source editing, backups and restore |
 | [Development and testing](docs/DEVELOPMENT.md) | Architecture, tests, benchmarks and contributing |
 | [Roadmap](docs/ROADMAP.md) | Current baseline and planned engineering milestones |

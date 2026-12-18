@@ -19,7 +19,7 @@ pub struct StreamFingerprint {
     pub bytes:u64,
     pub sha256:String,
 }
-#[derive(Debug,Serialize,Deserialize,JsonSchema)]
+#[derive(Debug,Clone,Serialize,Deserialize,JsonSchema)]
 pub struct StreamChange {
     pub index:usize,
     pub path:String,

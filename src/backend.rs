@@ -2,7 +2,7 @@ use anyhow::{Context, Result, bail};
 use rmcp::schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::Value;
-use std::{path::{Path, PathBuf}, process::Stdio, sync::Arc, time::Duration};
+use std::{ffi::OsString, path::{Path, PathBuf}, process::Stdio, sync::Arc, time::Duration};
 use tokio::{io::{AsyncRead, AsyncReadExt}, process::Command, sync::Semaphore, time::timeout};
 
 const OUTPUT_LIMIT: usize = 512 * 1024;
@@ -25,6 +25,8 @@ pub enum Operation {
     Audit,
     Compare,
     OptimizePreview,
+    Extract,
+    Assemble,
 }
 
 impl Operation {
@@ -45,14 +47,37 @@ impl Operation {
             Self::Audit => &["audit"],
             Self::Compare => &["table", "diff"],
             Self::OptimizePreview => &["optimize", "--dry-run"],
+            Self::Extract => &["extract", "--output-dir"],
+            Self::Assemble => &["assemble"],
         }
     }
 
     fn expected_paths(self) -> usize {
         match self {
             Self::Version => 0,
-            Self::Compare => 2,
+            Self::Compare | Self::Extract | Self::Assemble => 2,
             _ => 1,
+        }
+    }
+
+    fn cli_args(self, paths: &[PathBuf]) -> Vec<OsString> {
+        match self {
+            Self::Extract => vec![
+                "extract".into(),
+                "--output-dir".into(),
+                paths[0].as_os_str().to_os_string(),
+                paths[1].as_os_str().to_os_string(),
+            ],
+            Self::Assemble => vec![
+                "assemble".into(),
+                paths[0].as_os_str().to_os_string(),
+                paths[1].as_os_str().to_os_string(),
+            ],
+            _ => {
+                let mut args: Vec<OsString> = self.args().iter().map(OsString::from).collect();
+                args.extend(paths.iter().map(|path| path.as_os_str().to_os_string()));
+                args
+            }
         }
     }
 }
@@ -100,7 +125,7 @@ impl Backend {
         }
         let _permit = self.slots.try_acquire().context("Server busy; retry after an active operation completes")?;
         let mut cmd = Command::new(&self.exe);
-        cmd.args(operation.args()).args(paths)
+        cmd.args(operation.cli_args(paths))
             .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
             .env("NO_COLOR", "1").env("CLICOLOR", "0").env("RUST_LOG", "warn")
             .kill_on_drop(true);
@@ -150,6 +175,20 @@ mod tests {
     fn preview_always_passes_dry_run() {
         assert_eq!(Operation::OptimizePreview.args(), &["optimize", "--dry-run"]);
         assert_eq!(Operation::Compare.expected_paths(), 2);
+    }
+
+    #[test]
+    fn project_operations_use_fixed_argument_order() {
+        let output = PathBuf::from("staging");
+        let source = PathBuf::from("source.vpx");
+        assert_eq!(
+            Operation::Extract.cli_args(&[output.clone(), source.clone()]),
+            ["extract", "--output-dir", "staging", "source.vpx"].map(OsString::from),
+        );
+        assert_eq!(
+            Operation::Assemble.cli_args(&[PathBuf::from("src"), PathBuf::from("out.vpx")]),
+            ["assemble", "src", "out.vpx"].map(OsString::from),
+        );
     }
 
     #[tokio::test]

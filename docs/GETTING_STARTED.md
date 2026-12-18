@@ -138,8 +138,9 @@ See [examples/claude_desktop.json](../examples/claude_desktop.json). Other clien
 | `VPX_ENABLE_WRITES` | Local CLI apply only | Set to the exact string `1` for approval/apply/discard. Not the MCP source-write flag. |
 | `VPX_ENABLE_MCP_WRITES` | MCP writes only | Must be `1` together with the next flag. |
 | `VPX_ENABLE_SOURCE_WRITES` | MCP writes only | Must be `1` together with the previous flag. |
+| `VPX_ENABLE_PROJECT_WRITES` | Project extraction/assembly only | Set to the exact string `1` to create project source/build outputs. Never enables source-table replacement. |
 
-Leave all write flags unset for initial inspection. Providing an asset or output root does not enable writes by itself. Restart the client/server after configuration changes. Use forward-slash relative paths in requests, e.g. `Development.vpx` for tables under `VPX_TABLES_ROOT` or `Example` for projects under `VPX_PROJECTS_ROOT`; no drive letters, absolute paths, traversal or wildcard paths.
+Leave all write flags unset for initial inspection. Providing an asset or output root does not enable writes by itself. Project extraction/assembly also require the configured VPXTool version to be exactly 0.40.5; their destination paths must not already exist. These operations never modify the source table. Restart the client/server after configuration changes. Use forward-slash relative paths in requests, e.g. `Development.vpx` for tables under `VPX_TABLES_ROOT` or `Example` for projects under `VPX_PROJECTS_ROOT`; no drive letters, absolute paths, traversal or wildcard paths.
 
 ## 5. Verify the connection
 
@@ -154,9 +155,9 @@ Ask the client to call these tools in order. The JSON below shows tool arguments
 | `vpx_get_table_fingerprint` | `{"path":"Development.vpx"}` | Exact file SHA-256 and size |
 | `vpx_verify_table` | `{"path":"Development.vpx"}` | Integrity report; not a gameplay test |
 
-For versioned project workflows, call `vpx_project_discover` then `vpx_project_open` with a project path relative to `VPX_PROJECTS_ROOT`. The manifest's source and build directories must be safe, separate relative paths. Its toolchain version fields are descriptive only and never select an executable.
+For versioned project workflows, call `vpx_project_discover` then `vpx_project_open` with a project path relative to `VPX_PROJECTS_ROOT`. The manifest's source and build directories must be safe, separate relative paths. Its toolchain version fields are descriptive only and never select an executable. To extract/assemble, explicitly set `VPX_ENABLE_PROJECT_WRITES=1` and call `vpx_project_extract` or `vpx_project_assemble`; both refuse existing outputs. `vpx_project_roundtrip` performs a private, non-publishing preservation check. `vpx_project_review_editor_save` requires the exact base SHA-256 and caller-provided expected scope; it reports differences but does not apply them.
 
-If tools are missing, inspect the client connection status and confirm it launched the new executable, not an old copy. The PR #7 baseline exposes 103 tool names; check the executable with `vpx-mcp --version` on the beta.
+If tools are missing, inspect the client connection status and confirm it launched the new executable, not an old copy. The PR #7 baseline exposes 103 tool names; the current working tree registers 110. Check the executable with `vpx-mcp --version` on the beta.
 
 ## 6. Troubleshooting
 

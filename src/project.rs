@@ -1,23 +1,86 @@
-//! Read-only project discovery. Path validation does not defend against adversarial filesystem races.
+//! Project discovery, staged authoring helpers, and file/tree comparison.
+//! Path validation does not defend against adversarial filesystem races.
 
 use anyhow::{Context, Result, bail};
 use rmcp::schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     cell::Cell,
     env, fs,
-    io::Read,
+    io::{Read, Write},
     path::{Component, Path, PathBuf},
 };
+use tempfile::NamedTempFile;
 use walkdir::WalkDir;
 
 pub const MANIFEST_FILE: &str = "vpx-project.toml";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_ENTRIES: usize = 10_000;
+const MAX_PROJECT_ENTRIES: usize = 100_000;
 
 #[derive(Clone, Debug)]
 pub struct ProjectWorkspace {
     root: PathBuf,
+}
+
+#[derive(Clone, Debug)]
+pub struct ProjectLayout {
+    pub relative_path: String,
+    pub root: PathBuf,
+    pub source_directory: PathBuf,
+    pub build_output: PathBuf,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DirectorySummary {
+    pub file_count: usize,
+    pub total_bytes: u64,
+    pub sha256: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DirectoryDifference {
+    pub index: usize,
+    pub path: String,
+    pub change: String,
+    pub before_is_directory: Option<bool>,
+    pub before_bytes: Option<u64>,
+    pub before_sha256: Option<String>,
+    pub after_is_directory: Option<bool>,
+    pub after_bytes: Option<u64>,
+    pub after_sha256: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DirectoryComparison {
+    pub exact_match: bool,
+    pub before: DirectorySummary,
+    pub after: DirectorySummary,
+    pub total_differences: usize,
+    pub differences: Vec<DirectoryDifference>,
+    pub next_index: Option<usize>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ProjectArtifactReport {
+    pub schema_version: u32,
+    pub operation: String,
+    pub project_path: String,
+    pub input_path: String,
+    pub output_path: String,
+    pub vpxtool_version: String,
+    pub file_count: usize,
+    pub total_bytes: u64,
+    pub sha256: String,
+    pub verification: String,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct TreeEntry {
+    is_directory: bool,
+    bytes: u64,
+    sha256: String,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -127,6 +190,52 @@ impl ProjectWorkspace {
             path: input.replace('\\', "/"),
             manifest,
         })
+    }
+
+    pub fn layout(&self, input: &str) -> Result<ProjectLayout> {
+        let root = self.resolve(input)?;
+        let manifest = read_manifest(&root)?;
+        validate_declared_directories(&root, &manifest)?;
+        Ok(ProjectLayout {
+            relative_path: input.replace('\\', "/"),
+            source_directory: root.join(&manifest.source.directory),
+            build_output: root
+                .join(&manifest.build.directory)
+                .join(&manifest.build.filename),
+            root,
+        })
+    }
+
+    pub fn resolve_file(&self, input: &str) -> Result<PathBuf> {
+        let relative = safe_relative_path(input, "project file path")?;
+        let mut current = self.root.clone();
+        for component in relative.components() {
+            let Component::Normal(component) = component else {
+                bail!("Project file path must remain within VPX_PROJECTS_ROOT");
+            };
+            current.push(component);
+            let metadata = fs::symlink_metadata(&current).context("Project file not found")?;
+            if is_reparse(&metadata) {
+                bail!("Project file paths through symlinks or reparse points are refused");
+            }
+        }
+        let path = dunce::canonicalize(&current).context("Project file not found")?;
+        let metadata = fs::symlink_metadata(&path)?;
+        if !path.starts_with(&self.root) || !metadata.is_file() || is_reparse(&metadata) {
+            bail!("Expected a regular project file within VPX_PROJECTS_ROOT");
+        }
+        Ok(path)
+    }
+
+    pub fn relative_file_path(&self, path: &Path) -> Result<String> {
+        let canonical = dunce::canonicalize(path)?;
+        if !canonical.starts_with(&self.root) {
+            bail!("Project file is outside VPX_PROJECTS_ROOT");
+        }
+        let relative = canonical.strip_prefix(&self.root)?;
+        let text = relative_text(relative)?;
+        safe_relative_path(&text, "project file path")?;
+        Ok(text)
     }
 
     pub fn discover(&self, max_depth: usize, limit: usize) -> Result<ProjectList> {
@@ -257,6 +366,293 @@ impl ProjectWorkspace {
         }
         Ok(path)
     }
+}
+
+pub fn directory_summary(path: &Path) -> Result<DirectorySummary> {
+    let entries = directory_inventory(path)?;
+    let mut digest = Sha256::new();
+    let mut total_bytes = 0u64;
+    let mut file_count = 0;
+    for (name, entry) in &entries {
+        digest.update(name.as_bytes());
+        digest.update([0]);
+        digest.update([u8::from(entry.is_directory)]);
+        digest.update(entry.bytes.to_le_bytes());
+        digest.update(entry.sha256.as_bytes());
+        if !entry.is_directory {
+            file_count += 1;
+            total_bytes = total_bytes.saturating_add(entry.bytes);
+        }
+    }
+    Ok(DirectorySummary {
+        file_count,
+        total_bytes,
+        sha256: format!("{:x}", digest.finalize()),
+    })
+}
+
+pub fn compare_directories(
+    before: &Path,
+    after: &Path,
+    start_index: usize,
+    limit: usize,
+) -> Result<DirectoryComparison> {
+    if !(1..=100).contains(&limit) {
+        bail!("limit must be 1–100");
+    }
+    let before_entries = directory_inventory(before)?;
+    let after_entries = directory_inventory(after)?;
+    let before_summary = directory_summary(before)?;
+    let after_summary = directory_summary(after)?;
+    let paths: std::collections::BTreeSet<_> = before_entries
+        .keys()
+        .chain(after_entries.keys())
+        .collect();
+    let mut total_differences = 0usize;
+    let mut differences = Vec::new();
+    let mut next_index = None;
+    for path in paths {
+        let left = before_entries.get(path);
+        let right = after_entries.get(path);
+        if left == right {
+            continue;
+        }
+        let index = total_differences;
+        total_differences += 1;
+        if index < start_index {
+            continue;
+        }
+        if differences.len() >= limit {
+            next_index.get_or_insert(index);
+            continue;
+        }
+        let change = match (left, right) {
+            (None, Some(_)) => "added",
+            (Some(_), None) => "removed",
+            _ => "modified",
+        };
+        differences.push(DirectoryDifference {
+            index,
+            path: path.clone(),
+            change: change.into(),
+            before_is_directory: left.map(|entry| entry.is_directory),
+            before_bytes: left.map(|entry| entry.bytes),
+            before_sha256: left.map(|entry| entry.sha256.clone()),
+            after_is_directory: right.map(|entry| entry.is_directory),
+            after_bytes: right.map(|entry| entry.bytes),
+            after_sha256: right.map(|entry| entry.sha256.clone()),
+        });
+    }
+    Ok(DirectoryComparison {
+        exact_match: before_entries == after_entries,
+        before: before_summary,
+        after: after_summary,
+        total_differences,
+        differences,
+        next_index,
+    })
+}
+
+pub fn publish_extracted_directory(
+    project_root: &Path,
+    staged_directory: &Path,
+    destination: &Path,
+) -> Result<DirectorySummary> {
+    let summary = directory_summary(staged_directory)?;
+    ensure_project_parent(project_root, destination.parent().context("Missing project output parent")?)?;
+    match fs::symlink_metadata(destination) {
+        Ok(_) => bail!("Project extraction destination already exists"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    fs::create_dir(destination).context("Cannot reserve project extraction destination without overwrite")?;
+    let result = copy_directory_contents(staged_directory, destination);
+    if let Err(error) = result {
+        return match fs::remove_dir_all(destination) {
+            Ok(()) => Err(error.context("Extraction publication failed; reserved destination was removed")),
+            Err(cleanup) => Err(error.context(format!(
+                "Extraction publication failed and reserved destination cleanup failed: {cleanup}"
+            ))),
+        };
+    }
+    let published = match directory_summary(destination) {
+        Ok(summary) => summary,
+        Err(error) => {
+            return match fs::remove_dir_all(destination) {
+                Ok(()) => Err(error.context("Published extraction could not be verified; destination was removed")),
+                Err(cleanup) => Err(error.context(format!(
+                    "Published extraction could not be verified and cleanup failed: {cleanup}"
+                ))),
+            };
+        }
+    };
+    if published.file_count != summary.file_count
+        || published.total_bytes != summary.total_bytes
+        || published.sha256 != summary.sha256
+    {
+        fs::remove_dir_all(destination)
+            .context("Published extraction differs from staging and could not be cleaned up")?;
+        bail!("Published extraction differs from its validated staging tree; destination was removed");
+    }
+    Ok(published)
+}
+
+pub fn publish_assembled_file(
+    project_root: &Path,
+    staged_file: &Path,
+    destination: &Path,
+) -> Result<(u64, String)> {
+    ensure_project_parent(project_root, destination.parent().context("Missing project output parent")?)?;
+    match fs::symlink_metadata(destination) {
+        Ok(_) => bail!("Project build destination already exists"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    let staged_metadata = fs::symlink_metadata(staged_file)
+        .context("VPXTool assembly output is missing")?;
+    if !staged_metadata.is_file() || is_reparse(&staged_metadata) {
+        bail!("VPXTool assembly output must be a regular file");
+    }
+    let mut staged = fs::File::open(staged_file).context("VPXTool assembly output is missing")?;
+    let mut temporary = NamedTempFile::new_in(destination.parent().context("Missing build directory")?)?;
+    let mut digest = Sha256::new();
+    let mut bytes = 0u64;
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let count = staged.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        temporary.write_all(&buffer[..count])?;
+        digest.update(&buffer[..count]);
+        bytes = bytes.saturating_add(count as u64);
+    }
+    temporary.as_file().sync_all()?;
+    temporary
+        .persist_noclobber(destination)
+        .map_err(|error| error.error)
+        .context("Cannot publish project build without overwrite")?;
+    Ok((bytes, format!("{:x}", digest.finalize())))
+}
+
+fn ensure_project_parent(project_root: &Path, parent: &Path) -> Result<()> {
+    let relative = parent
+        .strip_prefix(project_root)
+        .context("Project output parent escaped the project root")?;
+    let relative_text = relative_text(relative)?;
+    let safe = safe_relative_path(&relative_text, "project output directory")?;
+    let mut current = project_root.to_path_buf();
+    for component in safe.components() {
+        let Component::Normal(component) = component else {
+            bail!("Project output directory must remain within the project root");
+        };
+        current.push(component);
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) if is_reparse(&metadata) || !metadata.is_dir() => {
+                bail!("Project output path contains a link or non-directory")
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(&current).context("Cannot create project output directory")?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
+fn copy_directory_contents(source: &Path, destination: &Path) -> Result<()> {
+    let mut count = 0usize;
+    for entry in WalkDir::new(source).follow_links(false).sort_by_file_name() {
+        let entry = entry.context("Cannot inspect staged extraction tree")?;
+        if entry.path() == source {
+            continue;
+        }
+        count += 1;
+        if count > MAX_PROJECT_ENTRIES {
+            bail!("Staged extraction exceeds the project entry limit");
+        }
+        let metadata = fs::symlink_metadata(entry.path())?;
+        if is_reparse(&metadata) {
+            bail!("Staged extraction contains a link or reparse point");
+        }
+        let relative = entry.path().strip_prefix(source)?;
+        let relative = relative_text(relative)?;
+        let relative = safe_relative_path(&relative, "extracted path")?;
+        let target = destination.join(relative);
+        if entry.file_type().is_dir() {
+            fs::create_dir_all(&target)?;
+        } else if entry.file_type().is_file() {
+            let parent = target.parent().context("Missing staged file parent")?;
+            fs::create_dir_all(parent)?;
+            fs::copy(entry.path(), target)?;
+        } else {
+            bail!("Staged extraction contains an unsupported filesystem entry");
+        }
+    }
+    Ok(())
+}
+
+fn directory_inventory(path: &Path) -> Result<std::collections::BTreeMap<String, TreeEntry>> {
+    let metadata = fs::symlink_metadata(path).context("Project source directory is missing")?;
+    if !metadata.is_dir() || is_reparse(&metadata) {
+        bail!("Expected a regular project directory without links");
+    }
+    let mut entries = std::collections::BTreeMap::new();
+    for entry in WalkDir::new(path).follow_links(false).sort_by_file_name() {
+        let entry = entry.context("Cannot inspect project directory")?;
+        if entry.path() == path {
+            continue;
+        }
+        if entries.len() >= MAX_PROJECT_ENTRIES {
+            bail!("Project directory exceeds the file entry limit");
+        }
+        let metadata = fs::symlink_metadata(entry.path())?;
+        if is_reparse(&metadata) {
+            bail!("Project directory contains a link or unsupported filesystem entry");
+        }
+        let relative = entry.path().strip_prefix(path)?;
+        let name = relative_text(relative)?;
+        safe_relative_path(&name, "project file path")?;
+        if entry.file_type().is_dir() {
+            entries.insert(
+                name,
+                TreeEntry {
+                    is_directory: true,
+                    bytes: 0,
+                    sha256: String::new(),
+                },
+            );
+            continue;
+        }
+        if !metadata.is_file() {
+            bail!("Project directory contains an unsupported filesystem entry");
+        }
+        let mut file = fs::File::open(entry.path())?;
+        let mut digest = Sha256::new();
+        let mut bytes = 0u64;
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let count = file.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            digest.update(&buffer[..count]);
+            bytes = bytes.saturating_add(count as u64);
+        }
+        entries.insert(
+            name,
+            TreeEntry {
+                is_directory: false,
+                bytes,
+                sha256: format!("{:x}", digest.finalize()),
+            },
+        );
+    }
+    if !entries.values().any(|entry| !entry.is_directory) {
+        bail!("Project directory contains no files");
+    }
+    Ok(entries)
 }
 
 fn canonical_directory(path: &Path, name: &str) -> Result<PathBuf> {
@@ -547,6 +943,110 @@ require_backup = true
         assert_eq!(list.invalid_projects.len(), 1);
         assert_eq!(list.invalid_projects[0].code, "PROJECT_MANIFEST_INVALID");
         assert!(workspace.open("../outside").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn publishes_extracted_tree_only_to_an_absent_destination() -> Result<()> {
+        let project = tempfile::tempdir()?;
+        let staged = tempfile::tempdir()?;
+        fs::create_dir_all(staged.path().join("Images"))?;
+        fs::write(staged.path().join("Images").join("playfield.png"), b"image")?;
+        let destination = project.path().join("src").join("table");
+
+        let summary =
+            publish_extracted_directory(project.path(), staged.path(), &destination)?;
+        assert_eq!(summary.file_count, 1);
+        assert_eq!(summary.total_bytes, 5);
+        assert_eq!(
+            fs::read(destination.join("Images").join("playfield.png"))?,
+            b"image"
+        );
+
+        fs::write(destination.join("keep.txt"), b"keep")?;
+        assert!(publish_extracted_directory(project.path(), staged.path(), &destination).is_err());
+        assert_eq!(fs::read(destination.join("keep.txt"))?, b"keep");
+        Ok(())
+    }
+
+    #[test]
+    fn publishes_assembled_file_without_overwrite() -> Result<()> {
+        let project = tempfile::tempdir()?;
+        let staging = tempfile::tempdir()?;
+        let candidate = staging.path().join("candidate.vpx");
+        fs::write(&candidate, b"verified VPX bytes")?;
+        let destination = project.path().join("build").join("Example.vpx");
+
+        let (bytes, hash) = publish_assembled_file(project.path(), &candidate, &destination)?;
+        assert_eq!(bytes, 18);
+        assert_eq!(hash, crate::change_plan::sha(b"verified VPX bytes"));
+        assert_eq!(fs::read(&destination)?, b"verified VPX bytes");
+
+        assert!(publish_assembled_file(project.path(), &candidate, &destination).is_err());
+        assert_eq!(fs::read(destination)?, b"verified VPX bytes");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_links_in_staged_extraction_before_publication() -> Result<()> {
+        use std::os::unix::fs::symlink;
+
+        let project = tempfile::tempdir()?;
+        let staged = tempfile::tempdir()?;
+        let outside = tempfile::tempdir()?;
+        fs::write(outside.path().join("outside.bin"), b"outside")?;
+        symlink(outside.path().join("outside.bin"), staged.path().join("linked.bin"))?;
+        let destination = project.path().join("src").join("table");
+
+        assert!(publish_extracted_directory(project.path(), staged.path(), &destination).is_err());
+        assert!(!destination.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn directory_summary_is_deterministic_and_tracks_file_content() -> Result<()> {
+        let left = tempfile::tempdir()?;
+        let right = tempfile::tempdir()?;
+        fs::create_dir(left.path().join("assets"))?;
+        fs::create_dir(right.path().join("assets"))?;
+        fs::write(left.path().join("assets").join("image.png"), b"before")?;
+        fs::write(right.path().join("assets").join("image.png"), b"before")?;
+        let left_summary = directory_summary(left.path())?;
+        let right_summary = directory_summary(right.path())?;
+        assert_eq!(left_summary.sha256, right_summary.sha256);
+        fs::write(right.path().join("assets").join("image.png"), b"after")?;
+        assert_ne!(left_summary.sha256, directory_summary(right.path())?.sha256);
+        Ok(())
+    }
+
+    #[test]
+    fn directory_comparison_retains_additions_removals_and_modifications() -> Result<()> {
+        let before = tempfile::tempdir()?;
+        let after = tempfile::tempdir()?;
+        fs::write(before.path().join("same.bin"), b"before")?;
+        fs::write(before.path().join("removed.bin"), b"gone")?;
+        fs::write(after.path().join("same.bin"), b"after")?;
+        fs::write(after.path().join("added.bin"), b"new")?;
+        fs::create_dir(after.path().join("empty"))?;
+
+        let comparison = compare_directories(before.path(), after.path(), 0, 100)?;
+        assert!(!comparison.exact_match);
+        assert_eq!(comparison.total_differences, 4);
+        let empty = comparison
+            .differences
+            .iter()
+            .find(|difference| difference.path == "empty")
+            .unwrap();
+        assert_eq!(empty.after_is_directory, Some(true));
+        assert_eq!(
+            comparison
+                .differences
+                .iter()
+                .map(|difference| difference.change.as_str())
+                .collect::<std::collections::BTreeSet<_>>(),
+            ["added", "modified", "removed"].into_iter().collect()
+        );
         Ok(())
     }
 

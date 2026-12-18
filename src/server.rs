@@ -1,5 +1,5 @@
-use crate::{table_reference, tool_profiles::ToolProfiles, project::{ProjectInfo, ProjectList, ProjectWorkspace}, modern_material, typed_property, material_create, reference_edit, asset_create, table_create, item_remove, item_create, field_diff, named_diff, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
-use anyhow::{Context, Result};
+use crate::{table_reference, tool_profiles::ToolProfiles, project::{self, ProjectInfo, ProjectList, ProjectWorkspace, ProjectArtifactReport}, modern_material, typed_property, material_create, reference_edit, asset_create, table_create, item_remove, item_create, field_diff, named_diff, coverage_diff, editor_review, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use anyhow::{Context, Result, bail};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{env, path::PathBuf};
@@ -31,6 +31,48 @@ struct ProjectListRequest {
 #[serde(deny_unknown_fields)]
 struct ProjectPathRequest {
     path: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ProjectExtractRequest {
+    project: String,
+    /// Relative .vpx path beneath VPX_TABLES_ROOT.
+    table: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ProjectAssembleRequest {
+    project: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ProjectRoundTripRequest {
+    project: String,
+    /// Relative .vpx path beneath VPX_TABLES_ROOT; used as the exact round-trip base.
+    table: String,
+}
+
+#[derive(Debug, serde::Serialize, JsonSchema)]
+struct ProjectRoundTripReport {
+    schema_version: u32,
+    project_path: String,
+    table_path: String,
+    vpxtool_version: String,
+    status: String,
+    exact_table_file_match: bool,
+    semantic_drift_detected: bool,
+    unclassified_native_stream_changes: Vec<semantic_diff::StreamChange>,
+    unclassified_native_stream_changes_total: usize,
+    unclassified_native_stream_changes_truncated: bool,
+    unknown_file_level_difference: bool,
+    known_serialization_changes: Vec<String>,
+    classification_note: String,
+    source_matches_fresh_extraction: project::DirectoryComparison,
+    reextraction_matches_initial_extraction: project::DirectoryComparison,
+    native_comparison: semantic_diff::Comparison,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -274,6 +316,37 @@ struct CompareFieldsRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct CompareCoverageRequest {
+    original: String,
+    modified: String,
+    /// Optional unique object name for selected decoded-field comparison.
+    name: Option<String>,
+    query: Option<coverage_diff::Query>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ProjectEditorReviewRequest {
+    project: String,
+    base_table: String,
+    edited_table: String,
+    /// SHA-256 from the exact base table previously reviewed by the caller.
+    expected_base_sha256: String,
+    scope: Vec<editor_review::ExpectedChange>,
+    query: Option<editor_review::Query>,
+}
+
+#[derive(Debug, serde::Serialize, JsonSchema)]
+struct ProjectEditorReviewResponse {
+    project_path: String,
+    base_table: String,
+    edited_table: String,
+    expected_base_sha256: String,
+    review: editor_review::Report,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ItemAppendRequest {
     path: String,
     edit: item_create::Edit,
@@ -448,10 +521,51 @@ impl VpxServer {
         let path = self.workspace.resolve(&path).map_err(invalid)?;
         self.backend.run(operation, &[path]).await.map(Json).map_err(internal)
     }
+
+    async fn project_tool_version(&self) -> Result<String, ErrorData> {
+        let report = self.backend.run(Operation::Version, &[]).await.map_err(internal)?;
+        if !report.exit_success || report.truncated {
+            return Err(internal(anyhow::anyhow!("VPXTool version probe failed or was truncated")));
+        }
+        let version = crate::doctor::extract_version(&report.stdout)
+            .context("VPXTool returned an unrecognized version")
+            .map_err(internal)?;
+        if version != "0.40.5" {
+            return Err(internal(anyhow::anyhow!(
+                "Project extraction and assembly require the pinned VPXTool version 0.40.5; found {version}"
+            )));
+        }
+        Ok(version)
+    }
+
+    async fn project_write_tool_version(&self) -> Result<String, ErrorData> {
+        match env::var("VPX_ENABLE_PROJECT_WRITES") {
+            Ok(value) if value == "1" => {}
+            Ok(_) | Err(_) => {
+                return Err(invalid(anyhow::anyhow!(
+                    "Project extraction and assembly require VPX_ENABLE_PROJECT_WRITES=1"
+                )));
+            }
+        }
+        self.project_tool_version().await
+    }
 }
 
 fn invalid(err: anyhow::Error) -> ErrorData { ErrorData::invalid_params(err.to_string(), None) }
 fn internal(err: anyhow::Error) -> ErrorData { ErrorData::internal_error(err.to_string(), None) }
+
+fn require_project_command_success(report: &CommandReport, operation: &str) -> Result<()> {
+    if !report.exit_success || report.truncated {
+        bail!("VPXTool {operation} failed or returned truncated output (exit code {:?})", report.exit_code);
+    }
+    Ok(())
+}
+
+fn project_relative_path(layout: &project::ProjectLayout, path: &std::path::Path) -> Result<String> {
+    path.strip_prefix(&layout.root)
+        .context("Project output escaped its workspace")
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+}
 
 #[tool_router(router = tool_routes)]
 impl VpxServer {
@@ -481,6 +595,362 @@ impl VpxServer {
         let table_root = self.root.clone();
         tokio::task::spawn_blocking(move || ProjectWorkspace::from_env(&table_root)?.open(&req.path))
             .await.map_err(|e| internal(e.into()))?.map(Json).map_err(invalid)
+    }
+
+    #[tool(description = "Extract a table from VPX_TABLES_ROOT into the manifest source directory using the pinned VPXTool version and private staging. Requires VPX_ENABLE_PROJECT_WRITES=1; refuses existing destinations, validates the extracted tree and never modifies the table source.", annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
+    async fn vpx_project_extract(&self, Parameters(req): Parameters<ProjectExtractRequest>) -> Result<Json<ProjectArtifactReport>, ErrorData> {
+        let version = self.project_write_tool_version().await?;
+        let source = self.workspace.resolve(&req.table).map_err(invalid)?;
+        let project_workspace = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
+        let layout = project_workspace.layout(&req.project).map_err(invalid)?;
+        match std::fs::symlink_metadata(&layout.source_directory) {
+            Ok(_) => {
+                return Err(invalid(anyhow::anyhow!(
+                    "Project extraction destination already exists"
+                )));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(invalid(error.into())),
+        }
+        let source_fingerprint = change_plan::fingerprint(&source).map_err(internal)?;
+        let staging = tempfile::Builder::new()
+            .prefix(".vpx-project-extract-")
+            .tempdir_in(&layout.root)
+            .map_err(|error| internal(error.into()))?;
+        let staged_directory = staging.path().join("source");
+        let command = self
+            .backend
+            .run(
+                Operation::Extract,
+                &[staged_directory.clone(), source.clone()],
+            )
+            .await
+            .map_err(internal)?;
+        require_project_command_success(&command, "extract").map_err(internal)?;
+        if change_plan::fingerprint(&source).map_err(internal)? != source_fingerprint {
+            return Err(internal(anyhow::anyhow!(
+                "Table source changed during project extraction; no output was published"
+            )));
+        }
+        let project_root = layout.root.clone();
+        let destination = layout.source_directory.clone();
+        let summary = tokio::task::spawn_blocking(move || {
+            project::publish_extracted_directory(&project_root, &staged_directory, &destination)
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map_err(internal)?;
+        let output_path = project_relative_path(&layout, &layout.source_directory).map_err(internal)?;
+        Ok(Json(ProjectArtifactReport {
+            schema_version: 1,
+            operation: "extract".into(),
+            project_path: layout.relative_path,
+            input_path: req.table.replace('\\', "/"),
+            output_path,
+            vpxtool_version: version,
+            file_count: summary.file_count,
+            total_bytes: summary.total_bytes,
+            sha256: summary.sha256,
+            verification: "VPXTool exited successfully; extracted tree contains only regular files and directories and was rechecked after no-clobber publication".into(),
+        }))
+    }
+
+    #[tool(description = "Assemble the manifest source directory into its configured build output using the pinned VPXTool version and private staging. Requires VPX_ENABLE_PROJECT_WRITES=1; validates the candidate and refuses to overwrite an existing build file.", annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
+    async fn vpx_project_assemble(&self, Parameters(req): Parameters<ProjectAssembleRequest>) -> Result<Json<ProjectArtifactReport>, ErrorData> {
+        let version = self.project_write_tool_version().await?;
+        let project_workspace = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
+        let layout = project_workspace.layout(&req.project).map_err(invalid)?;
+        match std::fs::symlink_metadata(&layout.build_output) {
+            Ok(_) => {
+                return Err(invalid(anyhow::anyhow!(
+                    "Project build destination already exists"
+                )));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(invalid(error.into())),
+        }
+        let source_summary = tokio::task::spawn_blocking({
+            let source = layout.source_directory.clone();
+            move || project::directory_summary(&source)
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map_err(invalid)?;
+        let staging = tempfile::Builder::new()
+            .prefix(".vpx-project-assemble-")
+            .tempdir_in(&layout.root)
+            .map_err(|error| internal(error.into()))?;
+        let candidate = staging.path().join("candidate.vpx");
+        let command = self
+            .backend
+            .run(
+                Operation::Assemble,
+                &[layout.source_directory.clone(), candidate.clone()],
+            )
+            .await
+            .map_err(internal)?;
+        require_project_command_success(&command, "assemble").map_err(internal)?;
+        let verification = self
+            .backend
+            .run(Operation::Verify, std::slice::from_ref(&candidate))
+            .await
+            .map_err(internal)?;
+        require_project_command_success(&verification, "verify").map_err(internal)?;
+        let native_version = tokio::task::spawn_blocking({
+            let candidate = candidate.clone();
+            move || {
+                let mut table = vpin::vpx::open(&candidate)?;
+                Ok::<String, anyhow::Error>(table.read_version()?.to_string())
+            }
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map_err(internal)?;
+        let source_after = tokio::task::spawn_blocking({
+            let source = layout.source_directory.clone();
+            move || project::directory_summary(&source)
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map_err(internal)?;
+        if source_after.file_count != source_summary.file_count
+            || source_after.total_bytes != source_summary.total_bytes
+            || source_after.sha256 != source_summary.sha256
+        {
+            return Err(internal(anyhow::anyhow!(
+                "Project source changed during assembly; no output was published"
+            )));
+        }
+        let project_root = layout.root.clone();
+        let destination = layout.build_output.clone();
+        let (bytes, sha256) = tokio::task::spawn_blocking(move || {
+            project::publish_assembled_file(&project_root, &candidate, &destination)
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map_err(internal)?;
+        let output_path = project_relative_path(&layout, &layout.build_output).map_err(internal)?;
+        let input_path = project_relative_path(&layout, &layout.source_directory).map_err(internal)?;
+        Ok(Json(ProjectArtifactReport {
+            schema_version: 1,
+            operation: "assemble".into(),
+            project_path: layout.relative_path,
+            input_path,
+            output_path,
+            vpxtool_version: version,
+            file_count: 1,
+            total_bytes: bytes,
+            sha256,
+            verification: format!("VPXTool verify exited successfully; native parser accepted VPX version {native_version}"),
+        }))
+    }
+
+    #[tool(description = "Run a private extraction/assembly/re-extraction check against an exact table base and the project's source tree. No project outputs are published. Reports exact tree and native comparisons, selected semantic drift, verified normalizations separately, and unknown stream differences; VPXTool 0.40.5 is required.", annotations(read_only_hint = true))]
+    async fn vpx_project_roundtrip(&self, Parameters(req): Parameters<ProjectRoundTripRequest>) -> Result<Json<ProjectRoundTripReport>, ErrorData> {
+        let version = self.project_tool_version().await?;
+        let source_table = self.workspace.resolve(&req.table).map_err(invalid)?;
+        let projects = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
+        let layout = projects.layout(&req.project).map_err(invalid)?;
+        let source_fingerprint = change_plan::fingerprint(&source_table).map_err(internal)?;
+        let source_tree_before = tokio::task::spawn_blocking({
+            let source = layout.source_directory.clone();
+            move || project::directory_summary(&source)
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map_err(invalid)?;
+        let staging = tempfile::Builder::new()
+            .prefix(".vpx-project-roundtrip-")
+            .tempdir_in(&layout.root)
+            .map_err(|error| internal(error.into()))?;
+        let initial_extraction = staging.path().join("initial-extraction");
+        let assembled_candidate = staging.path().join("candidate.vpx");
+        let reextraction = staging.path().join("re-extraction");
+
+        let extracted = self
+            .backend
+            .run(
+                Operation::Extract,
+                &[initial_extraction.clone(), source_table.clone()],
+            )
+            .await
+            .map_err(internal)?;
+        require_project_command_success(&extracted, "round-trip extraction").map_err(internal)?;
+        let source_matches_fresh_extraction = tokio::task::spawn_blocking({
+            let source = layout.source_directory.clone();
+            let extracted = initial_extraction.clone();
+            move || project::compare_directories(&extracted, &source, 0, 100)
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map_err(internal)?;
+
+        let assembled = self
+            .backend
+            .run(
+                Operation::Assemble,
+                &[layout.source_directory.clone(), assembled_candidate.clone()],
+            )
+            .await
+            .map_err(internal)?;
+        require_project_command_success(&assembled, "round-trip assembly").map_err(internal)?;
+        let verified = self
+            .backend
+            .run(
+                Operation::Verify,
+                std::slice::from_ref(&assembled_candidate),
+            )
+            .await
+            .map_err(internal)?;
+        require_project_command_success(&verified, "round-trip verification").map_err(internal)?;
+        tokio::task::spawn_blocking({
+            let candidate = assembled_candidate.clone();
+            move || {
+                let mut table = vpin::vpx::open(&candidate)?;
+                table.read_version()?;
+                Ok::<(), anyhow::Error>(())
+            }
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map_err(internal)?;
+
+        let reextracted = self
+            .backend
+            .run(
+                Operation::Extract,
+                &[reextraction.clone(), assembled_candidate.clone()],
+            )
+            .await
+            .map_err(internal)?;
+        require_project_command_success(&reextracted, "round-trip re-extraction").map_err(internal)?;
+        let reextraction_matches_initial_extraction = tokio::task::spawn_blocking({
+            let before = initial_extraction.clone();
+            let after = reextraction.clone();
+            move || project::compare_directories(&before, &after, 0, 100)
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map_err(internal)?;
+
+        let staged_relative = projects
+            .relative_file_path(&assembled_candidate)
+            .map_err(internal)?;
+        let native_comparison: semantic_diff::Comparison = self
+            .worker
+            .run(
+                req.table.clone(),
+                NativeOp::CompareProjectNative {
+                    modified_project_path: staged_relative,
+                    query: semantic_diff::Query {
+                        start_index: None,
+                        limit: Some(100),
+                    },
+                },
+            )
+            .await
+            .map_err(internal)?;
+        if change_plan::fingerprint(&source_table).map_err(internal)? != source_fingerprint {
+            return Err(internal(anyhow::anyhow!(
+                "Table base changed during round-trip analysis"
+            )));
+        }
+        let source_tree_after = tokio::task::spawn_blocking({
+            let source = layout.source_directory.clone();
+            move || project::directory_summary(&source)
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map_err(internal)?;
+        if source_tree_before.file_count != source_tree_after.file_count
+            || source_tree_before.total_bytes != source_tree_after.total_bytes
+            || source_tree_before.sha256 != source_tree_after.sha256
+        {
+            return Err(internal(anyhow::anyhow!(
+                "Project source changed during round-trip analysis"
+            )));
+        }
+        let semantic_drift = native_comparison.script.changed
+            || !native_comparison.setting_changes.is_empty();
+        let exact = source_matches_fresh_extraction.exact_match
+            && reextraction_matches_initial_extraction.exact_match
+            && native_comparison.exact_file_match;
+        let status = if exact {
+            "exact_match"
+        } else if semantic_drift {
+            "semantic_drift_detected"
+        } else {
+            "unknown_differences"
+        };
+        Ok(Json(ProjectRoundTripReport {
+            schema_version: 1,
+            project_path: layout.relative_path,
+            table_path: req.table.replace('\\', "/"),
+            vpxtool_version: version,
+            status: status.into(),
+            exact_table_file_match: native_comparison.exact_file_match,
+            semantic_drift_detected: semantic_drift,
+            unclassified_native_stream_changes: native_comparison.changes.clone(),
+            unclassified_native_stream_changes_total: native_comparison.total_changed_streams,
+            unclassified_native_stream_changes_truncated: native_comparison.next_index.is_some(),
+            unknown_file_level_difference: !native_comparison.exact_file_match
+                && native_comparison.total_changed_streams == 0,
+            known_serialization_changes: Vec::new(),
+            classification_note: "No serialization-normalization allowlist has been validated for VPXTool 0.40.5; all non-exact tree and stream changes remain visible as differences, and the native comparison is limited to exact streams, script, and selected stored settings.".into(),
+            source_matches_fresh_extraction,
+            reextraction_matches_initial_extraction,
+            native_comparison,
+        }))
+    }
+
+    #[tool(description = "Review a VPX Editor save against a caller-pinned exact base. The caller supplies expected object/asset/field/script/setting scope; in-scope, out-of-scope, and unclassified changes plus raw stream differences remain visible. Read-only; does not import or apply changes.", annotations(read_only_hint = true))]
+    async fn vpx_project_review_editor_save(&self, Parameters(req): Parameters<ProjectEditorReviewRequest>) -> Result<Json<ProjectEditorReviewResponse>, ErrorData> {
+        let project_workspace = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
+        let layout = project_workspace.layout(&req.project).map_err(invalid)?;
+        let base = self.workspace.resolve(&req.base_table).map_err(invalid)?;
+        self.workspace.resolve(&req.edited_table).map_err(invalid)?;
+        if req.expected_base_sha256.len() != 64
+            || !req
+                .expected_base_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(invalid(anyhow::anyhow!(
+                "expected_base_sha256 must be a 64-character hexadecimal SHA-256"
+            )));
+        }
+        let actual_base = change_plan::fingerprint(&base).map_err(internal)?;
+        if actual_base.sha256 != req.expected_base_sha256.to_ascii_lowercase() {
+            return Err(invalid(anyhow::anyhow!(
+                "Editor review base fingerprint does not match expected_base_sha256"
+            )));
+        }
+        let review: editor_review::Report = self
+            .worker
+            .run(
+                req.base_table.clone(),
+                NativeOp::ReviewEditorSave {
+                    edited: req.edited_table.clone(),
+                    scope: req.scope,
+                    query: req.query.unwrap_or_default(),
+                },
+            )
+            .await
+            .map_err(internal)?;
+        if review.base.sha256 != actual_base.sha256
+            || review.base.bytes != actual_base.bytes
+        {
+            return Err(internal(anyhow::anyhow!(
+                "Editor review base changed while the comparison was running"
+            )));
+        }
+        Ok(Json(ProjectEditorReviewResponse {
+            project_path: layout.relative_path,
+            base_table: req.base_table.replace('\\', "/"),
+            edited_table: req.edited_table.replace('\\', "/"),
+            expected_base_sha256: actual_base.sha256,
+            review,
+        }))
     }
 
     #[tool(description = "Structured native table summary: metadata, stored counts, lock state and script size. No media decoding.", annotations(read_only_hint = true))]
@@ -783,6 +1253,20 @@ impl VpxServer {
     async fn vpx_compare_object_fields(&self, Parameters(req): Parameters<CompareFieldsRequest>) -> Result<Json<field_diff::Comparison>, ErrorData> {
         self.workspace.resolve(&req.modified).map_err(invalid)?;
         self.native_read(req.original, NativeOp::CompareFields { modified: req.modified, name: req.name, query: req.query.unwrap_or_default() }).await
+    }
+
+    #[tool(description = "Aggregate exact non-MAC stream, named object, named image/sound and optionally selected decoded-field comparisons. Reports explicit coverage gaps, pagination and ambiguity; incomplete coverage is never presented as semantic equality. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_compare_coverage(&self, Parameters(req): Parameters<CompareCoverageRequest>) -> Result<Json<coverage_diff::Report>, ErrorData> {
+        self.workspace.resolve(&req.modified).map_err(invalid)?;
+        self.native_read(
+            req.original,
+            NativeOp::CompareCoverage {
+                modified: req.modified,
+                name: req.name,
+                query: req.query.unwrap_or_default(),
+            },
+        )
+        .await
     }
 
     #[tool(description = "Preview appending a new default flipper, bumper, kicker, light, plunger, spinner, gate, primitive, hit target, timer or decal at a finite playfield position. Requires a unique script-friendly stored name and matching source fingerprint; supported format version and canonical item slots only. No automatic script wiring, materials, collection membership or gameplay certification. Read-only source preview.", annotations(read_only_hint = true))]

@@ -2,7 +2,7 @@
 
 ## Release plan through 1.0
 
-**Next action:** implement R13 staged extraction and assembly while keeping licensed-table, performance, client and runtime evidence gates explicitly pending.
+**Next action:** implement R17 portable, fingerprint-bound change sets while keeping licensed-table, performance, client and runtime evidence gates explicitly pending.
 
 See the [table engineering plan](TABLE_ENGINEERING.md) for proposed tool contracts, profiles, project manifest, change-set example, merge rules, community workflow and acceptance tests. [Current capabilities](CAPABILITIES.md) and [tool reference](TOOL_REFERENCE.md) describe implemented behavior.
 
@@ -30,10 +30,10 @@ These are proposed work packages in review order. IDs preserve the original sequ
 | R10 | P0 | Authorized real-table harness, preservation checks and measured benchmarks | Implementation complete — reports capture sanitized versions, host and exact tool inventory and pin full discovery; authorized fixture and measured benchmark evidence remain pending. |
 | R11 | P0 | Environment diagnostics, installation checks and native MCP client tests | Implementation complete — startup-independent `--doctor` reports stable, path-redacted readiness checks. External client setups remain deferred. |
 | R12 | P0 | Versioned manifest, project discovery and workspace boundaries | Complete — strict schema-v1 TOML validation and read-only discovery/open tools enforce workspace separation and path boundaries. |
-| R13 | P0 | Staged extraction and no-clobber assembly | Planned |
-| R14 | P0 | Round-trip comparison and preservation reports | Planned |
-| R15 | P0 | Consolidated semantic comparison with explicit coverage gaps | Planned |
-| R16 | P0 | VPX Editor import preview, scope detection and incidental change review | Planned |
+| R13 | P0 | Staged extraction and no-clobber assembly | Complete — pinned VPXTool operations require `VPX_ENABLE_PROJECT_WRITES=1`, validate private staging and refuse existing destinations. VPXTool integration remains unverified in this environment. |
+| R14 | P0 | Round-trip comparison and preservation reports | Complete — exact extracted-tree and native comparisons, explicit semantic drift, empty unverified-normalization allowlist, and unknown changes retained. VPXTool integration remains unverified. |
+| R15 | P0 | Consolidated semantic comparison with explicit coverage gaps | Complete — `vpx_compare_coverage` aggregates exact streams, named objects/assets and optional selected fields without implying semantic equality from incomplete coverage. |
+| R16 | P0 | VPX Editor import preview, scope detection and incidental change review | Complete — `vpx_project_review_editor_save` binds review to the caller-pinned base hash and preserves in-scope, out-of-scope, unclassified and raw-stream findings; applies nothing. |
 | R17 | P0 | Portable change-set schema, generation and validation | Planned |
 | R18 | P0 | Reviewed application, verified reversal and recovery | Planned |
 | R19 | P1 | Three-way conflict analysis using a common base | Planned |
@@ -49,7 +49,7 @@ For each increment, record tested revisions, evidence, unsupported cases and fol
 
 ### R09 progress — profile discovery filtering
 
-The `VPX_TOOL_PROFILES` environment variable selects a comma-separated union of currently implemented `inspect`, `audit`, `author`, `optimize` and `project` tool categories. An unset variable preserves the full existing tool list; `full` explicitly does the same. Profile filtering hides routes from `tools/list` and rejects direct calls to hidden routes, but does not grant write or runtime authorization. The project profile now contains the R12 read-only discovery and manifest-validation tools; `cabinet` and `runtime` remain unavailable until those capabilities exist.
+The `VPX_TOOL_PROFILES` environment variable selects a comma-separated union of currently implemented `inspect`, `audit`, `author`, `optimize` and `project` tool categories. An unset variable preserves the full existing tool list; `full` explicitly does the same. Profile filtering hides routes from `tools/list` and rejects direct calls to hidden routes, but does not grant write or runtime authorization. The project profile includes R12 discovery, R13 extraction/assembly, R14 round-trip checking and R16 editor-save review; project artifact writes separately require `VPX_ENABLE_PROJECT_WRITES=1`. `cabinet` and `runtime` remain unavailable until those capabilities exist.
 
 **Validation:** locked Rust tests (139 passed, 3 ignored), release build, Python regression harness tests, and release-binary profile protocol smoke passed. The smoke verifies complete category coverage for all currently registered tools, schema compatibility, hidden-call denial, full-default compatibility, and unavailable-profile refusal. The project category was added with R12 and is part of active-profile coverage. The full VPXTool-backed table smoke was not run because VPXTool is unavailable in this environment. Add cabinet or runtime categories only alongside their capabilities.
 
@@ -67,9 +67,35 @@ The standalone `--doctor` command works without initializing the MCP server and 
 
 ### R12 progress — versioned project manifests and boundaries
 
-Projects use strict `vpx-project.toml` schema version 1 manifests and the read-only `vpx_project_discover` / `vpx_project_open` tools. `VPX_PROJECTS_ROOT` must be a separate existing root from table, asset and output roots. Discovery is bounded and does not follow symlink/reparse directories; invalid manifests are listed with a stable code. Open rejects traversal, unsafe Windows path components, links/reparse points, unsupported formats/schema, overlapping source/build directories, and manifest policies that weaken host write/backup safeguards. Toolchain version fields are informational and never select an executable. Project creation, extraction and assembly remain separate follow-up work.
+Projects use strict `vpx-project.toml` schema version 1 manifests and `vpx_project_discover` / `vpx_project_open`. `VPX_PROJECTS_ROOT` must be a separate existing root from table, asset and output roots. Discovery is bounded and does not follow symlink/reparse directories; invalid manifests are listed with a stable code. Open rejects traversal, unsafe Windows path components, links/reparse points, unsupported formats/schema, overlapping source/build directories, and manifest policies that weaken host write/backup safeguards. Toolchain version fields are informational and never select an executable. R13 adds fixed VPXTool 0.40.5 extraction and assembly in private staging. Extraction publishes only after validating a regular-file tree and refuses an existing source directory; assembly verifies the candidate and publishes only to an absent build filename. Both require the separate `VPX_ENABLE_PROJECT_WRITES=1` opt-in and never modify the source table.
 
 **Validation:** `cargo test --locked` passed (139 passed, 3 ignored), `cargo build --release --locked` passed, Python regression tests passed (4 tests), harness syntax and client example parsing passed, and release MCP smoke verified doctor behavior, all profile categories, project discovery/open, invalid-manifest reporting, root-relative confinement, and overlap refusal. The VPXTool-backed table smoke remains unavailable because VPXTool is not installed; project manifest smoke uses generated fixtures and does not require table extraction.
+
+### R13 progress — staged extraction and assembly
+
+`vpx_project_extract` extracts a table-root-relative source into the manifest source directory using the fixed VPXTool 0.40.5 CLI. `vpx_project_assemble` assembles the source directory to the manifest build filename, verifies the staged VPX with VPXTool and the native parser, then publishes without overwrite. Both require `VPX_ENABLE_PROJECT_WRITES=1`, use private temporary staging, reject linked/unsupported extracted entries, verify source stability, and clean staging on completion/failure. Table sources are never modified.
+
+**Validation:** focused project/backend unit tests cover fixed argument order, deterministic tree fingerprints, directory/file no-clobber publication, and rejection of existing targets. Project MCP smoke verifies writes are denied by default. VPXTool is not installed here, so actual extraction/assembly against the pinned executable remains pending; no table compatibility result is claimed.
+
+### R14 progress — round-trip preservation
+
+`vpx_project_roundtrip` privately extracts the exact supplied table base, compares the project source tree to that fresh extraction, assembles and verifies a candidate, re-extracts it, compares the two trees (including empty directories), and compares native fingerprints/streams through the worker. Script and selected settings drift are explicit; changed stream bytes and file-only differences stay unclassified unless exact evidence explains them. No serialization-normalization allowlist is enabled until a change is verified against the pinned VPXTool.
+
+**Validation:** generated tree-comparison tests cover exact hashes, added/removed/modified files and empty directories. End-to-end VPXTool round-trip remains unverified because the executable is unavailable; the result reports this strictly rather than claiming preservation.
+
+### R15 progress — semantic comparison coverage
+
+`vpx_compare_coverage` aggregates the existing exact non-MAC stream, unique-name object, unique-name image/sound, and optional selected decoded-field comparisons. It reports page completeness, ambiguous identities, unsupported/truncated selected properties and always-uncovered semantic/runtime areas. Exact file identity is distinguished from incomplete semantic coverage; incomplete comparisons never return a semantic-equality claim.
+
+**Validation:** focused generated-table tests cover exact-byte results, detected object/field differences and persistent uncovered-area reporting. MCP smoke assertions cover aggregate exact results and coverage metadata.
+
+### R16 progress — editor-save review
+
+`vpx_project_review_editor_save` compares two table-root-relative files only when the caller supplies the exact expected base SHA-256 and a non-empty bounded scope. Scope supports named objects/assets, selected object fields, script and selected settings. Incidental and unknown record changes remain visible, ambiguous identities stay unclassified, unmatched expectations are reported, and no change is applied.
+
+**Validation:** generated-table tests cover in-scope selected fields, an incidental out-of-scope object, raw stream retention, duplicate/invalid scope refusal and base mismatch handling. Full MCP/VPXTool smoke cannot be run here because VPXTool is unavailable. External licensed-table, host, client and runtime evidence gates remain deferred.
+
+**R13–R16 verification update:** `cargo test --locked` passes (149 passed, 3 ignored), `cargo build --release --locked` passes, and the smoke harness passes Python syntax validation. Release MCP protocol smoke confirms discovery of all 110 tools and default denial of project writes. Pinned VPXTool 0.40.5 is not installed, so extraction, assembly, and round-trip integration remain unverified; this is an explicit evidence gate, not a completed compatibility claim.
 
 ## Current baseline
 

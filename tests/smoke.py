@@ -25,7 +25,8 @@ EXPECTED = {
     'vpx_get_dependency_graph', 'vpx_find_asset_references', 'vpx_find_missing_references',
     'vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies', 'vpx_audit_structured',
     'vpx_get_unified_dependency_graph', 'vpx_find_script_references',
-    'vpx_project_discover', 'vpx_project_open',
+    'vpx_project_discover', 'vpx_project_open', 'vpx_project_extract', 'vpx_project_assemble',
+    'vpx_project_roundtrip', 'vpx_project_review_editor_save',
     'vpx_get_table_fingerprint', 'vpx_plan_script_edit', 'vpx_validate_change_plan',
     'vpx_plan_property_edit', 'vpx_validate_property_plan',
     'vpx_inspect_replacement_asset', 'vpx_plan_image_replacement', 'vpx_plan_sound_replacement', 'vpx_validate_asset_plan',
@@ -33,7 +34,8 @@ EXPECTED = {
     'vpx_plan_batch', 'vpx_validate_batch_plan',
     'vpx_get_write_capabilities', 'vpx_apply_source_edit', 'vpx_compare_native',
     'vpx_list_backups', 'vpx_inspect_backup', 'vpx_restore_backup',
-    'vpx_compare_objects', 'vpx_compare_assets', 'vpx_get_editable_properties', 'vpx_compare_object_fields',
+    'vpx_compare_objects', 'vpx_compare_assets', 'vpx_get_editable_properties',
+    'vpx_compare_object_fields', 'vpx_compare_coverage',
     'vpx_plan_create_game_item', 'vpx_validate_game_item_plan', 'vpx_plan_create_geometry', 'vpx_get_control_points',
     'vpx_plan_remove_game_item', 'vpx_validate_remove_game_item_plan', 'vpx_create_table', 'vpx_plan_insert_asset', 'vpx_validate_insert_asset_plan', 'vpx_plan_full_script', 'vpx_plan_duplicate_game_item', 'vpx_plan_assign_reference', 'vpx_validate_reference_plan', 'vpx_plan_create_material', 'vpx_validate_material_plan', 'vpx_plan_typed_property_edit', 'vpx_validate_typed_property_plan', 'vpx_plan_modern_material_edit', 'vpx_validate_modern_material_plan', 'vpx_plan_table_reference_edit', 'vpx_validate_table_reference_plan', 'vpx_plan_collection_edit', 'vpx_validate_collection_plan', 'vpx_plan_remove_catalog_entry', 'vpx_validate_remove_catalog_entry_plan', 'vpx_plan_rename_game_item', 'vpx_validate_rename_game_item_plan', 'vpx_plan_remove_asset', 'vpx_validate_remove_asset_plan', 'vpx_plan_control_point_edit', 'vpx_validate_control_point_plan', 'vpx_plan_control_point_topology', 'vpx_plan_authoring_sequence', 'vpx_validate_authoring_sequence', 'vpx_inspect_mesh_asset', 'vpx_plan_primitive_mesh', 'vpx_validate_primitive_mesh_plan', 'vpx_get_primitive_mesh', 'vpx_get_primitive_obj_page', 'vpx_audit_meshes', 'vpx_audit_table_consistency', 'vpx_preview_mesh_optimization',
 }
@@ -106,7 +108,9 @@ def check_tool_profiles(server, vpxtool):
             'audit': {'vpx_audit_table', 'vpx_get_dependency_graph'},
             'author': {'vpx_plan_script_edit', 'vpx_apply_source_edit'},
             'optimize': {'vpx_preview_mesh_optimization', 'vpx_optimize_preview'},
-            'project': {'vpx_project_discover', 'vpx_project_open'},
+            'project': {'vpx_project_discover', 'vpx_project_open',
+                        'vpx_project_extract', 'vpx_project_assemble',
+                        'vpx_project_roundtrip', 'vpx_project_review_editor_save'},
             'audit,author': {'vpx_audit_table', 'vpx_plan_script_edit'},
         }
         category_tools = {}
@@ -164,6 +168,10 @@ def check_project_tools(server, vpxtool):
         tables.mkdir()
         valid.mkdir(parents=True)
         invalid.mkdir()
+        base_table = tables / 'Review Base.vpx'
+        edited_table = tables / 'Editor Save.vpx'
+        subprocess.run([vpxtool, 'new', str(base_table)], check=True, timeout=120)
+        shutil.copyfile(base_table, edited_table)
         manifest = '''[project]
 name = "Example Table"
 version = "1.0.0"
@@ -195,7 +203,7 @@ require_backup = true
         (invalid / 'vpx-project.toml').write_text(
             manifest.replace('src/table', '../outside'), encoding='utf-8')
         env = dict(os.environ)
-        for key in ('VPX_ASSETS_ROOT', 'VPX_OUTPUT_ROOT'):
+        for key in ('VPX_ASSETS_ROOT', 'VPX_OUTPUT_ROOT', 'VPX_ENABLE_PROJECT_WRITES'):
             env.pop(key, None)
         env.update({'VPX_TABLES_ROOT': str(tables),
                     'VPX_PROJECTS_ROOT': str(projects), 'VPXTOOL_PATH': vpxtool,
@@ -212,6 +220,19 @@ require_backup = true
             opened = client.call('vpx_project_open', {'path': 'Example'})
             assert opened['manifest']['project']['schema_version'] == 1, opened
             client.call('vpx_project_open', {'path': '../outside'}, expect_error=True)
+            base_hash = hashlib.sha256(base_table.read_bytes()).hexdigest()
+            review = client.call('vpx_project_review_editor_save', {
+                'project': 'Example', 'base_table': base_table.name,
+                'edited_table': edited_table.name, 'expected_base_sha256': base_hash,
+                'scope': [{'kind': 'script'}]})
+            assert review['review']['exact_file_match'] and review['review']['unmatched_scope'], review
+            client.call('vpx_project_review_editor_save', {
+                'project': 'Example', 'base_table': base_table.name,
+                'edited_table': edited_table.name, 'expected_base_sha256': '0' * 64,
+                'scope': [{'kind': 'script'}]}, expect_error=True)
+            client.call('vpx_project_extract', {'project': 'Example', 'table': 'missing.vpx'},
+                        expect_error=True)
+            client.call('vpx_project_assemble', {'project': 'Example'}, expect_error=True)
         finally:
             client.close()
         overlapping = Client(server, {**env, 'VPX_PROJECTS_ROOT': str(tables)})
@@ -223,7 +244,7 @@ require_backup = true
             overlapping.call('vpx_project_discover', {}, expect_error=True)
         finally:
             overlapping.close()
-    print('PASS: project discovery, versioned manifest validation and path confinement')
+    print('PASS: project discovery, manifest confinement and default-denied project writes')
 
 
 def check_environment_diagnostics(server):
@@ -1217,7 +1238,41 @@ def main():
             assert client.call('vpx_version', {})['exit_success']
             tables = client.call('vpx_list_tables', {'limit': 10})['tables']
             assert {t['path'] for t in tables} == {original.name, modified.name}, tables
-            for tool in sorted(EXPECTED - {'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary', 'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items', 'vpx_get_game_item', 'vpx_get_object_properties', 'vpx_collection_catalog', 'vpx_get_collection_members', 'vpx_image_catalog', 'vpx_sound_catalog', 'vpx_material_catalog', 'vpx_physics_material_catalog', 'vpx_get_table_settings', 'vpx_get_dependency_graph', 'vpx_find_asset_references', 'vpx_find_missing_references', 'vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies', 'vpx_audit_structured', 'vpx_get_unified_dependency_graph', 'vpx_find_script_references', 'vpx_get_table_fingerprint', 'vpx_plan_script_edit', 'vpx_validate_change_plan', 'vpx_plan_property_edit', 'vpx_validate_property_plan', 'vpx_inspect_replacement_asset', 'vpx_plan_image_replacement', 'vpx_plan_sound_replacement', 'vpx_validate_asset_plan', 'vpx_plan_table_property_edit', 'vpx_validate_table_property_plan', 'vpx_plan_batch', 'vpx_validate_batch_plan', 'vpx_get_write_capabilities', 'vpx_apply_source_edit', 'vpx_compare_native', 'vpx_list_backups', 'vpx_inspect_backup', 'vpx_restore_backup', 'vpx_compare_objects', 'vpx_compare_assets', 'vpx_get_editable_properties', 'vpx_compare_object_fields', 'vpx_plan_create_game_item', 'vpx_validate_game_item_plan', 'vpx_plan_create_geometry', 'vpx_get_control_points', 'vpx_plan_remove_game_item', 'vpx_validate_remove_game_item_plan', 'vpx_create_table', 'vpx_plan_insert_asset', 'vpx_validate_insert_asset_plan', 'vpx_plan_full_script', 'vpx_plan_duplicate_game_item', 'vpx_plan_assign_reference', 'vpx_validate_reference_plan', 'vpx_plan_create_material', 'vpx_validate_material_plan', 'vpx_plan_typed_property_edit', 'vpx_validate_typed_property_plan', 'vpx_plan_modern_material_edit', 'vpx_validate_modern_material_plan', 'vpx_plan_table_reference_edit', 'vpx_validate_table_reference_plan', 'vpx_plan_collection_edit', 'vpx_validate_collection_plan', 'vpx_plan_remove_catalog_entry', 'vpx_validate_remove_catalog_entry_plan', 'vpx_plan_rename_game_item', 'vpx_validate_rename_game_item_plan', 'vpx_plan_remove_asset', 'vpx_validate_remove_asset_plan', 'vpx_plan_control_point_edit', 'vpx_validate_control_point_plan', 'vpx_plan_control_point_topology', 'vpx_plan_authoring_sequence', 'vpx_validate_authoring_sequence', 'vpx_inspect_mesh_asset', 'vpx_plan_primitive_mesh', 'vpx_validate_primitive_mesh_plan', 'vpx_get_primitive_mesh', 'vpx_get_primitive_obj_page', 'vpx_audit_meshes', 'vpx_audit_table_consistency', 'vpx_preview_mesh_optimization'}):
+            structured_tools = {
+                'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary',
+                'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items', 'vpx_get_game_item',
+                'vpx_get_object_properties', 'vpx_collection_catalog', 'vpx_get_collection_members',
+                'vpx_image_catalog', 'vpx_sound_catalog', 'vpx_material_catalog', 'vpx_physics_material_catalog',
+                'vpx_get_table_settings', 'vpx_get_dependency_graph', 'vpx_find_asset_references',
+                'vpx_find_missing_references', 'vpx_list_script_functions', 'vpx_analyze_event_handlers',
+                'vpx_analyze_script_dependencies', 'vpx_audit_structured', 'vpx_get_unified_dependency_graph',
+                'vpx_find_script_references', 'vpx_get_table_fingerprint', 'vpx_plan_script_edit',
+                'vpx_validate_change_plan', 'vpx_plan_property_edit', 'vpx_validate_property_plan',
+                'vpx_inspect_replacement_asset', 'vpx_plan_image_replacement', 'vpx_plan_sound_replacement',
+                'vpx_validate_asset_plan', 'vpx_plan_table_property_edit', 'vpx_validate_table_property_plan',
+                'vpx_plan_batch', 'vpx_validate_batch_plan', 'vpx_get_write_capabilities',
+                'vpx_apply_source_edit', 'vpx_compare_native', 'vpx_list_backups', 'vpx_inspect_backup',
+                'vpx_restore_backup', 'vpx_compare_objects', 'vpx_compare_assets', 'vpx_get_editable_properties',
+                'vpx_compare_object_fields', 'vpx_compare_coverage', 'vpx_project_discover', 'vpx_project_open',
+                'vpx_project_extract', 'vpx_project_assemble', 'vpx_project_roundtrip',
+                'vpx_project_review_editor_save', 'vpx_plan_create_game_item', 'vpx_validate_game_item_plan',
+                'vpx_plan_create_geometry', 'vpx_get_control_points', 'vpx_plan_remove_game_item',
+                'vpx_validate_remove_game_item_plan', 'vpx_create_table', 'vpx_plan_insert_asset',
+                'vpx_validate_insert_asset_plan', 'vpx_plan_full_script', 'vpx_plan_duplicate_game_item',
+                'vpx_plan_assign_reference', 'vpx_validate_reference_plan', 'vpx_plan_create_material',
+                'vpx_validate_material_plan', 'vpx_plan_typed_property_edit', 'vpx_validate_typed_property_plan',
+                'vpx_plan_modern_material_edit', 'vpx_validate_modern_material_plan',
+                'vpx_plan_table_reference_edit', 'vpx_validate_table_reference_plan',
+                'vpx_plan_collection_edit', 'vpx_validate_collection_plan', 'vpx_plan_remove_catalog_entry',
+                'vpx_validate_remove_catalog_entry_plan', 'vpx_plan_rename_game_item',
+                'vpx_validate_rename_game_item_plan', 'vpx_plan_remove_asset', 'vpx_validate_remove_asset_plan',
+                'vpx_plan_control_point_edit', 'vpx_validate_control_point_plan',
+                'vpx_plan_control_point_topology', 'vpx_plan_authoring_sequence',
+                'vpx_validate_authoring_sequence', 'vpx_inspect_mesh_asset', 'vpx_plan_primitive_mesh',
+                'vpx_validate_primitive_mesh_plan', 'vpx_get_primitive_mesh', 'vpx_get_primitive_obj_page',
+                'vpx_audit_meshes', 'vpx_audit_table_consistency', 'vpx_preview_mesh_optimization',
+            }
+            for tool in sorted(EXPECTED - structured_tools):
                 report = client.call(tool, {'path': original.name})
                 assert not report['truncated'], report
                 # A fresh minimal table may lack a ROM and may contain audit findings.
@@ -1326,10 +1381,18 @@ def main():
             client.call('vpx_validate_batch_plan', {'path': original.name, 'plan': {}}, expect_error=True)
             identical = client.call('vpx_compare_native', {'original': original.name, 'modified': original.name})
             assert identical['exact_file_match'] and identical['total_changed_streams'] == 0
+            coverage = client.call('vpx_compare_coverage', {
+                'original': original.name, 'modified': original.name})
+            assert coverage['exact_file_match'] and coverage['outcome'] == 'exact_file_match'
+            assert coverage['uncovered_areas'], coverage
             diff = client.call('vpx_compare_native', {'original': original.name, 'modified': modified.name, 'query': {'limit': 1}})
             assert diff['original']['sha256'] == hashes[original] and diff['modified']['sha256'] == hashes[modified]
             assert diff['total_changed_streams'] == diff['added_streams'] + diff['removed_streams'] + diff['modified_streams']
             assert len(diff['changes']) <= 1
+            coverage = client.call('vpx_compare_coverage', {
+                'original': original.name, 'modified': modified.name, 'query': {'limit': 1}})
+            assert coverage['exact_file_match'] and coverage['outcome'] == 'exact_file_match'
+            assert coverage['named_objects']['counts']['modified'] == 0
             client.call('vpx_compare_native', {'original': original.name, 'modified': '../outside.vpx'}, expect_error=True)
             for tool in ('vpx_compare_objects', 'vpx_compare_assets'):
                 equal = client.call(tool, {'original': original.name, 'modified': original.name})

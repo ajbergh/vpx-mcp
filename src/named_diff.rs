@@ -20,7 +20,7 @@ pub struct Query{
     pub limit:Option<usize>,
     pub include_unchanged:Option<bool>,
 }
-#[derive(Debug,Serialize,Deserialize,JsonSchema)]
+#[derive(Debug,Clone,Serialize,Deserialize,JsonSchema)]
 pub struct Slot{
     pub index:usize,
     pub name:String,
@@ -28,7 +28,7 @@ pub struct Slot{
     pub stream:StreamFingerprint,
     pub name_truncated:bool,
 }
-#[derive(Debug,Serialize,Deserialize,JsonSchema)]
+#[derive(Debug,Clone,Serialize,Deserialize,JsonSchema)]
 pub struct Row{
     pub index:usize,
     pub kind:Kind,

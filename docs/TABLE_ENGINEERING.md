@@ -105,22 +105,23 @@ require_backup = true
 
 These versions illustrate a test combination. Require independent compatibility evidence. Resolve relative paths under an approved root, reject traversal, link escapes and source/output overlap. A repository manifest cannot choose an arbitrary executable or relax host policy.
 
-The current R12 implementation reads strict schema-version-1 TOML through read-only `vpx_project_discover` and `vpx_project_open` tools. `VPX_PROJECTS_ROOT` must be a separate existing directory; project paths are relative to it. Source and build directories must be safe, disjoint relative paths, the build filename must be a single `.vpx` name, and existing declared paths cannot traverse symlinks or reparse points. Manifest toolchain values are descriptive only. Unknown fields, unsupported schema versions, and policies that weaken host write/backup safeguards are rejected. Project creation, extraction and assembly remain later work packages.
+R12–R16 provide strict schema-version-1 TOML through `vpx_project_discover` / `vpx_project_open`, private staged extraction and assembly, round-trip comparison, aggregate semantic coverage, and editor-save review. `VPX_PROJECTS_ROOT` must be a separate existing directory; project paths are relative to it. Source and build directories must be safe, disjoint relative paths, the build filename must be a single `.vpx` name, and existing declared paths cannot traverse symlinks or reparse points. Manifest toolchain values are descriptive only. Unknown fields, unsupported schema versions, and policies that weaken host write/backup safeguards are rejected. Extraction and assembly require `VPX_ENABLE_PROJECT_WRITES=1`, use VPXTool 0.40.5, validate private staging and refuse existing destinations; neither modifies a source table.
 
 | Candidate operations | Contract |
 | --- | --- |
 | `vpx_project_init`, `vpx_project_open` | Initialize an empty workspace or validate a versioned manifest without overwriting user files. |
 | `vpx_project_status`, `vpx_project_manifest` | Report source/build drift, inventory, fingerprints and toolchain identity. |
-| `vpx_project_extract`, `vpx_project_assemble` | Use the pinned tool in private staging. Publish only validated, distinct outputs. |
-| `vpx_project_validate`, `vpx_project_roundtrip` | Return structural, semantic and preservation results separately. |
-| `vpx_project_import_changes` | Compare an editor save against its exact base. Stage differences for approval in 0.3. |
+| `vpx_project_extract`, `vpx_project_assemble` | Implemented. Use VPXTool 0.40.5 in private staging; extraction/build outputs require explicit opt-in and no-clobber publication. |
+| `vpx_project_roundtrip` | Implemented as a private extraction/assembly/re-extraction check against an exact table base. Reports exact tree/native evidence and leaves unverified normalizations and raw differences visible. |
+| `vpx_compare_coverage` | Implemented aggregate comparison over exact streams, named objects/assets and optional selected fields; reports coverage gaps instead of claiming semantic equality. |
+| `vpx_project_review_editor_save` | Implemented read-only review against a caller-pinned base SHA-256 and expected scope. Reports incidental, ambiguous and unclassified changes; does not apply them. |
 | `vpx_project_clean` | Preview and remove only explicitly approved generated artifacts recorded by the project. |
 
 ### Round-trip gate
 
 1. Fingerprint an authorized original and inventory its streams, objects, script, dependencies and media.
 2. Extract to a fresh directory, assemble a new copy, verify structure, audit and extract again.
-3. Compare both extracted trees and native inventories. Report exact matches, understood serialization changes, semantic drift and unknown differences separately.
+3. Compare both extracted trees and native inventories. Report exact matches, understood serialization changes, semantic drift and unknown differences separately. The current allowlist of understood serialization changes is empty until a specific normalization is verified against the pinned tool.
 4. Fail closed on missing data, unexplained records, ambiguous identities or format upgrades. Repeat the build with the same inputs and check for new drift.
 5. Use extracted source as authoritative only for proven layouts. Retain the original locally for unsupported cases. Record manual gameplay evidence independently.
 
@@ -128,7 +129,7 @@ The current R12 implementation reads strict schema-version-1 TOML through read-o
 
 Use one repository per table. Keep the pinned extraction layout under `src/table/`, optional authorized artwork, Blender and audio sources under `assets/`, helper scripts under `scripts/`, and baselines and playtest notes under `tests/`. Ignore disposable builds, local settings and NVRAM. Use LFS for appropriate large binaries and coordinate edits to shared textures and models.
 
-- **Editor authors** build a working copy, edit in VPX, save separately, extract into staging and approve the intended changes.
+- **Editor authors** build a working copy, edit in VPX, save separately, then call `vpx_project_review_editor_save` with the exact base SHA-256 and expected object/asset/field/script/setting scope. The report retains out-of-scope and unclassified differences for review; it does not apply them.
 - **MCP contributors** start from the same fingerprint, work on a short-lived branch, preview a typed change, rebuild and attach the report.
 - **Testers** use authorized candidate builds and record versions, reproduction steps, screenshots and cabinet or VR observations.
 - **Maintainers** request specialist review for physics, scripts, artwork, lighting, cabinet or VR changes. Revalidate the combined candidate, squash approved changes into protected main and tag releases with credits, dependencies, checksums and known issues.

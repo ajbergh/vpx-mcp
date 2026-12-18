@@ -1,6 +1,6 @@
 # MCP tool reference
 
-The current working tree registers **105 tools** in `src/server.rs` (the PR #7 baseline had 103). Descriptions below are based on the registered tool annotations, with outdated scope wording reconciled to the current implementation. The live MCP `tools/list` input schemas are authoritative, including exact nested fields and enum values. See [How-to](HOW_TO.md) for concrete requests and [Capabilities](CAPABILITIES.md) for allowlists and limits.
+The current working tree registers **110 tools** in `src/server.rs` (the PR #7 baseline had 103). Descriptions below are based on the registered tool annotations. The live MCP `tools/list` input schemas are authoritative, including exact nested fields and enum values. See [How-to](HOW_TO.md) for concrete requests and [Capabilities](CAPABILITIES.md) for allowlists and limits.
 
 Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, `author`, `optimize` and `project` to filter tool discovery and reject calls to hidden tools. Unset or `full` keeps the complete inventory. `cabinet` and `runtime` are not currently supported.
 
@@ -9,9 +9,9 @@ Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, 
 - Tool arguments are JSON objects. A question mark in this reference denotes an optional field, not a literal key suffix.
 - Table paths are relative to VPX_TABLES_ROOT; external media and mesh paths are relative to VPX_ASSETS_ROOT.
 - Object and asset indices are zero-based and revision-local; script lines start at 1. Pagination uses returned cursors and the same unchanged source/filters.
-- Planners return complete review manifests; validators take the exact object as `plan`. Only the three named publication tools below can write user tables when enabled.
+- Planners return complete review manifests; validators take the exact object as `plan`. Source-table writes retain their existing separate authorization/backup requirements. Project extraction and assembly write project artifacts only and require `VPX_ENABLE_PROJECT_WRITES=1`.
 - Native calls return typed structured JSON; VPXTool adapter calls return a command report (command, exit_code, exit_success, status, stdout, stderr, truncated, json). Diagnostic nonzero exit codes require interpretation; parsed JSON can be null.
-- `vpx_create_table` is write-capable/non-overwriting; `vpx_apply_source_edit` and `vpx_restore_backup` are destructive. All other tools are read-only with respect to user tables, although sequence previews use private temporary files.
+- `vpx_create_table` is write-capable/non-overwriting; `vpx_apply_source_edit` and `vpx_restore_backup` are destructive. Project extraction/assembly never modify source tables; round-trip and editor-save review use private staging or read-only comparisons.
 
 ## Discovery and core inspection
 
@@ -30,6 +30,10 @@ Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, 
 | `vpx_optimize_preview` | `path` | Preview optimization via forced dry-run; does not rewrite the table. |
 | `vpx_project_discover` | `max_depth?, limit?` | Discover valid versioned project manifests under `VPX_PROJECTS_ROOT` (`max_depth` 1–8, default 4; `limit` 1–1000, default 100); report invalid manifests separately. |
 | `vpx_project_open` | `path` | Validate and read a `vpx-project.toml` using a root-relative project path. Does not execute manifest values. |
+| `vpx_project_extract` | `project, table` | Extract a table-root-relative VPX into the manifest source directory using VPXTool 0.40.5 and private staging. Requires `VPX_ENABLE_PROJECT_WRITES=1`; validates the tree, refuses existing destinations and never modifies the table. |
+| `vpx_project_assemble` | `project` | Assemble the manifest source directory to its build filename; VPXTool and native parser verify the staged candidate before no-clobber publication. Requires `VPX_ENABLE_PROJECT_WRITES=1`. |
+| `vpx_project_roundtrip` | `project, table` | Privately extract, assemble, verify and re-extract against an exact table base. Reports exact tree/native matches, selected semantic drift and unclassified differences; no output is published. Requires VPXTool 0.40.5. |
+| `vpx_project_review_editor_save` | `project, base_table, edited_table, expected_base_sha256, scope, query?` | Compare an editor save against a caller-pinned base. Classifies named changes against expected object/asset/field/script/setting scope; incidental, ambiguous and raw-stream changes remain visible. Read-only and never applies changes. |
 
 ## Objects, geometry and meshes
 
@@ -90,6 +94,7 @@ Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, 
 | `vpx_compare_objects` | `original, modified, query?` | Compare game items by unique ASCII-case-insensitive stored name and exact stream fingerprints. Reports added, removed, modified, moved-only, ambiguous and optionally unchanged groups; duplicate names are never paired. Not a runtime or field-level semantic diff. |
 | `vpx_compare_assets` | `original, modified, query?` | Compare named images and sounds in two tables, using unique case-insensitive names within each kind and exact stored stream fingerprints. Duplicate names remain ambiguous. No payloads returned. |
 | `vpx_compare_object_fields` | `original, modified, name, query?` | Compare selected decoded geometry, physics, rendering, flags, mesh metadata and references for one uniquely named object in two VPX tables. Returns paginated changed fields and raw stream fingerprints. Duplicate names refused; unsupported, truncated or null fields limit coverage. Read-only. |
+| `vpx_compare_coverage` | `original, modified, name?, query?` | Aggregate exact stream, named-object, named-asset and optional selected-field comparisons with explicit coverage gaps, pagination and ambiguity. Incomplete coverage is never presented as semantic equality. |
 | `vpx_compare_tables` | `original, modified` | Compare two VPX tables semantically. A nonzero exit may indicate differences; review the report. |
 
 ## Property, script and reference planning

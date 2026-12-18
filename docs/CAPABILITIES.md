@@ -1,10 +1,10 @@
 # Capabilities and compatibility
 
-Current working tree: 105 MCP tools, 102 read-only and three write-capable. The PR #7 baseline has 103 tools; the added project tools are read-only. Counts are allowlist sizes, not promises that all fields are present or editable in every table. Use the live MCP schema and preview eligibility; unsupported, missing or noncanonical raw records fail closed.
+Current working tree: 110 MCP tools, 105 read-only and five write-capable. The PR #7 baseline has 103 tools; the added project workflows include two output-writing tools and three read-only reports/review tools. Counts are allowlist sizes, not promises that all fields are present or editable in every table. Use the live MCP schema and preview eligibility; unsupported, missing or noncanonical raw records fail closed.
 
 ## Tool discovery profiles
 
-Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, `author`, `optimize` and `project` to limit the discovered tool inventory. The `project` profile includes read-only manifest discovery and validation under `VPX_PROJECTS_ROOT`. Unset or `full` keeps all tools visible for backward compatibility. Hidden tools are also denied when called directly; the setting does not grant source-write authorization. `cabinet` and `runtime` remain unavailable until those capabilities are implemented.
+Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, `author`, `optimize` and `project` to limit the discovered tool inventory. The `project` profile includes manifest discovery, staged extraction/assembly, round-trip checking and editor-save review under `VPX_PROJECTS_ROOT`. Extraction and assembly create only project artifacts and separately require `VPX_ENABLE_PROJECT_WRITES=1`; profile selection does not authorize them. Unset or `full` keeps all tools visible for backward compatibility. Hidden tools are also denied when called directly; the setting does not grant source-write authorization. `cabinet` and `runtime` remain unavailable until those capabilities are implemented.
 
 ## Object lifecycle
 
