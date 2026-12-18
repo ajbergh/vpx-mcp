@@ -1,0 +1,258 @@
+# VPX table engineering plan
+
+[Roadmap](ROADMAP.md) · [Current capabilities](CAPABILITIES.md) · [Current tool reference](TOOL_REFERENCE.md)
+
+**Status: proposal.** The release numbers, schemas, tool names and configuration below are design targets. Check the running server's `tools/list` before calling any tool. Prefer extending a compatible operation over adding a redundant tool.
+
+## What success looks like
+
+A maintainer receives physics, lighting and DOF contributions based on the same table. They can inspect each contribution, separate accidental editor changes, resolve conflicts, assemble one candidate, review validation evidence and give testers a reproducible build. The AI client can then prepare a PR using its own Git integration. Unsupported changes stay visible for manual review.
+
+### Ownership and boundaries
+
+| Component | Responsibility |
+| --- | --- |
+| VPX MCP | Local inspection, typed edits, comparison, project validation and evidence |
+| [VPXTool](https://github.com/francisdb/vpxtool) | Pinned extraction, assembly and verification where supported. Contribute reusable format fixes upstream. |
+| Proposed vpx-table-template | Repository layout, scripts, CI, contribution forms and release packaging |
+| Individual table repositories | Source, credits, permissions, maintainers, playtesting and release decisions |
+| Client and Git host | Branches, commits, PRs, review permissions and distribution |
+
+Keep the server usable offline without GitHub, a specific generator, spike2-vpx or an asset extraction pipeline. Do not add a general shell or execute table scripts through the editing server.
+
+## Beta 2 — reliability first
+
+The local beta exposed 103 tools. Treat this as a snapshot. Capture the executable version and actual tool inventory for each test. Carry forward roadmap priorities 13–15.
+
+| ID | Priority | Evidence required |
+| --- | --- | --- |
+| REL-01 | P0 | Inspect and edit copies of at least three trusted, authorized real tables. Record layout, operations, outcome and sanitized failures. Keep restricted inputs out of Git and CI logs. |
+| REL-02 | P0 | Compare unrelated native records byte for byte. Exercise stale inputs, unsupported records, cancellation, backup, rollback and recovery. |
+| REL-03 | P0 | Run the generated dependent replay benchmark and representative table workloads. Report host, versions, input size, plan/apply time, peak memory and logical equality. |
+| REL-04 | P0 | Track VPX 10.7, 10.8 and 10.9 separately by editor build, file layout, inspection, native edit, round trip and gameplay. Mark untested cells explicitly. |
+| REL-05 | P0 | Test Codex CLI and the VS Code Codex extension separately. Verify native discovery, version query, table enumeration and metadata read without shell fallback. |
+| REL-06 | P1 | Diagnose unavailable binaries, inaccessible roots, dependency versions and permissions without exposing secrets. |
+| REL-07 | P1 | Return stable error codes, affected operation, recoverability and next action. Test malformed and incompatible inputs. |
+| REL-08 | P1 | Windows setup utility previews configuration, preserves existing settings and verifies a clean installation. |
+| REL-09 | P2 | Restore Linux and macOS CI and packaged smoke checks before claiming renewed support. |
+
+Candidate diagnostics: `vpx_doctor`, `vpx_get_capabilities`, `vpx_check_environment`, `vpx_check_compatibility`, `vpx_validate_installation`. Consolidate overlapping checks. Record controlled manual results using [runtime validation](RUNTIME_VALIDATION.md) separately from static results. A successful stdio test alone cannot verify any particular host integration.
+
+### Capability profiles
+
+Offer focused discovery while preserving existing clients. Test tool enumeration, schema compatibility, dependencies and denial behavior for each profile.
+
+| Profile | Intended scope |
+| --- | --- |
+| inspect | Inventory, metadata, scripts and dependencies |
+| audit | Consistency, references and QA |
+| author | Typed change plans and eligible edits |
+| project | Workspaces, builds and contribution review |
+| optimize | Asset, mesh and performance analysis |
+| cabinet | Cabinet dependency diagnostics |
+| runtime | Optional isolated test controller |
+| full | All available categories subject to independent authorization |
+
+Illustrative future client configuration. The final two variables are proposals.
+
+```toml
+[mcp_servers.vpx]
+command = 'D:\VPinballX-10.9.0\vpx-mcp.exe'
+
+[mcp_servers.vpx.env]
+VPX_TABLES_ROOT = 'D:\VPinballX-10.9.0\Tables'
+VPXTOOL_PATH = 'D:\VPinballX-10.9.0\vpxtool.exe'
+VPX_TOOL_PROFILES = 'inspect,audit,project,author'
+VPX_PROJECTS_ROOT = 'D:\VPX-Development'
+```
+
+Profiles control visibility only. They cannot authorize writes, widen host roots or enable runtime execution. Keep read-only defaults, private staging, reviewed plans, no-clobber output, explicit opt-in and mandatory backups for source replacement.
+
+## 0.2 — reproducible table projects
+
+### Proposed vpx-project.toml
+
+```toml
+[project]
+name = "Example Table"
+version = "1.0.0"
+schema_version = 1
+
+[source]
+directory = "src/table"
+format = "vpxtool"
+
+[build]
+directory = "build"
+filename = "Example Table.vpx"
+
+[toolchain]
+vpxtool = "0.40.6"
+vpx_target = "10.9"
+
+[validation]
+verify_structure = true
+audit_references = true
+check_missing_assets = true
+check_script_dependencies = true
+
+[safety]
+allow_source_overwrite = false
+require_backup = true
+```
+
+These versions illustrate a test combination. Require independent compatibility evidence. Resolve relative paths under an approved root, reject traversal, link escapes and source/output overlap. A repository manifest cannot choose an arbitrary executable or relax host policy.
+
+| Candidate operations | Contract |
+| --- | --- |
+| `vpx_project_init`, `vpx_project_open` | Initialize an empty workspace or validate a versioned manifest without overwriting user files. |
+| `vpx_project_status`, `vpx_project_manifest` | Report source/build drift, inventory, fingerprints and toolchain identity. |
+| `vpx_project_extract`, `vpx_project_assemble` | Use the pinned tool in private staging. Publish only validated, distinct outputs. |
+| `vpx_project_validate`, `vpx_project_roundtrip` | Return structural, semantic and preservation results separately. |
+| `vpx_project_import_changes` | Compare an editor save against its exact base. Stage differences for approval in 0.3. |
+| `vpx_project_clean` | Preview and remove only explicitly approved generated artifacts recorded by the project. |
+
+### Round-trip gate
+
+1. Fingerprint an authorized original and inventory its streams, objects, script, dependencies and media.
+2. Extract to a fresh directory, assemble a new copy, verify structure, audit and extract again.
+3. Compare both extracted trees and native inventories. Report exact matches, understood serialization changes, semantic drift and unknown differences separately.
+4. Fail closed on missing data, unexplained records, ambiguous identities or format upgrades. Repeat the build with the same inputs and check for new drift.
+5. Use extracted source as authoritative only for proven layouts. Retain the original locally for unsupported cases. Record manual gameplay evidence independently.
+
+### Community workflow
+
+Use one repository per table. Keep the pinned extraction layout under `src/table/`, optional authorized artwork, Blender and audio sources under `assets/`, helper scripts under `scripts/`, and baselines and playtest notes under `tests/`. Ignore disposable builds, local settings and NVRAM. Use LFS for appropriate large binaries and coordinate edits to shared textures and models.
+
+- **Editor authors** build a working copy, edit in VPX, save separately, extract into staging and approve the intended changes.
+- **MCP contributors** start from the same fingerprint, work on a short-lived branch, preview a typed change, rebuild and attach the report.
+- **Testers** use authorized candidate builds and record versions, reproduction steps, screenshots and cabinet or VR observations.
+- **Maintainers** request specialist review for physics, scripts, artwork, lighting, cabinet or VR changes. Revalidate the combined candidate, squash approved changes into protected main and tag releases with credits, dependencies, checksums and known issues.
+
+The template can supply setup, build, extract, compare and validation scripts, CODEOWNERS, issue forms and CI. Use public source only with redistribution rights. Where appropriate, use authorized private collaboration or distribute permitted changes against a separately obtained base. Keep ROMs external. Never publish restricted content through reports, patches or CI artifacts.
+
+## 0.3 — contribution review and merging
+
+### A. Explain what changed
+
+Build on `vpx_compare_native`, `vpx_compare_objects`, `vpx_compare_assets`, `vpx_compare_object_fields` and `vpx_compare_tables`. Combine fingerprints with decoded fields. Report covered and uncovered differences, scope, source identity and truncation. Never interpret an incomplete comparison as equality.
+
+| Candidate views | Evidence |
+| --- | --- |
+| `vpx_diff_summary`, `vpx_diff_classify` | Added, removed and modified items, intended scope, risk and unknowns |
+| `vpx_diff_script`, `vpx_diff_dependencies` | Event handlers, functions, references and unresolved dynamic dependencies |
+| `vpx_diff_physics`, `vpx_diff_geometry` | Before/after values, units, shape, position and control points |
+| `vpx_diff_lighting`, `vpx_diff_materials` | Lights, rendering, materials and associated assets |
+
+Acceptance example: save a lighting contribution that also changes flipper strength. The report must isolate both changes, flag physics as outside scope and let the reviewer retain only the eligible lighting edit. Preserve unclassified editor churn for inspection.
+
+### B. Exchange reviewed changes
+
+Candidate operations: `vpx_changeset_create`, `vpx_changeset_inspect`, `vpx_changeset_validate`, `vpx_changeset_preview`, `vpx_changeset_apply`, `vpx_changeset_reverse`.
+
+Illustrative payload with an abbreviated fingerprint. Final property names must match the typed edit schema.
+
+```json
+{
+  "schema_version": 1,
+  "base_fingerprint": "sha256:...",
+  "description": "Improve GI lighting",
+  "changes": [
+    {
+      "operation": "update_property",
+      "object_type": "Light",
+      "object": "GI_01",
+      "property": "intensity",
+      "before": 1.2,
+      "after": 1.5
+    }
+  ]
+}
+```
+
+Start with allowlisted scalar edits. Bind every operation to a unique target, expected value, source fingerprint and checked dependencies. Reject unsupported schemas, mismatched bases, stale approvals, ambiguous names and missing assets. Recheck the reviewed digest before application. Write a candidate copy and verify typed readback. Reverse only if the current state matches the expected result and the inverse is lossless. Otherwise use a verified backup.
+
+### C. Merge two contributions against a common base
+
+Candidate operations: `vpx_merge_analyze`, `vpx_merge_conflicts`, `vpx_merge_plan`, `vpx_merge_preview`, `vpx_merge_apply`, `vpx_merge_validate`.
+
+Compute base-to-left and base-to-right deltas. Resolve identities against the base, check the combined dependency graph, present a deterministic plan and require review. For additional contributions, retain provenance and recheck the common ancestor at each step.
+
+| Situation | Decision |
+| --- | --- |
+| Different objects or independent properties | Propose combination only after dependency and coupled-value validation |
+| Identical edits to one property | Deduplicate |
+| Divergent values, delete versus edit, or ambiguous rename | Block and request a decision |
+| Independent script functions | Show a conservative text merge candidate for manual review in a later increment |
+| Competing binary assets | Require explicit selection |
+| Dynamic references, unknown records or unsupported layouts | Preserve unchanged bytes where proven safe, otherwise refuse |
+
+Test order-independent eligible edits, conflicting edits, stale bases, duplicate identities, cancellation and rollback. Compare the assembled candidate against the reviewed plan. Fail on unexpected changes. Emit versioned JSON and a concise Markdown report for CI with fingerprints, tool versions, coverage, conflicts, validation findings and outstanding manual checks.
+
+## 0.4 — broader authoring
+
+Extend the existing typed authoring matrix. Track read, create, update, duplicate and remove support independently for each layout.
+
+| Objects | Coverage to expand |
+| --- | --- |
+| Flippers, bumpers, kickers | Physics, geometry, appearance and animation |
+| Walls, ramps, rubbers | Collision, slingshots, surfaces, wire ramps, control points and shape |
+| Primitives, lights, flashers | Meshes, transforms, materials, rendering, shape and fading |
+| Triggers, hit targets, spinners, gates | Activation, animation, limits, movement and collision |
+| Plungers, decals, text boxes | Mechanical settings, placement, display and rendering |
+
+Add reviewed selection, relative moves, grouped rotation, scaling, alignment, mirroring, bulk edits, collection management, dependency-aware rename and removal. For authorized cross-table copies, map assets and dependencies explicitly. Test a grouped GI intensity change that preserves color and unrelated objects. Reject unsupported optional fields and prove exact unrelated-record preservation.
+
+## 0.5 — auditing and optimization
+
+Extend existing mesh audits, mesh previews and consistency checks. Rank findings by evidence, likely impact, uncertainty and modification risk.
+
+| Candidate operations | Findings |
+| --- | --- |
+| `vpx_audit_textures`, `vpx_audit_audio`, `vpx_audit_materials` | Dimensions, sample sizes, redundant definitions and references |
+| `vpx_find_duplicate_assets`, `vpx_find_unused_candidates` | Exact duplicates, potential orphans and unresolved script references |
+| `vpx_audit_timers`, `vpx_audit_rendering` | Timer frequency, loop candidates, dynamic lights, reflections and geometry |
+| `vpx_audit_performance`, `vpx_estimate_memory`, `vpx_plan_optimization` | Prioritized actions, decoded texture and mesh estimates, assumptions and tradeoffs |
+
+Preserve UV seams, normals, winding, material assignment and collision semantics. Never auto-delete potential orphans. Test an asset referenced through a computed name. Separate archive size, estimated decoded memory and measured runtime changes. Do not infer FPS improvements from static analysis.
+
+## 0.6 — physics and gameplay
+
+Compare flippers, gravity, friction, slope, rubber elasticity, ball mass and size settings. Inspect symmetry, collision geometry, ramp entrances and exits, potential traps, alignment and clearance. Identify nFozzy physics, Fleep sound integration, flipper correction, rubber dampening, dynamic ball shadows, rolling and drop sound routines through script and object evidence.
+
+Report locations, confidence and missing links before considering migration. Compare two fixtures with one known flipper change and a partially integrated routine. Confirm actual ball behavior through controlled playtests.
+
+## 0.7 — lighting and visuals
+
+Candidate operations: `vpx_analyze_lighting`, `vpx_analyze_gi`, `vpx_analyze_flashers`, `vpx_analyze_materials`, `vpx_analyze_shadows`, `vpx_plan_lighting_adjustment`, `vpx_compare_render_settings`, `vpx_compare_screenshots`.
+
+Inventory GI and flasher relationships, intensity distributions, fades, textures, transparency, reflections, materials and shadow integration. Propose separate desktop, cabinet and VR presets with tradeoffs. Test a scoped adjustment against protected fields. Compare supplied screenshots only with documented camera, lighting state and render settings. Flag incomparable captures.
+
+## 0.8 — cabinet and dependency diagnostics
+
+Start read-only. Compare two configured installations and report detected, required, missing and uncertain dependencies with supporting paths or script references.
+
+| Integration | Inspect |
+| --- | --- |
+| DOF and SSF | Event mappings, conflicts, missing calls and positional sound |
+| B2S and PinMAME | Backglass dependencies, ROM references and configuration |
+| FlexDMD, UltraDMD and Freezy DMD | Initialization, legacy usage and configuration |
+| VR and PuP-Packs | Room and mode detection, triggers and dependencies |
+| External VBS | Resolution, compatibility and version differences |
+
+Test a working 10.8 setup against a clean 10.9 setup with a deliberately missing dependency. Report uncertainty for dynamic paths. Require separate authorization for installation changes.
+
+## 0.9 — controlled runtime testing
+
+Evaluate an optional isolated local companion. Require explicit selection of a trusted table, executable and dependencies, bounded runtime, resource controls, cancellation and cleanup. Disable automatic execution of untrusted PR artifacts. Keep ordinary inspection independent of the companion.
+
+Collect startup results, script errors, screenshots, available event traces, FPS, frame time and CPU/GPU/memory readings where supported. Compare repeated runs with matching host, settings and test conditions. Mark unavailable metrics explicitly. Test timeout, forced cleanup, failed initialization and successful launch. A launch smoke test cannot certify gameplay.
+
+## 1.0 — release decision
+
+- [ ] Record results for at least 25 authorized representative tables, including known exclusions and supported layouts.
+- [ ] Pass every supported mutation preservation regression and demonstrate recovery after injected failures.
+- [ ] Validate extraction and assembly per supported layout. Reproduce versioned change sets and show all conflicts explicitly.
+- [ ] Publish client and platform matrices covering Codex CLI, VS Code and selected additional clients, each backed by actual results.
+- [ ] Document API stability, schema migration, setup, contributor workflows, limitations and troubleshooting.
+- [ ] Verify versioned packages and checksums. Keep runtime support optional and isolated.
