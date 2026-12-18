@@ -2,7 +2,7 @@
 
 [Roadmap](ROADMAP.md) · [Current capabilities](CAPABILITIES.md) · [Current tool reference](TOOL_REFERENCE.md)
 
-**Status: proposal.** The release numbers, schemas, tool names and configuration below are design targets. Check the running server's `tools/list` before calling any tool. Prefer extending a compatible operation over adding a redundant tool.
+**Status: proposal, with profile filtering implemented as an initial increment.** Release numbers, project/change-set schemas and most tool names remain design targets. Check the running server's `tools/list` before calling any tool. Prefer extending a compatible operation over adding a redundant tool.
 
 ## What success looks like
 
@@ -40,7 +40,9 @@ Candidate diagnostics: `vpx_doctor`, `vpx_get_capabilities`, `vpx_check_environm
 
 ### Capability profiles
 
-Offer focused discovery while preserving existing clients. Test tool enumeration, schema compatibility, dependencies and denial behavior for each profile.
+Offer focused discovery while preserving existing clients. The initial implementation reads `VPX_TOOL_PROFILES` as a comma-separated union. Unset or `full` preserves the full tool inventory. `inspect`, `audit`, `author` and `optimize` filter registered routes in both tool discovery and invocation. Unknown profiles, duplicates and combining `full` with another profile fail startup. Profiles are visibility controls only: they do not enable source writes, bypass authorization or constrain the other configured filesystem roots.
+
+The roadmap profiles `project`, `cabinet` and `runtime` are not yet available because their capabilities are not implemented. Selecting one currently fails startup; do not include it in client configuration until its tools are delivered. Tool categories should be expanded with the corresponding features and protocol tests, not by exposing placeholder profiles.
 
 | Profile | Intended scope |
 | --- | --- |
@@ -62,7 +64,7 @@ command = 'D:\VPinballX-10.9.0\vpx-mcp.exe'
 [mcp_servers.vpx.env]
 VPX_TABLES_ROOT = 'D:\VPinballX-10.9.0\Tables'
 VPXTOOL_PATH = 'D:\VPinballX-10.9.0\vpxtool.exe'
-VPX_TOOL_PROFILES = 'inspect,audit,project,author'
+VPX_TOOL_PROFILES = 'inspect,audit,author'
 VPX_PROJECTS_ROOT = 'D:\VPX-Development'
 ```
 
@@ -87,7 +89,7 @@ directory = "build"
 filename = "Example Table.vpx"
 
 [toolchain]
-vpxtool = "0.40.6"
+vpxtool = "0.40.5"
 vpx_target = "10.9"
 
 [validation]
@@ -102,6 +104,8 @@ require_backup = true
 ```
 
 These versions illustrate a test combination. Require independent compatibility evidence. Resolve relative paths under an approved root, reject traversal, link escapes and source/output overlap. A repository manifest cannot choose an arbitrary executable or relax host policy.
+
+The current R12 implementation reads strict schema-version-1 TOML through read-only `vpx_project_discover` and `vpx_project_open` tools. `VPX_PROJECTS_ROOT` must be a separate existing directory; project paths are relative to it. Source and build directories must be safe, disjoint relative paths, the build filename must be a single `.vpx` name, and existing declared paths cannot traverse symlinks or reparse points. Manifest toolchain values are descriptive only. Unknown fields, unsupported schema versions, and policies that weaken host write/backup safeguards are rejected. Project creation, extraction and assembly remain later work packages.
 
 | Candidate operations | Contract |
 | --- | --- |

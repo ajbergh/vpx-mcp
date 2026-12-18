@@ -51,6 +51,9 @@ mod material_create;
 mod typed_property;
 mod modern_material;
 mod table_reference;
+mod tool_profiles;
+mod doctor;
+mod project;
 
 use anyhow::Result;
 use rmcp::{ServiceExt, transport::stdio};
@@ -60,6 +63,12 @@ use server::VpxServer;
 async fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     if let Some(arg) = args.next() {
+        if arg == "--doctor" {
+            if args.next().is_some() {
+                anyhow::bail!("--doctor takes no arguments");
+            }
+            return doctor::cli().await;
+        }
         if arg == "--version" && args.next().is_none() {
             println!("vpx-mcp {}", env!("CARGO_PKG_VERSION"));
             return Ok(());

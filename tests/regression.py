@@ -3,6 +3,8 @@ import argparse
 import json
 import os
 import pathlib
+import platform
+import re
 import shutil
 import subprocess
 import tempfile
@@ -10,9 +12,16 @@ import time
 
 from smoke import Client, EXPECTED, digest
 
+VERSION_PATTERN = re.compile(r'(?<![A-Za-z0-9])v?(\d+\.\d+(?:\.\d+)?(?:[-+][A-Za-z0-9.-]+)?)(?![A-Za-z0-9])')
+
 
 class RegressionFailure(Exception):
     pass
+
+
+def extract_version(text):
+    match = VERSION_PATTERN.search(text)
+    return match.group(1) if match else None
 
 
 def require(condition, reason):
@@ -131,13 +140,21 @@ def run_one(server, vpxtool, original, ordinal, max_pages):
     """Copy the input to a private temporary workspace; never expose original path to MCP."""
     result = {'fixture': ordinal, 'status': 'failed'}
     started = time.monotonic()
+    result['host_os'] = platform.system()
+    result['host_arch'] = platform.machine()
+    server_info = subprocess.run([server, '--version'], capture_output=True, text=True,
+                                 encoding='utf-8', timeout=10)
+    require(server_info.returncode == 0, 'VPX MCP version probe failed')
+    result['vpx_mcp_version'] = extract_version(server_info.stdout)
+    require(result['vpx_mcp_version'] is not None, 'VPX MCP version could not be parsed')
     before = digest(original)
     with tempfile.TemporaryDirectory(prefix='vpx-mcp-regression-') as directory:
         root = pathlib.Path(directory)
         table = root / 'fixture.vpx'
         shutil.copyfile(original, table)
         require(digest(table) == before, 'Copy fingerprint mismatch')
-        env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPXTOOL_PATH': vpxtool}
+        env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPXTOOL_PATH': vpxtool,
+               'VPX_TOOL_PROFILES': 'full'}
         client = Client(server, env)
         try:
             init = client.request('initialize', {'protocolVersion': '2025-11-25',
@@ -145,8 +162,13 @@ def run_one(server, vpxtool, original, ordinal, max_pages):
             require('result' in init, 'MCP initialization failed')
             client.send({'method': 'notifications/initialized'})
             listed = client.request('tools/list', {})['result']['tools']
-            require({tool['name'] for tool in listed} == EXPECTED, 'Tool registry mismatch')
-            require(client.call('vpx_version', {})['exit_success'], 'VPXTool version probe failed')
+            tool_inventory = sorted(tool['name'] for tool in listed)
+            require(set(tool_inventory) == EXPECTED, 'Tool registry mismatch')
+            result['tool_inventory'] = tool_inventory
+            version = client.call('vpx_version', {})
+            require(version['exit_success'], 'VPXTool version probe failed')
+            result['vpxtool_version'] = extract_version(version['stdout'])
+            require(result['vpxtool_version'] is not None, 'VPXTool version could not be parsed')
             result.update(exercise(client, table, max_pages))
             result['status'] = ('passed' if all(c['complete'] for c in result['catalogs'].values())
                                 else 'partial')
@@ -201,7 +223,7 @@ def main():
             result = {'fixture': ordinal, 'status': 'failed', 'reason': type(exc).__name__}
         results.append(result)
         print(f"Fixture {ordinal}: {result['status']}", flush=True)
-    payload = {'schema_version': 1, 'fixture_count': len(results), 'results': results,
+    payload = {'schema_version': 2, 'fixture_count': len(results), 'results': results,
                'passed': all(r['status'] == 'passed' for r in results)}
     with report.open('x', encoding='utf-8') as out:
         json.dump(payload, out, indent=2)

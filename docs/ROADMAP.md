@@ -2,7 +2,7 @@
 
 ## Release plan through 1.0
 
-**Next action:** establish real-table preservation, performance and client evidence before expanding write support. Then build a reproducible project workflow, explain editor changes, exchange reviewed changes and merge independent contributions safely.
+**Next action:** implement R13 staged extraction and assembly while keeping licensed-table, performance, client and runtime evidence gates explicitly pending.
 
 See the [table engineering plan](TABLE_ENGINEERING.md) for proposed tool contracts, profiles, project manifest, change-set example, merge rules, community workflow and acceptance tests. [Current capabilities](CAPABILITIES.md) and [tool reference](TOOL_REFERENCE.md) describe implemented behavior.
 
@@ -24,28 +24,52 @@ See the [table engineering plan](TABLE_ENGINEERING.md) for proposed tool contrac
 
 These are proposed work packages in review order. IDs preserve the original sequencing without reserving GitHub PR numbers. P0 covers prerequisites for collaboration, P1 expands safe editing and reporting, and P2 covers integrations. Split changes when separate validation is useful.
 
-| ID | Priority | Deliverable |
-| --- | --- | --- |
-| R09 | P0 | Roadmap, architecture decisions and profile design. Implement and test profile filtering separately. |
-| R10 | P0 | Authorized real-table harness, preservation checks and measured benchmarks |
-| R11 | P0 | Environment diagnostics, installation checks and native MCP client tests |
-| R12 | P0 | Versioned manifest, project discovery and workspace boundaries |
-| R13 | P0 | Staged extraction and no-clobber assembly |
-| R14 | P0 | Round-trip comparison and preservation reports |
-| R15 | P0 | Consolidated semantic comparison with explicit coverage gaps |
-| R16 | P0 | VPX Editor import preview, scope detection and incidental change review |
-| R17 | P0 | Portable change-set schema, generation and validation |
-| R18 | P0 | Reviewed application, verified reversal and recovery |
-| R19 | P1 | Three-way conflict analysis using a common base |
-| R20 | P1 | Conservative merge execution and independent candidate validation |
-| R21 | P1 | Project-wide checks and versioned JSON and Markdown CI reports |
-| R22 | P1 | Object coverage, dependency-safe editing and group transforms |
-| R23 | P1 | Performance audits and optimization previews |
-| R24 | P1 | Physics analysis followed by lighting and visual comparison |
-| R25 | P2 | Read-only cabinet and dependency diagnostics |
-| R26 | P2 | Optional runtime controller prototype and failure tests |
+| ID | Priority | Deliverable | Status |
+| --- | --- | --- | --- |
+| R09 | P0 | Roadmap, architecture decisions and profile design. Implement and test profile filtering separately. | Complete on `feature/tool-profiles`; active profile coverage and denial behavior are tested. |
+| R10 | P0 | Authorized real-table harness, preservation checks and measured benchmarks | Implementation complete — reports capture sanitized versions, host and exact tool inventory and pin full discovery; authorized fixture and measured benchmark evidence remain pending. |
+| R11 | P0 | Environment diagnostics, installation checks and native MCP client tests | Implementation complete — startup-independent `--doctor` reports stable, path-redacted readiness checks. External client setups remain deferred. |
+| R12 | P0 | Versioned manifest, project discovery and workspace boundaries | Complete — strict schema-v1 TOML validation and read-only discovery/open tools enforce workspace separation and path boundaries. |
+| R13 | P0 | Staged extraction and no-clobber assembly | Planned |
+| R14 | P0 | Round-trip comparison and preservation reports | Planned |
+| R15 | P0 | Consolidated semantic comparison with explicit coverage gaps | Planned |
+| R16 | P0 | VPX Editor import preview, scope detection and incidental change review | Planned |
+| R17 | P0 | Portable change-set schema, generation and validation | Planned |
+| R18 | P0 | Reviewed application, verified reversal and recovery | Planned |
+| R19 | P1 | Three-way conflict analysis using a common base | Planned |
+| R20 | P1 | Conservative merge execution and independent candidate validation | Planned |
+| R21 | P1 | Project-wide checks and versioned JSON and Markdown CI reports | Planned |
+| R22 | P1 | Object coverage, dependency-safe editing and group transforms | Planned |
+| R23 | P1 | Performance audits and optimization previews | Planned |
+| R24 | P1 | Physics analysis followed by lighting and visual comparison | Planned |
+| R25 | P2 | Read-only cabinet and dependency diagnostics | Planned |
+| R26 | P2 | Optional runtime controller prototype and failure tests | Planned |
 
 For each increment, record tested revisions, evidence, unsupported cases and follow-up work here. Keep the existing beta release gates and the validation requirements below. Proposed releases and tool names are subject to change.
+
+### R09 progress — profile discovery filtering
+
+The `VPX_TOOL_PROFILES` environment variable selects a comma-separated union of currently implemented `inspect`, `audit`, `author`, `optimize` and `project` tool categories. An unset variable preserves the full existing tool list; `full` explicitly does the same. Profile filtering hides routes from `tools/list` and rejects direct calls to hidden routes, but does not grant write or runtime authorization. The project profile now contains the R12 read-only discovery and manifest-validation tools; `cabinet` and `runtime` remain unavailable until those capabilities exist.
+
+**Validation:** locked Rust tests (139 passed, 3 ignored), release build, Python regression harness tests, and release-binary profile protocol smoke passed. The smoke verifies complete category coverage for all currently registered tools, schema compatibility, hidden-call denial, full-default compatibility, and unavailable-profile refusal. The project category was added with R12 and is part of active-profile coverage. The full VPXTool-backed table smoke was not run because VPXTool is unavailable in this environment. Add cabinet or runtime categories only alongside their capabilities.
+
+### R10 progress — preservation and evidence tooling
+
+The authorized-table inspection and copy-edit harnesses write schema-version-2 reports containing sanitized executable versions, host OS/architecture, and exact tool inventory. Their MCP runs pin the full profile so caller settings do not reduce coverage. Harness unit tests cover version-token extraction without retaining command paths. Existing generated preservation tests and opt-in replay benchmarks remain available.
+
+**Validation:** `cargo test --locked` passed (137 passed, 3 ignored); Python regression tests passed (4 tests); Python harness syntax validation passed; and the release-binary profile protocol smoke passed. The full VPXTool-backed table smoke was not run because VPXTool is unavailable. No licensed fixture, representative-host benchmark, or runtime result is claimed; those evidence gates remain deferred.
+
+### R11 progress — startup diagnostics
+
+The standalone `--doctor` command works without initializing the MCP server and emits schema-versioned JSON with stable codes, recovery guidance, and no configured filesystem paths or raw command output. It validates the table root, tool-profile configuration, and VPXTool's fixed version command; optional source-write/backup readiness is reported separately from server readiness. An unrecognized but successful VPXTool version response is surfaced as a warning rather than a false failure. Diagnostics never enumerate tables, alter files, or launch Visual Pinball.
+
+**Validation:** `cargo test --locked` passed (139 passed, 3 ignored), `cargo build --release --locked` passed, Python regression tests passed (4 tests), Python syntax validation passed, and the doctor smoke passed against the release executable. The smoke covers startup-independent invocation, missing/invalid settings, path redaction, source-write readiness, and argument rejection. Native MCP client setups and the VPXTool-backed table smoke remain deferred; VPXTool is unavailable in this environment.
+
+### R12 progress — versioned project manifests and boundaries
+
+Projects use strict `vpx-project.toml` schema version 1 manifests and the read-only `vpx_project_discover` / `vpx_project_open` tools. `VPX_PROJECTS_ROOT` must be a separate existing root from table, asset and output roots. Discovery is bounded and does not follow symlink/reparse directories; invalid manifests are listed with a stable code. Open rejects traversal, unsafe Windows path components, links/reparse points, unsupported formats/schema, overlapping source/build directories, and manifest policies that weaken host write/backup safeguards. Toolchain version fields are informational and never select an executable. Project creation, extraction and assembly remain separate follow-up work.
+
+**Validation:** `cargo test --locked` passed (139 passed, 3 ignored), `cargo build --release --locked` passed, Python regression tests passed (4 tests), harness syntax and client example parsing passed, and release MCP smoke verified doctor behavior, all profile categories, project discovery/open, invalid-manifest reporting, root-relative confinement, and overlap refusal. The VPXTool-backed table smoke remains unavailable because VPXTool is not installed; project manifest smoke uses generated fixtures and does not require table extraction.
 
 ## Current baseline
 

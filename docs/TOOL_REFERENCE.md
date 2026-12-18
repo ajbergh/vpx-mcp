@@ -1,6 +1,8 @@
 # MCP tool reference
 
-All **103 tools** registered in `src/server.rs` in the PR #7 implementation (CI pending). Descriptions below are based on the registered tool annotations, with outdated scope wording reconciled to the current implementation. The live MCP `tools/list` input schemas are authoritative, including exact nested fields and enum values. See [How-to](HOW_TO.md) for concrete requests and [Capabilities](CAPABILITIES.md) for allowlists and limits.
+The current working tree registers **105 tools** in `src/server.rs` (the PR #7 baseline had 103). Descriptions below are based on the registered tool annotations, with outdated scope wording reconciled to the current implementation. The live MCP `tools/list` input schemas are authoritative, including exact nested fields and enum values. See [How-to](HOW_TO.md) for concrete requests and [Capabilities](CAPABILITIES.md) for allowlists and limits.
+
+Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, `author`, `optimize` and `project` to filter tool discovery and reject calls to hidden tools. Unset or `full` keeps the complete inventory. `cabinet` and `runtime` are not currently supported.
 
 ## Request conventions
 
@@ -26,6 +28,8 @@ All **103 tools** registered in `src/server.rs` in the PR #7 implementation (CI 
 | `vpx_verify_table` | `path` | Check VPX signature or MAC integrity. Does not prove runtime compatibility. |
 | `vpx_audit_table` | `path` | Report consistency and script findings; inspect exit status and output. |
 | `vpx_optimize_preview` | `path` | Preview optimization via forced dry-run; does not rewrite the table. |
+| `vpx_project_discover` | `max_depth?, limit?` | Discover valid versioned project manifests under `VPX_PROJECTS_ROOT` (`max_depth` 1–8, default 4; `limit` 1–1000, default 100); report invalid manifests separately. |
+| `vpx_project_open` | `path` | Validate and read a `vpx-project.toml` using a root-relative project path. Does not execute manifest values. |
 
 ## Objects, geometry and meshes
 

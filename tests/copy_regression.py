@@ -7,12 +7,13 @@ import argparse
 import json
 import os
 import pathlib
+import platform
 import shutil
 import subprocess
 import tempfile
 
 from smoke import Client, digest, EXPECTED
-from regression import collect_files, require, RegressionFailure
+from regression import collect_files, extract_version, require, RegressionFailure
 
 
 def connect(server, env):
@@ -24,7 +25,23 @@ def connect(server, env):
         c.send({'method': 'notifications/initialized'})
         tools = c.request('tools/list', {})['result']['tools']
         require({t['name'] for t in tools} == EXPECTED, 'Tool registry mismatch')
-        return c
+        server_version = subprocess.run([server, '--version'], capture_output=True, text=True,
+                                        encoding='utf-8', timeout=10)
+        require(server_version.returncode == 0, 'VPX MCP version probe failed')
+        vpx_mcp_version = extract_version(server_version.stdout)
+        require(vpx_mcp_version is not None, 'VPX MCP version could not be parsed')
+        vpxtool = c.call('vpx_version', {})
+        require(vpxtool['exit_success'], 'VPXTool version probe failed')
+        vpxtool_version = extract_version(vpxtool['stdout'])
+        require(vpxtool_version is not None, 'VPXTool version could not be parsed')
+        evidence = {
+            'vpx_mcp_version': vpx_mcp_version,
+            'vpxtool_version': vpxtool_version,
+            'tool_inventory': sorted(t['name'] for t in tools),
+            'host_os': platform.system(),
+            'host_arch': platform.machine(),
+        }
+        return c, evidence
     except Exception:
         c.close()
         raise
@@ -46,9 +63,9 @@ def global_copy_check(server, vpxtool, original):
         shutil.copyfile(original, table)
         require(digest(table) == before, 'Temporary source differs')
         env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPX_OUTPUT_ROOT': str(output),
-               'VPXTOOL_PATH': vpxtool}
+               'VPXTOOL_PATH': vpxtool, 'VPX_TOOL_PROFILES': 'full'}
         env.pop('VPX_ENABLE_WRITES', None)
-        client = connect(server, env)
+        client, identity = connect(server, env)
         try:
             settings = client.call('vpx_get_table_settings', {'path': table.name})
             old = settings['friction']
@@ -87,13 +104,13 @@ def global_copy_check(server, vpxtool, original):
         require(not receipt['runtime_tested'], 'Unexpected runtime claim')
         inspected = run([server, '--inspect-transaction', txn], env)
         require(inspected.returncode == 0, 'Recovery inspection failed')
-        evidence = json.loads(inspected.stdout)
-        require(all(evidence.get(k) is True for k in ('table_property_matches_plan',
+        recovery_evidence = json.loads(inspected.stdout)
+        require(all(recovery_evidence.get(k) is True for k in ('table_property_matches_plan',
                 'matches_recorded_receipt', 'matches_prepublication_candidate', 'mac_verified',
                 'source_matches_approved')), 'Recovery evidence mismatch')
         require(run(apply_command, allowed).returncode != 0, 'Replay accepted')
         require(digest(target) == receipt['output']['sha256'], 'Replay changed output')
-        verifier = connect(server, {**env, 'VPX_TABLES_ROOT': str(output)})
+        verifier, _ = connect(server, {**env, 'VPX_TABLES_ROOT': str(output)})
         try:
             actual = verifier.call('vpx_get_table_settings', {'path': target.name})
             require(actual['friction'] == new, 'Independent property readback mismatch')
@@ -102,7 +119,7 @@ def global_copy_check(server, vpxtool, original):
         require(set(root.iterdir()) == {table} and digest(table) == before, 'Temporary source modified')
         require(set(output.iterdir()) == {target, output / '.vpx-mcp-transactions'}, 'Unexpected output files')
     require(digest(original) == before, 'Original library file changed')
-    return {'status': 'passed', 'source_unchanged': True, 'mac_verified': True,
+    return {**identity, 'status': 'passed', 'source_unchanged': True, 'mac_verified': True,
             'script_unchanged': True, 'property_readback': True, 'replay_rejected': True,
             'runtime_tested': False}
 
@@ -149,7 +166,7 @@ def main():
         print(f"Fixture {ordinal}: {result['status']}", flush=True)
     passed = all(r['status'] == 'passed' for r in results)
     with report.open('x', encoding='utf-8') as f:
-        json.dump({'schema_version': 1, 'passed': passed, 'results': results}, f, indent=2)
+        json.dump({'schema_version': 2, 'passed': passed, 'results': results}, f, indent=2)
         f.write('\n')
     return 0 if passed else 1
 

@@ -5,7 +5,8 @@
       "command": "C:\\Tools\\vpx-mcp\\target\\release\\vpx-mcp.exe",
       "env": {
         "VPX_TABLES_ROOT": "D:\\VPX-Development\\Tables",
-        "VPXTOOL_PATH": "C:\\Tools\\vpxtool.exe"
+        "VPXTOOL_PATH": "C:\\Tools\\vpxtool.exe",
+        "VPX_PROJECTS_ROOT": "D:\\VPX-Development\\Projects"
       }
     }
   }

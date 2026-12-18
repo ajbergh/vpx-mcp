@@ -57,9 +57,13 @@ The [CI workflow](../.github/workflows/ci.yml) currently runs harness unit tests
 
 The smoke suite creates generated minimal tables/media, exercises typed tools, traversal/refusal, read-only fingerprints, approval/application, source backups and restoration. Do not substitute production or commercial tables in CI.
 
+Run `target/release/vpx-mcp.exe --doctor` (Windows) or `target/release/vpx-mcp --doctor` to check the required startup configuration before connecting a client. It emits stable JSON codes without reporting filesystem paths; `ready_for_server` summarizes required configuration, while `source_writes_ready` separately reflects optional backup/write configuration. It probes only the fixed VPXTool version command and never opens a table or launches Visual Pinball.
+
+Project smoke coverage uses generated TOML manifests to verify schema validation, root-relative paths, invalid-manifest reporting, and project-profile discovery. It does not require licensed tables or VPXTool extraction.
+
 ## Local real-table inspection regression
 
-Use at least three distinct trusted licensed/user-owned tables, for example a legacy layout, a modern geometry/media-heavy layout and a script-heavy cabinet layout. Keep the report outside the table root. The harness copies tables into temporary workspaces and reports sanitized fixture ordinals, counts, timings and pass/partial/fail.
+Use at least three distinct trusted licensed/user-owned tables, for example a legacy layout, a modern geometry/media-heavy layout and a script-heavy cabinet layout. Keep the report outside the table root. The harness copies tables into temporary workspaces and writes schema-version-2 JSON with sanitized fixture ordinals, MCP/VPXTool versions, host OS/architecture, the actual registered tool inventory, counts, timings and pass/partial/fail. It pins `VPX_TOOL_PROFILES=full` so a caller's profile setting cannot silently alter coverage. Reports never include table filenames, scripts or arbitrary command output.
 
 PowerShell example:
 
@@ -71,7 +75,7 @@ Use actual licensed file names and a new report path. The harness does not uploa
 
 ## Local copy-edit regression
 
-The opt-in copy regression exercises global friction edits on private temporary copies, checks approval/receipt, candidate and source hashes, MAC, script preservation, readback and replay refusal. It is not a comprehensive multi-edit or runtime compatibility suite.
+The opt-in copy regression exercises global friction edits on private temporary copies, checks approval/receipt, candidate and source hashes, MAC, script preservation, readback and replay refusal. Its schema-version-2 report records MCP/VPXTool versions, host OS/architecture and tool inventory without including fixture names. It is not a comprehensive multi-edit or runtime compatibility suite.
 
 ```powershell
 python tests/copy_regression.py --allow-copy-edits --server target/release/vpx-mcp.exe --vpxtool C:/Tools/vpxtool.exe --tables-root D:/Tables --table "Table A.vpx" --table "Table B.vpx" --table "Table C.vpx" --report copy-regression.json

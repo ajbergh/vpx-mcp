@@ -25,6 +25,7 @@ EXPECTED = {
     'vpx_get_dependency_graph', 'vpx_find_asset_references', 'vpx_find_missing_references',
     'vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies', 'vpx_audit_structured',
     'vpx_get_unified_dependency_graph', 'vpx_find_script_references',
+    'vpx_project_discover', 'vpx_project_open',
     'vpx_get_table_fingerprint', 'vpx_plan_script_edit', 'vpx_validate_change_plan',
     'vpx_plan_property_edit', 'vpx_validate_property_plan',
     'vpx_inspect_replacement_asset', 'vpx_plan_image_replacement', 'vpx_plan_sound_replacement', 'vpx_validate_asset_plan',
@@ -94,6 +95,190 @@ class Client:
         self.process.stdout.close()
 
 
+def check_tool_profiles(server, vpxtool):
+    """Verify profile discovery and that hidden tools cannot be called."""
+    with tempfile.TemporaryDirectory(prefix='vpx-profiles-smoke-') as directory:
+        root = pathlib.Path(directory)
+        base_env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPXTOOL_PATH': vpxtool}
+        base_env.pop('VPX_TOOL_PROFILES', None)
+        cases = {
+            'inspect': {'vpx_get_script'},
+            'audit': {'vpx_audit_table', 'vpx_get_dependency_graph'},
+            'author': {'vpx_plan_script_edit', 'vpx_apply_source_edit'},
+            'optimize': {'vpx_preview_mesh_optimization', 'vpx_optimize_preview'},
+            'project': {'vpx_project_discover', 'vpx_project_open'},
+            'audit,author': {'vpx_audit_table', 'vpx_plan_script_edit'},
+        }
+        category_tools = {}
+        for profile, required in cases.items():
+            client = Client(server, {**base_env, 'VPX_TOOL_PROFILES': profile})
+            try:
+                init = client.request('initialize', {'protocolVersion': '2025-11-25',
+                    'capabilities': {}, 'clientInfo': {'name': 'profile-smoke', 'version': '1'}})
+                assert 'result' in init, init
+                client.send({'method': 'notifications/initialized'})
+                tools = client.request('tools/list', {})['result']['tools']
+                names = {tool['name'] for tool in tools}
+                if profile in {'inspect', 'audit', 'author', 'optimize', 'project'}:
+                    category_tools[profile] = names
+                assert required <= names, (profile, required - names)
+                assert all(tool['inputSchema']['type'] == 'object' for tool in tools), profile
+                if profile == 'inspect':
+                    assert 'vpx_plan_script_edit' not in names
+                    client.call('vpx_plan_script_edit', {}, expect_error=True)
+                    assert 'vpx_project_discover' not in names
+                    client.call('vpx_project_discover', {}, expect_error=True)
+                if profile == 'audit,author':
+                    assert 'vpx_get_script' not in names
+            finally:
+                client.close()
+
+        full = Client(server, base_env)
+        try:
+            init = full.request('initialize', {'protocolVersion': '2025-11-25',
+                'capabilities': {}, 'clientInfo': {'name': 'profile-default', 'version': '1'}})
+            assert 'result' in init, init
+            full.send({'method': 'notifications/initialized'})
+            assert {tool['name'] for tool in full.request('tools/list', {})['result']['tools']} == EXPECTED
+        finally:
+            full.close()
+        categorized = set().union(*category_tools.values())
+        assert categorized == EXPECTED, (sorted(EXPECTED - categorized),
+                                         sorted(categorized - EXPECTED))
+
+        invalid_env = {**base_env, 'VPX_TOOL_PROFILES': 'cabinet'}
+        invalid = subprocess.run([server], env=invalid_env, capture_output=True,
+                                 text=True, encoding='utf-8', timeout=10)
+        assert invalid.returncode != 0 and 'Unsupported VPX_TOOL_PROFILES' in invalid.stderr, invalid
+    print('PASS: focused tool profiles, hidden-call denial, full default and invalid-profile refusal')
+
+
+def check_project_tools(server, vpxtool):
+    """Verify versioned project discovery and manifest path validation."""
+    with tempfile.TemporaryDirectory(prefix='vpx-project-smoke-') as directory:
+        root = pathlib.Path(directory)
+        tables = root / 'tables'
+        projects = root / 'projects'
+        valid = projects / 'Example'
+        invalid = projects / 'Invalid'
+        tables.mkdir()
+        valid.mkdir(parents=True)
+        invalid.mkdir()
+        manifest = '''[project]
+name = "Example Table"
+version = "1.0.0"
+schema_version = 1
+
+[source]
+directory = "src/table"
+format = "vpxtool"
+
+[build]
+directory = "build"
+filename = "Example Table.vpx"
+
+[toolchain]
+vpxtool = "0.40.5"
+vpx_target = "10.9"
+
+[validation]
+verify_structure = true
+audit_references = true
+check_missing_assets = true
+check_script_dependencies = true
+
+[safety]
+allow_source_overwrite = false
+require_backup = true
+'''
+        (valid / 'vpx-project.toml').write_text(manifest, encoding='utf-8')
+        (invalid / 'vpx-project.toml').write_text(
+            manifest.replace('src/table', '../outside'), encoding='utf-8')
+        env = dict(os.environ)
+        for key in ('VPX_ASSETS_ROOT', 'VPX_OUTPUT_ROOT'):
+            env.pop(key, None)
+        env.update({'VPX_TABLES_ROOT': str(tables),
+                    'VPX_PROJECTS_ROOT': str(projects), 'VPXTOOL_PATH': vpxtool,
+                    'VPX_TOOL_PROFILES': 'project'})
+        client = Client(server, env)
+        try:
+            init = client.request('initialize', {'protocolVersion': '2025-11-25',
+                'capabilities': {}, 'clientInfo': {'name': 'project-smoke', 'version': '1'}})
+            assert 'result' in init, init
+            client.send({'method': 'notifications/initialized'})
+            listing = client.call('vpx_project_discover', {'max_depth': 4, 'limit': 10})
+            assert [entry['path'] for entry in listing['projects']] == ['Example'], listing
+            assert [entry['path'] for entry in listing['invalid_projects']] == ['Invalid'], listing
+            opened = client.call('vpx_project_open', {'path': 'Example'})
+            assert opened['manifest']['project']['schema_version'] == 1, opened
+            client.call('vpx_project_open', {'path': '../outside'}, expect_error=True)
+        finally:
+            client.close()
+        overlapping = Client(server, {**env, 'VPX_PROJECTS_ROOT': str(tables)})
+        try:
+            init = overlapping.request('initialize', {'protocolVersion': '2025-11-25',
+                'capabilities': {}, 'clientInfo': {'name': 'project-boundary-smoke', 'version': '1'}})
+            assert 'result' in init, init
+            overlapping.send({'method': 'notifications/initialized'})
+            overlapping.call('vpx_project_discover', {}, expect_error=True)
+        finally:
+            overlapping.close()
+    print('PASS: project discovery, versioned manifest validation and path confinement')
+
+
+def check_environment_diagnostics(server):
+    """Verify --doctor works before normal server startup and emits no paths."""
+    with tempfile.TemporaryDirectory(prefix='vpx-doctor-smoke-') as directory:
+        root = pathlib.Path(directory)
+        env = dict(os.environ)
+        for key in ('VPX_TABLES_ROOT', 'VPXTOOL_PATH', 'VPX_OUTPUT_ROOT',
+                    'VPX_TOOL_PROFILES', 'VPX_ENABLE_MCP_WRITES', 'VPX_ENABLE_SOURCE_WRITES'):
+            env.pop(key, None)
+        env.update({'VPX_TABLES_ROOT': str(root), 'VPXTOOL_PATH': server,
+                    'VPX_TOOL_PROFILES': 'full'})
+        valid = subprocess.run([server, '--doctor'], env=env, capture_output=True,
+                               text=True, encoding='utf-8', timeout=20)
+        assert valid.returncode == 0, valid.stderr
+        report = json.loads(valid.stdout)
+        assert report['schema_version'] == 1 and report['ready_for_server'], report
+        assert next(c for c in report['checks'] if c['name'] == 'VPXTOOL_PATH')['version']
+        assert str(root) not in valid.stdout and server not in valid.stdout
+
+        invalid_env = dict(env)
+        invalid_env.pop('VPX_TABLES_ROOT')
+        invalid_env.pop('VPXTOOL_PATH')
+        invalid_env['VPX_TOOL_PROFILES'] = 'cabinet'
+        invalid = subprocess.run([server, '--doctor'], env=invalid_env, capture_output=True,
+                                 text=True, encoding='utf-8', timeout=20)
+        assert invalid.returncode == 0, invalid.stderr
+        report = json.loads(invalid.stdout)
+        assert not report['ready_for_server'], report
+        codes = {check['code'] for check in report['checks']}
+        assert {'TABLE_ROOT_UNSET', 'VPXTOOL_PATH_UNSET', 'TOOL_PROFILE_INVALID'} <= codes
+        assert 'project' not in invalid.stdout
+
+        missing_root_write_env = {**invalid_env, 'VPX_ENABLE_MCP_WRITES': '1',
+                                 'VPX_ENABLE_SOURCE_WRITES': '1'}
+        missing_root_writes = subprocess.run([server, '--doctor'], env=missing_root_write_env,
+                                           capture_output=True, text=True, encoding='utf-8',
+                                           timeout=20)
+        report = json.loads(missing_root_writes.stdout)
+        assert not report['source_writes_ready'] and any(
+           c['code'] == 'TABLE_ROOT_REQUIRED_FOR_WRITES' for c in report['checks']), report
+
+        write_env = {**env, 'VPX_ENABLE_MCP_WRITES': '1', 'VPX_ENABLE_SOURCE_WRITES': '1'}
+        unavailable_backup = subprocess.run([server, '--doctor'], env=write_env,
+                                            capture_output=True, text=True, encoding='utf-8',
+                                            timeout=20)
+        report = json.loads(unavailable_backup.stdout)
+        assert report['ready_for_server'] and not report['source_writes_ready'], report
+        assert any(c['code'] == 'BACKUP_ROOT_INVALID' for c in report['checks']), report
+        extra = subprocess.run([server, '--doctor', 'extra'], env=env, capture_output=True,
+                               text=True, encoding='utf-8', timeout=20)
+        assert extra.returncode != 0 and not extra.stdout, extra
+    print('PASS: startup-independent environment diagnostics, stable codes, path redaction and write readiness')
+
+
 def check_local_apply(server, vpxtool):
     """Exercise the actual release executable, not only internal Rust functions."""
     with tempfile.TemporaryDirectory(prefix='vpx-edit-smoke-') as directory:
@@ -110,7 +295,7 @@ def check_local_apply(server, vpxtool):
         script.unlink()
         before = digest(table)
         env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPX_OUTPUT_ROOT': str(output),
-               'VPXTOOL_PATH': vpxtool}
+               'VPXTOOL_PATH': vpxtool, 'VPX_TOOL_PROFILES': 'full'}
         env.pop('VPX_ENABLE_WRITES', None)
         client = Client(server, env)
         try:
@@ -264,7 +449,7 @@ def check_external_asset_inspection(server, vpxtool):
             (assets / name).write_bytes(data)
         (base / 'outside.png').write_bytes(png)
         env = {**os.environ, 'VPX_TABLES_ROOT': str(tables), 'VPX_ASSETS_ROOT': str(assets),
-               'VPXTOOL_PATH': vpxtool}
+               'VPXTOOL_PATH': vpxtool, 'VPX_TOOL_PROFILES': 'full'}
         client = Client(server, env)
         try:
             init = client.request('initialize', {'protocolVersion': '2025-11-25',
@@ -309,7 +494,7 @@ def check_source_write(server, vpxtool):
         subprocess.run([vpxtool, 'new', str(table)], check=True, timeout=120)
         before = digest(table)
         env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPX_OUTPUT_ROOT': str(backups),
-               'VPXTOOL_PATH': vpxtool}
+               'VPXTOOL_PATH': vpxtool, 'VPX_TOOL_PROFILES': 'full'}
         for key in ('VPX_ENABLE_MCP_WRITES', 'VPX_ENABLE_SOURCE_WRITES'):
             env.pop(key, None)
         def connect(environment):
@@ -469,6 +654,7 @@ def check_structural_authoring(server, vpxtool):
         (assets / 'bell.wav').write_bytes(wav)
         env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPX_OUTPUT_ROOT': str(backups),
                'VPXTOOL_PATH': vpxtool, 'VPX_ASSETS_ROOT': str(assets)}
+        env['VPX_TOOL_PROFILES'] = 'full'
         for key in ('VPX_ENABLE_MCP_WRITES', 'VPX_ENABLE_SOURCE_WRITES'):
             env.pop(key, None)
         def connect(e):
@@ -993,6 +1179,9 @@ def main():
         parser.error('vpxtool not found; supply --vpxtool')
     server = str(pathlib.Path(args.server).resolve(strict=True))
     vpxtool = str(pathlib.Path(args.vpxtool).resolve(strict=True))
+    check_environment_diagnostics(server)
+    check_tool_profiles(server, vpxtool)
+    check_project_tools(server, vpxtool)
     with tempfile.TemporaryDirectory() as directory:
         root = pathlib.Path(directory)
         original = root / 'Test Table.vpx'
@@ -1000,7 +1189,8 @@ def main():
         subprocess.run([vpxtool, 'new', str(original)], check=True, timeout=120)
         shutil.copyfile(original, modified)
         hashes = {p: digest(p) for p in (original, modified)}
-        env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPXTOOL_PATH': vpxtool}
+        env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPXTOOL_PATH': vpxtool,
+               'VPX_TOOL_PROFILES': 'full'}
         # The worker is an internal one-shot JSON protocol, never an MCP endpoint.
         def worker(request):
             return subprocess.run([server, '--native-worker'], input=request, capture_output=True,
@@ -1171,7 +1361,7 @@ def main():
             assert set(root.iterdir()) == set(hashes), 'Unexpected sidecar files'
         finally:
             client.close()
-    print('PASS: MCP handshake, 103 tools, path checks, worker failure recovery, and unchanged fixture hashes')
+    print('PASS: MCP handshake, 105 tools, path checks, worker failure recovery, and unchanged fixture hashes')
     check_local_apply(server, vpxtool)
     check_external_asset_inspection(server, vpxtool)
     check_source_write(server, vpxtool)

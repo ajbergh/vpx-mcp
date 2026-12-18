@@ -11,10 +11,11 @@ Create separate private directories. For example:
 | Purpose | Windows example | Linux/macOS example |
 | --- | --- | --- |
 | Source tables | `D:/VPX-Development/Tables` | `~/vpx-dev/tables` |
+| Project workspaces | `D:/VPX-Development/Projects` | `~/vpx-dev/projects` |
 | Optional imported media | `D:/VPX-Development/Media` | `~/vpx-dev/media` |
 | Optional output/backups | `D:/VPX-Development/Backups` | `~/vpx-dev/backups` |
 
-Use absolute expanded paths in configuration; do not rely on shell expansion of `~` or environment variables in client JSON/TOML. Create the directories yourself. Copy a trusted table to the table directory and name it `Development.vpx` for the examples. Do not point the server at your entire drive or a production cabinet library.
+Use absolute expanded paths in configuration; do not rely on shell expansion of `~` or environment variables in client JSON/TOML. Create the directories yourself. Keep project workspaces, source tables, assets and outputs in separate roots. Copy a trusted table to the table directory and name it `Development.vpx` for the examples. Do not point the server at your entire drive or a production cabinet library.
 
 ## 2. Install a release or build from source
 
@@ -50,6 +51,16 @@ vpxtool --version
 
 A default Cargo install normally places VPXTool in the user's `.cargo/bin`. Use the resolved absolute executable path, not a batch wrapper, shell alias or command name. On Windows use native `.exe` files.
 
+Before configuring an MCP client, set the required variables in a terminal and run the read-only diagnostic:
+
+```powershell
+$env:VPX_TABLES_ROOT = 'D:\VPX-Development\Tables'
+$env:VPXTOOL_PATH = 'C:\Tools\vpxtool.exe'
+.\target\release\vpx-mcp.exe --doctor
+```
+
+The JSON report checks server readiness, profile configuration, the VPXTool version command, and whether optional source writes have a usable backup root. It does not enumerate tables, alter files, or launch Visual Pinball. Inspect `ready_for_server`; a report is emitted even when checks fail. The report omits configured paths and raw command output.
+
 The server is a stdio MCP service; running it directly in a terminal without an MCP handshake does not present an interactive UI. It does not serve an HTTP port.
 
 ## 3. Configure a client
@@ -66,6 +77,7 @@ command = 'C:\Tools\vpx-mcp\target\release\vpx-mcp.exe'
 [mcp_servers.vpx.env]
 VPX_TABLES_ROOT = 'D:\VPX-Development\Tables'
 VPXTOOL_PATH = 'C:\Tools\vpxtool.exe'
+VPX_PROJECTS_ROOT = 'D:\VPX-Development\Projects'
 ```
 
 See [examples/codex.toml](../examples/codex.toml). Reconnect Codex and check its MCP server list. For clients exposing a configurable tool-call timeout, allow sufficient time for longer private simulations; the server enforces its own deadlines.
@@ -82,7 +94,8 @@ Use a workspace `.vscode/mcp.json` or the supported user-level MCP configuration
       "command": "C:\\Tools\\vpx-mcp\\target\\release\\vpx-mcp.exe",
       "env": {
         "VPX_TABLES_ROOT": "D:\\VPX-Development\\Tables",
-        "VPXTOOL_PATH": "C:\\Tools\\vpxtool.exe"
+        "VPXTOOL_PATH": "C:\\Tools\\vpxtool.exe",
+        "VPX_PROJECTS_ROOT": "D:\\VPX-Development\\Projects"
       }
     }
   }
@@ -102,7 +115,8 @@ Use the desktop app's local MCP configuration (`claude_desktop_config.json` wher
       "command": "C:\\Tools\\vpx-mcp\\target\\release\\vpx-mcp.exe",
       "env": {
         "VPX_TABLES_ROOT": "D:\\VPX-Development\\Tables",
-        "VPXTOOL_PATH": "C:\\Tools\\vpxtool.exe"
+        "VPXTOOL_PATH": "C:\\Tools\\vpxtool.exe",
+        "VPX_PROJECTS_ROOT": "D:\\VPX-Development\\Projects"
       }
     }
   }
@@ -116,14 +130,16 @@ See [examples/claude_desktop.json](../examples/claude_desktop.json). Other clien
 | Environment variable | Required? | Meaning |
 | --- | --- | --- |
 | `VPX_TABLES_ROOT` | Yes | Existing local table directory; all table requests are rooted here. |
+| `VPX_PROJECTS_ROOT` | For project tools | Existing project workspace directory, separate from table, asset and output roots. |
 | `VPXTOOL_PATH` | Yes for MCP | Absolute trusted executable path. |
 | `VPX_ASSETS_ROOT` | For external media/OBJ/glTF/GLB | Existing local directory for reviewed external files. |
 | `VPX_OUTPUT_ROOT` | For writes or backup inspection | Existing directory disjoint from tables and assets. Holds copy outputs, approval records or source backups. |
+| `VPX_TOOL_PROFILES` | Optional | Comma-separated `inspect`, `audit`, `author`, `optimize`, `project`, or `full`; unset preserves the complete tool list. |
 | `VPX_ENABLE_WRITES` | Local CLI apply only | Set to the exact string `1` for approval/apply/discard. Not the MCP source-write flag. |
 | `VPX_ENABLE_MCP_WRITES` | MCP writes only | Must be `1` together with the next flag. |
 | `VPX_ENABLE_SOURCE_WRITES` | MCP writes only | Must be `1` together with the previous flag. |
 
-Leave all write flags unset for initial inspection. Providing an asset or output root does not enable writes by itself. Restart the client/server after configuration changes. Use forward-slash relative paths in requests, e.g. `projects/Development.vpx`; no drive letters, absolute paths, traversal or wildcard paths.
+Leave all write flags unset for initial inspection. Providing an asset or output root does not enable writes by itself. Restart the client/server after configuration changes. Use forward-slash relative paths in requests, e.g. `Development.vpx` for tables under `VPX_TABLES_ROOT` or `Example` for projects under `VPX_PROJECTS_ROOT`; no drive letters, absolute paths, traversal or wildcard paths.
 
 ## 5. Verify the connection
 
@@ -138,6 +154,8 @@ Ask the client to call these tools in order. The JSON below shows tool arguments
 | `vpx_get_table_fingerprint` | `{"path":"Development.vpx"}` | Exact file SHA-256 and size |
 | `vpx_verify_table` | `{"path":"Development.vpx"}` | Integrity report; not a gameplay test |
 
+For versioned project workflows, call `vpx_project_discover` then `vpx_project_open` with a project path relative to `VPX_PROJECTS_ROOT`. The manifest's source and build directories must be safe, separate relative paths. Its toolchain version fields are descriptive only and never select an executable.
+
 If tools are missing, inspect the client connection status and confirm it launched the new executable, not an old copy. The PR #7 baseline exposes 103 tool names; check the executable with `vpx-mcp --version` on the beta.
 
 ## 6. Troubleshooting
@@ -146,6 +164,7 @@ If tools are missing, inspect the client connection status and confirm it launch
 | --- | --- |
 | Server exits on startup | Existing tables root, absolute VPXTool path, correct executable architecture and permissions; on Windows use a native EXE. |
 | No tables listed | File extension, folder permissions and discovery depth/result limits. |
+| Project tools reject a workspace | Confirm `VPX_PROJECTS_ROOT` exists and is separate from table, asset and output roots; manifests must use schema version 1 and distinct safe source/build directories. |
 | Table not found | Use the exact relative path from discovery, not a full path. Check that the canonical target is inside the root. |
 | CLI report has nonzero exit | Audit, verify and comparison may report a diagnostic nonzero exit; inspect status, stdout and stderr. |
 | Tool busy or timed out | Reduce page size or workload, wait for active workers to complete, check client timeout and try a smaller trusted table. Do not blindly retry writes. |
