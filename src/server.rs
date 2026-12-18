@@ -1,4 +1,4 @@
-use crate::{table_reference, tool_profiles::ToolProfiles, project::{self, ProjectInfo, ProjectList, ProjectWorkspace, ProjectArtifactReport}, modern_material, typed_property, material_create, reference_edit, asset_create, table_create, item_remove, item_create, field_diff, named_diff, coverage_diff, editor_review, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{table_reference, transaction, merge_analysis, tool_profiles::ToolProfiles, project::{self, ProjectInfo, ProjectList, ProjectWorkspace, ProjectArtifactReport, ProjectCheckReport}, modern_material, typed_property, material_create, reference_edit, asset_create, table_create, item_remove, item_create, field_diff, named_diff, coverage_diff, editor_review, changeset, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
 use anyhow::{Context, Result, bail};
 use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -258,10 +258,95 @@ struct ValidateBatchRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct ChangeSetCreateRequest {
+    path: String,
+    description: String,
+    plan: batch_plan::Plan,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ChangeSetInspectRequest {
+    changeset: changeset::ChangeSet,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ChangeSetValidateRequest {
+    path: String,
+    changeset: changeset::ChangeSet,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ChangeSetReverseRequest {
+    path: String,
+    changeset: changeset::ChangeSet,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ChangeSetApplyRequest {
+    path: String,
+    output_name: String,
+    changeset: changeset::ChangeSet,
+    expected_changeset_id: String,
+    confirm_apply: bool,
+    ttl_seconds: u64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct MergeAnalyzeRequest {
+    path: String,
+    left_changeset: changeset::ChangeSet,
+    right_changeset: changeset::ChangeSet,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct MergePlanRequest {
+    path: String,
+    description: String,
+    left_changeset: changeset::ChangeSet,
+    right_changeset: changeset::ChangeSet,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct MergeValidateRequest {
+    path: String,
+    merge_plan: merge_analysis::MergePlan,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct MergeApplyRequest {
+    path: String,
+    output_name: String,
+    merge_plan: merge_analysis::MergePlan,
+    expected_merge_id: String,
+    confirm_apply: bool,
+    ttl_seconds: u64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct MergeCandidateRequest {
+    path: String,
+    candidate_path: String,
+    merge_plan: merge_analysis::MergePlan,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SequenceRequest {path:String,edit:crate::sequence_plan::Edit}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ValidateSequenceRequest {path:String,plan:crate::sequence_plan::Plan}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct GroupTransformRequest {path:String,edit:crate::group_transform::Edit}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -403,6 +488,20 @@ struct PrimitiveMeshQueryRequest {path:String,query:crate::mesh_inspect::Query}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct MeshAuditRequest {path:String,query:crate::mesh_inspect::AuditQuery}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PerformanceAuditRequest {path:String,query:crate::performance::Query}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ScreenshotCompareRequest {
+    original_path:String,
+    modified_path:String,
+    original_metadata:crate::visual_compare::CaptureMetadata,
+    modified_metadata:crate::visual_compare::CaptureMetadata,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CabinetAuditRequest {path:String}
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -530,9 +629,10 @@ impl VpxServer {
         let version = crate::doctor::extract_version(&report.stdout)
             .context("VPXTool returned an unrecognized version")
             .map_err(internal)?;
-        if version != "0.40.6" {
+        if version != project::VPXTOOL_PINNED_VERSION {
             return Err(internal(anyhow::anyhow!(
-                "Project extraction and assembly require the pinned VPXTool version 0.40.6; found {version}"
+                "Project extraction and assembly require the pinned VPXTool version {}; found {version}",
+                project::VPXTOOL_PINNED_VERSION
             )));
         }
         Ok(version)
@@ -594,6 +694,13 @@ impl VpxServer {
     async fn vpx_project_open(&self, Parameters(req): Parameters<ProjectPathRequest>) -> Result<Json<ProjectInfo>, ErrorData> {
         let table_root = self.root.clone();
         tokio::task::spawn_blocking(move || ProjectWorkspace::from_env(&table_root)?.open(&req.path))
+            .await.map_err(|e| internal(e.into()))?.map(Json).map_err(invalid)
+    }
+
+    #[tool(description = "Run read-only project-wide checks and return a schema-versioned JSON report with deterministic Markdown for CI. Checks the complete source inventory and, when present, parses and verifies the build's VPX MAC plus static reference and script diagnostics. Missing builds and incomplete diagnostic detail are explicit; no table scripts or runtime are executed.", annotations(read_only_hint = true))]
+    async fn vpx_project_check(&self, Parameters(req): Parameters<ProjectPathRequest>) -> Result<Json<ProjectCheckReport>, ErrorData> {
+        let table_root = self.root.clone();
+        tokio::task::spawn_blocking(move || ProjectWorkspace::from_env(&table_root)?.check(&req.path))
             .await.map_err(|e| internal(e.into()))?.map(Json).map_err(invalid)
     }
 
@@ -1088,6 +1195,11 @@ impl VpxServer {
         self.native_read(req.path, NativeOp::Dependencies(req.query.unwrap_or_default())).await
     }
 
+    #[tool(description = "Audit lexical cabinet dependencies and compare them with up to two explicitly configured installation roots (VPX_CABINET_INSTALL_A_ROOT and VPX_CABINET_INSTALL_B_ROOT). Reports supporting script lines, known component candidate paths, missing candidates and uncertain dynamic/external references. Does not execute or modify installation files; missing candidates are not proof of absence. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_audit_cabinet_dependencies(&self, Parameters(req): Parameters<CabinetAuditRequest>) -> Result<Json<crate::cabinet::Report>, ErrorData> {
+        self.native_read(req.path, NativeOp::CabinetAudit).await
+    }
+
     #[tool(description = "Run the pinned VPin structured consistency audit, including AST-based VBScript diagnostics. Filter by scope, severity and code. Findings are not proof of runtime correctness; never executes script.", annotations(read_only_hint = true))]
     async fn vpx_audit_structured(&self, Parameters(req): Parameters<AuditRequest>) -> Result<Json<AuditPage>, ErrorData> {
         self.native_read(req.path, NativeOp::StructuredAudit(req.query.unwrap_or_default())).await
@@ -1183,9 +1295,159 @@ impl VpxServer {
         self.native_read(req.path, NativeOp::ValidateBatch(req.plan)).await
     }
 
+    #[tool(description = "Package a validated same-source batch preview as a portable schema-v1 change set. The content ID is deterministic and binds the full typed plan; no approval or writes are granted.", annotations(read_only_hint = true))]
+    async fn vpx_changeset_create(&self, Parameters(req): Parameters<ChangeSetCreateRequest>) -> Result<Json<changeset::ChangeSet>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::CreateChangeSet {
+                description: req.description,
+                plan: req.plan,
+            },
+        )
+        .await
+    }
+
+    #[tool(description = "Inspect the content-bound change-set envelope and summarize its base, operations and preview-only status without reading or writing a table.", annotations(read_only_hint = true))]
+    async fn vpx_changeset_inspect(&self, Parameters(req): Parameters<ChangeSetInspectRequest>) -> Result<Json<changeset::Summary>, ErrorData> {
+        changeset::inspect(&req.changeset).map(Json).map_err(invalid)
+    }
+
+    #[tool(description = "Revalidate a portable change set against its exact current table and inputs. Rejects tampering, unsupported schemas and stale bases; does not authorize or apply changes.", annotations(read_only_hint = true))]
+    async fn vpx_changeset_validate(&self, Parameters(req): Parameters<ChangeSetValidateRequest>) -> Result<Json<changeset::Validation>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::ValidateChangeSet(req.changeset),
+        )
+        .await
+    }
+
+    #[tool(description = "Create a new preview-only inverse change set after confirming that the current table exactly matches the original set's proposed result. Supports script and allowlisted scalar property edits; unsupported operations and stale or ambiguous states are refused.", annotations(read_only_hint = true))]
+    async fn vpx_changeset_reverse(&self, Parameters(req): Parameters<ChangeSetReverseRequest>) -> Result<Json<changeset::ChangeSet>, ErrorData> {
+        self.native_read(req.path, NativeOp::ReverseChangeSet(req.changeset)).await
+    }
+
+    #[tool(description = "Apply a portable change set to a new, non-existing output file through the single-use reviewed transaction engine. Requires VPX_ENABLE_WRITES=1, exact expected_changeset_id, confirm_apply=true, configured VPX_OUTPUT_ROOT, a current matching source and a 1–3600 second transaction lifetime. Source is never overwritten; inspect transaction status after interruption.", annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
+    async fn vpx_changeset_apply(&self, Parameters(req): Parameters<ChangeSetApplyRequest>) -> Result<Json<transaction::Status>, ErrorData> {
+        if env::var("VPX_ENABLE_WRITES").ok().as_deref() != Some("1") {
+            return Err(invalid(anyhow::anyhow!(
+                "Change-set application requires explicit VPX_ENABLE_WRITES=1"
+            )));
+        }
+        let output_root = env::var_os("VPX_OUTPUT_ROOT")
+            .map(PathBuf::from)
+            .ok_or_else(|| invalid(anyhow::anyhow!("Set VPX_OUTPUT_ROOT for reviewed application")))?;
+        transaction::apply_changeset(
+            &self.root,
+            &output_root,
+            &req.path,
+            &req.output_name,
+            &req.changeset,
+            &req.expected_changeset_id,
+            req.confirm_apply,
+            req.ttl_seconds,
+        )
+        .map(Json)
+        .map_err(invalid)
+    }
+
+    #[tool(description = "Analyze two portable change sets against one exact common base. Revalidates both inputs, identifies identical edits, overlapping script ranges, same-target divergence, unsupported operations and combined batch constraints. Read-only; compatible results still require a separately reviewed merge plan and apply.", annotations(read_only_hint = true))]
+    async fn vpx_merge_analyze(&self, Parameters(req): Parameters<MergeAnalyzeRequest>) -> Result<Json<merge_analysis::Report>, ErrorData> {
+        merge_analysis::validate_input_size(&req.left_changeset, &req.right_changeset)
+            .map_err(invalid)?;
+        self.native_read(
+            req.path,
+            NativeOp::AnalyzeMerge {
+                left: req.left_changeset,
+                right: req.right_changeset,
+            },
+        )
+        .await
+    }
+
+    #[tool(description = "Create a deterministic, provenance-bound merge preview from two change sets that pass common-base analysis. Combines identical operations once, merges disjoint supported script fragments, and reruns the batch validator. Conflicts, unsupported operations, ambiguous script spans and policy violations block the plan; this does not write a table.", annotations(read_only_hint = true))]
+    async fn vpx_merge_plan(&self, Parameters(req): Parameters<MergePlanRequest>) -> Result<Json<merge_analysis::MergePlan>, ErrorData> {
+        merge_analysis::validate_input_size(&req.left_changeset, &req.right_changeset)
+            .map_err(invalid)?;
+        self.native_read(
+            req.path,
+            NativeOp::CreateMergePlan {
+                left: req.left_changeset,
+                right: req.right_changeset,
+                description: req.description,
+            },
+        )
+        .await
+    }
+
+    #[tool(description = "Revalidate the merge envelope and merged change set against their exact current common base. Rejects tampering and stale inputs; preview-only.", annotations(read_only_hint = true))]
+    async fn vpx_merge_validate(&self, Parameters(req): Parameters<MergeValidateRequest>) -> Result<Json<merge_analysis::MergeValidation>, ErrorData> {
+        merge_analysis::validate_merge_plan_size(&req.merge_plan).map_err(invalid)?;
+        self.native_read(req.path, NativeOp::ValidateMergePlan(req.merge_plan)).await
+    }
+
+    #[tool(description = "Apply a reviewed merge plan only to a new, non-existing output file through the single-use transaction engine. Requires VPX_ENABLE_WRITES=1, exact expected_merge_id, confirm_apply=true, configured VPX_OUTPUT_ROOT and a 1–3600 second TTL. Revalidates the merge plan; never overwrites the source.", annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
+    async fn vpx_merge_apply(&self, Parameters(req): Parameters<MergeApplyRequest>) -> Result<Json<transaction::Status>, ErrorData> {
+        if env::var("VPX_ENABLE_WRITES").ok().as_deref() != Some("1") {
+            return Err(invalid(anyhow::anyhow!(
+                "Merge application requires explicit VPX_ENABLE_WRITES=1"
+            )));
+        }
+        if req.expected_merge_id != req.merge_plan.merge_id {
+            return Err(invalid(anyhow::anyhow!(
+                "Expected merge ID does not match the supplied plan"
+            )));
+        }
+        let output_root = env::var_os("VPX_OUTPUT_ROOT")
+            .map(PathBuf::from)
+            .ok_or_else(|| invalid(anyhow::anyhow!("Set VPX_OUTPUT_ROOT for reviewed merge application")))?;
+        let base = Workspace::new(&self.root)
+            .and_then(|workspace| workspace.resolve(&req.path))
+            .map_err(invalid)?;
+        merge_analysis::validate_merge_plan(&base, &req.path, &req.merge_plan)
+            .map_err(invalid)?;
+        transaction::apply_changeset(
+            &self.root,
+            &output_root,
+            &req.path,
+            &req.output_name,
+            &req.merge_plan.merged_changeset,
+            &req.merge_plan.merged_changeset.changeset_id,
+            req.confirm_apply,
+            req.ttl_seconds,
+        )
+        .map(Json)
+        .map_err(invalid)
+    }
+
+    #[tool(description = "Independently rebuild the reviewed merge candidate in private staging, verify its MAC and compare exact output fingerprints with the published candidate under VPX_OUTPUT_ROOT. Read-only; reports mismatches without modifying either table.", annotations(read_only_hint = true))]
+    async fn vpx_merge_validate_candidate(&self, Parameters(req): Parameters<MergeCandidateRequest>) -> Result<Json<merge_analysis::CandidateValidation>, ErrorData> {
+        merge_analysis::validate_merge_plan_size(&req.merge_plan).map_err(invalid)?;
+        let output_root = env::var_os("VPX_OUTPUT_ROOT")
+            .map(PathBuf::from)
+            .ok_or_else(|| invalid(anyhow::anyhow!("Set VPX_OUTPUT_ROOT to inspect the candidate")))?;
+        let output_root = dunce::canonicalize(output_root).map_err(|error| invalid(error.into()))?;
+        Workspace::new(&output_root)
+            .and_then(|workspace| workspace.resolve(&req.candidate_path))
+            .map_err(invalid)?;
+        self.native_read(
+            req.path,
+            NativeOp::ValidateMergeCandidate {
+                output_root,
+                candidate_path: req.candidate_path,
+                plan: req.merge_plan,
+            },
+        )
+        .await
+    }
+
     #[tool(description = "Simulate 2–8 ordered typed authoring steps on private temporary VPX copies. Later steps can refer to objects or assets created earlier. Every step binds the original source SHA-256, exact expected values and complete intermediate stream-state evidence. No source or public output writes. Use reviewed apply only after approval.", annotations(read_only_hint = true))]
     async fn vpx_plan_authoring_sequence(&self, Parameters(req): Parameters<SequenceRequest>) -> Result<Json<crate::sequence_plan::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanSequence(req.edit)).await
+    }
+
+    #[tool(description = "Preview a reviewed group translation, rotation or scaling for 2–8 explicitly selected walls, ramps or rubbers. Uses a shared transform pivot, preserves point Z and all unrelated records, refuses ambiguous/locked/grouped items and returns a normal validated authoring sequence. Read-only; no source or output is written.", annotations(read_only_hint = true))]
+    async fn vpx_plan_group_transform(&self, Parameters(req): Parameters<GroupTransformRequest>) -> Result<Json<crate::sequence_plan::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanGroupTransform(req.edit)).await
     }
 
     #[tool(description = "Repeat the private authoring simulation and verify all ordered reviewed evidence against the exact current source and media inputs. No public writes.", annotations(read_only_hint = true))]
@@ -1269,6 +1531,23 @@ impl VpxServer {
         .await
     }
 
+    #[tool(description = "Compare two PNG/JPEG screenshots confined to VPX_ASSETS_ROOT. Requires caller-supplied matching camera, render-settings and lighting-state metadata and equal dimensions before pixel metrics are produced. Reports exact differing pixels and mean absolute RGBA-channel error; metadata is not independently verified and no perceptual, lighting or gameplay equivalence is claimed. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_compare_screenshots(&self, Parameters(req): Parameters<ScreenshotCompareRequest>) -> Result<Json<crate::visual_compare::Report>, ErrorData> {
+        tokio::task::spawn_blocking(move || {
+            let root = crate::asset_plan::configured_root()?;
+            crate::visual_compare::compare(&root, &crate::visual_compare::Request {
+                original_path:req.original_path,
+                modified_path:req.modified_path,
+                original_metadata:req.original_metadata,
+                modified_metadata:req.modified_metadata,
+            })
+        })
+        .await
+        .map_err(|error| ErrorData::internal_error(error.to_string(), None))?
+        .map(Json)
+        .map_err(invalid)
+    }
+
     #[tool(description = "Preview appending a new default flipper, bumper, kicker, light, plunger, spinner, gate, primitive, hit target, timer or decal at a finite playfield position. Requires a unique script-friendly stored name and matching source fingerprint; supported format version and canonical item slots only. No automatic script wiring, materials, collection membership or gameplay certification. Read-only source preview.", annotations(read_only_hint = true))]
     async fn vpx_plan_create_game_item(&self, Parameters(req): Parameters<ItemAppendRequest>) -> Result<Json<item_create::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanItemAppend(req.edit)).await
@@ -1307,6 +1586,11 @@ impl VpxServer {
     #[tool(description = "Audit a bounded page of stored item slots for primitive base-mesh complexity and index topology diagnostics. Returns page-only aggregates, per-primitive evidence, failed slot counts and a source-bound cursor. No runtime or collision certification. Read-only.", annotations(read_only_hint = true))]
     async fn vpx_audit_meshes(&self, Parameters(req): Parameters<MeshAuditRequest>) -> Result<Json<crate::mesh_inspect::AuditPage>, ErrorData> {
         self.native_read(req.path, NativeOp::AuditMeshes(req.query)).await
+    }
+
+    #[tool(description = "Aggregate source-bound static mesh complexity, embedded image/audio payload sizes and conservative memory estimates. Requires the exact source SHA-256. Reports incomplete mesh coverage and assumptions; no runtime, FPS or gameplay claims. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_audit_performance(&self, Parameters(req): Parameters<PerformanceAuditRequest>) -> Result<Json<crate::performance::Report>, ErrorData> {
+        self.native_read(req.path, NativeOp::PerformanceAudit(req.query)).await
     }
 
     #[tool(description = "Preview exact full-vertex deduplication and unused-vertex removal for a source-bound static primitive. Preserves every triangle corner attribute and order; reports potential decoded-byte savings and candidate hashes, not runtime equivalence. No apply operation. Read-only.", annotations(read_only_hint = true))]

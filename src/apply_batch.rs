@@ -562,6 +562,48 @@ mod tests {
         assert_eq!(change_plan::fingerprint(&path)?,before);Ok(())
     }
     #[test]
+    fn grouped_gi_intensity_edit_preserves_color_and_unselected_objects()->Result<()>{
+        let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;
+        let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;
+        let mut table=vpx::read(&path)?;
+        let mut first=vpx::gameitem::light::Light::default();
+        first.name="GI_Left".into();first.intensity=10.0;
+        first.color.r=12;first.color.g=34;first.color.b=56;
+        let mut second=vpx::gameitem::light::Light::default();
+        second.name="GI_Right".into();second.intensity=20.0;
+        second.color.r=78;second.color.g=90;second.color.b=123;
+        let mut unrelated=vpx::gameitem::flipper::Flipper::default();
+        unrelated.name="Unrelated".into();
+        table.add_game_item(vpx::gameitem::GameItemEnum::Light(first));
+        table.add_game_item(vpx::gameitem::GameItemEnum::Light(second));
+        table.add_game_item(vpx::gameitem::GameItemEnum::Flipper(unrelated));
+        vpx::write(&path,&table)?;
+        let before=change_plan::fingerprint(&path)?;
+        let source_items=vpx::open(&path)?.read_gameitems()?;
+        let operations=[(0,"GI_Left",10.0,15.0),(1,"GI_Right",20.0,25.0)]
+            .into_iter().map(|(index,name,expected_value,new_value)|{
+                Ok(Operation::ObjectProperty(property_plan::plan(&path,"source.vpx",&property_plan::Edit{
+                    expected_source_sha256:before.sha256.clone(),index,expected_name:name.into(),
+                    property:property_plan::Property::LightIntensity,expected_value,new_value})?))
+            }).collect::<Result<Vec<_>>>()?;
+        let plan=batch_plan::plan_at(&path,"source.vpx",&operations,None)?;
+        apply(src.path(),out.path(),None,"grouped.vpx",&plan,|_|Ok(()))?;
+        let target=out.path().join("grouped.vpx");
+        let result_items=vpx::open(&target)?.read_gameitems()?;
+        for (index,expected_intensity) in [(0,15.0),(1,25.0)]{
+            let (vpx::gameitem::GameItemEnum::Light(before),vpx::gameitem::GameItemEnum::Light(after))=
+                (&source_items[index],&result_items[index]) else {bail!("Expected light record")};
+            assert_eq!(after.intensity,expected_intensity);
+            assert_eq!(after.color,before.color);
+        }
+        assert_eq!(
+            crate::apply_property::read_item_at(&path,2)?,
+            crate::apply_property::read_item_at(&target,2)?
+        );
+        assert_eq!(change_plan::fingerprint(&path)?,before);
+        Ok(())
+    }
+    #[test]
     fn multiple_appends_bind_order_and_final_slots()->Result<()>{
         let src=tempfile::tempdir()?;let out=tempfile::tempdir()?;
         let path=src.path().join("source.vpx");vpx::new_minimal_vpx(&path)?;

@@ -8,6 +8,8 @@ VPX MCP is read-only by default. There are two separate publication modes: a loc
 | --- | --- | --- | --- |
 | Inspect / plan / validate | No | None | No public output; sequences can simulate privately |
 | Local copy approval | No | VPX_ENABLE_WRITES=1 | New filename under disjoint VPX_OUTPUT_ROOT |
+| MCP change-set application | No | VPX_ENABLE_WRITES=1, exact content ID and confirm_apply=true | New filename under disjoint VPX_OUTPUT_ROOT |
+| MCP merge application | No | VPX_ENABLE_WRITES=1, exact merge ID and confirm_apply=true | New filename under disjoint VPX_OUTPUT_ROOT |
 | MCP source replacement | Yes | Both MCP write flags + disjoint VPX_OUTPUT_ROOT | Original path with mandatory retained backup |
 | MCP create table | Creates a new file only | Both MCP write flags + disjoint VPX_OUTPUT_ROOT | New safe filename at table root |
 | MCP restore | Yes | Both MCP write flags + disjoint VPX_OUTPUT_ROOT | Existing source; retains a recovery backup |
@@ -24,6 +26,20 @@ Use the copy workflow first. Enable source replacement only for trusted clients 
 6. After publication verify the receipt, inspect target values, compare revisions and run integrity/static diagnostics. Keep backups and receipts private.
 
 Plan IDs are deterministic content fingerprints, not signatures, credentials or persistent approvals. Preview is not a runtime check.
+
+## Apply and reverse a portable change set
+
+`vpx_changeset_apply` revalidates the supplied envelope against the exact current source and any configured external inputs, checks the caller-supplied `expected_changeset_id`, and creates/applies a single-use transaction. Configure `VPX_OUTPUT_ROOT` as an existing directory separate from `VPX_TABLES_ROOT`, and set `VPX_ENABLE_WRITES=1` in the MCP server environment. The request must include `confirm_apply:true`, a safe new `output_name`, and `ttl_seconds` from 1 through 3600. The destination must not already exist. This changeset mode never overwrites the source and does not use or require the separate MCP source-write flags.
+
+The deterministic change-set ID is an integrity fingerprint, not a signature or proof of human approval. Review the complete envelope and explicitly confirm the exact ID before application. Retain the returned transaction ID and receipt. After an interruption, inspect with `--transaction-status ID` and `--inspect-transaction ID`; an unknown claim is not safe to replay. These local inspection commands require the same configured roots but do not require the write opt-in.
+
+`vpx_changeset_reverse` creates a new preview; it does not apply it. It supports script, object scalar-property and global scalar-property edits only, and first verifies that the current candidate exactly matches the original change set's proposed source/script state. Ambiguous fragments, unsupported operation kinds, stale candidates and non-lossless reversals are refused. To reverse an output candidate, configure that candidate's directory as `VPX_TABLES_ROOT` and a different existing directory as `VPX_OUTPUT_ROOT`, then validate and explicitly apply the returned inverse change set. Keep the original and candidate files; when an inverse is refused, recover from a separately verified original or backup.
+
+## Merge two contributions
+
+`vpx_merge_analyze` revalidates both contributions against the same source path and exact base fingerprint. It identifies identical scalar changes, divergent same-target values and overlapping script ranges; unsupported structural/media/reference operations are manual-review-only. `vpx_merge_plan` deduplicates identical operations, combines disjoint supported script edits into one bounded fragment, reruns the batch planner and records both parent change-set IDs. It refuses conflicts, unmergeable spans and failed coupled-value/dependency checks. `vpx_merge_validate` rechecks the merge envelope and common base.
+
+After reviewing and validating the merge plan, `vpx_merge_apply` requires the exact `expected_merge_id`, `confirm_apply:true`, `VPX_ENABLE_WRITES=1` and a new filename in `VPX_OUTPUT_ROOT`. It uses the same single-use transaction engine as change-set application. `vpx_merge_validate_candidate` independently rebuilds the plan in private staging, verifies the published candidate MAC and compares exact fingerprints; mismatches are reported, not repaired. This remains static validation, not a gameplay test.
 
 ## A. Publish a separate edited VPX copy (recommended first)
 

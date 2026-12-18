@@ -1,0 +1,410 @@
+use anyhow::{bail, Context, Result};
+use rmcp::schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use vpin::vpx::gameitem::{dragpoint::DragPoint, GameItemEnum};
+
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Selection {
+    pub index: usize,
+    pub expected_name: String,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Transform {
+    Translate {
+        delta_x: f32,
+        delta_y: f32,
+    },
+    Rotate {
+        pivot_x: f32,
+        pivot_y: f32,
+        degrees: f32,
+    },
+    Scale {
+        pivot_x: f32,
+        pivot_y: f32,
+        factor_x: f32,
+        factor_y: f32,
+    },
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Edit {
+    pub expected_source_sha256: String,
+    pub selection: Vec<Selection>,
+    pub transform: Transform,
+}
+
+const MAX_SELECTION: usize = 8;
+const MAX_COORDINATE: f32 = 10_000.0;
+const MIN_COORDINATE: f32 = -1_000.0;
+
+pub fn plan(path: &Path, relative: &str, edit: &Edit) -> Result<crate::sequence_plan::Plan> {
+    if !(2..=MAX_SELECTION).contains(&edit.selection.len()) {
+        bail!("Group transform selection must contain 2–8 items");
+    }
+    let source = crate::change_plan::fingerprint(path)?;
+    if source.sha256 != edit.expected_source_sha256 {
+        bail!("Source fingerprint mismatch");
+    }
+
+    let mut file = vpin::vpx::open(path)?;
+    let data = file.read_gamedata()?;
+    if data.locked.unwrap_or(0) & 1 != 0 {
+        bail!("Table is editor-locked");
+    }
+    let items = file.read_gameitems()?;
+    if items.len() != data.gameitems_size as usize || items.len() > 10_000 {
+        bail!("Noncanonical game-item catalog");
+    }
+
+    let mut selection = edit.selection.clone();
+    selection.sort_by_key(|item| item.index);
+    if selection
+        .windows(2)
+        .any(|pair| pair[0].index == pair[1].index)
+    {
+        bail!("Group transform selection contains duplicate indices");
+    }
+
+    let mut steps = Vec::with_capacity(selection.len());
+    for selected in selection {
+        let item = items
+            .get(selected.index)
+            .context("Selected item index is out of range")?;
+        if item.name() != selected.expected_name
+            || items
+                .iter()
+                .filter(|candidate| candidate.name().eq_ignore_ascii_case(item.name()))
+                .count()
+                != 1
+            || item.is_locked() != Some(false)
+        {
+            bail!("Selected item identity is stale, ambiguous or locked");
+        }
+        if item.part_group_name().is_some_and(|name| !name.is_empty()) {
+            bail!("Part-group members must be handled through a group-aware selection");
+        }
+        let points = transform_points(item, edit.transform)?;
+        let changes = points
+            .into_iter()
+            .enumerate()
+            .filter_map(|(point_index, (expected, proposed))| {
+                (!same_value(expected, proposed)).then_some(crate::geometry_edit::Change {
+                    point_index,
+                    expected,
+                    proposed,
+                })
+            })
+            .collect::<Vec<_>>();
+        if changes.is_empty() {
+            bail!("Group transform would leave a selected item unchanged");
+        }
+        steps.push(crate::sequence_plan::Step::ControlPoints(
+            crate::geometry_edit::Edit {
+                expected_source_sha256: source.sha256.clone(),
+                index: selected.index,
+                expected_name: selected.expected_name,
+                changes,
+            },
+        ));
+    }
+
+    let sequence = crate::sequence_plan::Edit {
+        expected_source_sha256: source.sha256,
+        steps,
+    };
+    crate::sequence_plan::plan(path, relative, &sequence)
+}
+
+fn transform_points(
+    item: &GameItemEnum,
+    transform: Transform,
+) -> Result<Vec<(crate::geometry_edit::Value, crate::geometry_edit::Value)>> {
+    let points: &[DragPoint] = match item {
+        GameItemEnum::Wall(value) => &value.drag_points,
+        GameItemEnum::Ramp(value) => &value.drag_points,
+        GameItemEnum::Rubber(value) => &value.drag_points,
+        _ => bail!("Group transforms currently support walls, ramps and rubbers only"),
+    };
+    if points.is_empty() || points.len() > 128 {
+        bail!("Selected geometry point count is outside policy");
+    }
+    let (a, b, pivot) = match transform {
+        Transform::Translate { delta_x, delta_y } => {
+            if !delta_x.is_finite() || !delta_y.is_finite() {
+                bail!("Translation deltas must be finite");
+            }
+            (1.0, 0.0, (delta_x as f64, delta_y as f64, true))
+        }
+        Transform::Rotate {
+            pivot_x,
+            pivot_y,
+            degrees,
+        } => {
+            if !pivot_x.is_finite()
+                || !pivot_y.is_finite()
+                || !degrees.is_finite()
+                || !(-3600.0..=3600.0).contains(&degrees)
+            {
+                bail!("Rotation pivot or angle is outside policy");
+            }
+            let radians = (degrees as f64).to_radians();
+            (
+                radians.cos(),
+                radians.sin(),
+                (pivot_x as f64, pivot_y as f64, false),
+            )
+        }
+        Transform::Scale {
+            pivot_x,
+            pivot_y,
+            factor_x,
+            factor_y,
+        } => {
+            if !pivot_x.is_finite()
+                || !pivot_y.is_finite()
+                || !factor_x.is_finite()
+                || !factor_y.is_finite()
+                || factor_x == 0.0
+                || factor_y == 0.0
+                || factor_x.abs() > 100.0
+                || factor_y.abs() > 100.0
+            {
+                bail!("Scale factors or pivot are outside policy");
+            }
+            (
+                factor_x as f64,
+                factor_y as f64,
+                (pivot_x as f64, pivot_y as f64, false),
+            )
+        }
+    };
+    points
+        .iter()
+        .map(|point| {
+            if point.is_locked {
+                bail!("Selected geometry contains a locked control point");
+            }
+            let expected = crate::geometry_edit::Value {
+                x: point.x,
+                y: point.y,
+                z: point.z,
+                smooth: point.smooth,
+            };
+            let (x, y) = if pivot.2 {
+                (point.x as f64 + pivot.0, point.y as f64 + pivot.1)
+            } else {
+                let dx = point.x as f64 - pivot.0;
+                let dy = point.y as f64 - pivot.1;
+                match transform {
+                    Transform::Rotate { .. } => {
+                        (pivot.0 + dx * a - dy * b, pivot.1 + dx * b + dy * a)
+                    }
+                    Transform::Scale { .. } => (pivot.0 + dx * a, pivot.1 + dy * b),
+                    Transform::Translate { delta_x, delta_y } => (
+                        point.x as f64 + delta_x as f64,
+                        point.y as f64 + delta_y as f64,
+                    ),
+                }
+            };
+            let proposed = crate::geometry_edit::Value {
+                x: x as f32,
+                y: y as f32,
+                z: point.z,
+                smooth: point.smooth,
+            };
+            if !proposed.x.is_finite()
+                || !proposed.y.is_finite()
+                || !(MIN_COORDINATE..=MAX_COORDINATE).contains(&proposed.x)
+                || !(MIN_COORDINATE..=MAX_COORDINATE).contains(&proposed.y)
+            {
+                bail!("Transformed geometry is outside coordinate policy");
+            }
+            Ok((expected, proposed))
+        })
+        .collect()
+}
+
+fn same_value(left: crate::geometry_edit::Value, right: crate::geometry_edit::Value) -> bool {
+    left.x.to_bits() == right.x.to_bits()
+        && left.y.to_bits() == right.y.to_bits()
+        && left.z.to_bits() == right.z.to_bits()
+        && left.smooth == right.smooth
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn wall(name: &str, offset_x: f32) -> GameItemEnum {
+        let points = [(10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 20.0)]
+            .into_iter()
+            .map(|(x, y)| DragPoint {
+                x: x + offset_x,
+                y,
+                ..Default::default()
+            })
+            .collect();
+        let mut wall = vpin::vpx::gameitem::wall::Wall::default();
+        wall.name = name.into();
+        wall.drag_points = points;
+        GameItemEnum::Wall(wall)
+    }
+
+    #[test]
+    fn group_translation_is_reviewed_and_preserves_unselected_streams() -> Result<()> {
+        let source_root = tempfile::tempdir()?;
+        let output_root = tempfile::tempdir()?;
+        let source_path = source_root.path().join("source.vpx");
+        vpin::vpx::new_minimal_vpx(&source_path)?;
+        let mut table = vpin::vpx::read(&source_path)?;
+        table.add_game_item(wall("First", 0.0));
+        table.add_game_item(wall("Second", 30.0));
+        table.add_game_item(wall("Unchanged", 60.0));
+        vpin::vpx::write(&source_path, &table)?;
+        let source = crate::change_plan::fingerprint(&source_path)?;
+        let (before_data, before_streams) = crate::apply_plan::snapshot(&source_path)?;
+        let edit = Edit {
+            expected_source_sha256: source.sha256.clone(),
+            selection: vec![
+                Selection {
+                    index: 0,
+                    expected_name: "First".into(),
+                },
+                Selection {
+                    index: 1,
+                    expected_name: "Second".into(),
+                },
+            ],
+            transform: Transform::Translate {
+                delta_x: 5.0,
+                delta_y: -2.0,
+            },
+        };
+        let plan = plan(&source_path, "source.vpx", &edit)?;
+        assert_eq!(plan.edit.steps.len(), 2);
+        assert_eq!(crate::change_plan::fingerprint(&source_path)?, source);
+        crate::sequence_plan::apply(
+            source_root.path(),
+            output_root.path(),
+            None,
+            "translated.vpx",
+            &plan,
+            |_| Ok(()),
+        )?;
+        let output = output_root.path().join("translated.vpx");
+        let (after_data, after_streams) = crate::apply_plan::snapshot(&output)?;
+        let slots: Vec<PathBuf> = (0..3).map(crate::item_create::item_path).collect();
+        assert_eq!(before_data, after_data);
+        for (slot, (size, hash)) in &before_streams {
+            if slots.contains(slot) && (slot == &slots[0] || slot == &slots[1]) {
+                assert_ne!(after_streams.get(slot), Some(&(*size, hash.clone())));
+            } else if slot != &PathBuf::from(std::path::MAIN_SEPARATOR_STR).join("GameStg/MAC") {
+                assert_eq!(after_streams.get(slot), Some(&(*size, hash.clone())));
+            }
+        }
+        assert_eq!(
+            crate::apply_property::read_item_at(&output, 2)?,
+            crate::apply_property::read_item_at(&source_path, 2)?
+        );
+        assert_eq!(crate::change_plan::fingerprint(&source_path)?, source);
+        Ok(())
+    }
+
+    #[test]
+    fn rotation_and_scaling_use_a_shared_pivot() -> Result<()> {
+        let item = wall("Geometry", 0.0);
+        let rotated = transform_points(
+            &item,
+            Transform::Rotate {
+                pivot_x: 0.0,
+                pivot_y: 0.0,
+                degrees: 90.0,
+            },
+        )?;
+        assert!((rotated[0].1.x + 10.0).abs() < 0.0001);
+        assert!((rotated[0].1.y - 10.0).abs() < 0.0001);
+        assert_eq!(rotated[0].1.z, rotated[0].0.z);
+
+        let scaled = transform_points(
+            &item,
+            Transform::Scale {
+                pivot_x: 0.0,
+                pivot_y: 0.0,
+                factor_x: 2.0,
+                factor_y: 0.5,
+            },
+        )?;
+        assert_eq!((scaled[0].1.x, scaled[0].1.y), (20.0, 5.0));
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_ambiguous_stale_and_unsupported_group_selections() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("source.vpx");
+        vpin::vpx::new_minimal_vpx(&path)?;
+        let mut table = vpin::vpx::read(&path)?;
+        table.add_game_item(wall("First", 0.0));
+        table.add_game_item(wall("First", 30.0));
+        vpin::vpx::write(&path, &table)?;
+        let source = crate::change_plan::fingerprint(&path)?;
+        let edit = Edit {
+            expected_source_sha256: source.sha256,
+            selection: vec![
+                Selection {
+                    index: 0,
+                    expected_name: "First".into(),
+                },
+                Selection {
+                    index: 1,
+                    expected_name: "First".into(),
+                },
+            ],
+            transform: Transform::Translate {
+                delta_x: 1.0,
+                delta_y: 1.0,
+            },
+        };
+        assert!(plan(&path, "source.vpx", &edit).is_err());
+        let mut stale = edit.clone();
+        stale.expected_source_sha256 = "stale".into();
+        assert!(plan(&path, "source.vpx", &stale).is_err());
+
+        let unsupported_root = tempfile::tempdir()?;
+        let unsupported_path = unsupported_root.path().join("unsupported.vpx");
+        vpin::vpx::new_minimal_vpx(&unsupported_path)?;
+        let mut table = vpin::vpx::read(&unsupported_path)?;
+        table.add_game_item(wall("Wall", 0.0));
+        let mut flipper = vpin::vpx::gameitem::flipper::Flipper::default();
+        flipper.name = "Flipper".into();
+        table.add_game_item(GameItemEnum::Flipper(flipper));
+        vpin::vpx::write(&unsupported_path, &table)?;
+        let unsupported_source = crate::change_plan::fingerprint(&unsupported_path)?;
+        let unsupported = Edit {
+            expected_source_sha256: unsupported_source.sha256,
+            selection: vec![
+                Selection {
+                    index: 0,
+                    expected_name: "Wall".into(),
+                },
+                Selection {
+                    index: 1,
+                    expected_name: "Flipper".into(),
+                },
+            ],
+            transform: Transform::Translate {
+                delta_x: 1.0,
+                delta_y: 1.0,
+            },
+        };
+        assert!(plan(&unsupported_path, "unsupported.vpx", &unsupported).is_err());
+        Ok(())
+    }
+}

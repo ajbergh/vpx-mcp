@@ -15,6 +15,7 @@ use tempfile::NamedTempFile;
 use walkdir::WalkDir;
 
 pub const MANIFEST_FILE: &str = "vpx-project.toml";
+pub const VPXTOOL_PINNED_VERSION: &str = "0.40.6";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_ENTRIES: usize = 10_000;
 const MAX_PROJECT_ENTRIES: usize = 100_000;
@@ -146,6 +147,70 @@ pub struct ProjectInfo {
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
+pub struct ProjectCheck {
+    pub code: String,
+    pub status: String,
+    pub summary: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ProjectBuildSummary {
+    pub path: String,
+    pub fingerprint: crate::change_plan::Fingerprint,
+    pub vpx_format_version: Option<u32>,
+    pub mac_verified: bool,
+    pub references: Option<ProjectReferenceSummary>,
+    pub script_findings: Option<ProjectFindingSummary>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ProjectReferenceSummary {
+    pub total_edges: usize,
+    pub stored_edges: usize,
+    pub lexical_edges: usize,
+    pub omitted_api_candidates: usize,
+    pub unique_resolutions: usize,
+    pub ambiguous_resolutions: usize,
+    pub not_found_resolutions: usize,
+    pub catalog_unavailable_resolutions: usize,
+    pub external_not_checked: usize,
+    pub edge_details_included: bool,
+    pub summary_complete: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ProjectFindingSummary {
+    pub total: usize,
+    pub errors: usize,
+    pub warnings: usize,
+    pub suggestions: usize,
+    pub finding_details_included: bool,
+    pub summary_complete: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ProjectCheckReport {
+    pub schema_version: u32,
+    pub status: String,
+    pub project_path: String,
+    pub project_name: String,
+    pub project_version: String,
+    pub tool_versions: ProjectToolVersions,
+    pub source: Option<DirectorySummary>,
+    pub build: Option<ProjectBuildSummary>,
+    pub runtime_tested: bool,
+    pub checks: Vec<ProjectCheck>,
+    pub markdown: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ProjectToolVersions {
+    pub vpx_mcp: String,
+    pub vpxtool_required: String,
+    pub vpxtool_manifest: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
 pub struct ProjectSummary {
     pub path: String,
     pub name: String,
@@ -192,6 +257,117 @@ impl ProjectWorkspace {
         })
     }
 
+    pub fn check(&self, input: &str) -> Result<ProjectCheckReport> {
+        let info = self.open(input)?;
+        let layout = self.layout(input)?;
+        let (source, mut checks) = match fs::symlink_metadata(&layout.source_directory) {
+            Ok(_) => (
+                Some(directory_summary(&layout.source_directory)?),
+                vec![ProjectCheck {
+                    code: "source_inventory".into(),
+                    status: "pass".into(),
+                    summary: "Source directory was completely inventoried.".into(),
+                }],
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (
+                None,
+                vec![ProjectCheck {
+                    code: "source_missing".into(),
+                    status: "warning".into(),
+                    summary: "No source directory exists; source inventory is unavailable.".into(),
+                }],
+            ),
+            Err(error) => return Err(error.into()),
+        };
+        checks.insert(
+            0,
+            ProjectCheck {
+                code: "manifest_valid".into(),
+                status: "pass".into(),
+                summary: "Schema-v1 manifest and workspace boundaries are valid.".into(),
+            },
+        );
+        if info.manifest.toolchain.vpxtool != VPXTOOL_PINNED_VERSION {
+            checks.push(ProjectCheck {
+                code: "vpxtool_pin_mismatch".into(),
+                status: "warning".into(),
+                summary: format!(
+                    "Manifest declares VPXTool {}; this project workflow requires {}. The manifest value is informational and is never executed.",
+                    info.manifest.toolchain.vpxtool, VPXTOOL_PINNED_VERSION
+                ),
+            });
+        }
+        let build_relative_path = format!(
+            "{}/{}",
+            info.manifest.build.directory, info.manifest.build.filename
+        );
+        let build = match fs::symlink_metadata(&layout.build_output) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                checks.push(ProjectCheck {
+                    code: "build_missing".into(),
+                    status: "warning".into(),
+                    summary: "No build output exists; table-specific checks were not run.".into(),
+                });
+                None
+            }
+            Err(error) => return Err(error.into()),
+            Ok(metadata) if is_reparse(&metadata) || !metadata.file_type().is_file() => {
+                checks.push(ProjectCheck {
+                    code: "build_not_regular_file".into(),
+                    status: "error".into(),
+                    summary: "The configured build output is not a regular file.".into(),
+                });
+                None
+            }
+            Ok(_) => Some(Self::check_build_output(
+                &layout.build_output,
+                &build_relative_path,
+                &mut checks,
+            )?),
+        };
+        if let Some(source_before) = &source {
+            let source_after = directory_summary(&layout.source_directory)?;
+            let stable = source_before.file_count == source_after.file_count
+                && source_before.total_bytes == source_after.total_bytes
+                && source_before.sha256 == source_after.sha256;
+            checks.push(ProjectCheck {
+                code: "source_inventory_stable".into(),
+                status: if stable { "pass" } else { "error" }.into(),
+                summary: if stable {
+                    "Source inventory remained unchanged during the check.".into()
+                } else {
+                    "Source inventory changed during the check; report evidence may be stale.".into()
+                },
+            });
+        }
+        let status = if checks.iter().any(|check| check.status == "error") {
+            "failed"
+        } else if checks.iter().any(|check| check.status == "warning") {
+            "incomplete"
+        } else {
+            "passed"
+        };
+        let mut report = ProjectCheckReport {
+            schema_version: 1,
+            status: status.into(),
+            project_path: info.path,
+            project_name: info.manifest.project.name,
+            project_version: info.manifest.project.version,
+            tool_versions: ProjectToolVersions {
+                vpx_mcp: env!("CARGO_PKG_VERSION").into(),
+                vpxtool_required: VPXTOOL_PINNED_VERSION.into(),
+                vpxtool_manifest: info.manifest.toolchain.vpxtool,
+            },
+            source,
+            build,
+            runtime_tested: false,
+            checks,
+            markdown: String::new(),
+        };
+        report.markdown = Self::render_check_markdown(&report);
+        Ok(report)
+    }
+
     pub fn layout(&self, input: &str) -> Result<ProjectLayout> {
         let root = self.resolve(input)?;
         let manifest = read_manifest(&root)?;
@@ -204,6 +380,241 @@ impl ProjectWorkspace {
                 .join(&manifest.build.filename),
             root,
         })
+    }
+
+    fn check_build_output(
+        path: &Path,
+        relative_path: &str,
+        checks: &mut Vec<ProjectCheck>,
+    ) -> Result<ProjectBuildSummary> {
+        let fingerprint = crate::change_plan::fingerprint(path)?;
+        let parsed = (|| -> Result<u32> {
+            let mut table = vpin::vpx::open(path)?;
+            table.read_gamedata()?;
+            Ok(table.read_version()?.u32())
+        })();
+        let vpx_format_version = match parsed {
+            Ok(version) => {
+                checks.push(ProjectCheck {
+                    code: "build_parse".into(),
+                    status: "pass".into(),
+                    summary: format!("VPX structure parsed; native format version {version}."),
+                });
+                Some(version)
+            }
+            Err(_) => {
+                checks.push(ProjectCheck {
+                    code: "build_parse_failed".into(),
+                    status: "error".into(),
+                    summary: "The build output could not be parsed as a VPX table.".into(),
+                });
+                None
+            }
+        };
+        let mac_verified = crate::apply_plan::require_mac(path).is_ok();
+        checks.push(ProjectCheck {
+            code: "build_mac".into(),
+            status: if mac_verified { "pass" } else { "error" }.into(),
+            summary: if mac_verified {
+                "VPX MAC verification passed.".into()
+            } else {
+                "VPX MAC verification failed.".into()
+            },
+        });
+
+        let (references, script_findings) = if vpx_format_version.is_some() {
+            let reference = crate::references::unified(
+                path,
+                &crate::references::UnifiedQuery {
+                    limit: Some(1),
+                    ..Default::default()
+                },
+            );
+            let findings = crate::structured_audit::audit(
+                path,
+                &crate::structured_audit::AuditQuery {
+                    limit: Some(1),
+                    ..Default::default()
+                },
+            );
+            let references = match reference {
+                Ok(report) => {
+                    let unresolved = report.not_found_resolutions > 0
+                        || report.ambiguous_resolutions > 0
+                        || report.catalog_unavailable_resolutions > 0;
+                    checks.push(ProjectCheck {
+                        code: "reference_audit".into(),
+                        status: if unresolved { "warning" } else { "pass" }.into(),
+                        summary: format!(
+                            "{} reference candidates: {} unresolved, {} ambiguous, {} catalogs unavailable; {} dynamic or unsupported API candidates omitted.",
+                            report.total_edges,
+                            report.not_found_resolutions,
+                            report.ambiguous_resolutions,
+                            report.catalog_unavailable_resolutions,
+                            report.omitted_api_candidates,
+                        ),
+                    });
+                    Some(ProjectReferenceSummary {
+                        total_edges: report.total_edges,
+                        stored_edges: report.stored_edges,
+                        lexical_edges: report.lexical_edges,
+                        omitted_api_candidates: report.omitted_api_candidates,
+                        unique_resolutions: report.unique_resolutions,
+                        ambiguous_resolutions: report.ambiguous_resolutions,
+                        not_found_resolutions: report.not_found_resolutions,
+                        catalog_unavailable_resolutions: report.catalog_unavailable_resolutions,
+                        external_not_checked: report.external_not_checked,
+                        edge_details_included: false,
+                        summary_complete: true,
+                    })
+                }
+                Err(_) => {
+                    checks.push(ProjectCheck {
+                        code: "reference_audit_failed".into(),
+                        status: "error".into(),
+                        summary: "Static reference analysis could not complete.".into(),
+                    });
+                    None
+                }
+            };
+            let script_findings = match findings {
+                Ok(report) => {
+                    let counts = &report.total_counts;
+                    let status = if counts.error > 0 { "error" } else { "pass" };
+                    checks.push(ProjectCheck {
+                        code: "script_audit".into(),
+                        status: status.into(),
+                        summary: format!(
+                            "{} static findings: {} errors, {} warnings, {} suggestions; this is not runtime validation.",
+                            report.total_findings, counts.error, counts.warning, counts.suggestion
+                        ),
+                    });
+                    Some(ProjectFindingSummary {
+                        total: report.total_findings,
+                        errors: counts.error,
+                        warnings: counts.warning,
+                        suggestions: counts.suggestion,
+                        finding_details_included: false,
+                        summary_complete: true,
+                    })
+                }
+                Err(_) => {
+                    checks.push(ProjectCheck {
+                        code: "script_audit_failed".into(),
+                        status: "error".into(),
+                        summary: "Static script analysis could not complete.".into(),
+                    });
+                    None
+                }
+            };
+            (references, script_findings)
+        } else {
+            (None, None)
+        };
+        if crate::change_plan::fingerprint(path)? != fingerprint {
+            checks.push(ProjectCheck {
+                code: "build_stability".into(),
+                status: "error".into(),
+                summary: "Build output changed during validation.".into(),
+            });
+        } else {
+            checks.push(ProjectCheck {
+                code: "build_stability".into(),
+                status: "pass".into(),
+                summary: "Build output remained unchanged during validation.".into(),
+            });
+        }
+        Ok(ProjectBuildSummary {
+            path: relative_path.into(),
+            fingerprint,
+            vpx_format_version,
+            mac_verified,
+            references,
+            script_findings,
+        })
+    }
+
+    fn render_check_markdown(report: &ProjectCheckReport) -> String {
+        let source_inventory = report.source.as_ref().map_or_else(
+            || "not available".into(),
+            |source| {
+                format!(
+                    "{} files, {} bytes, SHA-256 `{}`",
+                    source.file_count, source.total_bytes, source.sha256
+                )
+            },
+        );
+        let mut markdown = format!(
+            "# VPX project CI report\n\n- Status: **{}**\n- Schema version: {}\n- Project: {}\n- Project version: {}\n- Project path: `{}`\n- Source inventory: {}\n- Runtime tested: no\n- VPX MCP: {}\n- VPXTool required: {}\n- VPXTool declared by manifest: {}\n",
+            report.status,
+            report.schema_version,
+            Self::markdown_cell(&report.project_name),
+            Self::markdown_cell(&report.project_version),
+            Self::markdown_cell(&report.project_path),
+            source_inventory,
+            report.tool_versions.vpx_mcp,
+            report.tool_versions.vpxtool_required,
+            Self::markdown_cell(&report.tool_versions.vpxtool_manifest),
+        );
+        markdown.push_str("\n## Checks\n\n| Check | Status | Summary |\n| --- | --- | --- |\n");
+        for check in &report.checks {
+            markdown.push_str(&format!(
+                "| {} | {} | {} |\n",
+                check.code,
+                check.status,
+                Self::markdown_cell(&check.summary)
+            ));
+        }
+        if let Some(build) = &report.build {
+            markdown.push_str(&format!(
+                "\n## Build evidence\n\n- File: `{}`\n- SHA-256: `{}`\n- Native VPX format version: {}\n- MAC verified: {}\n- Runtime tested: no\n",
+                Self::markdown_cell(&build.path),
+                build.fingerprint.sha256,
+                build
+                    .vpx_format_version
+                    .map_or_else(|| "unavailable".into(), |version| version.to_string()),
+                build.mac_verified,
+            ));
+            if let Some(references) = &build.references {
+                markdown.push_str(&format!(
+                    "- References: {} total ({} stored, {} lexical); {} unique, {} ambiguous, {} not found, {} catalogs unavailable, {} external unchecked; {} API candidates omitted; summary complete: {}; edge details included: {}\n",
+                    references.total_edges,
+                    references.stored_edges,
+                    references.lexical_edges,
+                    references.unique_resolutions,
+                    references.ambiguous_resolutions,
+                    references.not_found_resolutions,
+                    references.catalog_unavailable_resolutions,
+                    references.external_not_checked,
+                    references.omitted_api_candidates,
+                    references.summary_complete,
+                    references.edge_details_included
+                ));
+            }
+            if let Some(findings) = &build.script_findings {
+                markdown.push_str(&format!(
+                    "- Static script findings: {} total ({} errors, {} warnings, {} suggestions); summary complete: {}; finding details included: {}\n",
+                    findings.total,
+                    findings.errors,
+                    findings.warnings,
+                    findings.suggestions,
+                    findings.summary_complete,
+                    findings.finding_details_included
+                ));
+            }
+        }
+        markdown.push_str(
+            "\nThis report contains static evidence only. It does not execute table scripts or certify editor, gameplay, cabinet, or runtime behavior.\n",
+        );
+        markdown
+    }
+
+    fn markdown_cell(value: &str) -> String {
+        value
+            .replace('\\', "\\\\")
+            .replace('|', "\\|")
+            .replace('\r', " ")
+            .replace('\n', " ")
     }
 
     pub fn resolve_file(&self, input: &str) -> Result<PathBuf> {
@@ -943,6 +1354,101 @@ require_backup = true
         assert_eq!(list.invalid_projects.len(), 1);
         assert_eq!(list.invalid_projects[0].code, "PROJECT_MANIFEST_INVALID");
         assert!(workspace.open("../outside").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn project_check_reports_missing_artifacts_as_incomplete() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let project = root.path().join("valid");
+        fs::create_dir_all(project.join("src/table"))?;
+        fs::create_dir_all(project.join("build"))?;
+        fs::write(project.join(MANIFEST_FILE), MANIFEST)?;
+        fs::write(project.join("src/table/source.bin"), b"source")?;
+        let workspace = ProjectWorkspace {
+            root: dunce::canonicalize(root.path())?,
+        };
+
+        let report = workspace.check("valid")?;
+        let repeat = workspace.check("valid")?;
+        assert_eq!(report.schema_version, 1);
+        assert_eq!(report.status, "incomplete");
+        assert_eq!(report.source.as_ref().unwrap().file_count, 1);
+        assert!(report.build.is_none());
+        assert!(
+            report
+                .checks
+                .iter()
+                .any(|check| check.code == "build_missing")
+        );
+        assert_eq!(report.markdown, repeat.markdown);
+        assert!(report.markdown.contains("Runtime tested: no"));
+        assert_eq!(fs::read(project.join("src/table/source.bin"))?, b"source");
+        Ok(())
+    }
+
+    #[test]
+    fn project_check_reports_native_build_and_static_coverage() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let project = root.path().join("valid");
+        fs::create_dir_all(project.join("src/table"))?;
+        fs::create_dir_all(project.join("build"))?;
+        fs::write(project.join(MANIFEST_FILE), MANIFEST)?;
+        fs::write(project.join("src/table/source.bin"), b"source")?;
+        let table_path = project.join("build/Example Table.vpx");
+        vpin::vpx::new_minimal_vpx(&table_path)?;
+        let before = crate::change_plan::fingerprint(&table_path)?;
+        let workspace = ProjectWorkspace {
+            root: dunce::canonicalize(root.path())?,
+        };
+
+        let report = workspace.check("valid")?;
+        let build = report.build.as_ref().unwrap();
+        assert_eq!(report.status, "passed");
+        assert_eq!(build.fingerprint, before);
+        assert!(build.mac_verified);
+        assert!(build.vpx_format_version.is_some());
+        assert!(build.references.as_ref().unwrap().summary_complete);
+        assert!(!build.references.as_ref().unwrap().edge_details_included);
+        assert!(build.script_findings.as_ref().unwrap().summary_complete);
+        assert!(
+            !build
+                .script_findings
+                .as_ref()
+                .unwrap()
+                .finding_details_included
+        );
+        assert!(report.markdown.contains("Runtime tested: no"));
+        assert_eq!(crate::change_plan::fingerprint(&table_path)?, before);
+        Ok(())
+    }
+
+    #[test]
+    fn project_check_returns_failed_report_for_invalid_build() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let project = root.path().join("valid");
+        fs::create_dir_all(project.join("src/table"))?;
+        fs::create_dir_all(project.join("build"))?;
+        fs::write(project.join(MANIFEST_FILE), MANIFEST)?;
+        fs::write(project.join("src/table/source.bin"), b"source")?;
+        fs::write(
+            project.join("build/Example Table.vpx"),
+            b"not a VPX table",
+        )?;
+        let workspace = ProjectWorkspace {
+            root: dunce::canonicalize(root.path())?,
+        };
+
+        let report = workspace.check("valid")?;
+        assert_eq!(report.status, "failed");
+        assert!(report.checks.iter().any(|check| {
+            check.code == "build_parse_failed" && check.status == "error"
+        }));
+        assert!(report.checks.iter().any(|check| {
+            check.code == "build_mac" && check.status == "error"
+        }));
+        assert!(report.markdown.contains("build_parse_failed"));
+        assert!(!report.markdown.contains("not a VPX table"));
         Ok(())
     }
 

@@ -21,9 +21,9 @@ Written in Rust, it combines native [VPin](https://github.com/francisdb/vpin) pa
 | Work with 3D models | Inspect and import static OBJ and restricted glTF/GLB geometry, install or replace primitive meshes, audit table-wide mesh complexity, preview exact mesh deduplication, diagnose topology and export paginated OBJ text. |
 | Automate larger changes | Review independent batches or dependency-aware sequences of 2–8 operations; publish one verified result. |
 | Recover | Inspect source backup history and restore an eligible prior revision with explicit confirmation. |
-| Organize projects | Discover and validate versioned project manifests under a separate, confined workspace root; extraction and assembly are not yet implemented. |
+| Organize projects | Discover and validate versioned project manifests; run static CI checks; extract, assemble and review round trips in a separate, confined workspace. |
 
-The current working tree exposes **110 MCP tools: 105 read-only and five write-capable tools**. Project extraction/assembly require the separate `VPX_ENABLE_PROJECT_WRITES=1` opt-in and never modify source tables. See [capability and format matrix](docs/CAPABILITIES.md) and the [complete tool reference](docs/TOOL_REFERENCE.md).
+The current working tree exposes **125 MCP tools: 118 read-only and seven write-capable tools**. Project extraction/assembly require the separate `VPX_ENABLE_PROJECT_WRITES=1` opt-in and never modify source tables. The read-only `vpx_project_check` tool returns a schema-versioned JSON object and deterministic Markdown suitable for CI; its static findings do not certify runtime behavior. `vpx_audit_performance` reports source-bound static mesh and media size summaries with explicit assumptions, not runtime FPS or memory. `vpx_compare_screenshots` reports exact pixel metrics only for matching caller-supplied camera/render/lighting metadata and dimensions; it does not claim perceptual equivalence. `vpx_audit_cabinet_dependencies` correlates static script integration evidence with known files under optional configured installation roots without executing or changing them. `vpx_plan_group_transform` provides reviewed planar transforms for selected wall, ramp and rubber geometry; it produces a normal authoring-sequence plan and never writes the source. Change sets and reviewed merge plans are revalidated and applied only to new, non-existing outputs under `VPX_OUTPUT_ROOT`, with `VPX_ENABLE_WRITES=1`, exact content IDs and explicit confirmation. Two contributions can be analyzed against their exact shared base before merge planning. See [capability and format matrix](docs/CAPABILITIES.md) and the [complete tool reference](docs/TOOL_REFERENCE.md).
 
 ## Public beta
 
@@ -85,7 +85,7 @@ Start with the [step-by-step how-to guide](docs/HOW_TO.md). For enabling writes,
 | [Getting started](docs/GETTING_STARTED.md) | Install, build, configure clients and verify connectivity |
 | [How-to guide](docs/HOW_TO.md) | Inspection, editing, table construction, media, mesh and sequence recipes |
 | [Capabilities](docs/CAPABILITIES.md) | Supported object types, field allowlists, format restrictions and limits |
-| [Tool reference](docs/TOOL_REFERENCE.md) | All 110 tools and input conventions |
+| [Tool reference](docs/TOOL_REFERENCE.md) | All 125 tools and input conventions |
 | [Reviewed writes and recovery](docs/WRITES_AND_RECOVERY.md) | Copy-only approval, opt-in source editing, backups and restore |
 | [Development and testing](docs/DEVELOPMENT.md) | Architecture, tests, benchmarks and contributing |
 | [Roadmap](docs/ROADMAP.md) | Current baseline and planned engineering milestones |

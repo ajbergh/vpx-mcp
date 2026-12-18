@@ -112,7 +112,7 @@ pub fn compare(original:&Path,modified:&Path,name:&str,q:&Query)->Result<Compari
 #[cfg(test)]
 mod tests{
     use super::*;
-    use vpin::vpx::gameitem::flipper::Flipper;
+    use vpin::vpx::gameitem::{flipper::Flipper,light::Light};
     #[test]
     fn selected_physics_and_geometry_changes_paginate()->Result<()>{
         let dir=tempfile::tempdir()?;
@@ -135,6 +135,26 @@ mod tests{
         right.add_game_item(GameItemEnum::Flipper(f));
         vpx::write(&b,&right)?;
         assert!(compare(&a,&b,"Left",&Query::default()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn selected_lighting_fields_report_intensity_and_color_without_runtime_claims()->Result<()>{
+        let dir=tempfile::tempdir()?;
+        let a=dir.path().join("a.vpx");let b=dir.path().join("b.vpx");
+        vpx::new_minimal_vpx(&a)?;vpx::new_minimal_vpx(&b)?;
+        let mut left=vpx::read(&a)?;let mut right=vpx::read(&b)?;
+        let mut left_light=Light::default();left_light.name="GI".into();left_light.drag_points.clear();
+        let mut right_light=Light::default();right_light.name="GI".into();right_light.drag_points.clear();
+        right_light.intensity+=1.0;right_light.color.r=left_light.color.r.wrapping_add(1);
+        left.add_game_item(GameItemEnum::Light(left_light));
+        right.add_game_item(GameItemEnum::Light(right_light));
+        vpx::write(&a,&left)?;vpx::write(&b,&right)?;
+        let comparison=compare(&a,&b,"GI",&Query::default())?;
+        assert!(comparison.raw_stream_changed&&comparison.selected_fields_compared);
+        assert!(comparison.changes.iter().any(|change|change.field=="rendering.intensity"));
+        assert!(comparison.changes.iter().any(|change|change.field=="rendering.color_rgb"));
+        assert!(!comparison.coverage.contains("runtime"));
         Ok(())
     }
 }

@@ -42,7 +42,7 @@ Candidate diagnostics: `vpx_doctor`, `vpx_get_capabilities`, `vpx_check_environm
 
 Offer focused discovery while preserving existing clients. The initial implementation reads `VPX_TOOL_PROFILES` as a comma-separated union. Unset or `full` preserves the full tool inventory. `inspect`, `audit`, `author` and `optimize` filter registered routes in both tool discovery and invocation. Unknown profiles, duplicates and combining `full` with another profile fail startup. Profiles are visibility controls only: they do not enable source writes, bypass authorization or constrain the other configured filesystem roots.
 
-The roadmap profiles `project`, `cabinet` and `runtime` are not yet available because their capabilities are not implemented. Selecting one currently fails startup; do not include it in client configuration until its tools are delivered. Tool categories should be expanded with the corresponding features and protocol tests, not by exposing placeholder profiles.
+The `project` and `cabinet` profiles are available. `cabinet` groups static ROM, stored-reference and lexical integration evidence, plus known component-path checks under optional `VPX_CABINET_INSTALL_A_ROOT` and `VPX_CABINET_INSTALL_B_ROOT` directories. It does not resolve dynamic paths or prove a dependency absent when known candidate files are missing. The optional `runtime` profile remains unavailable. Do not expose a profile until its tools and protocol tests are delivered; profile selection never authorizes writes or execution.
 
 | Profile | Intended scope |
 | --- | --- |
@@ -134,6 +134,8 @@ Use one repository per table. Keep the pinned extraction layout under `src/table
 - **Testers** use authorized candidate builds and record versions, reproduction steps, screenshots and cabinet or VR observations.
 - **Maintainers** request specialist review for physics, scripts, artwork, lighting, cabinet or VR changes. Revalidate the combined candidate, squash approved changes into protected main and tag releases with credits, dependencies, checksums and known issues.
 
+`vpx_project_check` provides a read-only project CI report. Its schema-v1 JSON includes source-tree fingerprint, tool versions, build fingerprint/format/MAC status, aggregate static reference resolution counts, and script audit severity counts; its `markdown` field is a deterministic concise rendering. Missing source/build artifacts and unresolved or ambiguous references are surfaced as incomplete/warning outcomes. Findings do not execute scripts, include detailed source snippets, or establish runtime/editor/gameplay compatibility; external assets and dependencies, exact rebuild/round-trip comparisons, and manual playtesting remain separate checks. CI callers can persist the returned JSON and Markdown as artifacts without granting project write access.
+
 The template can supply setup, build, extract, compare and validation scripts, CODEOWNERS, issue forms and CI. Use public source only with redistribution rights. Where appropriate, use authorized private collaboration or distribute permitted changes against a separately obtained base. Keep ROMs external. Never publish restricted content through reports, patches or CI artifacts.
 
 ## 0.3 — contribution review and merging
@@ -153,7 +155,7 @@ Acceptance example: save a lighting contribution that also changes flipper stren
 
 ### B. Exchange reviewed changes
 
-Candidate operations: `vpx_changeset_create`, `vpx_changeset_inspect`, `vpx_changeset_validate`, `vpx_changeset_preview`, `vpx_changeset_apply`, `vpx_changeset_reverse`.
+Implemented operations: `vpx_changeset_create`, `vpx_changeset_inspect`, `vpx_changeset_validate`, `vpx_changeset_apply` and `vpx_changeset_reverse`.
 
 Illustrative payload with an abbreviated fingerprint. Final property names must match the typed edit schema.
 
@@ -175,7 +177,7 @@ Illustrative payload with an abbreviated fingerprint. Final property names must 
 }
 ```
 
-Start with allowlisted scalar edits. Bind every operation to a unique target, expected value, source fingerprint and checked dependencies. Reject unsupported schemas, mismatched bases, stale approvals, ambiguous names and missing assets. Recheck the reviewed digest before application. Write a candidate copy and verify typed readback. Reverse only if the current state matches the expected result and the inverse is lossless. Otherwise use a verified backup.
+The portable envelope wraps a typed same-source batch preview, binding each operation to its target, expected value, source fingerprint and checked inputs. Apply requires exact content ID, explicit confirmation and a bounded single-use transaction; it revalidates before publishing a no-clobber candidate copy with readback evidence. Reverse currently supports only scripts and scalar property edits and only when the current state matches the expected result and the inverse is lossless. Unsupported schema, stale base, ambiguous targets and missing assets are refused. Otherwise use a separately verified original or backup.
 
 ### C. Merge two contributions against a common base
 
@@ -208,6 +210,8 @@ Extend the existing typed authoring matrix. Track read, create, update, duplicat
 
 Add reviewed selection, relative moves, grouped rotation, scaling, alignment, mirroring, bulk edits, collection management, dependency-aware rename and removal. For authorized cross-table copies, map assets and dependencies explicitly. Test a grouped GI intensity change that preserves color and unrelated objects. Reject unsupported optional fields and prove exact unrelated-record preservation.
 
+`vpx_plan_group_transform` now covers common-pivot planar translation, rotation and scaling for explicit wall/ramp/rubber selections, returning a normal validated authoring sequence. It preserves point Z and unrelated records, and refuses part-group members or unsupported layouts. Multi-object typed property edits can be composed with `vpx_plan_batch`; transforms for object centers, other geometry layouts, 3D operations and automatic dependency rewriting remain unsupported.
+
 ## 0.5 — auditing and optimization
 
 Extend existing mesh audits, mesh previews and consistency checks. Rank findings by evidence, likely impact, uncertainty and modification risk.
@@ -227,11 +231,15 @@ Compare flippers, gravity, friction, slope, rubber elasticity, ball mass and siz
 
 Report locations, confidence and missing links before considering migration. Compare two fixtures with one known flipper change and a partially integrated routine. Confirm actual ball behavior through controlled playtests.
 
+Current static comparison uses `vpx_get_table_settings`, `vpx_physics_material_catalog`, and `vpx_compare_coverage` with `object_name` for one uniquely named object's selected typed properties. The coverage report also retains exact native stream and named-object differences. It does not resolve dynamic scripts or establish gameplay equivalence; runtime playtests remain separate.
+
 ## 0.7 — lighting and visuals
 
 Candidate operations: `vpx_analyze_lighting`, `vpx_analyze_gi`, `vpx_analyze_flashers`, `vpx_analyze_materials`, `vpx_analyze_shadows`, `vpx_plan_lighting_adjustment`, `vpx_compare_render_settings`, `vpx_compare_screenshots`.
 
 Inventory GI and flasher relationships, intensity distributions, fades, textures, transparency, reflections, materials and shadow integration. Propose separate desktop, cabinet and VR presets with tradeoffs. Test a scoped adjustment against protected fields. Compare supplied screenshots only with documented camera, lighting state and render settings. Flag incomparable captures.
+
+Current support is the read-only typed light/flasher and material catalog, plus exact native and selected decoded-field comparisons through `vpx_compare_coverage`. A selected light comparison reports stored intensity and color differences. `vpx_compare_screenshots` reports exact pixel metrics only when two rooted PNG/JPEG captures have matching caller-supplied camera, render-settings and lighting-state metadata and dimensions. Metadata is not independently verified; no perceptual score, preset generation, rendered-output prediction or gameplay equivalence is provided.
 
 ## 0.8 — cabinet and dependency diagnostics
 

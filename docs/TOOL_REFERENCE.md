@@ -1,8 +1,8 @@
 # MCP tool reference
 
-The current working tree registers **110 tools** in `src/server.rs` (the PR #7 baseline had 103). Descriptions below are based on the registered tool annotations. The live MCP `tools/list` input schemas are authoritative, including exact nested fields and enum values. See [How-to](HOW_TO.md) for concrete requests and [Capabilities](CAPABILITIES.md) for allowlists and limits.
+The current working tree registers **125 tools** in `src/server.rs` (the PR #7 baseline had 103). Descriptions below are based on the registered tool annotations. The live MCP `tools/list` input schemas are authoritative, including exact nested fields and enum values. See [How-to](HOW_TO.md) for concrete requests and [Capabilities](CAPABILITIES.md) for allowlists and limits.
 
-Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, `author`, `optimize` and `project` to filter tool discovery and reject calls to hidden tools. Unset or `full` keeps the complete inventory. `cabinet` and `runtime` are not currently supported.
+Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, `author`, `optimize`, `project` and `cabinet` to filter tool discovery and reject calls to hidden tools. Unset or `full` keeps the complete inventory. The `cabinet` profile exposes static dependency evidence only; `runtime` is not currently supported.
 
 ## Request conventions
 
@@ -30,6 +30,7 @@ Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, 
 | `vpx_optimize_preview` | `path` | Preview optimization via forced dry-run; does not rewrite the table. |
 | `vpx_project_discover` | `max_depth?, limit?` | Discover valid versioned project manifests under `VPX_PROJECTS_ROOT` (`max_depth` 1–8, default 4; `limit` 1–1000, default 100); report invalid manifests separately. |
 | `vpx_project_open` | `path` | Validate and read a `vpx-project.toml` using a root-relative project path. Does not execute manifest values. |
+| `vpx_project_check` | `path` | Return schema-v1 JSON and deterministic Markdown CI evidence: complete source inventory, build parse/MAC status, aggregate static references and script findings, and explicit coverage gaps. Read-only; no runtime execution. |
 | `vpx_project_extract` | `project, table` | Extract a table-root-relative VPX into the manifest source directory using VPXTool 0.40.6 and private staging. Requires `VPX_ENABLE_PROJECT_WRITES=1`; validates the tree, refuses existing destinations and never modifies the table. |
 | `vpx_project_assemble` | `project` | Assemble the manifest source directory to its build filename; VPXTool and native parser verify the staged candidate before no-clobber publication. Requires `VPX_ENABLE_PROJECT_WRITES=1`. |
 | `vpx_project_roundtrip` | `project, table` | Privately extract, assemble, verify and re-extract against an exact table base. Reports exact tree/native matches, selected semantic drift and unclassified differences; no output is published. Requires VPXTool 0.40.6. |
@@ -47,6 +48,9 @@ Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, 
 | `vpx_get_primitive_mesh` | `path, query` | Inspect an existing primitive base mesh by index and exact name; optional source hash and bounded vertex/triangle pages. Returns native bounds, hashes and index topology diagnostics. No animation decoding, export files or runtime validation. Read-only. |
 | `vpx_audit_table_consistency` | `path, query` | Combined source-bound static mesh, control-point policy, reference, upstream audit and MAC evidence; independent cursors. |
 | `vpx_audit_meshes` | `path, query` | Audit bounded item-slot pages for native primitive mesh complexity, topology diagnostics, failed slots and source-bound page totals. |
+| `vpx_audit_performance` | `path, query` | Aggregate source-bound static mesh, image and audio sizes and conservative estimates; incomplete coverage and assumptions are explicit, with no runtime/FPS claims. |
+| `vpx_compare_screenshots` | `original_path, modified_path, original_metadata, modified_metadata` | Compare rooted PNG/JPEG screenshots only when caller-supplied capture metadata and dimensions match; report exact pixel metrics, not perceptual equivalence. |
+| `vpx_audit_cabinet_dependencies` | `path` | Correlate lexical static integration hints with known component paths under optional `VPX_CABINET_INSTALL_A_ROOT` and `VPX_CABINET_INSTALL_B_ROOT` configuration. |
 | `vpx_preview_mesh_optimization` | `path, query` | Source-bound, read-only exact full-vertex deduplication and unused-vertex candidate analysis; no apply. |
 | `vpx_get_primitive_obj_page` | `path, query` | Return a bounded read-only OBJ text page for a static primitive base mesh. Requires exact source SHA-256 and part vertices or triangles; concatenate all vertex pages then triangle pages. No filesystem output, material library, animation or runtime execution. |
 | `vpx_list_game_items` | `path` | List table elements and their references. |
@@ -159,6 +163,17 @@ Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, 
 | --- | --- | --- |
 | `vpx_plan_batch` | `path, operations` | Compose 2–8 validated same-source previews into an ordered batch, including typed, reference, point, multiple item/media appends, one tail item removal, or an exclusive GameData-bound collection/material/table-reference/asset-removal operation. Reject duplicate/exclusive stream conflicts and structural plus script combinations. Each operation has kind and plan. Read-only. |
 | `vpx_validate_batch_plan` | `path, plan` | Recompute an ordered batch preview against its current source and replacement assets. No writes or approval authorization. |
+| `vpx_plan_group_transform` | `path, edit` | Plan a common-pivot 2D translation, rotation or scaling for 2–8 explicitly selected wall/ramp/rubber shapes. Returns a normal authoring-sequence plan; grouped, ambiguous, locked and unsupported items are refused. |
+| `vpx_changeset_create` | `path, description, plan` | Package a validated same-source batch preview as a portable schema-v1 change set with a deterministic content ID. No approval or writes. |
+| `vpx_changeset_inspect` | `changeset` | Verify the envelope ID and summarize its source fingerprint and typed operations without opening a table. |
+| `vpx_changeset_validate` | `path, changeset` | Recompute the embedded batch preview against current source and assets; reject tampering, unsupported schemas and stale bases. Preview-only. |
+| `vpx_changeset_reverse` | `path, changeset` | Build a new preview-only inverse only when the current script and supported scalar properties match the exact proposed result. Structural, asset and ambiguous reversals are refused. |
+| `vpx_changeset_apply` | `path, output_name, changeset, expected_changeset_id, confirm_apply, ttl_seconds` | Revalidate and publish to a new file under `VPX_OUTPUT_ROOT` through a single-use transaction. Requires `VPX_ENABLE_WRITES=1`, exact content ID, explicit confirmation and a 1–3600 second TTL; never overwrites the source or destination. |
+| `vpx_merge_analyze` | `path, left_changeset, right_changeset` | Revalidate two portable change sets against one exact base; report duplicate edits, overlapping scripts, same-target conflicts and combined-plan validation. Read-only; unsupported operations require manual review. |
+| `vpx_merge_plan` | `path, description, left_changeset, right_changeset` | Build a provenance-bound, preview-only merge after conflict analysis; deduplicate identical edits, merge disjoint supported script fragments and rerun combined batch validation. |
+| `vpx_merge_validate` | `path, merge_plan` | Revalidate merge ID, parent provenance, merged envelope and exact common base. Preview-only. |
+| `vpx_merge_apply` | `path, output_name, merge_plan, expected_merge_id, confirm_apply, ttl_seconds` | Apply an exact reviewed merge through a single-use no-clobber transaction to `VPX_OUTPUT_ROOT`. Requires `VPX_ENABLE_WRITES=1` and explicit confirmation. |
+| `vpx_merge_validate_candidate` | `path, candidate_path, merge_plan` | Rebuild privately from the common base, verify candidate MAC and compare exact fingerprints. Reports differences without mutation. |
 | `vpx_plan_authoring_sequence` | `path, edit` | Simulate 2–8 ordered typed authoring steps on private temporary VPX copies. Later steps can refer to objects or assets created earlier. Every step binds the original source SHA-256, exact expected values and complete intermediate stream-state evidence. No source or public output writes. Use reviewed apply only after approval. |
 | `vpx_validate_authoring_sequence` | `path, plan` | Repeat the private authoring simulation and verify all ordered reviewed evidence against the exact current source and media inputs. No public writes. |
 | `vpx_get_write_capabilities` | `{}` | Report whether opt-in MCP source writes are enabled and the required confirmation/backup policy. Does not modify files. |

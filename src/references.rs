@@ -342,6 +342,11 @@ pub struct UnifiedPage {
     pub total_edges: usize,
     pub stored_edges: usize,
     pub lexical_edges: usize,
+    pub unique_resolutions: usize,
+    pub ambiguous_resolutions: usize,
+    pub not_found_resolutions: usize,
+    pub catalog_unavailable_resolutions: usize,
+    pub external_not_checked: usize,
     /// Recognized API candidates omitted because the argument was dynamic,
     /// unsupported or not a simple literal of the expected kind.
     pub omitted_api_candidates: usize,
@@ -359,7 +364,10 @@ impl<'a> UnifiedCollector<'a> {
     fn new(q: &'a UnifiedQuery) -> Self {
         Self { q, page: UnifiedPage { schema_version: 1,
             analysis_mode: "stored_and_lexical_candidates".into(), total_edges: 0,
-            stored_edges: 0, lexical_edges: 0, omitted_api_candidates: 0,
+            stored_edges: 0, lexical_edges: 0, unique_resolutions: 0,
+            ambiguous_resolutions: 0, not_found_resolutions: 0,
+            catalog_unavailable_resolutions: 0, external_not_checked: 0,
+            omitted_api_candidates: 0,
             matching_edges: 0, edges: Vec::new(), next_index: None } }
     }
 
@@ -374,6 +382,13 @@ impl<'a> UnifiedCollector<'a> {
         match evidence {
             Evidence::Stored => self.page.stored_edges += 1,
             Evidence::Lexical => self.page.lexical_edges += 1,
+        }
+        match resolution {
+            UnifiedResolution::Unique => self.page.unique_resolutions += 1,
+            UnifiedResolution::Ambiguous => self.page.ambiguous_resolutions += 1,
+            UnifiedResolution::NotFoundInCatalog => self.page.not_found_resolutions += 1,
+            UnifiedResolution::CatalogUnavailable => self.page.catalog_unavailable_resolutions += 1,
+            UnifiedResolution::ExternalNotChecked => self.page.external_not_checked += 1,
         }
         if self.q.target_kind.is_some_and(|k| k != target_kind)
             || self.q.evidence.is_some_and(|e| e != evidence)
@@ -544,6 +559,8 @@ mod tests {
         let p = unified(&path, &q)?;
         assert_eq!(p.edges[0].target_name, "101");
         assert_eq!(p.edges[0].resolution, UnifiedResolution::ExternalNotChecked);
+        assert_eq!(p.external_not_checked, 1);
+        assert!(p.not_found_resolutions > 0);
         assert_eq!(before, std::fs::read(&path)?);
         Ok(())
     }

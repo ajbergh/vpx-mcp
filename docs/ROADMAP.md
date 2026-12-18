@@ -2,7 +2,7 @@
 
 ## Release plan through 1.0
 
-**Next action:** implement R17 portable, fingerprint-bound change sets while keeping licensed-table, performance, client and runtime evidence gates explicitly pending.
+**Next action:** R25 is complete. Keep R26 deferred until a supported OS-level isolation boundary and resource/cleanup controls are available and verified; the current local process wrapper is not sufficient to safely execute table code.
 
 See the [table engineering plan](TABLE_ENGINEERING.md) for proposed tool contracts, profiles, project manifest, change-set example, merge rules, community workflow and acceptance tests. [Current capabilities](CAPABILITIES.md) and [tool reference](TOOL_REFERENCE.md) describe implemented behavior.
 
@@ -30,26 +30,26 @@ These are proposed work packages in review order. IDs preserve the original sequ
 | R10 | P0 | Authorized real-table harness, preservation checks and measured benchmarks | Implementation complete — reports capture sanitized versions, host and exact tool inventory and pin full discovery; authorized fixture and measured benchmark evidence remain pending. |
 | R11 | P0 | Environment diagnostics, installation checks and native MCP client tests | Implementation complete — startup-independent `--doctor` reports stable, path-redacted readiness checks. External client setups remain deferred. |
 | R12 | P0 | Versioned manifest, project discovery and workspace boundaries | Complete — strict schema-v1 TOML validation and read-only discovery/open tools enforce workspace separation and path boundaries. |
-| R13 | P0 | Staged extraction and no-clobber assembly | Complete — pinned VPXTool operations require `VPX_ENABLE_PROJECT_WRITES=1`, validate private staging and refuse existing destinations. VPXTool integration remains unverified in this environment. |
-| R14 | P0 | Round-trip comparison and preservation reports | Complete — exact extracted-tree and native comparisons, explicit semantic drift, empty unverified-normalization allowlist, and unknown changes retained. VPXTool integration remains unverified. |
+| R13 | P0 | Staged extraction and no-clobber assembly | Complete — pinned VPXTool 0.40.6 operations require `VPX_ENABLE_PROJECT_WRITES=1`, validate private staging and refuse existing destinations; all three supplied tables passed extraction and assembly. |
+| R14 | P0 | Round-trip comparison and preservation reports | Complete — exact extracted-tree and native comparisons, explicit semantic drift, empty unverified-normalization allowlist, and unknown changes retained; all three supplied tables were exercised and residual streams remain unclassified. |
 | R15 | P0 | Consolidated semantic comparison with explicit coverage gaps | Complete — `vpx_compare_coverage` aggregates exact streams, named objects/assets and optional selected fields without implying semantic equality from incomplete coverage. |
 | R16 | P0 | VPX Editor import preview, scope detection and incidental change review | Complete — `vpx_project_review_editor_save` binds review to the caller-pinned base hash and preserves in-scope, out-of-scope, unclassified and raw-stream findings; applies nothing. |
-| R17 | P0 | Portable change-set schema, generation and validation | Planned |
-| R18 | P0 | Reviewed application, verified reversal and recovery | Planned |
-| R19 | P1 | Three-way conflict analysis using a common base | Planned |
-| R20 | P1 | Conservative merge execution and independent candidate validation | Planned |
-| R21 | P1 | Project-wide checks and versioned JSON and Markdown CI reports | Planned |
-| R22 | P1 | Object coverage, dependency-safe editing and group transforms | Planned |
-| R23 | P1 | Performance audits and optimization previews | Planned |
-| R24 | P1 | Physics analysis followed by lighting and visual comparison | Planned |
-| R25 | P2 | Read-only cabinet and dependency diagnostics | Planned |
-| R26 | P2 | Optional runtime controller prototype and failure tests | Planned |
+| R17 | P0 | Portable change-set schema, generation and validation | Complete — schema-v1 envelopes wrap validated same-source batch plans, use deterministic content IDs, and remain preview-only until a separately reviewed application. |
+| R18 | P0 | Reviewed application, verified reversal and recovery | Complete — `vpx_changeset_apply` revalidates the exact envelope and publishes a no-clobber copy through single-use transactions; `vpx_changeset_reverse` emits a verified inverse preview for supported script and scalar property edits. Source writes are not part of this flow. |
+| R19 | P1 | Three-way conflict analysis using a common base | Complete — read-only `vpx_merge_analyze` validates both portable change sets against one exact base, reports duplicates and conflicts, and validates compatible scalar/script candidates without applying them. Unsupported operation kinds are explicitly manual-review-only. |
+| R20 | P1 | Conservative merge execution and independent candidate validation | Complete — provenance-bound merge plans combine supported edits, pass the existing batch validator, apply only through single-use copy transactions, and independently rebuild published candidates. Conflicts and unsupported operations fail closed. |
+| R21 | P1 | Project-wide checks and versioned JSON and Markdown CI reports | Complete — `vpx_project_check` emits deterministic schema-v1 JSON and Markdown with source/build fingerprints, native parse/MAC checks, static reference/script summaries, explicit gaps and no runtime claims. |
+| R22 | P1 | Object coverage, dependency-safe editing and group transforms | Complete — reviewed common-pivot planar transforms for wall/ramp/rubber groups, existing multi-item typed batch edits, and grouped GI property preservation are covered. Broader typed/lifecycle gaps and unsupported layouts remain explicit follow-up work. |
+| R23 | P1 | Performance audits and optimization previews | Complete — `vpx_audit_performance` aggregates source-bound static mesh/image/audio sizes with explicit estimates and incomplete coverage. Existing mesh optimization previews remain read-only and preserve triangle-corner attributes; no FPS or runtime-memory improvement is claimed. |
+| R24 | P1 | Physics analysis followed by lighting and visual comparison | Complete — existing source-bound typed physics/light field comparison and a new rooted PNG/JPEG pixel comparator with metadata/dimension comparability gates; no perceptual, rendering or gameplay equivalence claims. |
+| R25 | P2 | Read-only cabinet and dependency diagnostics | Complete — `vpx_audit_cabinet_dependencies` correlates lexical integration evidence with known candidate files under up to two explicitly configured installation roots. Dynamic paths and unknown install layouts stay uncertain; a missing known candidate is not proof of absence. |
+| R26 | P2 | Optional runtime controller prototype and failure tests | Deferred — the current process wrapper cannot provide an OS-level isolation boundary for table code; do not expose or run a controller until containment, resource limits, cancellation and cleanup are verifiable. |
 
 For each increment, record tested revisions, evidence, unsupported cases and follow-up work here. Keep the existing beta release gates and the validation requirements below. Proposed releases and tool names are subject to change.
 
 ### R09 progress — profile discovery filtering
 
-The `VPX_TOOL_PROFILES` environment variable selects a comma-separated union of currently implemented `inspect`, `audit`, `author`, `optimize` and `project` tool categories. An unset variable preserves the full existing tool list; `full` explicitly does the same. Profile filtering hides routes from `tools/list` and rejects direct calls to hidden routes, but does not grant write or runtime authorization. The project profile includes R12 discovery, R13 extraction/assembly, R14 round-trip checking and R16 editor-save review; project artifact writes separately require `VPX_ENABLE_PROJECT_WRITES=1`. `cabinet` and `runtime` remain unavailable until those capabilities exist.
+The `VPX_TOOL_PROFILES` environment variable selects a comma-separated union of currently implemented `inspect`, `audit`, `author`, `optimize`, `project` and `cabinet` tool categories. An unset variable preserves the full existing tool list; `full` explicitly does the same. Profile filtering hides routes from `tools/list` and rejects direct calls to hidden routes, but does not grant write or runtime authorization. The project profile includes R12 discovery, R13 extraction/assembly, R14 round-trip checking and R16 editor-save review; project artifact writes separately require `VPX_ENABLE_PROJECT_WRITES=1`. The cabinet profile includes static dependency evidence and optional configured-root candidate checks; `runtime` remains unavailable. R09's validation below records the profile behavior at that earlier increment; later cabinet availability is verified in R25.
 
 **Validation:** locked Rust tests (139 passed, 3 ignored), release build, Python regression harness tests, and release-binary profile protocol smoke passed. The smoke verifies complete category coverage for all currently registered tools, schema compatibility, hidden-call denial, full-default compatibility, and unavailable-profile refusal. The project category was added with R12 and is part of active-profile coverage. The full VPXTool-backed table smoke was not run because VPXTool is unavailable in this environment. Add cabinet or runtime categories only alongside their capabilities.
 
@@ -95,7 +95,69 @@ Projects use strict `vpx-project.toml` schema version 1 manifests and `vpx_proje
 
 **Validation:** generated-table tests cover in-scope selected fields, an incidental out-of-scope object, raw stream retention, duplicate/invalid scope refusal and base mismatch handling. Same-file scope review returned exact matches for all three supplied tables; source hashes remained unchanged. External licensed-table, host, client and runtime evidence gates remain deferred.
 
-**R13–R16 verification update:** VPXTool's `git:v0.40.6` version output is now parsed correctly, and the exact project-tool pin is updated to 0.40.6. `cargo test --locked` passes (149 passed, 3 ignored), `cargo build --release --locked` passes, all 4 Python regression tests and the full VPXTool-backed protocol smoke pass. The three supplied tables each passed `vpx_verify_table` MAC checks, aggregate self-comparison, editor-save self-review, staged extraction, assembly, and private round-trip analysis. Original table hashes were unchanged. Round-trip results are deliberately `unknown_differences`: no selected script/settings drift was detected, but native stream changes remain unclassified (2 / 207 / 179), so exact preservation is not claimed.
+### R17 progress — portable fingerprint-bound change sets
+
+`vpx_changeset_create` wraps an existing typed same-source batch preview in a portable schema-v1 envelope. `vpx_changeset_inspect` verifies a deterministic domain-separated content ID without filesystem access; `vpx_changeset_validate` recomputes all batch plans against the exact table and configured inputs. Paths remain root-relative, payload size and description are bounded, and change sets never authorize application.
+
+**Validation:** generated-table tests cover serialization round-trip, operation summary, content tampering, stale source and wrong-path rejection. At R17 completion, the author profile and full protocol smoke covered all three tools in a 113-tool inventory; locked Rust tests passed (151 passed, 3 ignored), along with release build, four Python regression tests and VPXTool-backed smoke.
+
+**R13–R16 verification update:** VPXTool's `git:v0.40.6` version output is parsed correctly, and the exact project-tool pin is 0.40.6. All three supplied tables passed MAC checks, aggregate self-comparison, editor-save self-review, staged extraction, assembly and private round-trip analysis; original table hashes were unchanged. Round-trip results are deliberately `unknown_differences`: no selected script/settings drift was detected, but native stream changes remain unclassified (2 / 207 / 179), so exact preservation is not claimed.
+
+### R18 progress — reviewed apply, inverse preview and transaction recovery
+
+`vpx_changeset_apply` requires `VPX_ENABLE_WRITES=1`, an exact `expected_changeset_id`, `confirm_apply:true`, a bounded transaction lifetime and a configured `VPX_OUTPUT_ROOT`. It rechecks the envelope, source path, source fingerprint and all embedded plans, then uses the existing single-use approval/claim engine to publish only to a new destination. The source table is never overwritten. The returned transaction ID can be checked with the local status and inspection commands; interrupted claims are reported as unknown and are not replayed.
+
+`vpx_changeset_reverse` checks the current candidate against the original proposed table and script fingerprints before generating a new inverse preview. Reversal is currently limited to script, allowlisted object scalar and global scalar property changes, and refuses ambiguous, stale, structural, asset or otherwise non-lossless cases. The inverse remains preview-only and must be explicitly reviewed and applied as a separate no-clobber copy; otherwise recovery uses a separately verified original or backup.
+
+**Validation:** `cargo test --locked` passes (153 passed, 3 ignored), `cargo build --release --locked` passes, four Python regression tests pass, and the VPXTool-backed smoke passes with a 115-tool inventory. Generated VPX and MCP tests apply a two-operation portable set, verify receipt/readback and unchanged source, refuse missing confirmation, wrong IDs, repeated publication and stale candidates, and apply an inverse back to the original script/property values. Recovering a candidate does not imply runtime/gameplay certification.
+
+### R19 progress — common-base conflict analysis
+
+`vpx_merge_analyze` accepts two R17 change sets and one base path. It independently revalidates both complete plans against the same source fingerprint and path before classifying operations. Identical plans are deduplicated; differing values for the same scalar property and overlapping script ranges are conflicts; disjoint edits are not called merge-safe until combined validation succeeds. For supported script and scalar property sets it returns a deterministic combined plan ID when the existing batch validator accepts the candidate. Disjoint script fragments are identified but still require a later merge-execution step. Structural, media, reference, collection and other unsupported operations require manual review; this report never applies changes.
+
+**Validation:** `cargo test --locked` passes (156 passed, 3 ignored), `cargo build --release --locked` passes, four Python regression tests pass, and the VPXTool-backed smoke passes with a 116-tool inventory. Generated VPX and MCP tests cover order-independent compatible scalar contributions, exact duplicate deduplication, divergent same-target values, overlapping and disjoint script edits, stale common-base refusal, author-profile visibility, and preservation of source hashes.
+
+### R20 progress — conservative merge and candidate verification
+
+`vpx_merge_plan` binds both parent change-set IDs and the merged portable change set in a deterministic merge envelope. It deduplicates identical operations, combines disjoint supported script edits into one bounded unique fragment, and reruns the batch planner for target conflicts, dependencies and coupled table values. Unsupported operations, overlapping scripts, oversized/ambiguous spans and failed validation are refused. `vpx_merge_validate` rechecks the envelope and current base.
+
+`vpx_merge_apply` requires the exact merge ID, explicit confirmation and the same opt-in, single-use no-clobber transaction engine as R18. `vpx_merge_validate_candidate` rebuilds the merged candidate in private staging, verifies its MAC and compares exact output fingerprints to the published candidate. It reports mismatches and never repairs files. No source overwrite path was added.
+
+**Validation:** `cargo test --locked` passes (156 passed, 3 ignored), `cargo build --release --locked` passes, four Python regression tests pass, and the VPXTool-backed smoke passes with a 120-tool inventory. Generated tests and MCP smoke exercise duplicate deduplication, disjoint script composition, explicit conflict refusal, merge-ID rejection, apply receipts, source preservation, private candidate rebuilding, MAC verification and exact output matching. A deliberately modified candidate is reported as differing; no automatic repair occurs.
+
+### R21 progress — project-wide checks and CI reports
+
+`vpx_project_check` is read-only and returns a versioned JSON result with deterministic Markdown. It inventories the complete manifest source tree, reports absent artifacts explicitly, and for an available build captures its fingerprint, native format version, MAC verification, aggregate static reference-resolution counts, and script-audit severity counts. It reports unresolved/ambiguous references and script errors without executing table code; the schema and Markdown explicitly state that runtime behavior is untested. The `project` tool profile, smoke inventory, tool reference, capability summary and project engineering guide now include this check.
+
+**Validation:** `cargo test --locked` passes (159 passed, 3 ignored), `cargo build --release --locked` passes, four Python regression tests and smoke-harness syntax validation pass, and the VPXTool-backed release MCP smoke passes with a 121-tool inventory. Generated-project tests cover incomplete/missing artifacts, deterministic Markdown, valid native build/MAC checks, static coverage counters, invalid build reporting, source stability and unchanged inputs. The smoke verifies project-profile exposure and the schema-versioned report. The output is read-only and records that no runtime test occurred.
+
+### R22 progress — object coverage, dependency-safe editing and group transforms
+
+`vpx_plan_group_transform` now previews a common-pivot 2D translation, rotation or scaling over 2–8 explicitly selected wall, ramp or rubber shapes. It validates exact source and item identities, refuses locked, duplicate/ambiguous, part-grouped and unsupported layouts, and emits a normal private-simulated authoring-sequence plan. Batch authoring already supports multi-item property edits; a new generated-table regression changes two GI light intensities while proving both colors, an unrelated flipper record and the source remain unchanged. Other object layouts, 3D transforms, and broader group/selection operations remain follow-up scope.
+
+**Validation:** `cargo test --locked` passes (163 passed, 3 ignored), `cargo build --release --locked` passes, four Python regressions and smoke-harness syntax validation pass, and the VPXTool-backed release MCP smoke passes with a 122-tool inventory. Focused group-transform tests cover reviewed translation/application, shared-pivot rotation/scaling, stale/ambiguous refusal, exact unselected-stream preservation and unchanged source. The grouped GI intensity preservation test proves colors, unrelated item streams and the source remain unchanged. Smoke validation also covers tool-profile exposure and rejects hidden calls. Broader typed/lifecycle coverage and unsupported geometry remain follow-up work.
+
+### R23 progress — performance audits and optimization previews
+
+`vpx_audit_performance` now aggregates source-bound static primitive mesh metrics with embedded image and sound payload sizes. It reports a conservative RGBA32 estimate, an integer-PCM WAV duration only when every sound is recognized, explicit mesh coverage, and the assumptions that prevent these static figures from implying runtime memory or FPS. Existing exact mesh optimization previews remain read-only and preserve triangle-corner attributes; no automatic optimization or deletion is introduced.
+
+**Validation:** `cargo test --locked` passes (164 passed, 3 ignored), `cargo build --release --locked` passes, seven Python regression tests and smoke-harness compilation pass, and the VPXTool-backed release MCP smoke passes with a 123-tool inventory. Generated-table and protocol tests cover empty-report shape, source binding, stale revision refusal, and unchanged input. The report labels estimates and explicitly disclaims measured runtime memory and FPS.
+
+### R24 progress — physics analysis followed by lighting and visual comparison
+
+The existing typed object-field comparisons expose selected physics, geometry, rendering, flags and references for a uniquely named item; global table physics settings and physics materials are independently readable. `vpx_compare_coverage` retains exact native stream and named-object changes while an optional selected-field comparison reports stored physics or lighting differences. `vpx_compare_screenshots` compares rooted PNG/JPEG captures only when caller-supplied camera/render/lighting metadata and dimensions match; it reports exact pixel metrics and does not infer perceptual or gameplay equivalence.
+
+**Validation:** `cargo test --locked` passed (167 passed, 3 ignored), `cargo build --release --locked` passed, seven Python regression tests passed, and the VPXTool-backed release MCP smoke passed with a 124-tool inventory. Focused tests cover changed light intensity/color, identical and changed pixels, metadata and dimension mismatches, rooted-path refusal and bounded decoding. The screenshot smoke confirms the real MCP route and unchanged inputs.
+
+### R25 progress — read-only cabinet and dependency diagnostics
+
+The `cabinet` profile exposes read-only ROM, stored-reference, lexical script-dependency, event-handler and consistency evidence. `vpx_audit_cabinet_dependencies` identifies static hints for DOF, B2S, PinMAME, FlexDMD/UltraDMD, external scripts and dynamic code, and checks known component candidates under optional `VPX_CABINET_INSTALL_A_ROOT` and `VPX_CABINET_INSTALL_B_ROOT`. It reports supporting script lines and relative candidate paths; dynamic paths remain uncertain and missing known candidates are not proof of absence.
+
+**Validation:** `cargo test --locked` passes (168 passed, 3 ignored), `cargo build --release --locked` passes, seven Python regression tests and harness compilation pass, `git diff --check` passes, and the VPXTool-backed release MCP smoke passes with a 125-tool inventory. A focused Rust test compares known candidate paths under two configured installation roots without reading or changing external files. Runtime execution was not attempted.
+
+### R26 status — runtime controller deferred
+
+The optional runtime controller is not implemented, and the `runtime` profile remains unavailable. A bounded subprocess timeout and process termination alone do not isolate VPX table scripts or dependencies from the host. This repository's safe-execution policy excludes arbitrary shell and runtime VBScript execution, so a controller must wait for a supported OS-level sandbox/containment design with testable resource limits, cancellation and process-tree cleanup; no supplied table was launched.
 
 ## Current baseline
 

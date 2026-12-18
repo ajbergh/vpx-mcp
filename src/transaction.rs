@@ -1,7 +1,7 @@
 //! Persistent, local-only operator approvals. Not authentication, not MCP IPC.
 //! Claim markers are intentionally never reused; interrupted work fails closed.
 use anyhow::{Context, Result, bail};
-use crate::{table_reference, modern_material, typed_property, material_create, reference_edit, asset_create, apply_asset_create, item_remove, apply_item, item_create, apply_batch, batch_plan, apply_table, table_plan, apply_plan, apply_property, apply_asset, asset_plan, property_plan, change_plan::{self, Fingerprint, Plan}, workspace::Workspace};
+use crate::{table_reference, modern_material, typed_property, material_create, reference_edit, asset_create, apply_asset_create, item_remove, apply_item, item_create, apply_batch, batch_plan, apply_table, table_plan, apply_plan, apply_property, apply_asset, asset_plan, property_plan, change_plan::{self, Fingerprint, Plan}, workspace::Workspace, changeset};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{env, ffi::{OsStr, OsString}, fs::{self, File, OpenOptions}, io::{Read, Write},
     path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
@@ -152,8 +152,8 @@ struct Inspection {
     advisory: String,
 }
 
-#[derive(Debug, Serialize)]
-struct Status {
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub(crate) struct Status {
     schema_version: u32,
     transaction_id: String,
     plan_id: String,
@@ -251,6 +251,43 @@ fn approve_with_assets(source_root: &Path, output_root: &Path, name: &str, plan:
     persist_json(temp.path(), "approval.json", &approval)?;
     let _ = temp.keep();
     Ok(status_value(&approval, "approved", None))
+}
+
+pub(crate) fn apply_changeset(
+    source_root: &Path,
+    output_root: &Path,
+    relative: &str,
+    name: &str,
+    changeset: &changeset::ChangeSet,
+    expected_id: &str,
+    confirm_apply: bool,
+    ttl: u64,
+) -> Result<Status> {
+    if !confirm_apply {
+        bail!("Change-set application requires confirm_apply=true");
+    }
+    if expected_id != changeset.changeset_id {
+        bail!("Expected change-set ID does not match the supplied envelope");
+    }
+    changeset::inspect(changeset)?;
+    if changeset.plan.source_path != relative {
+        bail!("Change set targets a different table path");
+    }
+
+    let source_root = dunce::canonicalize(source_root)?;
+    let source = Workspace::new(&source_root)?.resolve(relative)?;
+    changeset::validate(&source, relative, changeset)?;
+    let configured = batch_plan::configured_assets(&changeset.plan.operations)?;
+    let approved = approve_with_assets(
+        &source_root,
+        output_root,
+        name,
+        ReviewedPlan::Batch(changeset.plan.clone()),
+        ttl,
+        configured.as_deref(),
+    )?;
+    let (directory, approval) = load(&source_root, output_root, &approved.transaction_id)?;
+    apply_with_assets(&directory, &approval, configured.as_deref())
 }
 
 fn load(source_root: &Path, output_root: &Path, id: &str) -> Result<(PathBuf, Approval)> {
@@ -566,6 +603,68 @@ mod tests {
         assert_eq!(discard(&dir, &a)?.status, "discarded");
         assert!(apply_transaction(&dir, &a).is_err());
         assert!(!output.path().join("discard.vpx").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn changeset_application_revalidates_publishes_once_and_preserves_source() -> Result<()> {
+        let source = tempfile::tempdir()?;
+        let output = tempfile::tempdir()?;
+        let path = source.path().join("source.vpx");
+        fixture(source.path())?;
+        let mut table = vpx::read(&path)?;
+        table.gamedata.friction = 0.3;
+        vpx::write(&path, &table)?;
+        let before = change_plan::fingerprint(&path)?;
+        let script = change_plan::plan(&path, "source.vpx", &Edit {
+            expected_source_sha256: before.sha256.clone(),
+            old_text: "Value = 1".into(),
+            new_text: "Value = 2".into(),
+        })?;
+        let table_property = table_plan::plan(
+            &path,
+            "source.vpx",
+            &table_plan::Edit {
+                expected_source_sha256: before.sha256.clone(),
+                property: table_plan::Property::Friction,
+                expected_value: 0.3,
+                new_value: 0.4,
+            },
+        )?;
+        let plan = batch_plan::plan(
+            &path,
+            "source.vpx",
+            &[
+                batch_plan::Operation::Script(script),
+                batch_plan::Operation::TableProperty(table_property),
+            ],
+        )?;
+        let changeset = changeset::create(&path, "source.vpx", "Reviewed update".into(), plan)?;
+
+        assert!(apply_changeset(
+            source.path(), output.path(), "source.vpx", "copy.vpx",
+            &changeset, &changeset.changeset_id, false, 60,
+        ).is_err());
+        assert!(apply_changeset(
+            source.path(), output.path(), "source.vpx", "copy.vpx",
+            &changeset, "0".repeat(64).as_str(), true, 60,
+        ).is_err());
+
+        let published = apply_changeset(
+            source.path(), output.path(), "source.vpx", "copy.vpx",
+            &changeset, &changeset.changeset_id, true, 60,
+        )?;
+        assert_eq!(published.status, "published");
+        assert_eq!(change_plan::fingerprint(&path)?, before);
+        assert!(output.path().join("copy.vpx").is_file());
+        let (directory, approval) = load(source.path(), output.path(), &published.transaction_id)?;
+        let evidence = inspect(&directory, &approval)?;
+        assert_eq!(evidence.batch_matches_plan, Some(true));
+        assert_eq!(evidence.matches_recorded_receipt, Some(true));
+        assert!(apply_changeset(
+            source.path(), output.path(), "source.vpx", "copy.vpx",
+            &changeset, &changeset.changeset_id, true, 60,
+        ).is_err());
         Ok(())
     }
 
