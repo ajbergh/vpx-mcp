@@ -40,6 +40,8 @@ cd vpx-mcp
 cargo build --release --locked
 ```
 
+On Windows, you can run `scripts\build.bat` instead; it builds the release executable at `target\release\vpx-mcp.exe`.
+
 The executable is `target/release/vpx-mcp.exe` on Windows and `target/release/vpx-mcp` elsewhere.
 
 Install the VPXTool revision used by CI if you do not already have a compatible binary:
