@@ -1,5 +1,52 @@
 # Engineering roadmap
 
+## Release plan through 1.0
+
+**Next action:** establish real-table preservation, performance and client evidence before expanding write support. Then build a reproducible project workflow, explain editor changes, exchange reviewed changes and merge independent contributions safely.
+
+See the [table engineering plan](TABLE_ENGINEERING.md) for proposed tool contracts, profiles, project manifest, change-set example, merge rules, community workflow and acceptance tests. [Current capabilities](CAPABILITIES.md) and [tool reference](TOOL_REFERENCE.md) describe implemented behavior.
+
+| Target | Outcome required to advance |
+| --- | --- |
+| 0.1.0-beta.1 | [PR #8](https://github.com/ajbergh/vpx-mcp/pull/8) tracks Windows beta preparation. Verify packaged smoke, dependencies, notices, SBOM, checksums and publication approval separately. |
+| 0.1.0-beta.2 | Close evidence gaps 13–15 below. Verify recovery, client discovery and compatibility. |
+| 0.2.0 | Extract, assemble and validate a pinned project without unexplained data loss. |
+| 0.3.0 | Review an editor save, exchange typed changes and build a conflict-checked candidate from a common base. |
+| 0.4.0 | Expand typed object lifecycles, geometry and group edits with preservation tests. |
+| 0.5.0 | Rank optimization candidates and distinguish estimated savings from measurements. |
+| 0.6.0 | Compare physics, geometry and community framework integration with evidence. |
+| 0.7.0 | Review GI, flashers, materials and visual changes across display modes. |
+| 0.8.0 | Diagnose cabinet, VR, ROM, display and script dependencies without altering installations. |
+| 0.9.0 | Validate trusted candidates with an optional isolated runtime controller. |
+| 1.0.0 | Meet the [stable release checklist](TABLE_ENGINEERING.md#10--release-decision) including 25+ authorized tables and documented support boundaries. |
+
+## Implementation queue
+
+These are proposed work packages in review order. IDs preserve the original sequencing without reserving GitHub PR numbers. P0 covers prerequisites for collaboration, P1 expands safe editing and reporting, and P2 covers integrations. Split changes when separate validation is useful.
+
+| ID | Priority | Deliverable |
+| --- | --- | --- |
+| R09 | P0 | Roadmap, architecture decisions and profile design. Implement and test profile filtering separately. |
+| R10 | P0 | Authorized real-table harness, preservation checks and measured benchmarks |
+| R11 | P0 | Environment diagnostics, installation checks and native MCP client tests |
+| R12 | P0 | Versioned manifest, project discovery and workspace boundaries |
+| R13 | P0 | Staged extraction and no-clobber assembly |
+| R14 | P0 | Round-trip comparison and preservation reports |
+| R15 | P0 | Consolidated semantic comparison with explicit coverage gaps |
+| R16 | P0 | VPX Editor import preview, scope detection and incidental change review |
+| R17 | P0 | Portable change-set schema, generation and validation |
+| R18 | P0 | Reviewed application, verified reversal and recovery |
+| R19 | P1 | Three-way conflict analysis using a common base |
+| R20 | P1 | Conservative merge execution and independent candidate validation |
+| R21 | P1 | Project-wide checks and versioned JSON and Markdown CI reports |
+| R22 | P1 | Object coverage, dependency-safe editing and group transforms |
+| R23 | P1 | Performance audits and optimization previews |
+| R24 | P1 | Physics analysis followed by lighting and visual comparison |
+| R25 | P2 | Read-only cabinet and dependency diagnostics |
+| R26 | P2 | Optional runtime controller prototype and failure tests |
+
+For each increment, record tested revisions, evidence, unsupported cases and follow-up work here. Keep the existing beta release gates and the validation requirements below. Proposed releases and tool names are subject to change.
+
 ## Current baseline
 
 VPX MCP is an independent, general-purpose Rust MCP server for Visual Pinball inspection and authoring. It is not tied to a particular table generator or asset-extraction workflow.
