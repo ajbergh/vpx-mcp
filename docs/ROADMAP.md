@@ -2,7 +2,7 @@
 
 ## Release plan through 1.0
 
-**Current milestone:** GT-01–06 and CI-01–04 are implemented in MCP. The focused GT-07/CI-05/CI-06 increment adds a sanitized executable evidence report, strict versioned manual-only compatibility rules, and a tested matrix that separates player build/platform from saved layout. Final locked validation and hosted PR checks are tracked below. [Compatibility matrix](COMPATIBILITY_MATRIX.md) · [Compatibility evidence](COMPATIBILITY_EVIDENCE.json) · [Pipeline scope](GITHUB_PIPELINE.md#project-integrity-and-deployment)
+**Current milestone:** GT-01–07 and CI-01–06 are implemented in MCP. The focused GT-07/CI-05/CI-06 increment adds a sanitized executable evidence report, strict versioned manual-only compatibility rules, and a tested matrix that separates player build/platform from saved layout. Remaining compatibility and release evidence is tracked below. [Compatibility matrix](COMPATIBILITY_MATRIX.md) · [Compatibility evidence](COMPATIBILITY_EVIDENCE.json) · [Pipeline scope](GITHUB_PIPELINE.md#project-integrity-and-deployment)
 
 Close the outstanding Table Engineering evidence and release gates below before making a 1.0 decision. R26 remains deferred until a supported OS-level isolation boundary and resource/cleanup controls are available and verified; the current local process wrapper is not sufficient to safely execute table code.
 
@@ -10,7 +10,7 @@ See the [table engineering plan](TABLE_ENGINEERING.md) for proposed tool contrac
 
 | Target | Outcome required to advance |
 | --- | --- |
-| 0.1.0-beta.1 | [PR #8](https://github.com/ajbergh/vpx-mcp/pull/8) tracks Windows beta preparation. Verify packaged smoke, dependencies, notices, SBOM, checksums and publication approval separately. |
+| 0.1.0-beta.1 | Release engineering was merged in [PR #8](https://github.com/ajbergh/vpx-mcp/pull/8); publication remains pending. Verify packaged smoke, dependencies, notices, SBOM, checksums and publication approval separately. |
 | 0.1.0-beta.2 | Close evidence gaps 13–15 below. Verify recovery, client discovery and compatibility. |
 | 0.2.0 | Extract, assemble and validate a pinned project without unexplained data loss. |
 | 0.3.0 | Review an editor save, exchange typed changes and build a conflict-checked candidate from a common base. |
@@ -45,12 +45,15 @@ structural results, and companion revisions. Locked Rust validation passed
 (208 tests, 3 ignored), Python discovery passed (12 tests), actionlint passed,
 and release plus companion smoke passed. The explicit 2051 and 7328 profiles
 were exercised statically on generated 1072; player execution/gameplay was not
-run. The Windows hosted workflow passed on PR #14 head `e635e423d15eca7a01b0e6b32aece93ec87ba23a`
-([run 50530536243](https://github.com/ajbergh/vpx-mcp/actions/runs/50530536243)).
-The PR remains open for review. See
-[COMPATIBILITY_EVIDENCE.json](COMPATIBILITY_EVIDENCE.json) and the
-[coverage boundaries](COMPATIBILITY_MATRIX.md); check the PR for subsequent
-documentation-only head checks.
+run. The Windows hosted workflow passed on PR #14 head
+`64eaf669da01e33f14de4453bfa4327353de499e`
+([run 50531565600](https://github.com/ajbergh/vpx-mcp/actions/runs/50531565600)).
+That PR was squash-merged as
+[efe2bc8](https://github.com/ajbergh/vpx-mcp/commit/efe2bc8aad3adeeaf83faeb6c1aa73f200f3fd69);
+the post-merge Windows workflow passed at
+[run 50532652545](https://github.com/ajbergh/vpx-mcp/actions/runs/50532652545).
+See [COMPATIBILITY_EVIDENCE.json](COMPATIBILITY_EVIDENCE.json) and the
+[coverage boundaries](COMPATIBILITY_MATRIX.md).
 
 ## Implementation queue
 
@@ -95,7 +98,7 @@ The authorized-table inspection and copy-edit harnesses write schema-version-2 r
 
 The standalone `--doctor` command works without initializing the MCP server and emits schema-versioned JSON with stable codes, recovery guidance, and no configured filesystem paths or raw command output. It validates the table root, tool-profile configuration, and VPXTool's fixed version command; optional source-write/backup readiness is reported separately from server readiness. An unrecognized but successful VPXTool version response is surfaced as a warning rather than a false failure. Diagnostics never enumerate tables, alter files, or launch Visual Pinball.
 
-**Validation at the R11 increment:** `cargo test --locked` passed (139 passed, 3 ignored), `cargo build --release --locked` passed, Python regression tests passed (4 tests), Python syntax validation passed, and the doctor smoke passed against the release executable. The smoke covers startup-independent invocation, missing/invalid settings, path redaction, source-write readiness, and argument rejection. At that time, native MCP client setups and the VPXTool-backed table smoke were deferred; current Codex CLI discovery/version/list/summary results and VPXTool evidence are recorded under REL-05 and Latest implementation validation.
+**Validation at the R11 increment:** `cargo test --locked` passed (139 passed, 3 ignored), `cargo build --release --locked` passed, Python regression tests passed (4 tests), Python syntax validation passed, and the doctor smoke passed against the release executable. The smoke covers startup-independent invocation, missing/invalid settings, path redaction, source-write readiness, and argument rejection. At that time, native MCP client setups and the VPXTool-backed table smoke were deferred; current Codex CLI discovery/version/list/summary results and VPXTool evidence are recorded under REL-05 and the GT-07/CI-05–06 implementation evidence above.
 
 ### R12 progress — versioned project manifests and boundaries
 
@@ -207,7 +210,7 @@ These are evidence, compatibility and distribution deliverables in addition to t
 | 0.3-0.7; remaining capability boundaries | Track unsupported extension work separately; preserve explicit manual-review and no-equivalence limits. | R22–R24 are complete for the supported P1 scope documented above. Remaining items are broader typed/lifecycle coverage, automatic quality judgments or renderer validation, cabinet/VR presets and other future proposal areas. These are not open P1 capabilities; unsupported layouts, dynamic dependencies and runtime/visual guarantees remain outside scope. |
 | 0.8; cabinet evidence | Compare a working VPX 10.8 installation with a clean 10.9 installation and a deliberately missing dependency; retain uncertainty for dynamic paths. | Synthetic configured-root candidate tests pass; the specified real-install comparison is outstanding. |
 
-### Latest implementation validation
+### Earlier implementation validation — PR #10
 
 - [PR #10](https://github.com/ajbergh/vpx-mcp/pull/10) was squash-merged as [363419b](https://github.com/ajbergh/vpx-mcp/commit/363419b489b2bd58be83d51e8259f3359f4e381c). Its [Windows CI run 50507303416](https://github.com/ajbergh/vpx-mcp/actions/runs/50507303416) passed workflow lint, regression harness tests, locked Rust tests, release build, checksummed VPXTool 0.40.6 setup and protocol smoke on the PR head. This is not release-workflow or Linux/macOS validation.
 - `cargo test --locked`: 193 passed, 0 failed, 3 ignored. Coverage includes bounded image/audio structural observations, schema-v4 primitive/flasher rendering inventory and grouped unresolved stored image/material links, schema-v3 performance resource profiles, static lighting/physics reports, ranked mesh-preview candidates, field-diff domain summaries, conservative group transformations for shaped playfield lights, supported flashers, canonical invisible polygon triggers and center-only translate/rotate/scale/align operations, trigger center-coupling refusal, and existing preservation/refusal cases.
@@ -237,7 +240,7 @@ These are evidence, compatibility and distribution deliverables in addition to t
 
 VPX MCP is an independent, general-purpose Rust MCP server for Visual Pinball inspection and authoring. It is not tied to a particular table generator or asset-extraction workflow.
 
-PR #10 was squash-merged into main at [363419b](https://github.com/ajbergh/vpx-mcp/commit/363419b489b2bd58be83d51e8259f3359f4e381c) after its Windows CI passed. Check [Actions](https://github.com/ajbergh/vpx-mcp/actions) for post-merge and current revision status. The earlier PR #5 cross-platform baseline is recorded in [history/ROADMAP-PR1-5.md](history/ROADMAP-PR1-5.md).
+PR #14 was squash-merged into main at [efe2bc8](https://github.com/ajbergh/vpx-mcp/commit/efe2bc8aad3adeeaf83faeb6c1aa73f200f3fd69) after its Windows PR-head workflow passed. The [post-merge Windows workflow](https://github.com/ajbergh/vpx-mcp/actions/runs/50532652545) also passed. The earlier PR #5 cross-platform baseline is recorded in [history/ROADMAP-PR1-5.md](history/ROADMAP-PR1-5.md).
 
 | Milestone | Delivered baseline |
 | --- | --- |

@@ -1,6 +1,6 @@
 # VPX MCP documentation
 
-This documentation describes the current implementation on main, including the table-analysis and authoring work merged in [PR #10](https://github.com/ajbergh/vpx-mcp/pull/10). The public tool schemas exposed by MCP and the Rust implementation are authoritative when details change. See the [roadmap](ROADMAP.md) for outstanding release and compatibility evidence.
+This documentation describes the current implementation on main, including the compatibility rules and tested evidence merged in [PR #14](https://github.com/ajbergh/vpx-mcp/pull/14). The public tool schemas exposed by MCP and the Rust implementation are authoritative when details change. See the [roadmap](ROADMAP.md) for outstanding release and compatibility evidence.
 
 ## Choose your workflow
 

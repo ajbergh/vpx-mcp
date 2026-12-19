@@ -19,7 +19,7 @@ Follow the [compatibility engineering plan](COMPATIBILITY.md) and [pipeline acce
 
 Test the same candidate in two environments, one with a folder override and one without. The binary fingerprint must match, deployment evidence must differ, and analysis must identify the bytes used. Rehearse an inaccessible search root, different case, a table rename and a rule disabled on one side. No skipped comparison may be labeled resolved.
 
-CI-05 now provides a strict data-only rule catalog and reviewed source schema, validated at startup and in Rust tests. Its detector registry is empty: rules are manual regression prompts until CI-07–08 implement and register detectors. The [coverage matrix](COMPATIBILITY_MATRIX.md) keeps explicit player profiles separate from saved VPX formats.
+GT-07 and CI-05–06 now publish [sanitized executable evidence](COMPATIBILITY_EVIDENCE.json), a strict data-only [rule catalog](../data/compatibility-rules-v1.json) with its [schema](../schemas/compatibility-rules-v1.schema.json), and a tested [coverage matrix](COMPATIBILITY_MATRIX.md). The matrix keeps explicit player builds and platforms separate from saved VPX layouts. The detector registry is empty: rules remain manual regression prompts until CI-07–08 implement and register detectors; generated structural checks do not claim player execution or gameplay.
 
 ## What success looks like
 

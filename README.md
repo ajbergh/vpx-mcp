@@ -33,7 +33,7 @@ Group transforms also support canonical invisible polygon triggers and update th
 
 ## Public beta
 
-The first public prerelease, `v0.1.0-beta.1`, is being prepared. When published, download the Windows x64 archive from [GitHub Releases](https://github.com/ajbergh/vpx-mcp/releases), verify its SHA-256 and follow the [beta installation guide](docs/BETA_INSTALL.md). VPXTool is installed separately. Source writes are experimental; use trusted disposable copies and leave writes disabled initially. Generated CI fixtures do not certify gameplay or universal table compatibility.
+Release engineering for the first public prerelease, `v0.1.0-beta.1`, was merged in [PR #8](https://github.com/ajbergh/vpx-mcp/pull/8), but the release has not been published. When available, download the Windows x64 archive from [GitHub Releases](https://github.com/ajbergh/vpx-mcp/releases), verify its SHA-256 and follow the [beta installation guide](docs/BETA_INSTALL.md). VPXTool is installed separately. Source writes are experimental; use trusted disposable copies and leave writes disabled initially. Generated CI fixtures do not certify gameplay or universal table compatibility.
 
 ## Quick start
 
@@ -108,7 +108,7 @@ See also the [documentation index](docs/README.md) and the checked-in [client co
 
 ## Current status and limitations
 
-The PR #5 head passed Windows, Linux and macOS CI before squash merge; [workflow 50138835280](https://github.com/ajbergh/vpx-mcp/actions/runs/50138835280) is the verified baseline. The [Actions tab](https://github.com/ajbergh/vpx-mcp/actions) shows current per-revision results. Build from source; this guide does not assume a published release binary.
+The latest compatibility increment was squash-merged in [PR #14](https://github.com/ajbergh/vpx-mcp/pull/14) as [efe2bc8](https://github.com/ajbergh/vpx-mcp/commit/efe2bc8aad3adeeaf83faeb6c1aa73f200f3fd69). Its final PR-head Windows workflow passed at [run 50531565600](https://github.com/ajbergh/vpx-mcp/actions/runs/50531565600), and the post-merge main workflow passed at [run 50532652545](https://github.com/ajbergh/vpx-mcp/actions/runs/50532652545). Linux and macOS runners are currently disabled, so Windows CI does not validate those platforms. Build from source; this guide does not assume a published release binary.
 
 Authoring is deliberately limited to supported native records and formats (principally 1072 and 1080). Removing or duplicating objects and changing collections has conservative dependency restrictions; dependency-cascading renaming and non-tail deletion are not implemented. Static validation is not runtime or gameplay certification. The initial [compatibility matrix](docs/COMPATIBILITY_MATRIX.md) covers generated 1072/1080 structural checks and explicit 2051/7328 static profiles; 1081–1089 and newer layouts, the 25-table evidence target and representative-table performance remain open release gates. Read-only and copy-only regressions currently cover three supplied VPX 10.9 examples. Use trusted files, isolated working copies and your own local backups.
 
