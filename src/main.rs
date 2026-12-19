@@ -20,6 +20,7 @@ mod catalog_remove;
 mod change_plan;
 mod changeset;
 mod collection_edit;
+mod compatibility_rules;
 mod consistency;
 mod coverage_diff;
 mod doctor;
@@ -109,6 +110,7 @@ async fn main() -> Result<()> {
         }
         anyhow::bail!("Unexpected command-line argument");
     }
+    compatibility_rules::validate_bundled()?;
     // stdout is exclusively MCP transport. Never inherit CLI stdout or stderr.
     let server = VpxServer::from_env()?;
     let service = server.serve(stdio()).await?;

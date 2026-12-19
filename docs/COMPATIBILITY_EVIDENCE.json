@@ -1,0 +1,293 @@
+{
+  "schema_version": 1,
+  "generated_on": "2026-12-19",
+  "tested_source_revision": "17c87492192a4135c5b4f650e40d1eca3c8071b7",
+  "platform": {
+    "os": "windows",
+    "architecture": "x86_64"
+  },
+  "mcp": {
+    "version": "0.1.0-beta.1",
+    "executable_role": "workspace release executable",
+    "executable_sha256": "4a3a978ee9235584959477baf031f38a5b85a66f89a37faa86f46e52465fe74d",
+    "tool_profile": "full; VPX_TOOL_PROFILES unset",
+    "tool_count": 132,
+    "tool_names": [
+      "vpx_analyze_event_handlers",
+      "vpx_analyze_lighting",
+      "vpx_analyze_physics",
+      "vpx_analyze_script_dependencies",
+      "vpx_apply_source_edit",
+      "vpx_audit_assets",
+      "vpx_audit_cabinet_dependencies",
+      "vpx_audit_meshes",
+      "vpx_audit_performance",
+      "vpx_audit_structured",
+      "vpx_audit_table",
+      "vpx_audit_table_consistency",
+      "vpx_audit_timers",
+      "vpx_changeset_apply",
+      "vpx_changeset_create",
+      "vpx_changeset_inspect",
+      "vpx_changeset_reverse",
+      "vpx_changeset_validate",
+      "vpx_collection_catalog",
+      "vpx_compare_assets",
+      "vpx_compare_coverage",
+      "vpx_compare_native",
+      "vpx_compare_object_fields",
+      "vpx_compare_objects",
+      "vpx_compare_screenshots",
+      "vpx_compare_tables",
+      "vpx_create_table",
+      "vpx_find_asset_references",
+      "vpx_find_game_items",
+      "vpx_find_missing_references",
+      "vpx_find_script_references",
+      "vpx_get_collection_members",
+      "vpx_get_control_points",
+      "vpx_get_dependency_graph",
+      "vpx_get_editable_properties",
+      "vpx_get_game_data",
+      "vpx_get_game_item",
+      "vpx_get_object_properties",
+      "vpx_get_primitive_mesh",
+      "vpx_get_primitive_obj_page",
+      "vpx_get_rom_name",
+      "vpx_get_script",
+      "vpx_get_table_fingerprint",
+      "vpx_get_table_info",
+      "vpx_get_table_settings",
+      "vpx_get_unified_dependency_graph",
+      "vpx_get_write_capabilities",
+      "vpx_image_catalog",
+      "vpx_inspect_backup",
+      "vpx_inspect_mesh_asset",
+      "vpx_inspect_replacement_asset",
+      "vpx_list_backups",
+      "vpx_list_collections",
+      "vpx_list_contents",
+      "vpx_list_game_items",
+      "vpx_list_images",
+      "vpx_list_materials",
+      "vpx_list_script_functions",
+      "vpx_list_sounds",
+      "vpx_list_tables",
+      "vpx_material_catalog",
+      "vpx_merge_analyze",
+      "vpx_merge_apply",
+      "vpx_merge_plan",
+      "vpx_merge_validate",
+      "vpx_merge_validate_candidate",
+      "vpx_optimize_preview",
+      "vpx_physics_material_catalog",
+      "vpx_plan_assign_reference",
+      "vpx_plan_authoring_sequence",
+      "vpx_plan_batch",
+      "vpx_plan_collection_edit",
+      "vpx_plan_control_point_edit",
+      "vpx_plan_control_point_topology",
+      "vpx_plan_create_game_item",
+      "vpx_plan_create_geometry",
+      "vpx_plan_create_material",
+      "vpx_plan_duplicate_game_item",
+      "vpx_plan_full_script",
+      "vpx_plan_group_transform",
+      "vpx_plan_image_replacement",
+      "vpx_plan_insert_asset",
+      "vpx_plan_modern_material_edit",
+      "vpx_plan_primitive_mesh",
+      "vpx_plan_property_edit",
+      "vpx_plan_remove_asset",
+      "vpx_plan_remove_catalog_entry",
+      "vpx_plan_remove_game_item",
+      "vpx_plan_rename_game_item",
+      "vpx_plan_script_edit",
+      "vpx_plan_sound_replacement",
+      "vpx_plan_table_property_edit",
+      "vpx_plan_table_reference_edit",
+      "vpx_plan_typed_property_edit",
+      "vpx_preview_mesh_optimization",
+      "vpx_project_assemble",
+      "vpx_project_check",
+      "vpx_project_deployment_status",
+      "vpx_project_discover",
+      "vpx_project_extract",
+      "vpx_project_init",
+      "vpx_project_open",
+      "vpx_project_review_editor_save",
+      "vpx_project_roundtrip",
+      "vpx_read_script_page",
+      "vpx_resolve_active_script",
+      "vpx_restore_backup",
+      "vpx_search_script",
+      "vpx_sound_catalog",
+      "vpx_table_summary",
+      "vpx_validate_asset_plan",
+      "vpx_validate_authoring_sequence",
+      "vpx_validate_batch_plan",
+      "vpx_validate_change_plan",
+      "vpx_validate_collection_plan",
+      "vpx_validate_control_point_plan",
+      "vpx_validate_game_item_plan",
+      "vpx_validate_insert_asset_plan",
+      "vpx_validate_material_plan",
+      "vpx_validate_modern_material_plan",
+      "vpx_validate_primitive_mesh_plan",
+      "vpx_validate_property_plan",
+      "vpx_validate_reference_plan",
+      "vpx_validate_remove_asset_plan",
+      "vpx_validate_remove_catalog_entry_plan",
+      "vpx_validate_remove_game_item_plan",
+      "vpx_validate_rename_game_item_plan",
+      "vpx_validate_table_property_plan",
+      "vpx_validate_table_reference_plan",
+      "vpx_validate_typed_property_plan",
+      "vpx_verify_table",
+      "vpx_version"
+    ]
+  },
+  "vpxtool": {
+    "version": "0.40.6",
+    "executable_sha256": "3ea7abe28f0e67063387ff19efe4fe6ad7fce20b0fd437ee4fdb9e3b9642e6d2"
+  },
+  "companions": {
+    "vpx_table_template_revision": "bf646a045bde545161563a32981365df4e122e52",
+    "vpx_example_table_revision": "37b20ecf81736ba455fe67ad38b0dfea15c7707c"
+  },
+  "fixtures": {
+    "origin": "generated",
+    "layouts": [
+      1072,
+      1080
+    ],
+    "player_script_resolution_fixture_layout": 1072,
+    "private_table_content_included": false
+  },
+  "player_profiles": [
+    {
+      "player": "Visual Pinball 10.8.0 build 2051",
+      "platform": "windows",
+      "profile_selection": "explicit",
+      "static_resolution": "executed on generated 1072 fixture",
+      "player_execution": "not_run"
+    },
+    {
+      "player": "Visual Pinball 10.9 Beta 2 build 7328",
+      "platform": "windows",
+      "profile_selection": "explicit",
+      "static_resolution": "executed on generated 1072 fixture",
+      "player_execution": "not_run"
+    }
+  ],
+  "layout_coverage": [
+    {
+      "saved_format": 1072,
+      "status": "executed",
+      "checks": [
+        "generated VPXTool creation and extraction",
+        "MCP build and native verification",
+        "repeat assembly and preservation comparison",
+        "explicit 2051 and 7328 static script profiles"
+      ]
+    },
+    {
+      "saved_format": 1080,
+      "status": "executed",
+      "checks": [
+        "generated VPXTool assembly",
+        "MCP native and preservation comparison",
+        "repeat assembly"
+      ]
+    },
+    {
+      "saved_format_range": "1081-1089",
+      "status": "incomplete",
+      "reason": "No generated or authorized fixture was exercised."
+    },
+    {
+      "saved_format_range": "1090+",
+      "status": "unsupported_by_this_evidence",
+      "reason": "No generated or authorized fixture was exercised; upstream source review is not fixture evidence."
+    }
+  ],
+  "upstream_source_reviews": [
+    {
+      "project": "rrzz/vpxcompat",
+      "reviewed_revision": "ebb5bde5a8a026a43ce97461bb618e6190c59c45",
+      "current_upstream_head": "ebb5bde5a8a026a43ce97461bb618e6190c59c45"
+    },
+    {
+      "project": "vpinball/vpinball",
+      "player_profile": "10.8.0 build 2051",
+      "reviewed_revision": "28dd6c3c73949379bfb6a55cfeb6a6b89bc99523"
+    },
+    {
+      "project": "vpinball/vpinball",
+      "player_profile": "10.9 Beta 2 build 7328",
+      "reviewed_revision": "01908a0fbcfed59c40bb37f69bade2c36c857fe0"
+    },
+    {
+      "project": "vpinball/vpinball",
+      "reviewed_revision": "c36dd0480e4d424788fe2541d277b2290c147404",
+      "purpose": "current upstream source review"
+    }
+  ],
+  "test_results": [
+    {
+      "check": "cargo fmt --all -- --check",
+      "status": "passed"
+    },
+    {
+      "check": "cargo check --locked",
+      "status": "passed"
+    },
+    {
+      "check": "cargo test --locked",
+      "status": "passed",
+      "passed_tests": 208,
+      "ignored_tests": 3,
+      "failed_tests": 0
+    },
+    {
+      "check": "cargo clippy --locked --all-targets",
+      "status": "passed_with_existing_warnings",
+      "new_validator_warnings": 0
+    },
+    {
+      "check": "cargo build --release --locked",
+      "status": "passed"
+    },
+    {
+      "check": "python -m unittest discover -s tests -p 'test_*.py'",
+      "status": "passed",
+      "passed_tests": 12
+    },
+    {
+      "check": "actionlint -color -shellcheck= -pyflakes=",
+      "status": "passed"
+    },
+    {
+      "check": "python tests/smoke.py",
+      "status": "passed",
+      "tool_count": 132,
+      "generated_layouts": [
+        1072,
+        1080
+      ]
+    },
+    {
+      "check": "python tests/project_pipeline_smoke.py",
+      "status": "passed",
+      "companions": [
+        "vpx-table-template",
+        "vpx-example-table"
+      ]
+    },
+    {
+      "check": "Visual Pinball player execution and gameplay",
+      "status": "not_run",
+      "reason": "Reserved for separately authorized manual validation."
+    }
+  ]
+}
