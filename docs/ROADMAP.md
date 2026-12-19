@@ -2,7 +2,7 @@
 
 ## Release plan through 1.0
 
-**Current milestone:** GT-01–07 and CI-01–06 are implemented in MCP. The focused GT-07/CI-05/CI-06 increment adds a sanitized executable evidence report, strict versioned manual-only compatibility rules, and a tested matrix that separates player build/platform from saved layout. Remaining compatibility and release evidence is tracked below. [Compatibility matrix](COMPATIBILITY_MATRIX.md) · [Compatibility evidence](COMPATIBILITY_EVIDENCE.json) · [Pipeline scope](GITHUB_PIPELINE.md#project-integrity-and-deployment)
+**Current milestone:** GT-01–07 and CI-01–06 are implemented. CI-07 profile comparison and CI-08 source-linked build evidence are partially implemented; automated detectors and CI-14 base/candidate finding diffs remain open. The compatibility matrix separates player build/platform from saved layout. [Compatibility matrix](COMPATIBILITY_MATRIX.md) · [Compatibility evidence](COMPATIBILITY_EVIDENCE.json) · [Pipeline scope](GITHUB_PIPELINE.md#project-integrity-and-deployment)
 
 Close the outstanding Table Engineering evidence and release gates below before making a 1.0 decision. R26 remains deferred until a supported OS-level isolation boundary and resource/cleanup controls are available and verified; the current local process wrapper is not sufficient to safely execute table code.
 
@@ -24,12 +24,12 @@ See the [table engineering plan](TABLE_ENGINEERING.md) for proposed tool contrac
 
 ## Compatibility delivery track
 
-The [VPXCompat adaptation plan](COMPATIBILITY.md) owns the CI-01–24 acceptance criteria. CI-01–06 now have implementation and generated evidence; CI-07–24 remain future engineering tasks. The [GitHub pipeline](GITHUB_PIPELINE.md) owns their integration. Prior R-series completion statuses apply only to their original scope.
+The [VPXCompat adaptation plan](COMPATIBILITY.md) owns the CI-01–24 acceptance criteria. CI-01–06 are implemented with generated evidence; CI-07–08 have an initial explicit-profile evidence evaluator, while detector expansion and CI-14 finding diffs remain open. CI-09–24 remain future engineering tasks. The [GitHub pipeline](GITHUB_PIPELINE.md) owns their integration. Prior R-series completion statuses apply only to their original scope.
 
 | Target window | Work | Exit evidence |
 | --- | --- | --- |
 | Beta 2 / 0.2 | GT-01–07 with CI-01–06 | Same VPX, different sidecar produces distinct deployment evidence. Search order, absent inputs, target builds and layout gaps are tested. |
-| 0.3 | GT-15–19 with CI-07–08 and CI-14 | Clean base/candidate comparison reports newly introduced and existing findings separately. Lost coverage never appears as a fix. |
+| 0.3 | GT-15–19 with CI-07–08 and CI-14 | Complete profile-aware static analysis and clean base/candidate comparison; report new/existing/resolved/unassessed findings separately. Lost coverage never appears as a fix. |
 | 0.4–0.8 | GT-22–34 with CI-09–13 and CI-22–24 | Domain audits, cross-repository fixtures, targeted playtests and reviewed copy remediation. |
 | Independent, optional | CI-15–21 | Private incremental catalog, VPS and community script matching, read-only archives and sanitized exports. Core builds remain offline-capable. |
 | 0.9 / 1.0 | Compatibility evidence and R26 review | Publish supported targets, regression coverage, unresolved cases and manual results. Keep runtime isolation a separate decision. |
@@ -54,6 +54,25 @@ the post-merge Windows workflow passed at
 [run 50532652545](https://github.com/ajbergh/vpx-mcp/actions/runs/50532652545).
 See [COMPATIBILITY_EVIDENCE.json](COMPATIBILITY_EVIDENCE.json) and the
 [coverage boundaries](COMPATIBILITY_MATRIX.md).
+
+### CI-07/08 initial profile-evidence evaluator
+
+`vpx_compare_player_versions` compares 1–8 caller-selected player build and
+platform profiles without reading a VPX file or deriving player identity from
+saved layout. The strict v2 rule catalog binds each build outcome to reviewed
+source revisions: issue-reported affected/unaffected points remain distinct
+from a source-reviewed fix and an unresolved issue change. Unlisted
+build/platform pairs return `unknown`; explicitly disabled rules remain in
+the result with their source evidence. This does not execute detectors,
+identify table-specific candidates, or establish player/gameplay behavior.
+CI-14 base/candidate finding diffs and the wider GT-15–19 headless pipeline
+remain open.
+
+Initial validation on this increment: locked Rust tests passed (212 passed,
+3 ignored), Python discovery passed (12 tests), actionlint passed, the
+VPXTool-backed release MCP smoke passed with 133 tools, and the pinned
+companion smoke passed. Clippy passed with existing warnings; no warnings
+originated in the compatibility evaluator. Player execution was not run.
 
 ## Implementation queue
 

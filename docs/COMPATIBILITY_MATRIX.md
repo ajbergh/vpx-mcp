@@ -14,9 +14,10 @@ only public-safe metadata and generated-fixture results.
 
 | Explicit player profile | Platform | Static profile coverage | Player execution |
 | --- | --- | --- | --- |
-| Visual Pinball 10.8.0, build 2051 | Windows | Explicit profile was exercised in the generated deployment smoke on a 1072 fixture. | Not run. |
-| Visual Pinball 10.9 Beta 2, build 7328 | Windows | Explicit profile was exercised in the generated deployment smoke on a 1072 fixture. | Not run. |
-| Other builds | Windows, Linux, macOS | Source review only where noted in the compatibility rules; no claim of build-wide coverage. | Not run. |
+| Visual Pinball 10.8.0, build 2051 | Windows | Explicit profile was exercised in generated deployment smoke on a 1072 fixture. Compatibility catalog records the WAV issue's reported unaffected baseline. | Not run. |
+| Visual Pinball 10.9 Beta 2, build 7328 | Windows | Explicit profile was exercised in generated deployment smoke on a 1072 fixture. Catalog records a source-reviewed WAV fix commit and the still-open wall change; neither is runtime evidence. | Not run. |
+| VPX 10.8.1 build 5436 and VPX 10.9 build 7267 | Windows | Compatibility catalog records these issue-reported affected build points; player execution was not performed. | Not run. |
+| Other builds/platform pairs | Windows, Linux, macOS | Catalog build outcome is unknown unless explicitly source-linked; this does not imply unaffected behavior or supported platform coverage. | Not run. |
 
 These are historical profiles, not recommendations to install or use either
 player. Linux and macOS MCP behavior, mobile builds and cabinet-specific
@@ -39,8 +40,11 @@ The generated project and script-resolution tests do not launch Visual Pinball.
 The 1072 and 1080 VPXTool round trips therefore establish layout-specific
 structural behavior only; they do not prove compatibility for either player
 profile. The 2051 and 7328 profile cases exercise explicit resolver
-configuration on 1072 only, not player rendering or gameplay. No untested
-player/layout combination is inferred from either axis.
+configuration on 1072 only, not player rendering or gameplay. The
+`vpx_compare_player_versions` tool evaluates catalog records for explicit
+build/platform inputs; it is not an executable player comparison and does not
+inspect a table. No untested player/layout combination is inferred from either
+axis.
 
 Classifications mean:
 

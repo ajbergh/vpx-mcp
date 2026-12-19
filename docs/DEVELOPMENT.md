@@ -75,13 +75,15 @@ The same smoke builds generated 1072 and 1080 tables twice from private source s
 
 ## Compatibility rules and evidence
 
-The versioned, data-only rule catalog is at `data/compatibility-rules-v1.json`;
-its public JSON Schema is `schemas/compatibility-rules-v1.schema.json`. Startup
+The versioned, data-only rule catalog is at `data/compatibility-rules-v2.json`;
+its public JSON Schema is `schemas/compatibility-rules-v2.schema.json`. Startup
 and Rust tests validate strict field shapes, stable/unique IDs, known detector
-registration, existing-service prerequisites, reviewed sources, non-inverted
-inclusive build ranges and manual playtest guidance. Empty `detector_ids` means
-the rule is manual-only; do not add detector IDs before implementing and
-registering the detector in a later increment.
+registration, existing-service prerequisites, reviewed sources, build evidence
+source references, non-inverted inclusive ranges and manual playtest guidance.
+`vpx_compare_player_versions` evaluates explicit player build/platform inputs
+independently; unknown and disabled outcomes remain visible. Empty
+`detector_ids` means the rule is manual-only; do not add detector IDs before
+implementing and registering the detector in a later increment.
 
 The tested [compatibility matrix](COMPATIBILITY_MATRIX.md) and
 [evidence report](COMPATIBILITY_EVIDENCE.json) keep explicit player build and

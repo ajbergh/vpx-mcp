@@ -1,6 +1,6 @@
 # MCP tool reference
 
-The current working tree registers **132 tools**. The live MCP `tools/list` input schemas define exact nested fields and enum values. See [How-to](HOW_TO.md) for requests and [Capabilities](CAPABILITIES.md) for limits.
+The current working tree registers **133 tools**. The live MCP `tools/list` input schemas define exact nested fields and enum values. See [How-to](HOW_TO.md) for requests and [Capabilities](CAPABILITIES.md) for limits.
 
 Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, `author`, `optimize`, `project` and `cabinet` to filter tool discovery and reject calls to hidden tools. Unset or `full` keeps the complete inventory. The `cabinet` profile exposes static dependency evidence only; `runtime` is not currently supported.
 
@@ -105,6 +105,7 @@ A player `profile` contains `id`, `player_build`, `platform` (`windows`, `linux`
 
 | Tool | Arguments | Purpose |
 | --- | --- | --- |
+| `vpx_compare_player_versions` | `profiles, disabled_rule_ids?` | Compare reviewed catalog evidence for 1–8 explicit player build/platform profiles, independent of saved VPX layout. Reports the catalog SHA-256, issue-reported affected/unaffected points, source-reviewed fix/change points and unknown builds; disabled rules remain visible. Manual prompts only: no detector or player execution. |
 | `vpx_compare_native` | `original, modified, query?` | Compare two VPX files by exact non-MAC stream hashes, decoded script fingerprints/first differing line and selected stored table settings. Paginated changed stream slots, not stable object identity or a full semantic diff. Read-only. |
 | `vpx_compare_objects` | `original, modified, query?` | Compare game items by unique ASCII-case-insensitive stored name and exact stream fingerprints. Reports added, removed, modified, moved-only, ambiguous and optionally unchanged groups; duplicate names are never paired. Not a runtime or field-level semantic diff. |
 | `vpx_compare_assets` | `original, modified, query?` | Compare named images and sounds in two tables, using unique case-insensitive names within each kind and exact stored stream fingerprints. Duplicate names remain ambiguous. No payloads returned. |

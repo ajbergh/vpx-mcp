@@ -2,9 +2,10 @@
 
 ## 0.1.0-beta.1 — first public beta (unreleased until GitHub publication)
 
-- 132 MCP tools (124 read-only and eight independently gated write-capable tools).
+- 133 MCP tools (125 read-only and eight independently gated write-capable tools).
 - GT-01–03 add no-clobber project initialization, extraction baselines, verified build receipts and stale/invalid build checks.
 - CI-01–04 add exact script inventory, pinned player lookup, override conflict reporting and separate deployment evidence.
+- CI-07–08 add explicit player-profile comparison and source-linked affected/unaffected/fix evidence; unlisted targets remain unknown and no detector or player execution is claimed.
 - GT-05–06 add generated failure and drift regressions and full Python unit-test discovery in CI.
 - GT-04 extends the project round-trip report with stored change classification, source loss evidence and optional repeated assembly.
 - Native inspection, static dependency/script diagnostics, table consistency audit and semantic comparisons.
