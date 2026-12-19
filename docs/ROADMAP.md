@@ -34,6 +34,20 @@ The [VPXCompat adaptation plan](COMPATIBILITY.md) owns the CI-01–24 acceptance
 | Independent, optional | CI-15–21 | Private incremental catalog, VPS and community script matching, read-only archives and sanitized exports. Core builds remain offline-capable. |
 | 0.9 / 1.0 | Compatibility evidence and R26 review | Publish supported targets, regression coverage, unresolved cases and manual results. Keep runtime isolation a separate decision. |
 
+### GT-07 / CI-05–06 implementation evidence
+
+The tested source revision is `17c87492192a4135c5b4f650e40d1eca3c8071b7`.
+Its release executable advertised `0.1.0-beta.1`; the compatibility report
+records its SHA-256 and exact 132-tool runtime inventory so matching beta
+version strings cannot conceal different builds. The report also binds the
+VPXTool 0.40.6 executable digest, Windows x64 platform, generated 1072/1080
+structural results, and companion revisions. Locked Rust validation passed
+(208 tests, 3 ignored), Python discovery passed (12 tests), actionlint passed,
+and release plus companion smoke passed. The explicit 2051 and 7328 profiles
+were exercised statically on generated 1072; player execution/gameplay was not
+run. See [COMPATIBILITY_EVIDENCE.json](COMPATIBILITY_EVIDENCE.json) and the
+[coverage boundaries](COMPATIBILITY_MATRIX.md); hosted PR checks remain pending.
+
 ## Implementation queue
 
 These are proposed work packages in review order. IDs preserve the original sequencing without reserving GitHub PR numbers. P0 covers prerequisites for collaboration, P1 expands safe editing and reporting, and P2 covers integrations. Split changes when separate validation is useful.
