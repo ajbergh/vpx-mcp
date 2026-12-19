@@ -31,9 +31,19 @@ jobs:
       - run: cargo test --locked
       - run: cargo build --release --locked
       - name: Install pinned upstream VPXTool
-        run: cargo install --git https://github.com/francisdb/vpxtool --rev baf64e0c63affb31b5bba51554026efc4e7095a6 --locked vpxtool
+        run: cargo install --git https://github.com/francisdb/vpxtool --rev 9718210dfa1af799f3f9a1e633b13fa99775f32d --locked vpxtool
       - name: Protocol smoke test (release binary)
-        run: python tests/smoke.py --server target/release/vpx-mcp.exe
+        shell: pwsh
+        run: |
+          $vpxtool = Join-Path $env:USERPROFILE '.cargo\bin\vpxtool.exe'
+          if (-not (Test-Path -LiteralPath $vpxtool -PathType Leaf)) {
+            throw 'The pinned VPXTool executable was not installed at the expected path.'
+          }
+          & $vpxtool --version
+          if ($LASTEXITCODE -ne 0) {
+            throw 'The pinned VPXTool version probe failed.'
+          }
+          python tests/smoke.py --server target/release/vpx-mcp.exe --vpxtool $vpxtool
       - name: Upload validated binary
         uses: actions/upload-artifact@v4
         with:
