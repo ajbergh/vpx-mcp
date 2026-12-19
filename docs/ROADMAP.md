@@ -2,7 +2,7 @@
 
 ## Release plan through 1.0
 
-**Next action:** start [GitHub table pipeline GT-01–GT-07](GITHUB_PIPELINE.md) with initialization, source-to-build provenance, stale detection and clean regression fixtures. Use the [standalone template](https://github.com/ajbergh/vpx-table-template) and [generated example](https://github.com/ajbergh/vpx-example-table) for end-to-end acceptance. The GT backlog tracks contributor workflows separately from the R09–R26 capability record.
+**Next action:** start [GitHub table pipeline GT-01–GT-07](GITHUB_PIPELINE.md) alongside [compatibility CI-01–04](COMPATIBILITY.md) with initialization, source-to-build provenance, script resolution, stale detection and clean regression fixtures. Use the [standalone template](https://github.com/ajbergh/vpx-table-template) and [generated example](https://github.com/ajbergh/vpx-example-table) for end-to-end acceptance. The GT backlog tracks contributor workflows separately from the R09–R26 capability record.
 
 Close the outstanding Table Engineering evidence and release gates below before making a 1.0 decision. R26 remains deferred until a supported OS-level isolation boundary and resource/cleanup controls are available and verified; the current local process wrapper is not sufficient to safely execute table code.
 
@@ -21,6 +21,18 @@ See the [table engineering plan](TABLE_ENGINEERING.md) for proposed tool contrac
 | 0.8.0 | Diagnose cabinet, VR, ROM, display and script dependencies without altering installations. |
 | 0.9.0 | Validate trusted candidates with an optional isolated runtime controller. |
 | 1.0.0 | Meet the [stable release checklist](TABLE_ENGINEERING.md#10--release-decision) including 25+ authorized tables and documented support boundaries. |
+
+## Compatibility delivery track
+
+The [VPXCompat adaptation plan](COMPATIBILITY.md) owns the CI-01–24 acceptance criteria. These are future engineering tasks. The [GitHub pipeline](GITHUB_PIPELINE.md) owns their integration. Prior R-series completion statuses apply only to their original scope.
+
+| Target window | Work | Exit evidence |
+| --- | --- | --- |
+| Beta 2 / 0.2 | GT-01–07 with CI-01–06 | Same VPX, different sidecar produces distinct deployment evidence. Search order, absent inputs, target builds and layout gaps are tested. |
+| 0.3 | GT-15–19 with CI-07–08 and CI-14 | Clean base/candidate comparison reports newly introduced and existing findings separately. Lost coverage never appears as a fix. |
+| 0.4–0.8 | GT-22–34 with CI-09–13 and CI-22–24 | Domain audits, cross-repository fixtures, targeted playtests and reviewed copy remediation. |
+| Independent, optional | CI-15–21 | Private incremental catalog, VPS and community script matching, read-only archives and sanitized exports. Core builds remain offline-capable. |
+| 0.9 / 1.0 | Compatibility evidence and R26 review | Publish supported targets, regression coverage, unresolved cases and manual results. Keep runtime isolation a separate decision. |
 
 ## Implementation queue
 
