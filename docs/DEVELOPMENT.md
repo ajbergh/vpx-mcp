@@ -73,6 +73,24 @@ Project smoke exercises the release MCP server against generated VPX tables and 
 
 The same smoke builds generated 1072 and 1080 tables twice from private source snapshots. It checks the narrow empty-tag normalization, exact extracted trees, separately observed CFB metadata, and source-only entry loss. Rust fixtures cover mixed known and unknown GameData changes, opaque stream removal, named asset changes, and the unassessed count beyond the detail page.
 
+## Compatibility rules and evidence
+
+The versioned, data-only rule catalog is at `data/compatibility-rules-v1.json`;
+its public JSON Schema is `schemas/compatibility-rules-v1.schema.json`. Startup
+and Rust tests validate strict field shapes, stable/unique IDs, known detector
+registration, existing-service prerequisites, reviewed sources, non-inverted
+inclusive build ranges and manual playtest guidance. Empty `detector_ids` means
+the rule is manual-only; do not add detector IDs before implementing and
+registering the detector in a later increment.
+
+The tested [compatibility matrix](COMPATIBILITY_MATRIX.md) and
+[evidence report](COMPATIBILITY_EVIDENCE.json) keep explicit player build and
+platform separate from saved layout. The report binds test results and the
+actual MCP inventory to the tested source revision and MCP/VPXTool executable
+digests. It contains no local paths, private fixture names, scripts or table
+content. Extend the matrix only with generated fixtures or authorized inputs;
+record player execution separately and never include it in routine CI.
+
 ## Local real-table inspection regression
 
 Use at least three distinct trusted licensed/user-owned tables, for example a legacy layout, a modern geometry/media-heavy layout and a script-heavy cabinet layout. Keep the report outside the table root. The harness copies tables into temporary workspaces and writes schema-version-2 JSON with sanitized fixture ordinals, MCP/VPXTool versions, host OS/architecture, the actual registered tool inventory, counts, timings and pass/partial/fail. It pins `VPX_TOOL_PROFILES=full` so a caller's profile setting cannot silently alter coverage. Reports never include table filenames, scripts or arbitrary command output.

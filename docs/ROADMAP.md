@@ -2,7 +2,7 @@
 
 ## Release plan through 1.0
 
-**Current milestone:** GT-01–04 and CI-01–04 are implemented in MCP. Generated fixtures cover stale artifacts, project round trips, player lookup and deployment drift. GT-05–06 add generated regressions, broad Python discovery and pinned companion pipeline rehearsals. Next, publish GT-07 and CI-06 evidence across layouts and player builds, and define the CI-05 rule schema. [Pipeline scope](GITHUB_PIPELINE.md#project-integrity-and-deployment) · [Compatibility scope](COMPATIBILITY.md#implemented-script-resolution)
+**Current milestone:** GT-01–06 and CI-01–04 are implemented in MCP. The focused GT-07/CI-05/CI-06 increment adds a sanitized executable evidence report, strict versioned manual-only compatibility rules, and a tested matrix that separates player build/platform from saved layout. Final locked validation and hosted PR checks are tracked below. [Compatibility matrix](COMPATIBILITY_MATRIX.md) · [Compatibility evidence](COMPATIBILITY_EVIDENCE.json) · [Pipeline scope](GITHUB_PIPELINE.md#project-integrity-and-deployment)
 
 Close the outstanding Table Engineering evidence and release gates below before making a 1.0 decision. R26 remains deferred until a supported OS-level isolation boundary and resource/cleanup controls are available and verified; the current local process wrapper is not sufficient to safely execute table code.
 
@@ -24,7 +24,7 @@ See the [table engineering plan](TABLE_ENGINEERING.md) for proposed tool contrac
 
 ## Compatibility delivery track
 
-The [VPXCompat adaptation plan](COMPATIBILITY.md) owns the CI-01–24 acceptance criteria. These are future engineering tasks. The [GitHub pipeline](GITHUB_PIPELINE.md) owns their integration. Prior R-series completion statuses apply only to their original scope.
+The [VPXCompat adaptation plan](COMPATIBILITY.md) owns the CI-01–24 acceptance criteria. CI-01–06 now have implementation and generated evidence; CI-07–24 remain future engineering tasks. The [GitHub pipeline](GITHUB_PIPELINE.md) owns their integration. Prior R-series completion statuses apply only to their original scope.
 
 | Target window | Work | Exit evidence |
 | --- | --- | --- |
