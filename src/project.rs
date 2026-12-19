@@ -1191,42 +1191,21 @@ pub fn publish_extracted_directory(
     }
     fs::create_dir(destination)
         .context("Cannot reserve project extraction destination without overwrite")?;
-    let result = copy_directory_contents(staged_directory, destination);
-    if let Err(error) = result {
-        return match fs::remove_dir_all(destination) {
-            Ok(()) => {
-                Err(error
-                    .context("Extraction publication failed; reserved destination was removed"))
-            }
-            Err(cleanup) => Err(error.context(format!(
-                "Extraction publication failed and reserved destination cleanup failed: {cleanup}"
-            ))),
-        };
-    }
-    let published = match directory_summary(destination) {
-        Ok(summary) => summary,
-        Err(error) => {
-            return match fs::remove_dir_all(destination) {
-                Ok(()) => Err(error.context(
-                    "Published extraction could not be verified; destination was removed",
-                )),
-                Err(cleanup) => Err(error.context(format!(
-                    "Published extraction could not be verified and cleanup failed: {cleanup}"
-                ))),
-            };
+    let result = (|| {
+        copy_directory_contents(staged_directory, destination)?;
+        let published = directory_summary(destination)?;
+        if published != summary {
+            bail!("Published extraction differs from its validated staging tree");
         }
-    };
-    if published.file_count != summary.file_count
-        || published.total_bytes != summary.total_bytes
-        || published.sha256 != summary.sha256
-    {
-        fs::remove_dir_all(destination)
-            .context("Published extraction differs from staging and could not be cleaned up")?;
-        bail!(
-            "Published extraction differs from its validated staging tree; destination was removed"
-        );
+        Ok(published)
+    })();
+    if result.is_err() {
+        // A collaborator may have written into the reserved directory. An empty
+        // directory is safe to remove. Preserve any partial content for review.
+        let _ = fs::remove_dir(destination);
     }
-    Ok(published)
+    result
+        .context("Extraction publication failed; inspect any remaining destination before retrying")
 }
 
 fn prepare_assembled_file(
@@ -1335,6 +1314,7 @@ fn ensure_project_parent(project_root: &Path, parent: &Path) -> Result<()> {
 
 fn copy_directory_contents(source: &Path, destination: &Path) -> Result<()> {
     let mut count = 0usize;
+    let mut total = 0u64;
     for entry in WalkDir::new(source).follow_links(false).sort_by_file_name() {
         let entry = entry.context("Cannot inspect staged extraction tree")?;
         if entry.path() == source {
@@ -1353,11 +1333,18 @@ fn copy_directory_contents(source: &Path, destination: &Path) -> Result<()> {
         let relative = safe_relative_path(&relative, "extracted path")?;
         let target = destination.join(relative);
         if entry.file_type().is_dir() {
-            fs::create_dir_all(&target)?;
+            fs::create_dir(&target)?;
         } else if entry.file_type().is_file() {
-            let parent = target.parent().context("Missing staged file parent")?;
-            fs::create_dir_all(parent)?;
-            fs::copy(entry.path(), target)?;
+            let mut input = fs::File::open(entry.path())?.take(MAX_TREE_BYTES - total + 1);
+            let mut output = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(target)?;
+            total += std::io::copy(&mut input, &mut output)?;
+            if total > MAX_TREE_BYTES {
+                bail!("Project copy exceeds the byte limit");
+            }
+            output.set_permissions(metadata.permissions())?;
         } else {
             bail!("Staged extraction contains an unsupported filesystem entry");
         }
@@ -1953,6 +1940,18 @@ require_backup = true
             prepare_assembled_file(project.path(), &candidate, &destination, &fingerprint).is_err()
         );
         assert_eq!(fs::read(destination)?, b"verified VPX bytes");
+        Ok(())
+    }
+
+    #[test]
+    fn extraction_copy_preserves_content_created_in_a_reserved_destination() -> Result<()> {
+        let stage = tempfile::tempdir()?;
+        let reserved = tempfile::tempdir()?;
+        fs::write(stage.path().join("same.txt"), b"staged")?;
+        let existing = reserved.path().join("same.txt");
+        fs::write(&existing, b"existing content")?;
+        assert!(copy_directory_contents(stage.path(), reserved.path()).is_err());
+        assert_eq!(fs::read(existing)?, b"existing content");
         Ok(())
     }
 
