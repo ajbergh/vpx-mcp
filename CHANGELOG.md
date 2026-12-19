@@ -2,7 +2,10 @@
 
 ## 0.1.0-beta.1 — first public beta (unreleased until GitHub publication)
 
-- 129 MCP tools (122 read-only, seven write-capable; write paths remain independently gated).
+- 132 MCP tools (124 read-only and eight independently gated write-capable tools).
+- GT-01–03 add no-clobber project initialization, extraction baselines, verified build receipts and stale/invalid build checks.
+- CI-01–04 add exact script inventory, pinned player lookup, override conflict reporting and separate deployment evidence.
+- GT-05–06 add generated failure and drift regressions and full Python unit-test discovery in CI.
 - Native inspection, static dependency/script diagnostics, table consistency audit and semantic comparisons.
 - 219 object fields: 149 numeric, 35 boolean/RGB/integer and 35 references; seven global numeric fields.
 - Creation of 17 object types, control-point authoring, embedded media, legacy/modern materials and collections.

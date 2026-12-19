@@ -1,6 +1,6 @@
 # Visual Pinball table project template
 
-Start a table repository from this directory. Replace the manifest's project name and target version, place only authorized table source files under `src/table/`, and review the root-level `.gitignore` before adding any private assets.
+Start a table repository from this directory. Replace the manifest's project name and target version and review the root-level `.gitignore` before adding private assets. Keep `src/table/` absent until the first extraction, or add an already extracted and authorized source tree.
 
 ## Requirements
 
@@ -15,7 +15,7 @@ python scripts\validate_manifest.py
 python scripts\build.py --vpxtool 'D:\VPinballX-10.9.0\vpxtool.exe'
 ```
 
-The build command validates the pinned VPXTool version, refuses an existing output, assembles a new candidate and verifies that candidate. It does not execute table scripts or modify the source tree. For a full private extraction/round-trip workflow, configure VPX MCP's separate project root and use its project tools.
+Manifest validation works on the initialized starter before source exists. The build command requires extracted source and produces a standalone verified candidate. Use `vpx_project_extract`, `vpx_project_assemble` and `vpx_project_check` under a separate MCP project root to obtain source-bound MCP provenance. Use a fresh build destination when switching producers. See the [build and deployment guide](../../docs/HOW_TO.md#check-build-and-deployment-evidence).
 
 Do not commit ROMs, NVRAM, private client settings, restricted table binaries or assets without redistribution permission. Record manual gameplay checks separately; a successful build is not gameplay certification.
 

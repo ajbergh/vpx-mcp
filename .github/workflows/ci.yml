@@ -66,6 +66,25 @@ jobs:
             throw 'The pinned VPXTool executable was not found at its release path.'
           }
           python tests/smoke.py --server target/release/vpx-mcp.exe --vpxtool $env:VPXTOOL_PATH
+      - name: Check out the pinned table starter
+        uses: actions/checkout@v4
+        with:
+          repository: ajbergh/vpx-table-template
+          ref: bf646a045bde545161563a32981365df4e122e52
+          path: .fixtures/vpx-table-template
+          persist-credentials: false
+      - name: Check out the pinned generated example
+        uses: actions/checkout@v4
+        with:
+          repository: ajbergh/vpx-example-table
+          ref: 37b20ecf81736ba455fe67ad38b0dfea15c7707c
+          path: .fixtures/vpx-example-table
+          persist-credentials: false
+      - name: Rehearse the companion project pipelines
+        run: >-
+          python tests/project_pipeline_smoke.py --server target/release/vpx-mcp.exe
+          --vpxtool $env:VPXTOOL_PATH --template .fixtures/vpx-table-template
+          --example .fixtures/vpx-example-table
       - name: Upload validated binary
         uses: actions/upload-artifact@v4
         with:

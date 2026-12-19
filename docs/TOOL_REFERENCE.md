@@ -1,6 +1,6 @@
 # MCP tool reference
 
-The current working tree registers **129 tools** in `src/server.rs` (the PR #7 baseline had 103). Descriptions below are based on the registered tool annotations. The live MCP `tools/list` input schemas are authoritative, including exact nested fields and enum values. See [How-to](HOW_TO.md) for concrete requests and [Capabilities](CAPABILITIES.md) for allowlists and limits.
+The current working tree registers **132 tools**. The live MCP `tools/list` input schemas define exact nested fields and enum values. See [How-to](HOW_TO.md) for requests and [Capabilities](CAPABILITIES.md) for limits.
 
 Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, `author`, `optimize`, `project` and `cabinet` to filter tool discovery and reject calls to hidden tools. Unset or `full` keeps the complete inventory. The `cabinet` profile exposes static dependency evidence only; `runtime` is not currently supported.
 
@@ -30,9 +30,11 @@ Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, 
 | `vpx_optimize_preview` | `path` | Preview optimization via forced dry-run; does not rewrite the table. |
 | `vpx_project_discover` | `max_depth?, limit?` | Discover valid versioned project manifests under `VPX_PROJECTS_ROOT` (`max_depth` 1–8, default 4; `limit` 1–1000, default 100); report invalid manifests separately. |
 | `vpx_project_open` | `path` | Validate and read a `vpx-project.toml` using a root-relative project path. Does not execute manifest values. |
-| `vpx_project_check` | `path` | Return schema-v1 JSON and deterministic Markdown CI evidence: complete source inventory, build parse/MAC status, aggregate static references and script findings, and explicit coverage gaps. Read-only; no runtime execution. |
-| `vpx_project_extract` | `project, table` | Extract a table-root-relative VPX into the manifest source directory using VPXTool 0.40.6 and private staging. Requires `VPX_ENABLE_PROJECT_WRITES=1`; validates the tree, refuses existing destinations and never modifies the table. |
-| `vpx_project_assemble` | `project` | Assemble the manifest source directory to its build filename; VPXTool and native parser verify the staged candidate before no-clobber publication. Requires `VPX_ENABLE_PROJECT_WRITES=1`. |
+| `vpx_project_init` | `path, name, version, confirm, build_filename?` | Create a schema-v1 manifest in a new or existing project directory. The extraction destination stays absent. Requires `VPX_ENABLE_PROJECT_WRITES=1` and `confirm=true`. The default build filename is the project name followed by `.vpx`. |
+| `vpx_project_check` | `path` | Return schema-v2 JSON and Markdown with `status`, `lifecycle`, `build_state`, receipt, drift codes, source preflight, VPX parse/MAC and aggregate static diagnostics. Require `status=passed` for the static build gate. |
+| `vpx_project_extract` | `project, table` | Extract a table-root-relative VPX using VPXTool 0.40.6 and private staging. Validate the source tree and publish an extraction receipt. Requires project write opt-in and an absent extraction destination and receipt. |
+| `vpx_project_assemble` | `project` | Assemble a verified private source snapshot. Compare current inputs and tool identities before publishing the candidate and `provenance.json` without overwrite. Requires project write opt-in. |
+| `vpx_project_deployment_status` | `path, profile, deployed_table?, expected_deployment_sha256?` | Revalidate required build evidence and resolve the effective script. An optional copy under the table root must match the build bytes. Compare a previous deployment digest to detect drift. Returns `recorded`, `verified`, `stale` or `incomplete`. Read-only. |
 | `vpx_project_roundtrip` | `project, table` | Privately extract, assemble, verify and re-extract against an exact table base. Reports exact tree/native matches, selected semantic drift and unclassified differences; no output is published. Requires VPXTool 0.40.6. |
 | `vpx_project_review_editor_save` | `project, base_table, edited_table, expected_base_sha256, scope, query?` | Compare an editor save against a caller-pinned base. Classifies named changes against expected object/asset/field/script/setting scope; incidental, ambiguous and raw-stream changes remain visible. Read-only and never applies changes. |
 
@@ -54,7 +56,7 @@ Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, 
 | `vpx_analyze_physics` | `path` | Summarize stored table physics settings, finite physics-material ranges, and per-object physics/override/material-reference coverage. Return literal candidate framework-name matches with line numbers, not proof of integration. Does not recommend physics targets or simulate gameplay. Read-only. |
 | `vpx_audit_timers` | `path, query?` | Inventory stored timer enabled state, interval and backglass flag, plus lexical Timer event-handler candidates. Candidates do not prove execution or runtime scheduling. |
 | `vpx_compare_screenshots` | `original_path, modified_path, original_metadata, modified_metadata` | Compare rooted PNG/JPEG screenshots only when caller-supplied capture metadata and dimensions match; report exact pixel metrics, not perceptual equivalence. |
-| `vpx_audit_cabinet_dependencies` | `path` | Correlate lexical static integration hints with known component paths under optional `VPX_CABINET_INSTALL_A_ROOT` and `VPX_CABINET_INSTALL_B_ROOT` configuration. |
+| `vpx_audit_cabinet_dependencies` | `path, effective_profile?` | Correlate lexical integration hints with known component paths under optional `VPX_CABINET_INSTALL_A_ROOT` and `VPX_CABINET_INSTALL_B_ROOT` configuration. An explicit profile analyzes the resolved script and includes its identity. |
 | `vpx_preview_mesh_optimization` | `path, query` | Source-bound, read-only exact full-vertex deduplication and unused-vertex candidate analysis; no apply. |
 | `vpx_get_primitive_obj_page` | `path, query` | Return a bounded read-only OBJ text page for a static primitive base mesh. Requires exact source SHA-256 and part vertices or triangles; concatenate all vertex pages then triangle pages. No filesystem output, material library, animation or runtime execution. |
 | `vpx_list_game_items` | `path` | List table elements and their references. |
@@ -81,18 +83,21 @@ Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, 
 
 | Tool | Arguments | Purpose |
 | --- | --- | --- |
-| `vpx_read_script_page` | `path, start_line?, limit?` | Read embedded VBScript by numbered page; continue with next_line. Does not execute scripts. |
-| `vpx_search_script` | `path, query (string), start_line?, limit?` | Search script text using ASCII case-insensitive literal matching. May match comments and strings; follow next_line. |
+| `vpx_resolve_active_script` | `path, profile, previous?` | Inventory exact embedded and external byte identities and resolve the top-level script selected by a pinned player. Reports search order, missing roots, ambiguity, conflicts, shadowing and shared-folder scope. Supply previous evidence to compare origin and bytes. Read-only. |
+| `vpx_read_script_page` | `path, start_line?, limit?, effective_profile?` | Read script text by numbered page. The default is embedded text. An explicit profile requires complete resolution. Continue with `next_line`. |
+| `vpx_search_script` | `path, query (string), start_line?, limit?, effective_profile?` | Search script text using ASCII case-insensitive literal matching. May match comments and strings. The default is embedded text. |
 | `vpx_get_script` | `path` | Read embedded VBScript as text. Never executes the script. |
 | `vpx_list_script_functions` | `path, query?` | Inventory lexical VBScript Sub, Function and Property declarations with source lines. Not a semantic parser. |
 | `vpx_analyze_event_handlers` | `path, query?` | Identify lexical VBScript event-handler candidates and correlate owner prefixes with stored table, object and collection names. No runtime binding validation. |
-| `vpx_analyze_script_dependencies` | `path, query?` | Find lexical dependency hints in VBScript: COM activation, sound/music, DOF, LoadVPM, external scripts and dynamic code. Reports only simple literal arguments when recognized; not a semantic analysis. |
+| `vpx_analyze_script_dependencies` | `path, query?, effective_profile?` | Find lexical dependency hints in embedded or explicitly resolved VBScript, including COM activation, sound, DOF, LoadVPM, script includes and dynamic code. Reports recognized simple literal arguments. |
 | `vpx_audit_structured` | `path, query?` | Run the pinned VPin structured consistency audit, including AST-based VBScript diagnostics. Filter by scope, severity and code. Findings are not proof of runtime correctness; never executes script. |
 | `vpx_get_dependency_graph` | `path, query?` | Paginated static graph of selected table, object and collection stored-name references. Not a complete script or runtime dependency graph. |
 | `vpx_get_unified_dependency_graph` | `path, query?` | Combine stored table references and lexical VBScript event, explicit member receiver, literal sound, COM, music/file and DOF evidence. Filter related_name for one-hop impact review. Not a runtime resolver. |
 | `vpx_find_asset_references` | `path, query?` | Reverse lookup of stored references by exact target_name in query; optionally filter target_kind. ASCII case-insensitive. |
 | `vpx_find_missing_references` | `path, query?` | Find explicit stored references with no match in the selected catalog. Candidates for review, not proof of runtime failures; excludes unavailable catalogs. |
 | `vpx_find_script_references` | `path, query?` | Find lexical script reference candidates for an exact target_name; includes event-owner, receiver and selected literal API evidence. Not exhaustive semantic references. |
+
+A player `profile` contains `id`, `player_build`, `platform` (`windows`, `linux` or `macos`) and optional `application_root` and `preferences_root` aliases from `VPX_SCRIPT_ROOTS`. Build 2051 models Windows. Build 7328 models desktop lookup. A `previous` object contains `embedded_sha256`, `inventory_sha256` and the prior `selected` object from a resolution report. The cabinet audit also accepts `effective_profile` and returns the selected identity when supplied. [Configuration and example](HOW_TO.md#check-build-and-deployment-evidence) · [Player coverage](COMPATIBILITY.md#implemented-script-resolution)
 
 ## Revision comparisons
 
