@@ -305,3 +305,42 @@ fn is_git_revision(value: &str) -> bool {
                 .bytes()
                 .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn git_identity_reads_only_in_tree_head_and_references() -> Result<()> {
+        let project = tempfile::tempdir()?;
+        let git = project.path().join(".git");
+        let revision = "a".repeat(40);
+        fs::write(&git, "gitdir: ../outside")?;
+        assert_eq!(git_revision(project.path()), None);
+        fs::remove_file(&git)?;
+        fs::create_dir_all(git.join("refs/heads"))?;
+        fs::write(git.join("HEAD"), &revision)?;
+        assert_eq!(
+            git_revision(project.path()).as_deref(),
+            Some(revision.as_str())
+        );
+        fs::write(git.join("HEAD"), "ref: refs/heads/main\n")?;
+        fs::write(
+            git.join("packed-refs"),
+            format!("{revision} refs/heads/main\n"),
+        )?;
+        assert_eq!(
+            git_revision(project.path()).as_deref(),
+            Some(revision.as_str())
+        );
+        let edited = "b".repeat(40);
+        fs::write(git.join("refs/heads/main"), &edited)?;
+        assert_eq!(
+            git_revision(project.path()).as_deref(),
+            Some(edited.as_str())
+        );
+        fs::write(git.join("HEAD"), "ref: refs/../../outside\n")?;
+        assert_eq!(git_revision(project.path()), None);
+        Ok(())
+    }
+}

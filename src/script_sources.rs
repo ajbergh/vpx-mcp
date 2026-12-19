@@ -380,26 +380,27 @@ pub fn resolve(
                     }
                 }
             }
-            if !selection_blocked && selected.is_none() {
-                if let Some(identity) = &candidate.identity {
-                    selected = Some(SelectedScript {
-                        origin: candidate.origin,
-                        candidate_index: Some(candidates.len()),
-                        location: candidate
-                            .matched_filename
-                            .as_ref()
-                            .map(|name| ScriptLocation {
-                                search_step: candidate.search_step.clone(),
-                                root_alias: candidate.root_alias.clone(),
-                                relative_file: candidate.matched_subdirectory.as_ref().map_or_else(
-                                    || name.clone(),
-                                    |directory| format!("{directory}/{name}"),
-                                ),
-                            }),
-                        identity: identity.clone(),
-                    });
-                    selected_bytes = bytes;
-                }
+            if !selection_blocked
+                && selected.is_none()
+                && let Some(identity) = &candidate.identity
+            {
+                selected = Some(SelectedScript {
+                    origin: candidate.origin,
+                    candidate_index: Some(candidates.len()),
+                    location: candidate
+                        .matched_filename
+                        .as_ref()
+                        .map(|name| ScriptLocation {
+                            search_step: candidate.search_step.clone(),
+                            root_alias: candidate.root_alias.clone(),
+                            relative_file: candidate.matched_subdirectory.as_ref().map_or_else(
+                                || name.clone(),
+                                |directory| format!("{directory}/{name}"),
+                            ),
+                        }),
+                    identity: identity.clone(),
+                });
+                selected_bytes = bytes;
             }
         }
         candidates.push(candidate);
@@ -898,6 +899,34 @@ mod tests {
                 .any(|code| code == "inaccessible_candidate")
         );
         assert!(blocked.selected.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn shadowed_embedded_edits_retain_distinct_exact_code_identity() -> Result<()> {
+        let fixture = Fixture::new()?;
+        let external = fixture.table.with_extension("vbs");
+        fs::write(&external, b"' installed script\r\n")?;
+        let initial = fixture.resolve(7328, Platform::Windows)?;
+        let previous = PreviousScripts {
+            embedded_sha256: initial.embedded.unwrap().sha256,
+            inventory_sha256: initial.inventory_sha256,
+            selected: initial.selected.unwrap(),
+        };
+        let new_code = b"' ==== PAD: inert conversion marker \xe9\r\n";
+        let mut changed = vpin::vpx::read(&fixture.table)?;
+        changed.gamedata.code = vpin::vpx::model::StringWithEncoding::from(new_code.as_slice());
+        vpin::vpx::write(&fixture.table, &changed)?;
+        let mut current = fixture.resolve(7328, Platform::Windows)?;
+        assert_eq!(current.embedded.as_ref().unwrap().sha256, sha(new_code));
+        assert!(!current.embedded.as_ref().unwrap().utf8);
+        assert!(current.coverage_complete);
+        current.compare(previous)?;
+        let comparison = current.comparison.unwrap();
+        assert_eq!(comparison.shadowed_embedded_edit, Some(true));
+        assert_eq!(comparison.effective_bytes_changed, Some(false));
+        assert_eq!(comparison.selection_changed, Some(false));
+        assert!(comparison.inventory_changed);
         Ok(())
     }
 

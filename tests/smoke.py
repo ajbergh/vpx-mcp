@@ -268,6 +268,7 @@ require_backup = true
             overlapping.call('vpx_project_discover', {}, expect_error=True)
         finally:
             overlapping.close()
+    print('PASS: project discovery, manifest confinement and default-denied project writes')
 
 
 def check_project_integrity_and_deployment(server, vpxtool):
@@ -415,6 +416,8 @@ def check_project_integrity_and_deployment(server, vpxtool):
             assert deployment(profile={**profile, 'preferences_root': 'omitted'})['status'] == 'incomplete'
             assert deployment(profile={**profile, 'player_build': 9999})['status'] == 'incomplete'
             assert deployment(profile={**profile, 'id': 'alternate'}, **expect)['status'] == 'stale'
+            unavailable = deployment(deployed_table='Installed/Missing.vpx')
+            assert unavailable['status'] == 'incomplete' and 'deployment_table_unavailable' in unavailable['issues']
             renamed = deployed.with_name('Renamed.vpx')
             deployed.rename(renamed)
             assert deployment(deployed_table='Installed/Renamed.vpx', **expect)['status'] == 'stale'
@@ -425,7 +428,6 @@ def check_project_integrity_and_deployment(server, vpxtool):
         assert digest(original) == original_hash and receipt.read_bytes() == receipt_bytes
         assert candidate.read_bytes() == build_bytes
     print('PASS: project initialization, extraction, receipt drift, and separate effective script deployment')
-    print('PASS: project discovery, manifest confinement and default-denied project writes')
 
 
 def check_environment_diagnostics(server):

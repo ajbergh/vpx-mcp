@@ -1054,9 +1054,25 @@ impl VpxServer {
         Parameters(req): Parameters<ProjectDeploymentRequest>,
     ) -> Result<Json<crate::project_deployment::DeploymentStatus>, ErrorData> {
         let slot = self.project_slot()?;
-        if let Some(table) = &req.deployed_table {
-            self.workspace.resolve(table).map_err(invalid)?;
-        }
+        let deployed_path = req
+            .deployed_table
+            .as_deref()
+            .map(|table| {
+                let relative = project::safe_relative_path(
+                    &table.replace('\\', "/"),
+                    "deployment table path",
+                )?;
+                if !relative
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("vpx"))
+                {
+                    bail!("Deployment table must be a .vpx file");
+                }
+                Ok(self.root.join(relative))
+            })
+            .transpose()
+            .map_err(invalid)?;
         let table_root = self.root.clone();
         let executable = self.backend.executable().to_path_buf();
         let version = self.vpxtool_version().await.ok();
@@ -1066,10 +1082,6 @@ impl VpxServer {
             let roots = ScriptRoots::from_env()?;
             let toolchain =
                 version.and_then(|version| ToolIdentity::capture(&executable, version).ok());
-            let deployed_path = req
-                .deployed_table
-                .as_ref()
-                .map(|table| table_root.join(table));
             crate::project_deployment::status(
                 &projects,
                 &req.path,
@@ -1235,22 +1247,22 @@ impl VpxServer {
             .await
             .map_err(|error| internal(error.into()))?
             .map_err(invalid)?;
-        let command = self
-            .backend
-            .run(
-                Operation::Assemble,
-                &[staged_source.clone(), candidate.clone()],
-            )
-            .await
-            .map_err(internal)?;
-        require_project_command_success(&command, "assemble").map_err(internal)?;
-        let output = change_plan::fingerprint(&candidate).map_err(internal)?;
-        let verification = self
-            .backend
-            .run(Operation::Verify, std::slice::from_ref(&candidate))
-            .await
-            .map_err(internal)?;
-        require_project_command_success(&verification, "verify").map_err(internal)?;
+        let (output, verification) = tokio::select! {
+            result = async {
+                let command = self.backend.run(
+                    Operation::Assemble,
+                    &[staged_source.clone(), candidate.clone()],
+                ).await?;
+                require_project_command_success(&command, "assemble")?;
+                let output = change_plan::fingerprint(&candidate)?;
+                let verification = self.backend.run(Operation::Verify, std::slice::from_ref(&candidate)).await?;
+                require_project_command_success(&verification, "verify")?;
+                Ok::<_, anyhow::Error>((output, verification))
+            } => result.map_err(internal)?,
+            _ = context.ct.cancelled() => {
+                return Err(internal(anyhow::anyhow!("Project assembly cancelled before publication")));
+            }
+        };
         let (project_path, format, output, prepared, _slot) = tokio::task::spawn_blocking({
             let candidate = candidate.clone();
             let output_path = output_path.clone();

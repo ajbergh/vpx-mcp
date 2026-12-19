@@ -36,6 +36,7 @@ pub struct DeploymentRecord {
     pub script_inventory_sha256: String,
     pub embedded: Identity,
     pub selected: SelectedScript,
+    pub search_coverage_complete: bool,
     pub runtime_tested: bool,
 }
 
@@ -89,7 +90,9 @@ pub fn status(
     if !inputs_stable(projects, project, &layout, &check, receipt_sha256) {
         status.issues.push("build_changed_during_deployment_check");
     }
-    if status.issues.is_empty() {
+    if status.issues.is_empty()
+        && let (Some(embedded), Some(selected)) = (&scripts.embedded, &scripts.selected)
+    {
         let record = DeploymentRecord {
             schema_version: 1,
             build_receipt_sha256: receipt_sha256.clone(),
@@ -98,11 +101,9 @@ pub fn status(
             profile: scripts.profile.clone(),
             search_policy_sha256: scripts.search_policy_sha256.clone(),
             script_inventory_sha256: scripts.inventory_sha256.clone(),
-            embedded: scripts
-                .embedded
-                .clone()
-                .expect("complete script report requires embedded identity"),
-            selected: scripts.selected.clone().expect("selection verified above"),
+            embedded: embedded.clone(),
+            selected: selected.clone(),
+            search_coverage_complete: scripts.coverage_complete,
             runtime_tested: false,
         };
         let digest = sha(&serde_json::to_vec(&record)?);

@@ -538,10 +538,7 @@ impl ProjectWorkspace {
             .is_some_and(|evidence| source.as_ref() != Some(&evidence.source));
         let lifecycle = if status == "passed" {
             ProjectLifecycle::Validated
-        } else if provenance
-            .issues
-            .iter()
-            .any(|issue| *issue == "source_changed")
+        } else if provenance.issues.contains(&"source_changed")
             || (provenance.receipt.is_some() && source.is_none())
             || (build.is_none() && changed_since_extraction)
         {
@@ -1537,12 +1534,15 @@ pub fn validated_source(path: &Path) -> Result<DirectorySummary> {
                     }
                     // The expanded reader builds filenames using the last
                     // dot-separated component of image and font paths.
-                    if name != "gameitems.json" {
-                        if let Some(stored_path) = row.get("path").and_then(|path| path.as_str()) {
-                            let extension = stored_path.rsplit('.').next().unwrap_or_default();
-                            if extension.contains(['/', '\\', ':']) {
-                                bail!("Expanded asset extension contains a path separator");
-                            }
+                    if name != "gameitems.json"
+                        && let Some(stored_path) =
+                            row.get("path").and_then(serde_json::Value::as_str)
+                    {
+                        let tail = stored_path.rsplit('.').next().unwrap_or_default();
+                        if !matches!(name.as_str(), "sounds.json")
+                            && tail.contains(['/', '\\', ':'])
+                        {
+                            bail!("Expanded image or font extension contains a path separator");
                         }
                     }
                 }
@@ -2048,9 +2048,11 @@ require_backup = true
         drop(pending);
         assert!(!layout.build_output.exists() && !receipt.exists());
         assert_eq!(fs::read_dir(build_dir)?.count(), 0);
-        workspace
-            .prepare_build(&layout, &candidate, evidence())?
-            .publish()?;
+        let first = workspace.prepare_build(&layout, &candidate, evidence())?;
+        let second = workspace.prepare_build(&layout, &candidate, evidence())?;
+        first.publish()?;
+        assert!(second.publish().is_err());
+        assert_eq!(fs::read_dir(build_dir)?.count(), 2);
         let current_tools = evidence().toolchain;
         assert_eq!(
             workspace.check("new", Some(&current_tools))?.status,

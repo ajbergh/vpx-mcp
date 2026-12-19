@@ -217,15 +217,14 @@ fn audit_script(
         } else if matches!(
             category,
             "com_activation" | "com_or_file_binding" | "external_script_hint" | "dynamic_code"
-        ) {
-            if uncertain_evidence.len() < 200 {
-                uncertain_evidence.push(UncertainEvidence {
-                    category: category.into(),
-                    line,
-                    api: bounded(api),
-                    literal: literal.map(bounded),
-                });
-            }
+        ) && uncertain_evidence.len() < 200
+        {
+            uncertain_evidence.push(UncertainEvidence {
+                category: category.into(),
+                line,
+                api: bounded(api),
+                literal: literal.map(bounded),
+            });
         }
     })?;
     let requirements: Vec<_> = by_component
@@ -239,10 +238,10 @@ fn audit_script(
         .collect();
     let mut installations = Vec::new();
     if let Some(root) = root_a {
-        installations.push(installation("installation_a", &root, &requirements)?);
+        installations.push(installation("installation_a", root, &requirements)?);
     }
     if let Some(root) = root_b {
-        installations.push(installation("installation_b", &root, &requirements)?);
+        installations.push(installation("installation_b", root, &requirements)?);
     }
     if change_plan::fingerprint(path)? != source {
         bail!("Table changed during cabinet dependency audit");
