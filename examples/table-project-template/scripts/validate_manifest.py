@@ -43,14 +43,14 @@ def load_manifest():
         raise ValueError("Source and build directories must be disjoint")
     source_path = ROOT.joinpath(*source_dir.parts)
     build_path = ROOT.joinpath(*build_dir.parts)
-    if not source_path.is_dir():
-        raise ValueError("Source directory is missing")
     for candidate in (source_path, build_path):
         current = ROOT
         for part in candidate.relative_to(ROOT).parts:
             current = current / part
             if current.is_symlink():
                 raise ValueError("Project paths must not traverse symlinks")
+            if current.exists() and not current.is_dir():
+                raise ValueError("Project paths must be directories")
     return manifest, source_path, build_path / filename
 
 

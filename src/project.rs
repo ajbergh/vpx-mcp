@@ -1,6 +1,7 @@
 //! Project discovery, staged authoring helpers, and file/tree comparison.
 //! Path validation does not defend against adversarial filesystem races.
 
+use crate::project_provenance::{self, BuildEvidence, ReceiptReport};
 use anyhow::{Context, Result, bail};
 use rmcp::schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,7 @@ pub const VPXTOOL_PINNED_VERSION: &str = "0.40.6";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_ENTRIES: usize = 10_000;
 const MAX_PROJECT_ENTRIES: usize = 100_000;
+const MAX_TREE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct ProjectWorkspace {
@@ -33,7 +35,8 @@ pub struct ProjectLayout {
     pub build_output: PathBuf,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct DirectorySummary {
     pub file_count: usize,
     pub total_bytes: u64,
@@ -198,9 +201,21 @@ pub struct ProjectCheckReport {
     pub tool_versions: ProjectToolVersions,
     pub source: Option<DirectorySummary>,
     pub build: Option<ProjectBuildSummary>,
+    pub lifecycle: ProjectLifecycle,
+    pub provenance: ReceiptReport,
     pub runtime_tested: bool,
     pub checks: Vec<ProjectCheck>,
     pub markdown: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectLifecycle {
+    Initialized,
+    Extracted,
+    Modified,
+    Built,
+    Validated,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -257,18 +272,63 @@ impl ProjectWorkspace {
         })
     }
 
-    pub fn check(&self, input: &str) -> Result<ProjectCheckReport> {
-        let info = self.open(input)?;
-        let layout = self.layout(input)?;
+    pub fn init(&self, input: &str, name: String, version: String) -> Result<ProjectInfo> {
+        let relative = safe_relative_path(input, "project path")?;
+        let root = self.root.join(&relative);
+        let mut manifest: ProjectManifest = toml::from_str(include_str!(
+            "../examples/table-project-template/vpx-project.toml"
+        ))?;
+        manifest.project.name = name;
+        manifest.project.version = version;
+        validate_manifest(&manifest)?;
+        ensure_project_parent(&self.root, &root)?;
+        validate_declared_directories(&root, &manifest)?;
+        require_absent(&root.join(&manifest.source.directory), "Project source")?;
+        require_absent(
+            &root.join(&manifest.build.directory),
+            "Project build directory",
+        )?;
+        publish_bytes(
+            &root,
+            &root.join(MANIFEST_FILE),
+            toml::to_string_pretty(&manifest)?.as_bytes(),
+        )?;
+        Ok(ProjectInfo {
+            path: relative_text(&relative)?,
+            manifest,
+        })
+    }
+
+    pub fn check(
+        &self,
+        input: &str,
+        toolchain: Option<&project_provenance::ToolIdentity>,
+    ) -> Result<ProjectCheckReport> {
+        let (layout, manifest, manifest_sha256) = self.snapshot(input)?;
+        let info = ProjectInfo {
+            path: layout.relative_path.clone(),
+            manifest,
+        };
         let (source, mut checks) = match fs::symlink_metadata(&layout.source_directory) {
-            Ok(_) => (
-                Some(directory_summary(&layout.source_directory)?),
-                vec![ProjectCheck {
-                    code: "source_inventory".into(),
-                    status: "pass".into(),
-                    summary: "Source directory was completely inventoried.".into(),
-                }],
-            ),
+            Ok(_) => match validated_source(&layout.source_directory) {
+                Ok(summary) => (
+                    Some(summary),
+                    vec![ProjectCheck {
+                        code: "source_inventory".into(),
+                        status: "pass".into(),
+                        summary: "Source inventory and expanded metadata preflight completed."
+                            .into(),
+                    }],
+                ),
+                Err(_) => (
+                    None,
+                    vec![ProjectCheck {
+                        code: "invalid_source".into(),
+                        status: "error".into(),
+                        summary: "Source inventory or expanded metadata preflight failed.".into(),
+                    }],
+                ),
+            },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => (
                 None,
                 vec![ProjectCheck {
@@ -325,11 +385,33 @@ impl ProjectWorkspace {
                 &mut checks,
             )?),
         };
+        let provenance = project_provenance::verify(
+            &layout,
+            &info.manifest,
+            &manifest_sha256,
+            source.as_ref(),
+            build.as_ref(),
+            toolchain,
+        );
+        let build_provenance_status = if provenance.issues.is_empty() {
+            "pass"
+        } else if build.is_some() {
+            "error"
+        } else {
+            "warning"
+        };
+        checks.push(ProjectCheck {
+            code: "build_provenance".into(),
+            status: build_provenance_status.into(),
+            summary: if provenance.issues.is_empty() {
+                "Receipt matches the current build, manifest, source and toolchain.".into()
+            } else {
+                provenance.issues.join(", ")
+            },
+        });
         if let Some(source_before) = &source {
-            let source_after = directory_summary(&layout.source_directory)?;
-            let stable = source_before.file_count == source_after.file_count
-                && source_before.total_bytes == source_after.total_bytes
-                && source_before.sha256 == source_after.sha256;
+            let stable = directory_summary(&layout.source_directory)
+                .is_ok_and(|after| after == *source_before);
             checks.push(ProjectCheck {
                 code: "source_inventory_stable".into(),
                 status: if stable { "pass" } else { "error" }.into(),
@@ -341,6 +423,14 @@ impl ProjectWorkspace {
                 },
             });
         }
+        if !read_manifest_snapshot(&layout.root).is_ok_and(|(_, sha256)| sha256 == manifest_sha256)
+        {
+            checks.push(ProjectCheck {
+                code: "manifest_changed_during_check".into(),
+                status: "error".into(),
+                summary: "Project manifest changed during validation.".into(),
+            });
+        }
         let status = if checks.iter().any(|check| check.status == "error") {
             "failed"
         } else if checks.iter().any(|check| check.status == "warning") {
@@ -348,8 +438,26 @@ impl ProjectWorkspace {
         } else {
             "passed"
         };
+        let lifecycle = if status == "passed" {
+            ProjectLifecycle::Validated
+        } else if provenance
+            .issues
+            .iter()
+            .any(|issue| *issue == "source_changed")
+            || (provenance.receipt.is_some() && source.is_none())
+        {
+            ProjectLifecycle::Modified
+        } else if build.is_some() {
+            ProjectLifecycle::Built
+        } else if source.is_some() {
+            ProjectLifecycle::Extracted
+        } else if checks.iter().any(|check| check.code == "invalid_source") {
+            ProjectLifecycle::Modified
+        } else {
+            ProjectLifecycle::Initialized
+        };
         let mut report = ProjectCheckReport {
-            schema_version: 1,
+            schema_version: 2,
             status: status.into(),
             project_path: info.path,
             project_name: info.manifest.project.name,
@@ -361,6 +469,8 @@ impl ProjectWorkspace {
             },
             source,
             build,
+            lifecycle,
+            provenance,
             runtime_tested: false,
             checks,
             markdown: String::new(),
@@ -370,17 +480,56 @@ impl ProjectWorkspace {
     }
 
     pub fn layout(&self, input: &str) -> Result<ProjectLayout> {
+        Ok(self.snapshot(input)?.0)
+    }
+
+    pub fn snapshot(&self, input: &str) -> Result<(ProjectLayout, ProjectManifest, String)> {
         let root = self.resolve(input)?;
-        let manifest = read_manifest(&root)?;
+        let (manifest, sha256) = read_manifest_snapshot(&root)?;
         validate_declared_directories(&root, &manifest)?;
-        Ok(ProjectLayout {
+        let layout = ProjectLayout {
             relative_path: input.replace('\\', "/"),
             source_directory: root.join(&manifest.source.directory),
             build_output: root
                 .join(&manifest.build.directory)
                 .join(&manifest.build.filename),
             root,
-        })
+        };
+        Ok((layout, manifest, sha256))
+    }
+
+    pub fn publish_build(
+        &self,
+        layout: &ProjectLayout,
+        candidate: &Path,
+        evidence: BuildEvidence,
+    ) -> Result<()> {
+        let (current, _, manifest_sha256) = self.snapshot(&layout.relative_path)?;
+        if manifest_sha256 != evidence.manifest_sha256
+            || directory_summary(&current.source_directory)? != evidence.source
+        {
+            bail!("Project source or manifest changed during assembly; no output was published");
+        }
+        let receipt = project_provenance::BuildReceipt::new(evidence)?;
+        let receipt_path = project_provenance::receipt_path(layout);
+        require_absent(&layout.build_output, "Project build destination")?;
+        let bytes = serde_json::to_vec_pretty(&receipt)?;
+        publish_bytes(&layout.root, &receipt_path, &bytes)?;
+        if let Err(error) = publish_assembled_file(
+            &layout.root,
+            candidate,
+            &layout.build_output,
+            &receipt.evidence.output,
+        ) {
+            // The receipt reserves this build name for cooperating publishers.
+            if read_regular(&receipt_path, project_provenance::MAX_RECEIPT_BYTES)
+                .is_ok_and(|current| current == bytes)
+            {
+                fs::remove_file(&receipt_path).context("Cannot remove incomplete build receipt")?;
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
     fn check_build_output(
@@ -782,10 +931,16 @@ impl ProjectWorkspace {
 
 pub fn directory_summary(path: &Path) -> Result<DirectorySummary> {
     let entries = directory_inventory(path)?;
+    Ok(summarize_inventory(&entries))
+}
+
+fn summarize_inventory(
+    entries: &std::collections::BTreeMap<String, TreeEntry>,
+) -> DirectorySummary {
     let mut digest = Sha256::new();
     let mut total_bytes = 0u64;
     let mut file_count = 0;
-    for (name, entry) in &entries {
+    for (name, entry) in entries {
         digest.update(name.as_bytes());
         digest.update([0]);
         digest.update([u8::from(entry.is_directory)]);
@@ -796,11 +951,11 @@ pub fn directory_summary(path: &Path) -> Result<DirectorySummary> {
             total_bytes = total_bytes.saturating_add(entry.bytes);
         }
     }
-    Ok(DirectorySummary {
+    DirectorySummary {
         file_count,
         total_bytes,
         sha256: format!("{:x}", digest.finalize()),
-    })
+    }
 }
 
 pub fn compare_directories(
@@ -920,10 +1075,11 @@ pub fn publish_extracted_directory(
     Ok(published)
 }
 
-pub fn publish_assembled_file(
+fn publish_assembled_file(
     project_root: &Path,
     staged_file: &Path,
     destination: &Path,
+    expected: &crate::change_plan::Fingerprint,
 ) -> Result<(u64, String)> {
     ensure_project_parent(
         project_root,
@@ -956,18 +1112,45 @@ pub fn publish_assembled_file(
         digest.update(&buffer[..count]);
         bytes = bytes.saturating_add(count as u64);
     }
+    let sha256 = format!("{:x}", digest.finalize());
+    if expected.bytes != bytes || expected.sha256 != sha256 {
+        bail!("Verified candidate changed before publication");
+    }
     temporary.as_file().sync_all()?;
     temporary
         .persist_noclobber(destination)
         .map_err(|error| error.error)
         .context("Cannot publish project build without overwrite")?;
-    Ok((bytes, format!("{:x}", digest.finalize())))
+    Ok((bytes, sha256))
+}
+
+fn publish_bytes(root: &Path, destination: &Path, bytes: &[u8]) -> Result<()> {
+    let parent = destination.parent().context("Missing publication parent")?;
+    ensure_project_parent(root, parent)?;
+    let mut file = NamedTempFile::new_in(parent)?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist_noclobber(destination)
+        .map_err(|error| error.error)
+        .context("Cannot publish project metadata without overwrite")?;
+    Ok(())
+}
+
+pub fn require_absent(path: &Path, label: &str) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => bail!("{label} already exists"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn ensure_project_parent(project_root: &Path, parent: &Path) -> Result<()> {
     let relative = parent
         .strip_prefix(project_root)
         .context("Project output parent escaped the project root")?;
+    if relative.as_os_str().is_empty() {
+        return Ok(());
+    }
     let relative_text = relative_text(relative)?;
     let safe = safe_relative_path(&relative_text, "project output directory")?;
     let mut current = project_root.to_path_buf();
@@ -982,7 +1165,14 @@ fn ensure_project_parent(project_root: &Path, parent: &Path) -> Result<()> {
             }
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                fs::create_dir(&current).context("Cannot create project output directory")?;
+                if let Err(error) = fs::create_dir(&current) {
+                    let concurrently_created = error.kind() == std::io::ErrorKind::AlreadyExists
+                        && fs::symlink_metadata(&current)
+                            .is_ok_and(|metadata| metadata.is_dir() && !is_reparse(&metadata));
+                    if !concurrently_created {
+                        return Err(error).context("Cannot create project output directory");
+                    }
+                }
             }
             Err(error) => return Err(error.into()),
         }
@@ -1028,6 +1218,7 @@ fn directory_inventory(path: &Path) -> Result<std::collections::BTreeMap<String,
         bail!("Expected a regular project directory without links");
     }
     let mut entries = std::collections::BTreeMap::new();
+    let mut total = 0u64;
     for entry in WalkDir::new(path).follow_links(false).sort_by_file_name() {
         let entry = entry.context("Cannot inspect project directory")?;
         if entry.path() == path {
@@ -1068,6 +1259,10 @@ fn directory_inventory(path: &Path) -> Result<std::collections::BTreeMap<String,
             }
             digest.update(&buffer[..count]);
             bytes = bytes.saturating_add(count as u64);
+            total = total.saturating_add(count as u64);
+            if total > MAX_TREE_BYTES {
+                bail!("Project tree exceeds the byte limit");
+            }
         }
         entries.insert(
             name,
@@ -1100,27 +1295,100 @@ fn ensure_disjoint_roots(root: &Path, other_name: &str, other: &Path) -> Result<
 }
 
 fn read_manifest(project_path: &Path) -> Result<ProjectManifest> {
-    let path = project_path.join(MANIFEST_FILE);
-    let metadata = fs::symlink_metadata(&path).context("Project manifest not found")?;
-    if !metadata.file_type().is_file() || is_reparse(&metadata) {
-        bail!("Project manifest must be a regular file, not a link or reparse point");
-    }
-    if metadata.len() > MAX_MANIFEST_BYTES {
-        bail!("Project manifest exceeds the size limit");
-    }
-    let mut contents = Vec::new();
-    fs::File::open(path)
-        .context("Project manifest is not readable")?
-        .take(MAX_MANIFEST_BYTES + 1)
-        .read_to_end(&mut contents)?;
-    if contents.len() as u64 > MAX_MANIFEST_BYTES {
-        bail!("Project manifest exceeds the size limit");
-    }
+    Ok(read_manifest_snapshot(project_path)?.0)
+}
+
+fn read_manifest_snapshot(project_path: &Path) -> Result<(ProjectManifest, String)> {
+    let contents = read_regular(&project_path.join(MANIFEST_FILE), MAX_MANIFEST_BYTES)
+        .context("Project manifest is missing or unreadable")?;
+    let sha256 = crate::change_plan::sha(&contents);
     let contents = String::from_utf8(contents).context("Project manifest is not readable UTF-8")?;
     let manifest: ProjectManifest =
         toml::from_str(&contents).context("Project manifest is invalid TOML")?;
     validate_manifest(&manifest)?;
-    Ok(manifest)
+    Ok((manifest, sha256))
+}
+
+pub(crate) fn read_regular(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_file() || is_reparse(&metadata) || metadata.len() > limit {
+        bail!("Expected a bounded regular file without links");
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != metadata.len() {
+        bail!("File size changed during inspection");
+    }
+    Ok(bytes)
+}
+
+pub fn stage_source(source: &Path, staged: &Path) -> Result<DirectorySummary> {
+    let expected = validated_source(source)?;
+    fs::create_dir(staged)?;
+    copy_directory_contents(source, staged)?;
+    if validated_source(staged)? != expected {
+        bail!("Project source changed during staging");
+    }
+    Ok(expected)
+}
+
+pub fn validated_source(path: &Path) -> Result<DirectorySummary> {
+    let entries = directory_inventory(path)?;
+    let version = read_regular(&path.join("version.txt"), 32)?;
+    std::str::from_utf8(&version)?
+        .trim()
+        .parse::<u32>()
+        .context("Invalid version.txt")?;
+    let mut required = ["gamedata.json", "gameitems.json", "info.json"]
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>();
+    for (name, entry) in &entries {
+        if entry.is_directory || !name.ends_with(".json") {
+            continue;
+        }
+        let bytes = read_regular(&path.join(name), 16 * 1024 * 1024)?;
+        let json: serde_json::Value =
+            serde_json::from_slice(&bytes).with_context(|| format!("Invalid JSON: {name}"))?;
+        if crate::change_plan::sha(&bytes) != entry.sha256 {
+            bail!("Source metadata changed during validation");
+        }
+        match name.as_str() {
+            "gamedata.json" | "info.json" if !json.is_object() => {
+                bail!("Expected an object: {name}")
+            }
+            "gameitems.json" | "images.json" | "sounds.json" | "fonts.json" => {
+                let rows = json
+                    .as_array()
+                    .with_context(|| format!("Expected an array: {name}"))?;
+                for row in rows {
+                    let field = if name == "gameitems.json" {
+                        row.get("file_name")
+                    } else {
+                        row.get("name_dedup")
+                            .filter(|v| !v.is_null())
+                            .or_else(|| row.get("name"))
+                    };
+                    if let Some(field) = field {
+                        let value = field.as_str().context("Expected an index filename")?;
+                        if !value.is_empty() {
+                            let file = safe_relative_path(value, "expanded index filename")?;
+                            if file.components().count() != 1 || value.contains('/') {
+                                bail!("Expanded index filename must be a single path component");
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        required.remove(name.as_str());
+    }
+    if let Some(missing) = required.first() {
+        bail!("Required expanded metadata is missing: {missing}");
+    }
+    Ok(summarize_inventory(&entries))
 }
 
 fn validate_manifest(manifest: &ProjectManifest) -> Result<()> {
@@ -1208,11 +1476,13 @@ fn validate_declared_directories(project_path: &Path, manifest: &ProjectManifest
     Ok(())
 }
 
-fn safe_relative_path(input: &str, description: &str) -> Result<PathBuf> {
+pub(crate) fn safe_relative_path(input: &str, description: &str) -> Result<PathBuf> {
     let path = Path::new(input);
     if input.is_empty()
         || input.chars().any(char::is_control)
-        || input.contains(['\\', ':', '*', '?', '[', ']'])
+        || input.len() > 1024
+        || input.split('/').any(|part| matches!(part, "" | "." | ".."))
+        || input.contains(['\\', ':', '*', '?', '[', ']', '<', '>', '|', '"'])
         || path.is_absolute()
         || path.components().any(|component| match component {
             Component::Normal(part) => part
@@ -1273,7 +1543,7 @@ fn relative_text(path: &Path) -> Result<String> {
         .context("Project path is not valid Unicode")
 }
 
-fn is_reparse(metadata: &fs::Metadata) -> bool {
+pub(crate) fn is_reparse(metadata: &fs::Metadata) -> bool {
     if metadata.file_type().is_symlink() {
         return true;
     }
@@ -1379,19 +1649,18 @@ require_backup = true
     fn project_check_reports_missing_artifacts_as_incomplete() -> Result<()> {
         let root = tempfile::tempdir()?;
         let project = root.path().join("valid");
-        fs::create_dir_all(project.join("src/table"))?;
         fs::create_dir_all(project.join("build"))?;
         fs::write(project.join(MANIFEST_FILE), MANIFEST)?;
-        fs::write(project.join("src/table/source.bin"), b"source")?;
         let workspace = ProjectWorkspace {
             root: dunce::canonicalize(root.path())?,
         };
 
-        let report = workspace.check("valid")?;
-        let repeat = workspace.check("valid")?;
-        assert_eq!(report.schema_version, 1);
+        let report = workspace.check("valid", None)?;
+        let repeat = workspace.check("valid", None)?;
+        assert_eq!(report.schema_version, 2);
         assert_eq!(report.status, "incomplete");
-        assert_eq!(report.source.as_ref().unwrap().file_count, 1);
+        assert!(report.source.is_none());
+        assert!(matches!(report.lifecycle, ProjectLifecycle::Initialized));
         assert!(report.build.is_none());
         assert!(
             report
@@ -1401,7 +1670,6 @@ require_backup = true
         );
         assert_eq!(report.markdown, repeat.markdown);
         assert!(report.markdown.contains("Runtime tested: no"));
-        assert_eq!(fs::read(project.join("src/table/source.bin"))?, b"source");
         Ok(())
     }
 
@@ -1420,9 +1688,10 @@ require_backup = true
             root: dunce::canonicalize(root.path())?,
         };
 
-        let report = workspace.check("valid")?;
+        let report = workspace.check("valid", None)?;
         let build = report.build.as_ref().unwrap();
-        assert_eq!(report.status, "passed");
+        assert_eq!(report.status, "failed");
+        assert!(report.provenance.issues.contains(&"provenance_missing"));
         assert_eq!(build.fingerprint, before);
         assert!(build.mac_verified);
         assert!(build.vpx_format_version.is_some());
@@ -1454,7 +1723,7 @@ require_backup = true
             root: dunce::canonicalize(root.path())?,
         };
 
-        let report = workspace.check("valid")?;
+        let report = workspace.check("valid", None)?;
         assert_eq!(report.status, "failed");
         assert!(
             report
@@ -1503,13 +1772,39 @@ require_backup = true
         fs::write(&candidate, b"verified VPX bytes")?;
         let destination = project.path().join("build").join("Example.vpx");
 
-        let (bytes, hash) = publish_assembled_file(project.path(), &candidate, &destination)?;
+        let fingerprint = crate::change_plan::fingerprint(&candidate)?;
+        let (bytes, hash) =
+            publish_assembled_file(project.path(), &candidate, &destination, &fingerprint)?;
         assert_eq!(bytes, 18);
         assert_eq!(hash, crate::change_plan::sha(b"verified VPX bytes"));
         assert_eq!(fs::read(&destination)?, b"verified VPX bytes");
 
-        assert!(publish_assembled_file(project.path(), &candidate, &destination).is_err());
+        assert!(
+            publish_assembled_file(project.path(), &candidate, &destination, &fingerprint).is_err()
+        );
         assert_eq!(fs::read(destination)?, b"verified VPX bytes");
+        Ok(())
+    }
+
+    #[test]
+    fn initialization_is_no_clobber_and_leaves_extraction_destination_absent() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let workspace = ProjectWorkspace {
+            root: dunce::canonicalize(root.path())?,
+        };
+        let project = workspace.root.join("new");
+        fs::create_dir(&project)?;
+        fs::write(project.join("README.md"), "keep")?;
+        workspace.init("new", "Example".into(), "1.0".into())?;
+        assert!(!project.join("src/table").exists());
+        assert_eq!(fs::read_to_string(project.join("README.md"))?, "keep");
+        assert!(workspace.init("new", "Other".into(), "1.0".into()).is_err());
+        assert_eq!(workspace.open("new")?.manifest.project.name, "Example");
+        assert!(
+            workspace
+                .init("../outside", "Example".into(), "1.0".into())
+                .is_err()
+        );
         Ok(())
     }
 

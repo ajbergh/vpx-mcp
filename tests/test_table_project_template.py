@@ -27,7 +27,7 @@ class TableProjectTemplateTests(unittest.TestCase):
     def test_manifest_paths_are_valid_without_creating_a_build(self):
         manifest, source, output = validator.load_manifest()
         self.assertEqual(manifest["toolchain"]["vpxtool"], validator.PINNED_VPXTOOL)
-        self.assertTrue(source.is_dir())
+        self.assertFalse(source.exists())
         self.assertFalse(output.exists())
 
     def test_build_refuses_existing_output_before_assembly(self):

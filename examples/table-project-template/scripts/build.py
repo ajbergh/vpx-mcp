@@ -23,6 +23,8 @@ def run(command, timeout):
 
 def build(vpxtool):
     manifest, source, output = load_manifest()
+    if not source.is_dir():
+        raise ValueError("Extract a table into the source directory before building")
     tool = pathlib.Path(vpxtool).expanduser()
     if not tool.is_absolute() or not tool.is_file():
         raise ValueError("--vpxtool must be an absolute path to an existing executable")

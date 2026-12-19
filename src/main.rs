@@ -46,6 +46,7 @@ mod object_properties;
 mod performance;
 mod physics_analysis;
 mod project;
+mod project_provenance;
 mod property_plan;
 mod reference_edit;
 mod references;

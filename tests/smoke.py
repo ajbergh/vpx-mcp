@@ -26,7 +26,7 @@ EXPECTED = {
     'vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies', 'vpx_audit_structured',
     'vpx_get_unified_dependency_graph', 'vpx_find_script_references',
     'vpx_project_discover', 'vpx_project_open', 'vpx_project_check',
-    'vpx_project_extract', 'vpx_project_assemble',
+    'vpx_project_init', 'vpx_project_extract', 'vpx_project_assemble',
     'vpx_project_roundtrip', 'vpx_project_review_editor_save',
     'vpx_get_table_fingerprint', 'vpx_plan_script_edit', 'vpx_validate_change_plan',
     'vpx_plan_property_edit', 'vpx_validate_property_plan',
@@ -121,7 +121,7 @@ def check_tool_profiles(server, vpxtool):
             'optimize': {'vpx_preview_mesh_optimization', 'vpx_optimize_preview',
                          'vpx_audit_performance'},
             'project': {'vpx_project_discover', 'vpx_project_open', 'vpx_project_check',
-                        'vpx_project_extract', 'vpx_project_assemble',
+                        'vpx_project_init', 'vpx_project_extract', 'vpx_project_assemble',
                         'vpx_project_roundtrip', 'vpx_project_review_editor_save'},
             'cabinet': {'vpx_get_rom_name', 'vpx_get_unified_dependency_graph',
                         'vpx_analyze_script_dependencies', 'vpx_audit_table_consistency',
@@ -235,7 +235,7 @@ require_backup = true
             opened = client.call('vpx_project_open', {'path': 'Example'})
             assert opened['manifest']['project']['schema_version'] == 1, opened
             check = client.call('vpx_project_check', {'path': 'Example'})
-            assert check['schema_version'] == 1 and check['status'] == 'incomplete', check
+            assert check['schema_version'] == 2 and check['status'] == 'incomplete', check
             assert check['runtime_tested'] is False, check
             assert 'Runtime tested: no' in check['markdown'], check
             assert any(row['code'] == 'build_missing' for row in check['checks']), check
@@ -1507,7 +1507,7 @@ def main():
                 'vpx_restore_backup', 'vpx_compare_objects', 'vpx_compare_assets', 'vpx_get_editable_properties',
                 'vpx_compare_object_fields', 'vpx_compare_coverage', 'vpx_project_discover', 'vpx_project_open',
                 'vpx_project_check',
-                'vpx_project_extract', 'vpx_project_assemble', 'vpx_project_roundtrip',
+                'vpx_project_init', 'vpx_project_extract', 'vpx_project_assemble', 'vpx_project_roundtrip',
                 'vpx_project_review_editor_save', 'vpx_plan_create_game_item', 'vpx_validate_game_item_plan',
                 'vpx_plan_create_geometry', 'vpx_get_control_points', 'vpx_plan_remove_game_item',
                 'vpx_validate_remove_game_item_plan', 'vpx_create_table', 'vpx_plan_insert_asset',
@@ -1738,7 +1738,7 @@ def main():
             assert set(root.iterdir()) == set(hashes), 'Unexpected sidecar files'
         finally:
             client.close()
-    print('PASS: MCP handshake, 129 tools, path checks, worker failure recovery, and unchanged fixture hashes')
+    print(f'PASS: MCP handshake, {len(EXPECTED)} tools, path checks, worker failure recovery, and unchanged fixture hashes')
     check_local_apply(server, vpxtool)
     check_external_asset_inspection(server, vpxtool)
     check_source_write(server, vpxtool)

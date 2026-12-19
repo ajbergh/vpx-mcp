@@ -12,6 +12,7 @@ use crate::{
     project::{
         self, ProjectArtifactReport, ProjectCheckReport, ProjectInfo, ProjectList, ProjectWorkspace,
     },
+    project_provenance::{self, BuildEvidence, StructuralVerification, ToolIdentity},
     property_plan, reference_edit,
     references::{ReferencePage, ReferenceQuery, UnifiedPage, UnifiedQuery},
     script_analysis::{Dependency, Event, Page, Procedure, ScanQuery},
@@ -58,6 +59,15 @@ struct ProjectListRequest {
 #[serde(deny_unknown_fields)]
 struct ProjectPathRequest {
     path: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ProjectInitRequest {
+    path: String,
+    name: String,
+    version: String,
+    confirm: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -792,7 +802,7 @@ impl VpxServer {
             .map_err(internal)
     }
 
-    async fn project_tool_version(&self) -> Result<String, ErrorData> {
+    async fn vpxtool_version(&self) -> Result<String, ErrorData> {
         let report = self
             .backend
             .run(Operation::Version, &[])
@@ -803,9 +813,13 @@ impl VpxServer {
                 "VPXTool version probe failed or was truncated"
             )));
         }
-        let version = crate::doctor::extract_version(&report.stdout)
+        crate::doctor::extract_version(&report.stdout)
             .context("VPXTool returned an unrecognized version")
-            .map_err(internal)?;
+            .map_err(internal)
+    }
+
+    async fn project_tool_version(&self) -> Result<String, ErrorData> {
+        let version = self.vpxtool_version().await?;
         if version != project::VPXTOOL_PINNED_VERSION {
             return Err(internal(anyhow::anyhow!(
                 "Project extraction and assembly require the pinned VPXTool version {}; found {version}",
@@ -816,15 +830,20 @@ impl VpxServer {
     }
 
     async fn project_write_tool_version(&self) -> Result<String, ErrorData> {
+        Self::require_project_writes()?;
+        self.project_tool_version().await
+    }
+
+    fn require_project_writes() -> Result<(), ErrorData> {
         match env::var("VPX_ENABLE_PROJECT_WRITES") {
             Ok(value) if value == "1" => {}
             Ok(_) | Err(_) => {
                 return Err(invalid(anyhow::anyhow!(
-                    "Project extraction and assembly require VPX_ENABLE_PROJECT_WRITES=1"
+                    "Project writes require VPX_ENABLE_PROJECT_WRITES=1"
                 )));
             }
         }
-        self.project_tool_version().await
+        Ok(())
     }
 }
 
@@ -932,11 +951,44 @@ impl VpxServer {
         Parameters(req): Parameters<ProjectPathRequest>,
     ) -> Result<Json<ProjectCheckReport>, ErrorData> {
         let table_root = self.root.clone();
+        let executable = self.backend.executable().to_path_buf();
+        let version = self.vpxtool_version().await.ok();
         tokio::task::spawn_blocking(move || {
-            ProjectWorkspace::from_env(&table_root)?.check(&req.path)
+            let toolchain =
+                version.and_then(|version| ToolIdentity::capture(&executable, version).ok());
+            ProjectWorkspace::from_env(&table_root)?.check(&req.path, toolchain.as_ref())
         })
         .await
         .map_err(|e| internal(e.into()))?
+        .map(Json)
+        .map_err(invalid)
+    }
+
+    #[tool(
+        description = "Initialize a project manifest under VPX_PROJECTS_ROOT without creating the extraction destination. Requires project write opt-in and explicit confirmation. Existing files are preserved.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn vpx_project_init(
+        &self,
+        Parameters(req): Parameters<ProjectInitRequest>,
+    ) -> Result<Json<ProjectInfo>, ErrorData> {
+        Self::require_project_writes()?;
+        if !req.confirm {
+            return Err(invalid(anyhow::anyhow!(
+                "Project initialization requires confirm=true"
+            )));
+        }
+        let table_root = self.root.clone();
+        tokio::task::spawn_blocking(move || {
+            ProjectWorkspace::from_env(&table_root)?.init(&req.path, req.name, req.version)
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
         .map(Json)
         .map_err(invalid)
     }
@@ -1026,91 +1078,114 @@ impl VpxServer {
     ) -> Result<Json<ProjectArtifactReport>, ErrorData> {
         let version = self.project_write_tool_version().await?;
         let project_workspace = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
-        let layout = project_workspace.layout(&req.project).map_err(invalid)?;
-        match std::fs::symlink_metadata(&layout.build_output) {
-            Ok(_) => {
-                return Err(invalid(anyhow::anyhow!(
-                    "Project build destination already exists"
-                )));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(invalid(error.into())),
+        let (layout, manifest, manifest_sha256) =
+            project_workspace.snapshot(&req.project).map_err(invalid)?;
+        if manifest.toolchain.vpxtool != version {
+            return Err(invalid(anyhow::anyhow!(
+                "Project manifest VPXTool pin differs from the configured tool"
+            )));
         }
-        let source_summary = tokio::task::spawn_blocking({
-            let source = layout.source_directory.clone();
-            move || project::directory_summary(&source)
-        })
-        .await
-        .map_err(|error| internal(error.into()))?
-        .map_err(invalid)?;
+        project::require_absent(&layout.build_output, "Project build destination")
+            .map_err(invalid)?;
+        project::require_absent(&project_provenance::receipt_path(&layout), "Build receipt")
+            .map_err(invalid)?;
+        let input_path =
+            project_relative_path(&layout, &layout.source_directory).map_err(internal)?;
+        let output_path = project_relative_path(&layout, &layout.build_output).map_err(internal)?;
         let staging = tempfile::Builder::new()
             .prefix(".vpx-project-assemble-")
             .tempdir_in(&layout.root)
             .map_err(|error| internal(error.into()))?;
         let candidate = staging.path().join("candidate.vpx");
+        let staged_source = staging.path().join("source");
+        let executable = self.backend.executable().to_path_buf();
+        let (source_summary, toolchain, git_revision, staging) = tokio::task::spawn_blocking({
+            let source = layout.source_directory.clone();
+            let staged_source = staged_source.clone();
+            let executable = executable.clone();
+            let version = version.clone();
+            let root = layout.root.clone();
+            move || -> Result<_> {
+                let source_summary = project::stage_source(&source, &staged_source)?;
+                let toolchain = ToolIdentity::capture(&executable, version)?;
+                Ok((
+                    source_summary,
+                    toolchain,
+                    project_provenance::git_revision(&root),
+                    staging,
+                ))
+            }
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map_err(invalid)?;
         let command = self
             .backend
             .run(
                 Operation::Assemble,
-                &[layout.source_directory.clone(), candidate.clone()],
+                &[staged_source.clone(), candidate.clone()],
             )
             .await
             .map_err(internal)?;
         require_project_command_success(&command, "assemble").map_err(internal)?;
+        let output = change_plan::fingerprint(&candidate).map_err(internal)?;
         let verification = self
             .backend
             .run(Operation::Verify, std::slice::from_ref(&candidate))
             .await
             .map_err(internal)?;
         require_project_command_success(&verification, "verify").map_err(internal)?;
-        let native_version = tokio::task::spawn_blocking({
+        let artifact = tokio::task::spawn_blocking({
             let candidate = candidate.clone();
-            move || {
-                let mut table = vpin::vpx::open(&candidate)?;
-                Ok::<String, anyhow::Error>(table.read_version()?.to_string())
+            let output_path = output_path.clone();
+            let version = version.clone();
+            move || -> Result<_> {
+                let _staging = staging;
+                let verification =
+                    StructuralVerification::verify(&candidate, &verification.stdout, &output)?;
+                if ToolIdentity::capture(&executable, version)? != toolchain {
+                    bail!("Toolchain changed during assembly");
+                }
+                if project_provenance::git_revision(&layout.root) != git_revision {
+                    bail!("Git revision changed during assembly");
+                }
+                if project::directory_summary(&staged_source)? != source_summary {
+                    bail!("Staged source changed during assembly");
+                }
+                let format = verification.native_vpx_format;
+                let project_path = layout.relative_path.clone();
+                let evidence = BuildEvidence {
+                    project_name: manifest.project.name,
+                    project_version: manifest.project.version,
+                    git_revision,
+                    manifest_sha256,
+                    source: source_summary,
+                    output_path,
+                    output: output.clone(),
+                    toolchain,
+                    verification,
+                    runtime_tested: false,
+                };
+                project_workspace.publish_build(&layout, &candidate, evidence)?;
+                Ok((project_path, format, output))
             }
         })
         .await
         .map_err(|error| internal(error.into()))?
         .map_err(internal)?;
-        let source_after = tokio::task::spawn_blocking({
-            let source = layout.source_directory.clone();
-            move || project::directory_summary(&source)
-        })
-        .await
-        .map_err(|error| internal(error.into()))?
-        .map_err(internal)?;
-        if source_after.file_count != source_summary.file_count
-            || source_after.total_bytes != source_summary.total_bytes
-            || source_after.sha256 != source_summary.sha256
-        {
-            return Err(internal(anyhow::anyhow!(
-                "Project source changed during assembly; no output was published"
-            )));
-        }
-        let project_root = layout.root.clone();
-        let destination = layout.build_output.clone();
-        let (bytes, sha256) = tokio::task::spawn_blocking(move || {
-            project::publish_assembled_file(&project_root, &candidate, &destination)
-        })
-        .await
-        .map_err(|error| internal(error.into()))?
-        .map_err(internal)?;
-        let output_path = project_relative_path(&layout, &layout.build_output).map_err(internal)?;
-        let input_path =
-            project_relative_path(&layout, &layout.source_directory).map_err(internal)?;
         Ok(Json(ProjectArtifactReport {
             schema_version: 1,
             operation: "assemble".into(),
-            project_path: layout.relative_path,
+            project_path: artifact.0,
             input_path,
             output_path,
             vpxtool_version: version,
             file_count: 1,
-            total_bytes: bytes,
-            sha256,
+            total_bytes: artifact.2.bytes,
+            sha256: artifact.2.sha256,
             verification: format!(
-                "VPXTool verify exited successfully; native parser accepted VPX version {native_version}"
+                "Build receipt published; VPXTool and native checks verified format {}",
+                artifact.1
             ),
         }))
     }
