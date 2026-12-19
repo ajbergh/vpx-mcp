@@ -1,0 +1,125 @@
+# GitHub table development pipeline
+
+Decision record and delivery plan • 19 December 2026 • [Engineering roadmap](ROADMAP.md) • [Table engineering design](TABLE_ENGINEERING.md)
+
+## Objective
+
+Three contributors start from one revision, change physics, GI lighting and DOF scripting independently, and open pull requests. A maintainer can identify unintended edits, rebuild each candidate, resolve conflicts, obtain cabinet and desktop feedback, and release one reproducible, authorized table. A contributor using VPX Editor should not need to edit JSON by hand.
+
+Use the next cycle to connect existing capabilities. Defer broad new analysis features until the reference workflow works. Preserve R10/R11 evidence requirements, the stable release checklist and the R26 isolation decision. A table build never launches VPX or runs table scripts.
+
+## Ownership
+
+| Repository | Owns | Local plan |
+| --- | --- | --- |
+| [vpx-mcp](https://github.com/ajbergh/vpx-mcp) | Typed operations, project lifecycle, preservation, comparison, merge safety, report contracts and headless automation | This document and R09–R26 |
+| [vpx-table-template](https://github.com/ajbergh/vpx-table-template) | Starter structure, local scripts, GitHub workflows, contributor guidance, packaging | [Adoption backlog](https://github.com/ajbergh/vpx-table-template/blob/main/ROADMAP.md) |
+| [vpx-example-table](https://github.com/ajbergh/vpx-example-table) | Generated fixture, positive and negative integration tests, sample contributions and release rehearsal | [Acceptance scenarios](https://github.com/ajbergh/vpx-example-table/blob/main/ROADMAP.md) |
+
+Use one repository per community table. Keep a minimal contract fixture in MCP and maintain the standalone scaffold as the community entry point. Keep VPXTool, Git hosting, spike2-vpx and author-specific generators independent. Coordinate by GT identifier and link exact tested revisions in PRs. Port changes from the template to the example in a separate review and test both. Do not automatically mirror source, assets or licenses.
+
+## Baseline and evidence
+
+[PR #10](https://github.com/ajbergh/vpx-mcp/pull/10) merged as 363419b. The review at cabc6e9 found 129 tools in the local release binary. PR evidence reported 193 Rust passes and three ignored. The review independently ran 12 Python tests. The installed 103-tool beta and the 129-tool local build both advertised 0.1.0-beta.1. Record revision, digest and inventory alongside the version. Hosted checks and gameplay were outside that review.
+
+| Observation | Consequence and required regression |
+| --- | --- |
+| The embedded starter tracks src/table/.gitkeep. Extraction refuses an existing directory while its validator expects one. | Allow an initialized project with absent source. Extract once and reject any existing destination. Never remove user files to initialize. |
+| With a verified candidate present, invalid gamedata.json still yielded a passing project check. Assembly failed. | Inventory stability cannot establish source-to-build identity. Bind the output to its inputs and require a fresh build. |
+| Generated 1072 table gained an eight-byte /GameStg/CustomInfoTags stream. Three reported real tables had 2, 207 and 179 unclassified changes. | Keep unknown differences visible. Prove narrow normalization rules per layout and tool version. Never ignore an entire stream category. |
+| The embedded template workflow checked metadata only. MCP CI selected test_regression.py explicitly. | Exercise all Python suites and require source builds in populated table repositories. Keep empty starter validation distinct. |
+| Editor review classifies changes without importing them. Change sets are capped at 64 KiB. Merge coverage is conservative for scalar and script operations. | Provide selective import and honest manual conflicts. No arbitrary binary merge claims. |
+
+The standalone scaffold starts with local build receipts and generated source in the example. These do not fix the Rust checker or the embedded starter. Treat all GT items as acceptance targets until their evidence is linked.
+
+## Delivery backlog
+
+P0 items establish the core workflow. P1 items broaden contribution or distribution. IDs are stable across repositories and do not reserve GitHub PR numbers.
+
+### Phase 1 — Integrity
+
+| ID | Priority | Acceptance |
+| --- | --- | --- |
+| GT-01 | P0 | Initialize without source, extract once, refuse collisions and preserve existing files. |
+| GT-02 | P0 | Bind source tree, manifest, candidate, revision and tool identities to a versioned receipt. |
+| GT-03 | P0 | Distinguish missing, stale, invalid and unknown evidence. Corrupt source after a good build and require failure. |
+| GT-04 | P0 | Classify exact, verified normalization, metadata, semantic, asset, loss and unknown differences. Cover repeated assembly and unknown records. |
+| GT-05 | P0 | Generate clean build fixtures, repeat from a fresh checkout, test cancellation, drift and failure cleanup. |
+| GT-06 | P0 | Discover all applicable Python suites, run locked Rust tests, release protocol smoke and scaffold integration checks. |
+| GT-07 | P0 | Publish tested MCP revision, tool inventory, VPXTool pin, editor build, layout and platform matrix. Separate beta builds by revision. |
+
+Exit when broken source and stale candidates cannot satisfy required checks.
+
+### Phase 2 — Repository foundation
+
+| ID | Priority | Acceptance |
+| --- | --- | --- |
+| GT-08 | P0 | Standalone starter copies into a clean project with documented defaults. Test actual template creation separately. |
+| GT-09 | P0 | One setup command checks prerequisites and explains version mismatches without changing global settings. |
+| GT-10 | P0 | Local build and validation use the same manifest and verification policy as CI. |
+| GT-11 | P1 | Document LFS, locks, ignores, media rights and exclusion of personal data. Detect missing LFS payloads. |
+| GT-12 | P1 | Test clone, branch, edit and PR instructions with GitHub Desktop and conventional Git. |
+| GT-13 | P1 | Provide agent guidance for allowed paths, reviewed changes, testing and publication. |
+| GT-14 | P0 | Build the generated reference project without a private table, external ROM or personal configuration. |
+
+Exit when a new contributor can clone and assemble the reference project without editing its internal structure.
+
+### Phase 3 — GitHub automation
+
+| ID | Priority | Acceptance |
+| --- | --- | --- |
+| GT-15 | P0 | Headless CLI or stdio client returns stable exit codes, versioned JSON and Markdown without an AI chat. |
+| GT-16 | P0 | Pin tools and verify release digests before use on clean runners. |
+| GT-17 | P0 | Build exact base and candidate revisions independently. Verify structure, compare receipts and reject stale outputs. |
+| GT-18 | P0 | Compare objects, fields, scripts, assets and dependencies. Surface off-scope changes, unknowns and pagination. |
+| GT-19 | P0 | Publish a job summary and machine-readable evidence with commit IDs, coverage, build identity, severity and manual checks. |
+| GT-20 | P0 | Provide short-lived, authorized candidate artifacts with checksums. Keep restricted builds private. |
+| GT-21 | P1 | On approved tags rebuild the merged revision, verify checksums and package notes, credits, dependencies, known issues and rollback instructions. |
+
+Exit when a PR produces an independently built, reviewable candidate for an authorized project. Keep validation read-only on ephemeral runners, without secrets or privileged PR execution. Use trusted tooling for required checks and protect workflow changes. Separate artifact approval from compilation.
+
+### Phase 4 — VPX Editor contributions
+
+| ID | Priority | Acceptance |
+| --- | --- | --- |
+| GT-22 | P0 | Generate disposable editor copies tied to a baseline revision and table hash. |
+| GT-23 | P0 | Import a separate editor save into staging and compare against that precise base. |
+| GT-24 | P0 | Select intended edits by object, field and subsystem. Reject unsupported selections explicitly. |
+| GT-25 | P0 | Distinguish proven incidental changes from unresolved native differences and block silent exclusion. |
+| GT-26 | P0 | Export a bounded portable change set with preconditions, target identities and dependency evidence. |
+| GT-27 | P0 | Rebuild independently, compare with approved intent and reject any additional semantic edits. |
+
+Acceptance example: a lighting-only save changes 24 GI intensities, eight flasher settings and two unintended physics fields. Select lighting, exclude physics, examine unknown records and prove the final candidate leaves physics unchanged.
+
+### Phase 5 — Collaboration
+
+| ID | Priority | Acceptance |
+| --- | --- | --- |
+| GT-28 | P1 | Specify extracted-source and external-base change-set modes with migration and policy tests. |
+| GT-29 | P1 | Combine three independently reviewed contributions while preserving common-base provenance. |
+| GT-30 | P1 | Report geometry, binary asset, rename and delete-versus-edit conflicts for manual resolution. |
+| GT-31 | P1 | Order dependent change sets deterministically. Reject cycles and missing prerequisites. |
+| GT-32 | P1 | Preview migration to a different base and require new approval for changed preconditions. |
+| GT-33 | P1 | Record desktop, cabinet, DOF and VR results where relevant against an exact candidate digest. |
+| GT-34 | P1 | Package permitted changes against a separately obtained original. Test rejection of the wrong base. |
+
+Exit when physics, lighting and script contributions produce one tested release with no silent conflicts.
+
+## Contracts and decisions
+
+- **Lifecycle:** initialized → extracted → modified → built → validated → released. Edits invalidate downstream evidence. Preserve previous builds and never overwrite source automatically.
+- **Receipt:** schema version, exact revision when available, source tree SHA-256, manifest SHA-256, output SHA-256, VPXTool identity, MCP identity if used, verification status and explicit runtime status. Specify stable path ordering and byte handling. A local receipt detects drift. Trusted CI must recompute it from the reviewed commit.
+- **Results:** passed, failed, stale_build, missing_build, invalid_source, unknown_provenance and incomplete are proposed project states. Only fresh verified candidates qualify for required build checks. Show runtime as pending unless independently recorded.
+- **Project modes:** use schema-v1 extracted source for approved layouts today. A future schema may add mode = extracted-source or changeset with base filename, expected SHA-256 and external distribution policy. Do not add unsupported fields to v1. Public checks may validate permitted change-set metadata without private inputs. Reserve full application for trusted, authorized environments.
+- **Proposed operations:** vpx_project_init, vpx_project_status, vpx_project_create_working_copy, vpx_project_plan_import, vpx_project_select_changes, vpx_project_apply_import, vpx_project_verify_import and vpx_project_export_changeset. Reuse existing project, comparison, batch and merge services. Names are provisional.
+- **Review policy:** short-lived branches, protected main, specialist approval for affected domains, scoped PRs and squash merges. Rebuild the integrated revision. Keep local settings, ROMs, restricted assets and secrets outside version control. Do not run unknown table scripts in CI.
+
+## Suggested MCP increments
+
+1. Initialization, build provenance, stale detection, test discovery and negative fixtures (GT-01–03, GT-05–06).
+2. Preservation classification and compatibility evidence (GT-04, GT-07).
+3. Headless build verification, diff and reporting contracts (GT-15–19).
+4. Fingerprinted editor copies, selective import and portable export (GT-22–27).
+5. End-to-end collaboration tests against pinned template and example revisions (GT-28–34).
+
+Work on the starter and reference repositories can proceed alongside these increments. Keep release gates independent of the number of tools or completed work packages.
