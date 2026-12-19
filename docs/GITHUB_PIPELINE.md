@@ -64,11 +64,11 @@ In a Windows fixture rehearsal, VPXTool 0.40.6 added the empty tag list to a gen
 
 ## Compatibility integration
 
-Use the [compatibility plan](COMPATIBILITY.md) for the authorized VPXCompat refactor. The GT backlog remains authoritative for the contributor workflow. The compatibility IDs define testable analysis behavior. GT-07 and CI-05–06 publish [sanitized executable evidence](COMPATIBILITY_EVIDENCE.json), a tested [player/build/platform and saved-layout matrix](COMPATIBILITY_MATRIX.md), and a strict data-only rule catalog. Rules do not execute code or claim detector coverage.
+Use the [compatibility plan](COMPATIBILITY.md) for the authorized VPXCompat refactor. The GT backlog remains authoritative for the contributor workflow. The compatibility IDs define testable analysis behavior. GT-07 and CI-05–06 publish [sanitized executable evidence](COMPATIBILITY_EVIDENCE.json), a tested [player/build/platform and saved-layout matrix](COMPATIBILITY_MATRIX.md), and a strict data-only rule catalog. CI-07–08 add explicit profile evaluation and source-linked build outcomes through `vpx_compare_player_versions`; unlisted targets remain unknown, and the empty detector registry means rules do not execute detection code.
 
 | Pipeline step | Inputs | Evidence |
 | --- | --- | --- |
-| GT-01–07 | Controlled source, external VBS candidates, player search profile and layout | CI-01–06 build and deployment records plus unknowns. Never assume the runner models a cabinet. |
+| GT-01–07 | Controlled source, external VBS candidates, player search profile and layout | CI-01–08 build/deployment records, source-reviewed profile outcomes and explicit unknowns. Never assume the runner models a cabinet. |
 | GT-10, GT-14–19 | Pinned engine, rules and target snapshots, exact base and candidate revisions | CI-07–08 and CI-14 signed-off fixtures, coverage counts, regression summary and JSON evidence. |
 | GT-20–27 | Reviewed package inventory, separate editor save and intended scope | CI-09–13 and CI-24 warn about shadowed edits, propose manual checks and require typed approval before remediation. |
 | GT-28–34 | Common base, authorized external dependencies and final merged candidate | CI-22–23 run cross-repository regressions. Re-evaluate script selection after renames and packaging. |
@@ -160,7 +160,7 @@ Exit when physics, lighting and script contributions produce one tested release 
 ## Suggested MCP increments
 
 1. Initialization, build provenance, stale detection and deployment evidence exist in MCP (GT-01–03, CI-01–04). Generated negative fixtures and broad test discovery cover the local GT-05–06 increment.
-2. Preservation classification and compatibility evidence (GT-04, GT-07, CI-05–06). The compatibility rules remain manual-only until CI-07–08 add registered detectors.
+2. Preservation classification and compatibility evidence (GT-04, GT-07, CI-05–06). CI-07–08 now evaluate explicit profile and source-linked build evidence; rules remain manual-only until detectors are implemented and registered. CI-14 base/candidate finding comparison remains open.
 3. Headless build verification, diff and reporting contracts (GT-15–19).
 4. Fingerprinted editor copies, selective import and portable export (GT-22–27).
 5. End-to-end collaboration tests against pinned template and example revisions (GT-28–34).

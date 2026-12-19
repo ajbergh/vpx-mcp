@@ -5,8 +5,8 @@ use crate::{
     backup, batch_plan,
     catalog::{CollectionPage, ItemDetail, ItemPage, ItemQuery, MemberPage},
     change_plan::{self, Edit, Fingerprint, Plan, PlanValidation},
-    changeset, coverage_diff, editor_review, field_diff, item_create, item_remove, material_create,
-    merge_analysis, modern_material, named_diff,
+    changeset, compatibility_rules, coverage_diff, editor_review, field_diff, item_create,
+    item_remove, material_create, merge_analysis, modern_material, named_diff,
     native::{ScriptPage, Summary},
     object_properties::ObjectProperties,
     project::{
@@ -83,6 +83,16 @@ struct ProjectDeploymentRequest {
     deployed_table: Option<String>,
     /// Previously reviewed deployment identity to recheck.
     expected_deployment_sha256: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ComparePlayerVersionsRequest {
+    /// One to eight explicit player builds/platforms; saved table format is not used.
+    profiles: Vec<compatibility_rules::PlayerTarget>,
+    /// Rule IDs excluded from this assessment; disabled rules remain visible as disabled.
+    #[serde(default)]
+    disabled_rule_ids: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -986,6 +996,19 @@ impl VpxServer {
             .await
             .map(Json)
             .map_err(internal)
+    }
+
+    #[tool(
+        description = "Compare reviewed compatibility evidence across one to eight explicit player build/platform profiles. Reports issue-reported and source-reviewed build boundaries, manual playtest guidance, and unknown targets separately. Disabled rules remain visible. Does not inspect a saved table, run detectors, launch Visual Pinball, or establish runtime compatibility.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn vpx_compare_player_versions(
+        &self,
+        Parameters(req): Parameters<ComparePlayerVersionsRequest>,
+    ) -> Result<Json<compatibility_rules::CompatibilityReport>, ErrorData> {
+        compatibility_rules::compare_profiles(req.profiles, &req.disabled_rule_ids)
+            .map(Json)
+            .map_err(invalid)
     }
 
     #[tool(

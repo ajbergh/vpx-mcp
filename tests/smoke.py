@@ -35,6 +35,7 @@ EXPECTED = {
     'vpx_plan_table_property_edit', 'vpx_validate_table_property_plan',
     'vpx_plan_batch', 'vpx_validate_batch_plan', 'vpx_plan_group_transform',
     'vpx_audit_performance', 'vpx_audit_assets', 'vpx_analyze_lighting', 'vpx_analyze_physics', 'vpx_audit_timers', 'vpx_compare_screenshots',
+    'vpx_compare_player_versions',
     'vpx_audit_cabinet_dependencies',
     'vpx_changeset_create', 'vpx_changeset_inspect', 'vpx_changeset_validate',
     'vpx_changeset_reverse', 'vpx_changeset_apply',
@@ -114,7 +115,8 @@ def check_tool_profiles(server, vpxtool):
         cases = {
             'inspect': {'vpx_get_script', 'vpx_resolve_active_script'},
             'audit': {'vpx_audit_table', 'vpx_get_dependency_graph', 'vpx_compare_screenshots',
-                      'vpx_audit_assets', 'vpx_analyze_lighting', 'vpx_analyze_physics', 'vpx_audit_timers'},
+                      'vpx_audit_assets', 'vpx_analyze_lighting', 'vpx_analyze_physics', 'vpx_audit_timers',
+                      'vpx_compare_player_versions'},
             'author': {'vpx_plan_script_edit', 'vpx_apply_source_edit', 'vpx_changeset_create',
                        'vpx_changeset_reverse', 'vpx_changeset_apply', 'vpx_merge_analyze',
                        'vpx_merge_plan', 'vpx_merge_validate', 'vpx_merge_apply',
@@ -144,6 +146,45 @@ def check_tool_profiles(server, vpxtool):
                     category_tools[profile] = names
                 assert required <= names, (profile, required - names)
                 assert all(tool['inputSchema']['type'] == 'object' for tool in tools), profile
+                if profile == 'audit':
+                    report = client.call('vpx_compare_player_versions', {
+                        'profiles': [
+                            {'profile_id': 'historical-2051', 'player_build': 2051, 'platform': 'windows'},
+                            {'profile_id': 'historical-7328', 'player_build': 7328, 'platform': 'windows'},
+                            {'profile_id': 'unassessed-9000', 'player_build': 9000, 'platform': 'windows'},
+                            {'profile_id': 'unreviewed-platform', 'player_build': 7328, 'platform': 'linux'},
+                        ],
+                    })
+                    assert report['schema_version'] == 1 and len(report['catalog_sha256']) == 64
+                    assert not report['detectors_executed']
+                    assert not report['runtime_tested']
+                    assessments = {profile['profile_id']: profile for profile in report['profiles']}
+                    def wav(profile):
+                        return next(
+                            rule for rule in assessments[profile]['rules']
+                            if rule['rule_id'] == 'vpx-4687-wav-retrigger')
+                    assert wav('historical-2051')['status'] == 'reported_unaffected'
+                    assert wav('historical-7328')['status'] == 'source_reviewed_fix_present'
+                    assert wav('unassessed-9000')['status'] == 'unknown'
+                    assert 'd87989c88cbd481d83450bf5912237a5a3ea85db' in \
+                        wav('historical-7328')['evidence_source_revisions']
+                    disabled = client.call('vpx_compare_player_versions', {
+                        'profiles': [
+                            {'profile_id': 'affected-5436', 'player_build': 5436, 'platform': 'windows'},
+                        ],
+                        'disabled_rule_ids': ['vpx-4687-wav-retrigger'],
+                    })
+                    disabled_wav = next(
+                        rule for rule in disabled['profiles'][0]['rules']
+                        if rule['rule_id'] == 'vpx-4687-wav-retrigger')
+                    assert disabled_wav['status'] == 'disabled'
+                    assert disabled_wav['build_evidence'] == 'reported_affected'
+                    client.call('vpx_compare_player_versions', {
+                        'profiles': [
+                            {'profile_id': 'affected-5436', 'player_build': 5436, 'platform': 'windows'},
+                        ],
+                        'disabled_rule_ids': ['unknown-rule'],
+                    }, expect_error=True)
                 if profile == 'inspect':
                     assert 'vpx_plan_script_edit' not in names
                     client.call('vpx_plan_script_edit', {}, expect_error=True)
@@ -1748,6 +1789,7 @@ def main():
                 'vpx_validate_primitive_mesh_plan', 'vpx_get_primitive_mesh', 'vpx_get_primitive_obj_page',
                 'vpx_audit_meshes', 'vpx_audit_table_consistency', 'vpx_preview_mesh_optimization',
                 'vpx_compare_screenshots',
+                'vpx_compare_player_versions',
                 'vpx_audit_cabinet_dependencies',
             }
             for tool in sorted(EXPECTED - structured_tools):

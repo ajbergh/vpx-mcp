@@ -31,15 +31,15 @@ P0 establishes trustworthy deployment and PR evidence. P1 expands analysis and r
 | CI-02 | P0 | Resolve against explicit player build, platform and ordered search policy. Return selection trace, scope and unresolved ambiguity. Test each precedence combination and missing environment. |
 | CI-03 | P0 | Detect shadowed edits, case collisions, stale overrides and a shared folder script affecting multiple variants. Report identical bytes and different origins separately. |
 | CI-04 | P0 | Bind the deployment profile and selected script to GT-02/03 evidence. A sidecar-only edit or removal must invalidate deployment evidence even if table bytes stay identical. |
-| CI-05 | P0 | Implemented — strict version-1 JSON Schema and Rust validation for stable IDs, reviewed sources, explicit build ranges, confidence, registered detector IDs, existing-service prerequisites and manual playtests. Duplicate IDs, unknown detectors and invalid ranges are rejected. No automated compatibility detector is shipped. |
+| CI-05 | P0 | Implemented — strict versioned JSON Schemas and Rust validation for stable IDs, reviewed sources, explicit build ranges, confidence, registered detector IDs, existing-service prerequisites and manual playtests. Duplicate IDs, unknown detectors and invalid ranges are rejected. No automated compatibility detector is shipped. |
 | CI-06 | P0 | Implemented — [tested coverage matrix](COMPATIBILITY_MATRIX.md) and [sanitized evidence report](COMPATIBILITY_EVIDENCE.json) distinguish explicit player build/platform from saved layout. 1072 and 1080 have generated structural evidence; 1081–1089 and 1090+ remain incomplete/unsupported by this evidence. |
 
 ### B. Version-aware analysis
 
 | ID | Priority | Acceptance test |
 | --- | --- | --- |
-| CI-07 | P0 | Compare 10.8.0 build 2051 with 10.9 Beta 2 build 7328 as a historical pair. Test a later build independently. Include unknown targets and disabled passes. |
-| CI-08 | P0 | Link static candidates to upstream issues and fixes. Test affected, fixed and unknown build boundaries. Keep resolved issues as regression prompts. |
+| CI-07 | P0 | Partially implemented — `vpx_compare_player_versions` evaluates 1–8 explicit profiles independently, including historical 2051/7328, later/unknown profiles and disabled rules. No saved format is consulted; detector and player execution are explicitly false. Candidate-to-candidate table comparison remains open. |
+| CI-08 | P0 | Partially implemented — v2 rules link explicit affected/unaffected reports and source-reviewed fixes/changes to reviewed immutable source revisions. Unlisted build/platform pairs are `unknown`, not assumed fixed or compatible. Automated static candidates and CI-14 finding diffs remain open. |
 | CI-09 | P1 | Correlate WAV headers, channel routing, compressed overlap, retriggers and literal event calls. Distinguish possible overlap from observed playback. Flag dynamic names and external audio gaps. |
 | CI-10 | P1 | Check script APIs, includes, saved settings, nudge, COM/plugin assumptions and input conflicts against the selected script. Test comments, dynamic includes and missing host evidence. |
 | CI-11 | P1 | Detect candidate crossing wall edges, camera and display capture changes. Report object and points. Test valid neighboring edges and unsupported curved geometry. |
@@ -94,21 +94,28 @@ Keep the build receipt immutable. Link a separate deployment record to its diges
 
 ### Rule evaluation and PR policy
 
-#### CI-05–06 data and coverage boundary
+#### CI-05–08 data and profile-evidence boundary
 
-The versioned [rule catalog](../data/compatibility-rules-v1.json) follows
-[compatibility-rules-v1.schema.json](../schemas/compatibility-rules-v1.schema.json)
+The versioned [rule catalog](../data/compatibility-rules-v2.json) follows
+[compatibility-rules-v2.schema.json](../schemas/compatibility-rules-v2.schema.json)
 and is validated by the Rust startup path and unit tests. Rule IDs are
 lowercase stable identifiers. Each rule has explicit inclusive player-build
 boundaries and platform, confidence, immutable reviewed sources,
 prerequisites that name existing MCP read services, and manual playtest
 guidance. The compatibility target uses the existing `script_sources::Profile`
 fields (`player_build`, `platform`, `id`); saved file format is not an input to
-rule applicability.
+rule applicability. V2 additionally records per-build evidence outcomes and
+the exact reviewed source revisions supporting them. The comparison tool
+reports `reported_affected`, `reported_unaffected`,
+`source_reviewed_fix_present`, `issue_open_change_present`, `unknown` or
+`disabled`. Reports include the SHA-256 of the exact bundled catalog. These
+labels describe issue reports or source review, never a player run. Builds
+absent from a rule's explicit evidence remain unknown.
 
 The catalog's detector registry is intentionally empty. Rules therefore carry
 empty `detector_ids` and are manual regression prompts only. Adding detector
-logic or claiming automated findings belongs to CI-07–08. The 10.9 WAV rule
+logic or claiming automated findings remains future work beyond this profile
+comparison. The 10.9 WAV rule
 records the reported 10.8.1-5436 and 10.9-7267 build points and the fix commit
 included in 10.9 Beta 2-7328. The wall rule is limited to the exact 7328
 profile whose source contains the reported triangulation change. Neither
@@ -138,6 +145,6 @@ Use inventory, compatibility, deep, integrity and release modes with bounded con
 ## First implementation sequence
 
 1. GT-01–03 and CI-01–04. Initialization, build receipt checks and separate deployment evidence are implemented in MCP. Generated regressions cover sidecar drift.
-2. GT-04–07 and CI-05–08. GT-07 and CI-05–06 now publish the generated evidence report, strict data-only rule catalog and separated coverage matrix; CI-07–08 detector expansion remains future work.
+2. GT-04–07 and CI-05–08. GT-07 and CI-05–06 publish the generated evidence report, strict rule catalog and separated coverage matrix. CI-07 profile evaluation and CI-08 build evidence are partially implemented; detector expansion and candidate analysis remain future work.
 3. GT-15–19 and CI-14. Add a headless base/candidate comparison using the generated example and a separate authorized 108x fixture. Establish report behavior before enforcing it.
 4. Expand CI-09–13 and CI-22–24 alongside editor import and collaboration. Schedule CI-15–21 independently of required builds. Keep runtime control deferred under R26.

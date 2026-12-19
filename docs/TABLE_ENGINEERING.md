@@ -19,7 +19,7 @@ Follow the [compatibility engineering plan](COMPATIBILITY.md) and [pipeline acce
 
 Test the same candidate in two environments, one with a folder override and one without. The binary fingerprint must match, deployment evidence must differ, and analysis must identify the bytes used. Rehearse an inaccessible search root, different case, a table rename and a rule disabled on one side. No skipped comparison may be labeled resolved.
 
-GT-07 and CI-05–06 now publish [sanitized executable evidence](COMPATIBILITY_EVIDENCE.json), a strict data-only [rule catalog](../data/compatibility-rules-v1.json) with its [schema](../schemas/compatibility-rules-v1.schema.json), and a tested [coverage matrix](COMPATIBILITY_MATRIX.md). The matrix keeps explicit player builds and platforms separate from saved VPX layouts. The detector registry is empty: rules remain manual regression prompts until CI-07–08 implement and register detectors; generated structural checks do not claim player execution or gameplay.
+GT-07 and CI-05–06 publish [sanitized executable evidence](COMPATIBILITY_EVIDENCE.json), a strict data-only [rule catalog](../data/compatibility-rules-v2.json) with its [schema](../schemas/compatibility-rules-v2.schema.json), and a tested [coverage matrix](COMPATIBILITY_MATRIX.md). The matrix keeps explicit player builds and platforms separate from saved VPX layouts. CI-07 profile comparison and CI-08 source-linked build evidence are partially implemented; the detector registry remains empty and no player execution or gameplay is claimed.
 
 ## What success looks like
 

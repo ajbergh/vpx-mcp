@@ -1,0 +1,152 @@
+{
+  "schema_version": 2,
+  "detector_ids": [],
+  "rules": [
+    {
+      "id": "vpx-4634-wall-self-intersection",
+      "title": "Wall top triangulation on self-intersecting outlines",
+      "summary": "Upstream reports that the corrected polygon-intersection guard can leave a partially triangulated wall when an outline crosses itself. The issue is advisory; no automated detector or gameplay result is claimed.",
+      "applicability": [
+        {
+          "min_build": 7328,
+          "max_build": 7328,
+          "platform": "windows"
+        }
+      ],
+      "confidence": "medium",
+      "detector_ids": [],
+      "prerequisites": [
+        "vpx_get_control_points"
+      ],
+      "sources": [
+        {
+          "url": "https://github.com/vpinball/vpinball/issues/4634",
+          "reviewed_revision": "issue-4634",
+          "reviewed_at": "2026-12-19",
+          "claim": "Upstream reproducer and issue remain open; the reported self-intersecting wall can be partially triangulated."
+        },
+        {
+          "url": "https://github.com/vpinball/vpinball/commit/04f0cfea1da3bcc28b16caa60479e9cf5e5be815",
+          "reviewed_revision": "04f0cfea1da3bcc28b16caa60479e9cf5e5be815",
+          "reviewed_at": "2026-12-19",
+          "claim": "The polygon-intersection guard change identified by the report."
+        },
+        {
+          "url": "https://github.com/vpinball/vpinball/tree/01908a0fbcfed59c40bb37f69bade2c36c857fe0",
+          "reviewed_revision": "01908a0fbcfed59c40bb37f69bade2c36c857fe0",
+          "reviewed_at": "2026-12-19",
+          "claim": "Pinned 10.9 Beta 2 source descends from the reported guard change; this is source ancestry, not a player execution."
+        }
+      ],
+      "build_evidence": [
+        {
+          "player_build": 7328,
+          "platform": "windows",
+          "outcome": "issue_open_change_present",
+          "source_revisions": [
+            "issue-4634",
+            "04f0cfea1da3bcc28b16caa60479e9cf5e5be815",
+            "01908a0fbcfed59c40bb37f69bade2c36c857fe0"
+          ]
+        }
+      ],
+      "manual_playtest": {
+        "setup": "Use a disposable generated or authorized table with a wall outline designed to self-intersect; keep the exact saved VPX hash and explicit player profile.",
+        "action": "Open the table in the configured Visual Pinball player and inspect the wall top around the crossing from a repeatable camera position.",
+        "expected": "Record the observed triangulation and any missing surface. Do not treat static control-point inspection as rendering evidence.",
+        "safety": "Run only after separate authorization in an isolated test environment; do not execute table scripts during routine CI."
+      }
+    },
+    {
+      "id": "vpx-4687-wav-retrigger",
+      "title": "Repeated WAV playback overlap",
+      "summary": "The upstream report identifies affected 10.8.1 build 5436 and 10.9 build 7267 behavior, followed by a merged upstream fix. The historical 2051 and 7328 profiles are recorded as outside the reported affected build points; no runtime compatibility is inferred.",
+      "applicability": [
+        {
+          "min_build": 5436,
+          "max_build": 5436,
+          "platform": "windows"
+        },
+        {
+          "min_build": 7267,
+          "max_build": 7267,
+          "platform": "windows"
+        }
+      ],
+      "confidence": "high",
+      "detector_ids": [],
+      "prerequisites": [
+        "vpx_search_script",
+        "vpx_sound_catalog"
+      ],
+      "sources": [
+        {
+          "url": "https://github.com/vpinball/vpinball/issues/4687",
+          "reviewed_revision": "issue-4687",
+          "reviewed_at": "2026-12-19",
+          "claim": "The report lists 10.8.1 build 5436 and 10.9 build 7267 as affected and 10.8.0 as unaffected."
+        },
+        {
+          "url": "https://github.com/vpinball/vpinball/commit/d87989c88cbd481d83450bf5912237a5a3ea85db",
+          "reviewed_revision": "d87989c88cbd481d83450bf5912237a5a3ea85db",
+          "reviewed_at": "2026-12-19",
+          "claim": "Merged upstream fix for repeated sound playback; the 10.9 Beta 2 pinned source descends from this commit."
+        },
+        {
+          "url": "https://github.com/vpinball/vpinball/tree/01908a0fbcfed59c40bb37f69bade2c36c857fe0",
+          "reviewed_revision": "01908a0fbcfed59c40bb37f69bade2c36c857fe0",
+          "reviewed_at": "2026-12-19",
+          "claim": "Pinned 10.9 Beta 2 source includes the fix commit; source ancestry is not a manual playback result."
+        },
+        {
+          "url": "https://github.com/vpinball/vpinball/tree/28dd6c3c73949379bfb6a55cfeb6a6b89bc99523",
+          "reviewed_revision": "28dd6c3c73949379bfb6a55cfeb6a6b89bc99523",
+          "reviewed_at": "2026-12-19",
+          "claim": "Pinned 10.8.0 build 2051 source matches the report's stated unaffected 10.8.0 baseline."
+        }
+      ],
+      "build_evidence": [
+        {
+          "player_build": 2051,
+          "platform": "windows",
+          "outcome": "reported_unaffected",
+          "source_revisions": [
+            "issue-4687",
+            "28dd6c3c73949379bfb6a55cfeb6a6b89bc99523"
+          ]
+        },
+        {
+          "player_build": 5436,
+          "platform": "windows",
+          "outcome": "reported_affected",
+          "source_revisions": [
+            "issue-4687"
+          ]
+        },
+        {
+          "player_build": 7267,
+          "platform": "windows",
+          "outcome": "reported_affected",
+          "source_revisions": [
+            "issue-4687"
+          ]
+        },
+        {
+          "player_build": 7328,
+          "platform": "windows",
+          "outcome": "source_reviewed_fix_present",
+          "source_revisions": [
+            "d87989c88cbd481d83450bf5912237a5a3ea85db",
+            "01908a0fbcfed59c40bb37f69bade2c36c857fe0"
+          ]
+        }
+      ],
+      "manual_playtest": {
+        "setup": "Use a disposable generated or authorized table with one short WAV and a repeatable rapid literal PlaySound trigger; record the exact build profile and candidate hash.",
+        "action": "Trigger the sound repeatedly at a fixed interval and compare completion/overlap behavior with the expected profile.",
+        "expected": "Record audible and measurable playback separately from static sound inventory. Do not infer completion from source inspection.",
+        "safety": "Run only after separate authorization in an isolated test environment; keep scripts inert during routine CI and do not use private table content in shared evidence."
+      }
+    }
+  ]
+}
