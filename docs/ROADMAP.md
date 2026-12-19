@@ -2,7 +2,7 @@
 
 ## Release plan through 1.0
 
-**Current milestone:** GT-01–03 and CI-01–04 are implemented in MCP. Generated local fixtures cover stale artifacts, player lookup and deployment drift. GT-05–06 add generated regressions and broaden Python discovery. Clean companion-repository hosted rehearsals and runtime evidence remain open. Next, extend GT-04 preservation classification and GT-07 evidence coverage alongside CI-05–06. [Pipeline scope](GITHUB_PIPELINE.md#project-integrity-and-deployment) · [Compatibility scope](COMPATIBILITY.md#implemented-script-resolution)
+**Current milestone:** GT-01–04 and CI-01–04 are implemented in MCP. Generated fixtures cover stale artifacts, project round trips, player lookup and deployment drift. GT-05–06 add generated regressions, broad Python discovery and pinned companion pipeline rehearsals. Next, publish GT-07 and CI-06 evidence across layouts and player builds, and define the CI-05 rule schema. [Pipeline scope](GITHUB_PIPELINE.md#project-integrity-and-deployment) · [Compatibility scope](COMPATIBILITY.md#implemented-script-resolution)
 
 Close the outstanding Table Engineering evidence and release gates below before making a 1.0 decision. R26 remains deferred until a supported OS-level isolation boundary and resource/cleanup controls are available and verified; the current local process wrapper is not sufficient to safely execute table code.
 
@@ -93,7 +93,7 @@ Projects use strict `vpx-project.toml` schema version 1 manifests and `vpx_proje
 
 ### R14 progress — round-trip preservation
 
-`vpx_project_roundtrip` privately extracts the exact supplied table base, compares the project source tree to that fresh extraction, assembles and verifies a candidate, re-extracts it, compares the two trees (including empty directories), and compares native fingerprints/streams through the worker. Script and selected settings drift are explicit; changed stream bytes and file-only differences stay unclassified unless exact evidence explains them. No serialization-normalization allowlist is enabled until a change is verified against the pinned VPXTool.
+`vpx_project_roundtrip` builds and verifies a private source snapshot, compares the base, source snapshot and re-extracted trees, and optionally repeats assembly. Schema v2 adds GT-04 evidence for observed metadata, selected semantics, named asset changes, loss and unknown records. The narrow VPXTool 0.40.6 format-1072 empty-tag rule preserves the raw stream difference in the report. Physical container encoding and uncovered records remain explicit. [Preservation contract](GITHUB_PIPELINE.md#round-trip-preservation)
 
 **Validation:** generated tree-comparison tests cover exact hashes, added/removed/modified files and empty directories. Round-trip checks ran on all three supplied fixtures. Each reported no selected semantic drift but retained unknown native-stream differences (2, 207, and 179 streams respectively), with no exact-file-match claim or unverified normalization allowlist.
 

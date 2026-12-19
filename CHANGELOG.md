@@ -6,6 +6,7 @@
 - GT-01–03 add no-clobber project initialization, extraction baselines, verified build receipts and stale/invalid build checks.
 - CI-01–04 add exact script inventory, pinned player lookup, override conflict reporting and separate deployment evidence.
 - GT-05–06 add generated failure and drift regressions and full Python unit-test discovery in CI.
+- GT-04 extends the project round-trip report with stored change classification, source loss evidence and optional repeated assembly.
 - Native inspection, static dependency/script diagnostics, table consistency audit and semantic comparisons.
 - 219 object fields: 149 numeric, 35 boolean/RGB/integer and 35 references; seven global numeric fields.
 - Creation of 17 object types, control-point authoring, embedded media, legacy/modern materials and collections.

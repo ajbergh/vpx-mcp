@@ -46,6 +46,22 @@ The current template and example `scripts/pipeline.py` use a flat Python receipt
 
 Assembly builds from a private snapshot and compares it against the source again before committing evidence. A change to source files, the manifest, the tools or the current Git revision during assembly aborts publication. A crash between receipt and candidate publication leaves incomplete evidence that the checker rejects. Archive interrupted or stale artifacts before retrying. Repeated VPX assemblies can have different binary hashes. A receipt labels one build, so byte equality across runs requires separate evidence. [Reviewed writes and recovery](WRITES_AND_RECOVERY.md#project-output-publication)
 
+### Round-trip preservation
+
+`vpx_project_roundtrip` takes an exact VPX base and builds a private project source snapshot. The report compares fresh base extraction, project source and candidate re-extraction as separate pairs. This distinguishes edits already present in the project from missing entries after assembly. Each candidate is verified against its own output fingerprint. Set `repeat_assembly=true` to compare two verified candidates built from the same source snapshot.
+
+| Classification | Evidence |
+| --- | --- |
+| Exact | Matching whole-file fingerprints or matching complete tree inventories for the specific comparison. |
+| Verified normalization | VPXTool 0.40.6 on native format 1072 can add the previously absent `/GameStg/CustomInfoTags` stream. The rule matches only the exact eight bytes `04 00 00 00 45 4e 44 42`, an empty BIFF list. A nonempty list, a changed existing stream, a removed stream or a different native format receives no such exemption. |
+| Metadata | A recognized UTF-16 table information stream or a changed stored timestamp on a corresponding compound-file storage. |
+| Semantic | A decoded embedded script or allowlisted global numeric setting changed and the corresponding unique raw GameData record changed. The remaining records and their order are checked independently. |
+| Asset | An added or changed stored image or sound stream ties to a unique parsed asset identity and an exact native slot fingerprint. |
+| Loss | A stream or storage disappeared, the count of a framed GameData tag decreased, or a project entry was absent from the re-extracted source tree. The evidence identifies stored loss and its scope. |
+| Unknown | Unexplained record or stream changes, unassessed pages, ambiguous assets, aliased compound-file paths, or raw container encoding beyond the logical comparison. |
+
+In a Windows fixture rehearsal, VPXTool 0.40.6 added the empty tag list to a generated 1072 base. Repeated builds had equal non-integrity stream hashes and extracted trees, with different whole-file hashes and observed storage timestamp changes. A generated 1080 layout also showed timestamp differences in repeat builds with equal extracted trees and logical stream bytes. The tool reports observed storage metadata and leaves the physical container encoding unassessed when file hashes differ. No VPX player was launched during this rehearsal. Representative table layouts and gameplay remain separate validation work.
+
 ## Compatibility integration
 
 Use the [compatibility plan](COMPATIBILITY.md) for the authorized VPXCompat refactor. The GT backlog remains authoritative for the contributor workflow. The compatibility IDs define testable analysis behavior.
@@ -160,4 +176,4 @@ Work on the starter and reference repositories can proceed alongside these incre
 
 Both committed workflows passed local actionlint. Separate negative tests with the same pipeline script rejected missing source during build, an existing extraction directory, an existing build, valid JSON with changed bytes and invalid game data. Repeated local assemblies yielded different output hashes. Investigate serialization variability under GT-04 before claiming byte reproducibility. A receipt identifies an individual build only.
 
-GitHub returned no hosted run records for those companion revisions at review time. The standalone scripts assume fixed source/build paths, a hard-link capable filesystem and the pinned tool. Confirm companion hosted runs, release-archive verification and branch policies independently. GT-04 and GT-07 are the next integrity deliverables before a baseline-versus-candidate PR report.
+The standalone scripts assume fixed source/build paths, a hard-link capable filesystem and the pinned tool. The MCP Windows job rehearses both pinned companion revisions. Companion release-archive verification and branch policy still need separate evidence. GT-07 extends the evidence matrix before a baseline-versus-candidate PR report.

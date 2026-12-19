@@ -95,9 +95,10 @@ pub enum NativeOp {
         modified: String,
         query: semantic_diff::Query,
     },
-    CompareProjectNative {
+    CompareProjectPreservation {
         modified_project_path: String,
-        query: semantic_diff::Query,
+        repeat_project_path: Option<String>,
+        vpxtool_version: String,
     },
     CompareCoverage {
         modified: String,
@@ -452,13 +453,26 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::CompareNative { modified, query } => serde_json::to_value(
             semantic_diff::compare(&path, &workspace.resolve(&modified)?, &query)?,
         )?,
-        NativeOp::CompareProjectNative {
+        NativeOp::CompareProjectPreservation {
             modified_project_path,
-            query,
+            repeat_project_path,
+            vpxtool_version,
         } => {
             let projects = crate::project::ProjectWorkspace::from_env(&root)?;
             let modified = projects.resolve_file(&modified_project_path)?;
-            serde_json::to_value(semantic_diff::compare(&path, &modified, &query)?)?
+            let compare = |a, b| crate::project_preservation::compare(a, b, &vpxtool_version);
+            let base_to_candidate = compare(&path, &modified)?;
+            let repeated_candidates = repeat_project_path
+                .as_deref()
+                .map(|path| {
+                    let repeat = projects.resolve_file(path)?;
+                    crate::project_preservation::compare(&modified, &repeat, &vpxtool_version)
+                })
+                .transpose()?;
+            serde_json::to_value(crate::project_preservation::RoundTripComparisons {
+                base_to_candidate,
+                repeated_candidates,
+            })?
         }
         NativeOp::CompareCoverage {
             modified,

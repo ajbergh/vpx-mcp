@@ -129,7 +129,7 @@ R12–R16 provide strict schema-version-1 TOML through `vpx_project_discover` / 
 | `vpx_project_init`, `vpx_project_open` | Initialize an empty workspace or validate a versioned manifest without overwriting user files. |
 | `vpx_project_status`, `vpx_project_manifest` | Report source/build drift, inventory, fingerprints and toolchain identity. |
 | `vpx_project_init`, `vpx_project_extract`, `vpx_project_assemble` | Initialize an absent source destination, establish an extraction baseline, and use VPXTool 0.40.6 to assemble and verify a snapshot. All writes are opt-in and no-clobber. |
-| `vpx_project_roundtrip` | Implemented as a private extraction/assembly/re-extraction check against an exact table base. Reports exact tree/native evidence and leaves unverified normalizations and raw differences visible. |
+| `vpx_project_roundtrip` | GT-04 preservation checks compare a verified source snapshot to an exact VPX base and optionally repeat assembly. The report identifies observed metadata, selected semantics, supported asset changes, loss, and the narrowly verified empty-tag normalization. Raw differences remain available. |
 | `vpx_compare_coverage` | Implemented aggregate comparison over exact streams, named objects/assets and optional selected fields; reports coverage gaps instead of claiming semantic equality. |
 | `vpx_project_review_editor_save` | Implemented read-only review against a caller-pinned base SHA-256 and expected scope. Reports incidental, ambiguous and unclassified changes; does not apply them. |
 | `vpx_project_clean` | Preview and remove only explicitly approved generated artifacts recorded by the project. |

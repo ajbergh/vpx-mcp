@@ -89,6 +89,9 @@ pub struct DirectoryComparison {
     pub before: DirectorySummary,
     pub after: DirectorySummary,
     pub total_differences: usize,
+    pub added_entries: usize,
+    pub removed_entries: usize,
+    pub modified_entries: usize,
     pub differences: Vec<DirectoryDifference>,
     pub next_index: Option<usize>,
 }
@@ -1123,11 +1126,12 @@ pub fn compare_directories(
     }
     let before_entries = directory_inventory(before)?;
     let after_entries = directory_inventory(after)?;
-    let before_summary = directory_summary(before)?;
-    let after_summary = directory_summary(after)?;
+    let before_summary = summarize_inventory(&before_entries);
+    let after_summary = summarize_inventory(&after_entries);
     let paths: std::collections::BTreeSet<_> =
         before_entries.keys().chain(after_entries.keys()).collect();
     let mut total_differences = 0usize;
+    let (mut added_entries, mut removed_entries, mut modified_entries) = (0, 0, 0);
     let mut differences = Vec::new();
     let mut next_index = None;
     for path in paths {
@@ -1138,6 +1142,20 @@ pub fn compare_directories(
         }
         let index = total_differences;
         total_differences += 1;
+        let change = match (left, right) {
+            (None, Some(_)) => {
+                added_entries += 1;
+                "added"
+            }
+            (Some(_), None) => {
+                removed_entries += 1;
+                "removed"
+            }
+            _ => {
+                modified_entries += 1;
+                "modified"
+            }
+        };
         if index < start_index {
             continue;
         }
@@ -1145,11 +1163,6 @@ pub fn compare_directories(
             next_index.get_or_insert(index);
             continue;
         }
-        let change = match (left, right) {
-            (None, Some(_)) => "added",
-            (Some(_), None) => "removed",
-            _ => "modified",
-        };
         differences.push(DirectoryDifference {
             index,
             path: path.clone(),
@@ -1167,6 +1180,9 @@ pub fn compare_directories(
         before: before_summary,
         after: after_summary,
         total_differences,
+        added_entries,
+        removed_entries,
+        modified_entries,
         differences,
         next_index,
     })

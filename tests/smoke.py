@@ -330,6 +330,42 @@ def check_project_integrity_and_deployment(server, vpxtool):
             client.call('vpx_project_extract', extraction)
             client.call('vpx_project_extract', extraction, expect_error=True)
             assert check('missing_build', 'incomplete')['lifecycle'] == 'extracted'
+            roundtrip_args = {**extraction, 'repeat_assembly': True}
+            roundtrip = client.call('vpx_project_roundtrip', roundtrip_args)
+            assert roundtrip['schema_version'] == 2, roundtrip
+            assert roundtrip['source_matches_fresh_extraction']['exact_match'], roundtrip
+            assert roundtrip['reextraction_matches_source_snapshot']['exact_match'], roundtrip
+            assert roundtrip['known_serialization_changes'] == [
+                'vpxtool_0_40_6_1072_empty_custom_info_tags'], roundtrip
+            assert roundtrip['unclassified_native_stream_changes_total'] == 0, roundtrip
+            repeat = roundtrip['repeated_assembly']
+            assert repeat['reextracted_trees']['exact_match'], repeat
+            assert repeat['comparison']['native']['total_changed_streams'] == 0, repeat
+            measured = repeat['comparison']['evidence']
+            if not measured['exact_file_match']:
+                assert measured['raw_container_encoding_unassessed'], measured
+                assert any(row['categories'] == ['metadata'] and row['created_changed']
+                           for row in measured['storage_changes']), measured
+            assert not candidate.exists() and not receipt.exists()
+
+            script = source / 'script.vbs'
+            embedded_before = script.read_bytes()
+            dropped = source / 'ignored-by-vpxtool.txt'
+            script.write_bytes(b'Const GeneratedEvidence = 1\r\n')
+            dropped.write_bytes(b'generated source-only file')
+            try:
+                changed = client.call('vpx_project_roundtrip', extraction)
+                assert changed['semantic_drift_detected'], changed
+                assert changed['preservation']['game_data']['semantic_tags'] == ['CODE'], changed
+                tree = changed['reextraction_matches_source_snapshot']
+                assert tree['removed_entries'] == 1, tree
+                assert any(row['path'] == dropped.name and row['change'] == 'removed'
+                           for row in tree['differences']), tree
+                assert changed['repeated_assembly'] is None
+                assert not list(project.glob('.vpx-project-roundtrip-*'))
+            finally:
+                script.write_bytes(embedded_before)
+                dropped.unlink()
             valid_json = game.read_bytes()
             game.write_bytes(b'{invalid')
             check('invalid_source', 'failed')
@@ -423,11 +459,34 @@ def check_project_integrity_and_deployment(server, vpxtool):
             assert deployment(deployed_table='Installed/Renamed.vpx', **expect)['status'] == 'stale'
             client.call('vpx_project_deployment_status', {**request, 'deployed_table': '../outside.vpx'},
                         expect_error=True)
+            check_roundtrip_1080(client, vpxtool, tables, projects, source)
         finally:
             client.close()
         assert digest(original) == original_hash and receipt.read_bytes() == receipt_bytes
         assert candidate.read_bytes() == build_bytes
     print('PASS: project initialization, extraction, receipt drift, and separate effective script deployment')
+
+
+def check_roundtrip_1080(client, vpxtool, tables, projects, generated_source):
+    modern_source = tables.parent / 'generated-1080'
+    shutil.copytree(generated_source, modern_source)
+    (modern_source / 'version.txt').write_bytes(b'1080')
+    table = tables / 'Generated 1080.vpx'
+    subprocess.run([vpxtool, 'assemble', str(modern_source), str(table)], check=True, timeout=120)
+    base = digest(table)
+    client.call('vpx_project_init', {'path': 'Modern', 'name': 'Modern', 'version': '1', 'confirm': True})
+    request = {'project': 'Modern', 'table': table.name}
+    client.call('vpx_project_extract', request)
+    report = client.call('vpx_project_roundtrip', {**request, 'repeat_assembly': True})
+    assert report['native_comparison']['original_version'] == '10.8', report
+    assert report['native_comparison']['total_changed_streams'] == 0, report
+    assert report['known_serialization_changes'] == [], report
+    assert report['reextraction_matches_source_snapshot']['exact_match'], report
+    assert report['repeated_assembly']['reextracted_trees']['exact_match'], report
+    assert report['vpxtool_executable']['sha256'] == digest(pathlib.Path(vpxtool)), report
+    assert not (projects / 'Modern' / 'build').exists()
+    assert digest(table) == base
+    print('PASS: GT-04 repeated VPX assembly and preservation evidence for generated 1072 and 1080')
 
 
 def check_environment_diagnostics(server):
