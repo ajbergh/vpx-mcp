@@ -123,3 +123,14 @@ Exit when physics, lighting and script contributions produce one tested release 
 5. End-to-end collaboration tests against pinned template and example revisions (GT-28–34).
 
 Work on the starter and reference repositories can proceed alongside these increments. Keep release gates independent of the number of tools or completed work packages.
+
+## Initial implementation evidence — 19 December 2026
+
+| Revision | Verified locally with VPXTool 0.40.6 on Windows |
+| --- | --- |
+| [Template 0fae259](https://github.com/ajbergh/vpx-table-template/commit/0fae259094aef76eaf074eb22169ee1cd079695b) | Absent-source validation, first extraction of a generated table, clean assembly, VPX verification and matching receipt. |
+| [Example 06347b7](https://github.com/ajbergh/vpx-example-table/commit/06347b7324430bd9b81e288359d40afb76abcb0f) | Generated 1072 source, inventory, assembly, VPX verification and matching receipt. No third-party game content. |
+
+Both committed workflows passed local actionlint. Separate negative tests with the same pipeline script rejected missing source during build, an existing extraction directory, an existing build, valid JSON with changed bytes and invalid game data. Repeated local assemblies yielded different output hashes. Investigate serialization variability under GT-04 before claiming byte reproducibility. A receipt identifies an individual build only.
+
+GitHub returned no hosted run records at review time. Confirm clean hosted runs, release-archive verification and branch policies independently. The standalone scripts currently assume fixed source/build paths, a hard-link capable filesystem and the pinned tool. They perform structural checks only. Next, port the lifecycle and stale-source regression into MCP, automate the negative suite and add a baseline-versus-candidate PR report.
