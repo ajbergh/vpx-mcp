@@ -32,6 +32,19 @@ Use one repository per community table. Keep a minimal contract fixture in MCP a
 
 The standalone scaffold starts with local build receipts and generated source in the example. These do not fix the Rust checker or the embedded starter. Treat all GT items as acceptance targets until their evidence is linked.
 
+## Compatibility integration
+
+Use the [compatibility plan](COMPATIBILITY.md) for the authorized VPXCompat refactor. The GT backlog remains authoritative for the contributor workflow. The compatibility IDs define testable analysis behavior.
+
+| Pipeline step | Inputs | Evidence |
+| --- | --- | --- |
+| GT-01–07 | Controlled source, external VBS candidates, player search profile and layout | CI-01–06 build and deployment records plus unknowns. Never assume the runner models a cabinet. |
+| GT-10, GT-14–19 | Pinned engine, rules and target snapshots, exact base and candidate revisions | CI-07–08 and CI-14 signed-off fixtures, coverage counts, regression summary and JSON evidence. |
+| GT-20–27 | Reviewed package inventory, separate editor save and intended scope | CI-09–13 and CI-24 warn about shadowed edits, propose manual checks and require typed approval before remediation. |
+| GT-28–34 | Common base, authorized external dependencies and final merged candidate | CI-22–23 run cross-repository regressions. Re-evaluate script selection after renames and packaging. |
+
+CI-15–21 remain optional. No public runner needs a personal index, network catalog lookup or a cabinet installation. Compare freshly computed evidence under identical rules. Keep required checks separate from advisory reports until regression fixtures verify their policy.
+
 ## Delivery backlog
 
 P0 items establish the core workflow. P1 items broaden contribution or distribution. IDs are stable across repositories and do not reserve GitHub PR numbers.
@@ -41,8 +54,8 @@ P0 items establish the core workflow. P1 items broaden contribution or distribut
 | ID | Priority | Acceptance |
 | --- | --- | --- |
 | GT-01 | P0 | Initialize without source, extract once, refuse collisions and preserve existing files. |
-| GT-02 | P0 | Bind source tree, manifest, candidate, revision and tool identities to a versioned receipt. |
-| GT-03 | P0 | Distinguish missing, stale, invalid and unknown evidence. Corrupt source after a good build and require failure. |
+| GT-02 | P0 | Bind source tree, manifest, candidate, revision and tool identities to a versioned receipt. Link deployment evidence separately (CI-04). |
+| GT-03 | P0 | Distinguish missing, stale, invalid and unknown evidence. Reject corrupted source. Sidecar-only drift invalidates deployment evidence independently. |
 | GT-04 | P0 | Classify exact, verified normalization, metadata, semantic, asset, loss and unknown differences. Cover repeated assembly and unknown records. |
 | GT-05 | P0 | Generate clean build fixtures, repeat from a fresh checkout, test cancellation, drift and failure cleanup. |
 | GT-06 | P0 | Discover all applicable Python suites, run locked Rust tests, release protocol smoke and scaffold integration checks. |
@@ -71,7 +84,7 @@ Exit when a new contributor can clone and assemble the reference project without
 | GT-15 | P0 | Headless CLI or stdio client returns stable exit codes, versioned JSON and Markdown without an AI chat. |
 | GT-16 | P0 | Pin tools and verify release digests before use on clean runners. |
 | GT-17 | P0 | Build exact base and candidate revisions independently. Verify structure, compare receipts and reject stale outputs. |
-| GT-18 | P0 | Compare objects, fields, scripts, assets and dependencies. Surface off-scope changes, unknowns and pagination. |
+| GT-18 | P0 | Compare objects, fields, scripts, assets and dependencies. Compare effective scripts and classify new, existing, resolved and unassessed findings. Surface off-scope changes, unknowns and pagination. |
 | GT-19 | P0 | Publish a job summary and machine-readable evidence with commit IDs, coverage, build identity, severity and manual checks. |
 | GT-20 | P0 | Provide short-lived, authorized candidate artifacts with checksums. Keep restricted builds private. |
 | GT-21 | P1 | On approved tags rebuild the merged revision, verify checksums and package notes, credits, dependencies, known issues and rollback instructions. |
@@ -100,7 +113,7 @@ Acceptance example: a lighting-only save changes 24 GI intensities, eight flashe
 | GT-30 | P1 | Report geometry, binary asset, rename and delete-versus-edit conflicts for manual resolution. |
 | GT-31 | P1 | Order dependent change sets deterministically. Reject cycles and missing prerequisites. |
 | GT-32 | P1 | Preview migration to a different base and require new approval for changed preconditions. |
-| GT-33 | P1 | Record desktop, cabinet, DOF and VR results where relevant against an exact candidate digest. |
+| GT-33 | P1 | Record desktop, cabinet, DOF and VR results where relevant against the exact candidate digest, deployment identity and target build. |
 | GT-34 | P1 | Package permitted changes against a separately obtained original. Test rejection of the wrong base. |
 
 Exit when physics, lighting and script contributions produce one tested release with no silent conflicts.
