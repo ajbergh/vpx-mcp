@@ -33,7 +33,7 @@ EXPECTED = {
     'vpx_inspect_replacement_asset', 'vpx_plan_image_replacement', 'vpx_plan_sound_replacement', 'vpx_validate_asset_plan',
     'vpx_plan_table_property_edit', 'vpx_validate_table_property_plan',
     'vpx_plan_batch', 'vpx_validate_batch_plan', 'vpx_plan_group_transform',
-    'vpx_audit_performance', 'vpx_audit_assets', 'vpx_audit_timers', 'vpx_compare_screenshots',
+    'vpx_audit_performance', 'vpx_audit_assets', 'vpx_analyze_lighting', 'vpx_analyze_physics', 'vpx_audit_timers', 'vpx_compare_screenshots',
     'vpx_audit_cabinet_dependencies',
     'vpx_changeset_create', 'vpx_changeset_inspect', 'vpx_changeset_validate',
     'vpx_changeset_reverse', 'vpx_changeset_apply',
@@ -113,7 +113,7 @@ def check_tool_profiles(server, vpxtool):
         cases = {
             'inspect': {'vpx_get_script'},
             'audit': {'vpx_audit_table', 'vpx_get_dependency_graph', 'vpx_compare_screenshots',
-                      'vpx_audit_assets', 'vpx_audit_timers'},
+                      'vpx_audit_assets', 'vpx_analyze_lighting', 'vpx_analyze_physics', 'vpx_audit_timers'},
             'author': {'vpx_plan_script_edit', 'vpx_apply_source_edit', 'vpx_changeset_create',
                        'vpx_changeset_reverse', 'vpx_changeset_apply', 'vpx_merge_analyze',
                        'vpx_merge_plan', 'vpx_merge_validate', 'vpx_merge_apply',
@@ -811,7 +811,7 @@ def check_source_write(server, vpxtool):
             assert {f['property'] for f in editable['fields']} == {
                 'flipper_strength', 'flipper_mass', 'flipper_elasticity', 'flipper_friction',
                 'flipper_start_angle', 'flipper_end_angle', 'flipper_height', 'flipper_return',
-                'flipper_ramp_up', 'flipper_elasticity_falloff'}
+                'flipper_ramp_up', 'flipper_elasticity_falloff', 'center_x', 'center_y'}
             assert all(f['eligible_for_preview'] for f in editable['fields'])
             diff = client.call('vpx_compare_object_fields', {'original': table.name, 'modified': table.name,
                 'name': 'NewFlipper'})
@@ -1213,6 +1213,12 @@ def check_structural_authoring(server, vpxtool):
                 assert c.call('vpx_validate_game_item_plan', {'path': table.name, 'plan': p})['plan_id'] == p['plan_id']
                 changed = apply(p)
                 assert c.call('vpx_table_summary', {'path': table.name})['stored_game_items'] == p['new_index'] + 1
+                if shape['kind'] == 'rubber':
+                    properties = c.call('vpx_get_object_properties', {
+                        'path': table.name, 'index': p['new_index']})
+                    assert properties['properties_supported'], properties
+                    assert properties['properties']['geometry']['height'] == 25.0, properties
+                    assert properties['properties']['physics'], properties
                 page = c.call('vpx_get_control_points', {'path': table.name, 'index': p['new_index'], 'limit': 2})
                 assert page['total_points'] == len(shape['points'])
                 assert page['next_start'] == 2 and page['points'][0]['x'] == shape['points'][0]['x']
@@ -1490,7 +1496,7 @@ def main():
                 'vpx_inspect_replacement_asset', 'vpx_plan_image_replacement', 'vpx_plan_sound_replacement',
                 'vpx_validate_asset_plan', 'vpx_plan_table_property_edit', 'vpx_validate_table_property_plan',
                 'vpx_plan_batch', 'vpx_validate_batch_plan', 'vpx_plan_group_transform',
-                'vpx_audit_performance', 'vpx_audit_assets', 'vpx_audit_timers', 'vpx_compare_screenshots',
+                'vpx_audit_performance', 'vpx_audit_assets', 'vpx_analyze_lighting', 'vpx_analyze_physics', 'vpx_audit_timers', 'vpx_compare_screenshots',
                 'vpx_audit_cabinet_dependencies',
                 'vpx_changeset_create',
                 'vpx_changeset_inspect', 'vpx_changeset_validate', 'vpx_changeset_reverse',
@@ -1603,11 +1609,20 @@ def main():
                 'path': original.name,
                 'query': {'expected_source_sha256': fingerprint['sha256']},
             })
-            assert performance['schema_version'] == 1 and performance['mesh_coverage'] == 'complete', performance
+            assert performance['schema_version'] == 3 and performance['mesh_coverage'] == 'complete', performance
+            assert [row['domain'] for row in performance['resource_tradeoffs']] == ['mesh', 'image', 'sound'], performance
+            assert all(row['stored_payload_bytes'] == 0 for row in performance['resource_tradeoffs']), performance
+            assert not performance['mesh_optimization_candidates'], performance
             assert performance['image_count'] == 0 and performance['sound_count'] == 0, performance
             asset_audit = client.call('vpx_audit_assets', {'path': original.name})
-            assert asset_audit['schema_version'] == 1, asset_audit
+            assert asset_audit['schema_version'] == 3, asset_audit
             assert asset_audit['source']['sha256'] == fingerprint['sha256'], asset_audit
+            assert asset_audit['image_content']['encoded_payloads'] == 0, asset_audit
+            assert asset_audit['image_content']['validated_payloads'] == 0, asset_audit
+            assert asset_audit['image_content']['unvalidated_payloads'] == 0, asset_audit
+            assert asset_audit['sound_content']['nonempty_payloads'] == 0, asset_audit
+            assert asset_audit['sound_content']['validated_pcm_payloads'] == 0, asset_audit
+            assert asset_audit['sound_content']['not_validated_by_pcm_policy'] == 0, asset_audit
             assert not asset_audit['duplicate_payload_groups'], asset_audit
             assert not asset_audit['potentially_unreferenced_images'], asset_audit
             assert asset_audit['image_storage']['images_with_inline_payload'] == 0, asset_audit
@@ -1618,6 +1633,24 @@ def main():
             assert asset_audit['sound_references']['script_analysis_status'] == 'complete', asset_audit
             assert asset_audit['sound_references']['candidate_assessment_status'] == 'literal_scan_complete', asset_audit
             assert not asset_audit['potentially_unreferenced_sounds'], asset_audit
+            assert not asset_audit['asset_observations'] and asset_audit['asset_observations_total'] == 0, asset_audit
+            assert not asset_audit['asset_observations_truncated'], asset_audit
+            lighting = client.call('vpx_analyze_lighting', {'path': original.name})
+            assert lighting['schema_version'] == 4, lighting
+            assert lighting['source']['sha256'] == fingerprint['sha256'], lighting
+            assert lighting['target_profile'] == 'VPX 10.8 desktop', lighting
+            assert lighting['desktop_heuristic_unvalidated'], lighting
+            assert lighting['inventory']['lights'] == 0, lighting
+            missing_refs = lighting['missing_rendering_references']
+            assert missing_refs['images'] == 0 and missing_refs['materials'] == 0, lighting
+            assert not missing_refs['image_groups'] and not missing_refs['material_groups'], lighting
+            assert not lighting['desktop_role_profiles'], lighting
+            physics = client.call('vpx_analyze_physics', {'path': original.name})
+            assert physics['schema_version'] == 1, physics
+            assert physics['source']['sha256'] == fingerprint['sha256'], physics
+            assert physics['items_total'] == 0 and physics['items_with_physics_properties'] == 0, physics
+            assert physics['physics_materials']['count'] == 0, physics
+            assert not physics['framework_candidates'], physics
             timer_audit = client.call('vpx_audit_timers', {'path': original.name})
             assert timer_audit['schema_version'] == 1, timer_audit
             assert timer_audit['source']['sha256'] == fingerprint['sha256'], timer_audit
@@ -1705,7 +1738,7 @@ def main():
             assert set(root.iterdir()) == set(hashes), 'Unexpected sidecar files'
         finally:
             client.close()
-    print('PASS: MCP handshake, 127 tools, path checks, worker failure recovery, and unchanged fixture hashes')
+    print('PASS: MCP handshake, 129 tools, path checks, worker failure recovery, and unchanged fixture hashes')
     check_local_apply(server, vpxtool)
     check_external_asset_inspection(server, vpxtool)
     check_source_write(server, vpxtool)

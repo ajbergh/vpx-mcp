@@ -41,7 +41,7 @@ VPX_TABLES_ROOT = 'D:\VPX-Development\Tables'
 VPXTOOL_PATH = 'C:\Tools\vpxtool.exe'
 ```
 
-The archive contains client examples for VS Code and Claude Desktop, plus the read-only setup preview and table-project starter. See [Getting started](GETTING_STARTED.md) for setup and [How-to](HOW_TO.md) for first inspection prompts. Confirm the server advertises 127 tools, list the tables and check that source writes are disabled.
+The archive contains client examples for VS Code and Claude Desktop, plus the read-only setup preview and table-project starter. See [Getting started](GETTING_STARTED.md) for setup and [How-to](HOW_TO.md) for first inspection prompts. Confirm the server advertises 129 tools, list the tables and check that source writes are disabled.
 
 ## Known limitations
 

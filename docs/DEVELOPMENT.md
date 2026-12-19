@@ -27,7 +27,7 @@ Local operator CLI --> transaction.rs --> same reviewed copy engines
 | --- | --- |
 | Entry and transport | main.rs, server.rs: stdio MCP; explicit local transaction CLI and internal worker mode |
 | Trust boundary | workspace.rs, backend.rs, worker.rs: relative paths, allowlisted commands, subprocess limits |
-| Inspection | native.rs, catalog.rs, assets.rs, object_properties.rs, references.rs, script_analysis.rs, structured_audit.rs |
+| Inspection and static analysis | native.rs, catalog.rs, assets.rs, asset_audit.rs, object_properties.rs, lighting_analysis.rs, physics_analysis.rs, references.rs, script_analysis.rs, structured_audit.rs |
 | Comparison | semantic_diff.rs, named_diff.rs, field_diff.rs |
 | Plans | change_plan.rs, property_plan.rs, typed_property.rs, table_plan.rs, reference_edit.rs, table_reference.rs, group_transform.rs |
 | Native structural operations | item_create.rs, item_remove.rs, geometry.rs, geometry_edit.rs, collection_edit.rs, material_create.rs, modern_material.rs, asset_create.rs, asset_remove.rs |
@@ -55,7 +55,7 @@ For a Windows release build, run `scripts\build.bat` from the repository root, o
 
 The [CI workflow](../.github/workflows/ci.yml) currently runs harness unit tests, locked Rust tests, release build, pinned VPXTool installation and release-executable protocol smoke on Windows only. Linux and macOS runners are temporarily disabled, so passing CI does not validate those platforms. Validated binaries are uploaded as workflow artifacts; that is not a public versioned release. Superseded PR runs may be cancelled. Verify the workflow belongs to the reviewed head.
 
-The smoke suite creates generated minimal tables/media, exercises typed tools, traversal/refusal, read-only fingerprints, approval/application, source backups and restoration. Do not substitute production or commercial tables in CI.
+The smoke suite creates generated minimal tables/media, exercises typed tools, traversal/refusal, read-only fingerprints, asset and scene-analysis report shapes, approval/application, source backups and restoration. Do not substitute production or commercial tables in CI.
 
 Run `target/release/vpx-mcp.exe --doctor` (Windows) or `target/release/vpx-mcp --doctor` to check the required startup configuration before connecting a client. It emits stable JSON codes without reporting filesystem paths; `ready_for_server` summarizes required configuration, while `source_writes_ready` separately reflects optional backup/write configuration. It probes only the fixed VPXTool version command and never opens a table or launches Visual Pinball.
 

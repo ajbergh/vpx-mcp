@@ -40,6 +40,13 @@ pub struct Change {
     pub after: Option<Value>,
 }
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct DomainSummary {
+    pub domain: String,
+    pub changed_fields: usize,
+    pub field_paths: Vec<String>,
+    pub field_paths_truncated: bool,
+}
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct Comparison {
     pub schema_version: u32,
     pub original: Fingerprint,
@@ -50,6 +57,7 @@ pub struct Comparison {
     pub same_type: bool,
     pub selected_fields_compared: bool,
     pub total_changed_fields: usize,
+    pub domain_summaries: Vec<DomainSummary>,
     pub changes: Vec<Change>,
     pub next_index: Option<usize>,
     pub coverage: String,
@@ -111,11 +119,27 @@ pub fn compare(original: &Path, modified: &Path, name: &str, q: &Query) -> Resul
     let mut total = 0;
     let mut next_index = None;
     let mut changes = Vec::new();
+    let mut domains: BTreeMap<String, DomainSummary> = BTreeMap::new();
     for key in keys {
         let before = left_fields.get(key).copied();
         let after = right_fields.get(key).copied();
         if before == after {
             continue;
+        }
+        let domain = key.split('.').next().unwrap_or("unclassified");
+        let summary = domains
+            .entry(domain.to_owned())
+            .or_insert_with(|| DomainSummary {
+                domain: domain.to_owned(),
+                changed_fields: 0,
+                field_paths: Vec::new(),
+                field_paths_truncated: false,
+            });
+        summary.changed_fields += 1;
+        if summary.field_paths.len() < 64 {
+            summary.field_paths.push(key.clone());
+        } else {
+            summary.field_paths_truncated = true;
         }
         let index = total;
         total += 1;
@@ -160,7 +184,7 @@ pub fn compare(original: &Path, modified: &Path, name: &str, q: &Query) -> Resul
         bail!("Input changed during comparison");
     }
     Ok(Comparison{schema_version:1,original:a,modified:b,before,after,raw_stream_changed,same_type,
-        selected_fields_compared,total_changed_fields:total,changes,next_index,
+        selected_fields_compared,total_changed_fields:total,domain_summaries:domains.into_values().collect(),changes,next_index,
         coverage:"selected_decoded_properties_only; null may mean absent or nonfinite; raw hash covers omitted fields".into()})
 }
 
@@ -198,6 +222,11 @@ mod tests {
         )?;
         assert!(p.raw_stream_changed && p.selected_fields_compared);
         assert_eq!(p.total_changed_fields, 2);
+        assert_eq!(p.domain_summaries.len(), 2);
+        assert_eq!(p.domain_summaries[0].domain, "geometry");
+        assert_eq!(p.domain_summaries[0].changed_fields, 1);
+        assert_eq!(p.domain_summaries[1].domain, "physics");
+        assert_eq!(p.domain_summaries[1].changed_fields, 1);
         assert_eq!(p.changes[0].field, "geometry.height");
         assert_eq!(p.next_index, Some(1));
         let p = compare(

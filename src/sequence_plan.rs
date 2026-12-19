@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) const MAX_STEPS: usize = 8;
+pub(crate) const MAX_STEPS: usize = 16;
 const MAX_MANIFEST: usize = 48 * 1024;
 const MAX_TABLE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_CUMULATIVE_TABLE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -354,7 +354,7 @@ fn simulate_with_mode(
     optimize: bool,
 ) -> Result<Simulation> {
     if !(2..=MAX_STEPS).contains(&edit.steps.len()) {
-        bail!("Sequence must contain 2–8 steps");
+        bail!("Sequence must contain 2–16 steps");
     }
     if serde_json::to_vec(edit)?.len() > MAX_MANIFEST {
         bail!("Sequence exceeds manifest policy");

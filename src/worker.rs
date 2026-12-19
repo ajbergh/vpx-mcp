@@ -172,6 +172,8 @@ pub enum NativeOp {
     PerformanceAudit(crate::performance::Query),
     CabinetAudit,
     AssetAudit,
+    LightingAnalysis,
+    PhysicsAnalysis,
     TimerAudit(crate::timer_audit::Query),
     PrimitiveObjPage(crate::mesh_inspect::Query),
     EditableFields {
@@ -605,6 +607,12 @@ fn execute(request: Request) -> Result<Value> {
         }
         NativeOp::CabinetAudit => serde_json::to_value(crate::cabinet::audit(&path)?)?,
         NativeOp::AssetAudit => serde_json::to_value(crate::asset_audit::audit(&path)?)?,
+        NativeOp::LightingAnalysis => {
+            serde_json::to_value(crate::lighting_analysis::analyze(&path)?)?
+        }
+        NativeOp::PhysicsAnalysis => {
+            serde_json::to_value(crate::physics_analysis::analyze(&path)?)?
+        }
         NativeOp::TimerAudit(query) => {
             serde_json::to_value(crate::timer_audit::audit(&path, &query)?)?
         }

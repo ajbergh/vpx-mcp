@@ -2,7 +2,10 @@
 use anyhow::{Context, Result, bail};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+};
 use vpin::vpx::{self, gamedata::GameData};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize, JsonSchema)]
@@ -63,6 +66,20 @@ pub struct ReferencePage {
     pub matching_edges: usize,
     pub edges: Vec<Edge>,
     pub next_index: Option<usize>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct MissingReferenceGroup {
+    pub source_kind: String,
+    pub relation: String,
+    pub count: usize,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct MissingReferenceSummary {
+    pub matching_edges: usize,
+    pub groups: Vec<MissingReferenceGroup>,
+    pub groups_truncated: bool,
 }
 
 #[derive(Default)]
@@ -440,6 +457,60 @@ pub fn missing(path: &Path, mut q: ReferenceQuery) -> Result<ReferencePage> {
     }
     q.resolution = Some(Resolution::NotFoundInCatalog);
     graph(path, &q)
+}
+
+pub fn missing_summary(path: &Path, target_kind: Kind) -> Result<MissingReferenceSummary> {
+    const MAX_GROUPS: usize = 100;
+
+    let mut file = vpx::open(path).context("Cannot open VPX")?;
+    let data = file.read_gamedata()?;
+    let mut catalogs = Catalogs::default();
+    catalogs.material_names(&data);
+    for image in file.read_images()? {
+        catalogs.images.add(&image.name);
+    }
+    let items = file.read_gameitems()?;
+    for item in &items {
+        catalogs.items.add(item.name());
+        if item.type_name() == "PartGroup" {
+            catalogs.groups.add(item.name());
+        }
+    }
+    let collections = file.read_collections()?;
+    let mut counts = BTreeMap::<(String, String), usize>::new();
+    let mut matching_edges = 0usize;
+    visit_stored(
+        &data,
+        &items,
+        &collections,
+        |source_kind, _, _, relation, kind, target| {
+            if !target.is_empty()
+                && kind == target_kind
+                && catalogs.resolve(kind, target).0 == Resolution::NotFoundInCatalog
+            {
+                matching_edges += 1;
+                *counts
+                    .entry((source_kind.to_owned(), relation.to_owned()))
+                    .or_default() += 1;
+            }
+        },
+    );
+
+    let groups_truncated = counts.len() > MAX_GROUPS;
+    let groups = counts
+        .into_iter()
+        .take(MAX_GROUPS)
+        .map(|((source_kind, relation), count)| MissingReferenceGroup {
+            source_kind,
+            relation,
+            count,
+        })
+        .collect();
+    Ok(MissingReferenceSummary {
+        matching_edges,
+        groups,
+        groups_truncated,
+    })
 }
 
 // Unified graph keeps the existing static tool's response contract intact.

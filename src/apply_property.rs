@@ -46,6 +46,7 @@ pub struct Receipt {
 // independently verified with VPin before and after editing.
 fn tag(p: Property) -> &'static [u8; 4] {
     match p {
+        Property::CenterX | Property::CenterY => b"VCEN",
         Property::FlipperStrength => b"STRG",
         Property::FlipperMass | Property::BumperForce => b"FORC",
         Property::FlipperElasticity => b"ELAS",
@@ -203,6 +204,8 @@ fn u32_at(data: &[u8], at: usize) -> Result<u32> {
 /// contain identical bytes. Refuse noncanonical layouts rather than guessing.
 fn component_layout(p: Property) -> (usize, usize) {
     match p {
+        Property::CenterX => (8, 0),
+        Property::CenterY => (8, 4),
         Property::PrimitivePositionX | Property::HitTargetPositionX => (16, 0),
         Property::PrimitivePositionY | Property::HitTargetPositionY => (16, 4),
         Property::PrimitivePositionZ | Property::HitTargetPositionZ => (16, 8),
@@ -492,6 +495,8 @@ mod tests {
             (
                 0,
                 vec![
+                    Property::CenterX,
+                    Property::CenterY,
                     Property::FlipperStrength,
                     Property::FlipperMass,
                     Property::FlipperElasticity,
@@ -510,6 +515,8 @@ mod tests {
             (
                 1,
                 vec![
+                    Property::CenterX,
+                    Property::CenterY,
                     Property::BumperForce,
                     Property::BumperRadius,
                     Property::BumperThreshold,
@@ -523,6 +530,8 @@ mod tests {
             (
                 2,
                 vec![
+                    Property::CenterX,
+                    Property::CenterY,
                     Property::LightIntensity,
                     Property::LightFadeSpeedUp,
                     Property::LightFadeSpeedDown,
@@ -539,6 +548,8 @@ mod tests {
             (
                 3,
                 vec![
+                    Property::CenterX,
+                    Property::CenterY,
                     Property::KickerRadius,
                     Property::KickerOrientation,
                     Property::KickerScatter,
@@ -592,6 +603,8 @@ mod tests {
             (
                 6,
                 vec![
+                    Property::CenterX,
+                    Property::CenterY,
                     Property::PlungerWidth,
                     Property::PlungerHeight,
                     Property::PlungerZAdjust,
@@ -615,6 +628,8 @@ mod tests {
             (
                 7,
                 vec![
+                    Property::CenterX,
+                    Property::CenterY,
                     Property::SpinnerRotation,
                     Property::SpinnerHeight,
                     Property::SpinnerLength,
@@ -625,6 +640,8 @@ mod tests {
             (
                 8,
                 vec![
+                    Property::CenterX,
+                    Property::CenterY,
                     Property::GateLength,
                     Property::GateHeight,
                     Property::GateRotation,
@@ -678,7 +695,14 @@ mod tests {
                     Property::RubberRotationZ,
                 ],
             ),
-            (12, vec![Property::TriggerHitHeight]),
+            (
+                12,
+                vec![
+                    Property::CenterX,
+                    Property::CenterY,
+                    Property::TriggerHitHeight,
+                ],
+            ),
             (
                 13,
                 vec![
@@ -701,6 +725,8 @@ mod tests {
             (
                 14,
                 vec![
+                    Property::CenterX,
+                    Property::CenterY,
                     Property::DecalWidth,
                     Property::DecalHeight,
                     Property::DecalRotation,

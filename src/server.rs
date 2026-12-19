@@ -1408,7 +1408,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Inspect selected type-specific stored geometry, physics, rendering, flags and asset names of a game item by file index. Supported: flipper, bumper, light, flasher, primitive, kicker, ramp, wall, plunger and trigger. Never returns meshes or full drag-point arrays.",
+        description = "Inspect selected type-specific stored geometry, physics, rendering, flags and asset names of a game item by file index. Includes supported properties for flipper, bumper, light, flasher, primitive, kicker, ramp, rubber, wall, plunger, spinner, gate, trigger, hit target, timer, decal and text box. Never returns meshes or full drag-point arrays.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_get_object_properties(
@@ -1704,7 +1704,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Find exact duplicate stored image/sound payloads and potentially unreferenced images/materials/sounds; sound candidates use literal PlaySound/StopSound calls only. Summarize stored image and sound payloads, WAV metadata profiles, and material storage/type counts. These are not quality verdicts; dynamic/script/external dependencies may be missed, and no deletion is implied. Read-only.",
+        description = "Find exact duplicate stored image/sound payloads and potentially unreferenced images/materials/sounds; sound candidates use literal PlaySound/StopSound calls only. Summarize stored image/sound/material metadata, bounded direct observations such as zero image dimensions, empty sound payloads, zero WAV format fields, and finite material parameter ranges. Observations are not texture/audio/rendering quality verdicts; dynamic/script/external dependencies may be missed, and no deletion is implied. Read-only.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_audit_assets(
@@ -1712,6 +1712,28 @@ impl VpxServer {
         Parameters(req): Parameters<AssetAuditRequest>,
     ) -> Result<Json<crate::asset_audit::Report>, ErrorData> {
         self.native_read(req.path, NativeOp::AssetAudit).await
+    }
+
+    #[tool(
+        description = "Analyze stored VPX 10.8 desktop lighting metadata: count lights, flashers and reflection-related settings; identify shared light state-source links; and propose unvalidated within-table median intensity/falloff values for visible role groups with at least three peers. Candidate values require human review and visual validation; does not identify GI intent from links alone, render screenshots, execute scripts or modify the source. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_analyze_lighting(
+        &self,
+        Parameters(req): Parameters<TableRequest>,
+    ) -> Result<Json<crate::lighting_analysis::Report>, ErrorData> {
+        self.native_read(req.path, NativeOp::LightingAnalysis).await
+    }
+
+    #[tool(
+        description = "Analyze stored VPX physics settings, finite physics-material ranges, and per-object physics/override/material coverage. Report literal candidate mentions for nFozzy, Fleep, flipper correction, rubber dampening, dynamic ball shadows, rolling sound and drop sound without claiming integration. Static only; no physics targets, geometry judgment, gameplay simulation or script execution. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_analyze_physics(
+        &self,
+        Parameters(req): Parameters<TableRequest>,
+    ) -> Result<Json<crate::physics_analysis::Report>, ErrorData> {
+        self.native_read(req.path, NativeOp::PhysicsAnalysis).await
     }
 
     #[tool(
@@ -2224,7 +2246,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Preview translation, rotation, scaling or alignment for 2–8 explicitly selected walls, ramps or rubbers, and translation of primitive or hit-target centers. Center objects support translation only. Alignment names an unchanged reference item, axis and min/center/max anchor; geometric transforms use a shared pivot. Preserves point Z and unrelated records, refuses ambiguous/locked/grouped items, and returns a validated authoring sequence. Read-only; no source or output is written.",
+        description = "Preview translation, rotation, scaling or alignment for 2–8 explicitly selected walls, ramps, rubbers, invisible polygon triggers, shaped playfield lights or supported flashers, and translation of primitive or hit-target centers. Trigger centers remain coupled to the control-point mean; primitive and hit-target centers support translation only. Alignment names an unchanged reference item, axis and min/center/max anchor; geometric transforms use a shared pivot. Preserves point Z and unrelated records, refuses ambiguous/locked/grouped items, and returns a validated authoring sequence. Read-only; no source or output is written.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_plan_group_transform(
@@ -2417,7 +2439,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Compare selected decoded geometry, physics, rendering, flags, mesh metadata and references for one uniquely named object in two VPX tables. Returns paginated changed fields and raw stream fingerprints. Duplicate names refused; unsupported, truncated or null fields limit coverage. Read-only.",
+        description = "Compare selected decoded geometry, physics, rendering, flags, mesh metadata and references for one uniquely named object in two VPX tables. Returns changed fields, paginated details, per-domain change summaries and raw stream fingerprints. Duplicate names refused; unsupported, truncated or null fields limit coverage. Read-only.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_compare_object_fields(
@@ -2586,7 +2608,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Aggregate source-bound static mesh complexity, embedded image/audio payload sizes and conservative memory estimates. Requires the exact source SHA-256. Reports incomplete mesh coverage and assumptions; no runtime, FPS or gameplay claims. Read-only.",
+        description = "Aggregate source-bound static mesh complexity, embedded image/audio payload sizes and conservative memory estimates. Rank bounded mesh-preview candidates by unused decoded vertex-buffer bytes and provide the next review step; the byte count is not guaranteed final savings. Requires the exact source SHA-256. Reports incomplete mesh coverage and assumptions; no runtime, FPS or gameplay claims. Read-only.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_audit_performance(

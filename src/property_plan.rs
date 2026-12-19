@@ -12,6 +12,8 @@ use vpin::vpx::{self, gameitem::GameItemEnum};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Property {
+    CenterX,
+    CenterY,
     FlipperStrength,
     FlipperMass,
     FlipperElasticity,
@@ -162,7 +164,9 @@ pub enum Property {
 }
 
 impl Property {
-    const ALL: [Self; 147] = [
+    const ALL: [Self; 149] = [
+        Self::CenterX,
+        Self::CenterY,
         Self::FlipperStrength,
         Self::FlipperMass,
         Self::FlipperElasticity,
@@ -313,6 +317,7 @@ impl Property {
     ];
     pub(crate) fn bounds(self) -> (f32, f32) {
         match self {
+            Self::CenterX | Self::CenterY => (-100000.0, 100000.0),
             Self::FlipperMass => (0.01, 100.0),
             Self::FlipperElasticity => (0.0, 2.0),
             Self::FlipperFriction => (0.0, 1.0),
@@ -460,6 +465,26 @@ impl Property {
 
     pub(crate) fn read(self, item: &GameItemEnum) -> Result<f32> {
         let value = match (self, item) {
+            (Self::CenterX, GameItemEnum::Flipper(v)) => v.center.x,
+            (Self::CenterY, GameItemEnum::Flipper(v)) => v.center.y,
+            (Self::CenterX, GameItemEnum::Bumper(v)) => v.center.x,
+            (Self::CenterY, GameItemEnum::Bumper(v)) => v.center.y,
+            (Self::CenterX, GameItemEnum::Kicker(v)) => v.center.x,
+            (Self::CenterY, GameItemEnum::Kicker(v)) => v.center.y,
+            (Self::CenterX, GameItemEnum::Gate(v)) => v.center.x,
+            (Self::CenterY, GameItemEnum::Gate(v)) => v.center.y,
+            (Self::CenterX, GameItemEnum::Plunger(v)) => v.center.x,
+            (Self::CenterY, GameItemEnum::Plunger(v)) => v.center.y,
+            (Self::CenterX, GameItemEnum::Spinner(v)) => v.center.x,
+            (Self::CenterY, GameItemEnum::Spinner(v)) => v.center.y,
+            (Self::CenterX, GameItemEnum::Timer(v)) => v.center.x,
+            (Self::CenterY, GameItemEnum::Timer(v)) => v.center.y,
+            (Self::CenterX, GameItemEnum::Decal(v)) => v.center.x,
+            (Self::CenterY, GameItemEnum::Decal(v)) => v.center.y,
+            (Self::CenterX, GameItemEnum::Light(v)) => v.center.x,
+            (Self::CenterY, GameItemEnum::Light(v)) => v.center.y,
+            (Self::CenterX, GameItemEnum::Trigger(v)) => v.center.x,
+            (Self::CenterY, GameItemEnum::Trigger(v)) => v.center.y,
             (Self::FlipperStrength, GameItemEnum::Flipper(v)) => v.strength,
             (Self::FlipperMass, GameItemEnum::Flipper(v)) => v.mass,
             (Self::FlipperElasticity, GameItemEnum::Flipper(v)) => v.elasticity,
@@ -961,9 +986,21 @@ mod tests {
             new_value: 2400.0,
         };
         let fields = editable_fields(&path, 0)?;
-        // The default template has ten explicit numeric fields; three
+        // The default template has twelve explicit numeric fields; three
         // additional optional flipper fields are absent until stored.
-        assert_eq!(fields.fields.len(), 10);
+        assert_eq!(fields.fields.len(), 12);
+        assert!(
+            fields
+                .fields
+                .iter()
+                .any(|f| f.property == Property::CenterX)
+        );
+        assert!(
+            fields
+                .fields
+                .iter()
+                .any(|f| f.property == Property::CenterY)
+        );
         assert!(fields.fields.iter().any(|f| f.property == Property::FlipperElasticityFalloff && f.eligible_for_preview));
         assert!(!fields.fields.iter().any(|f| matches!(
             f.property,

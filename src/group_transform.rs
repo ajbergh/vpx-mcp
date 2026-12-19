@@ -143,23 +143,8 @@ pub fn plan(path: &Path, relative: &str, edit: &Edit) -> Result<crate::sequence_
             bail!("Part-group members must be handled through a group-aware selection");
         }
         if let Some((x, y, property_x, property_y)) = object_center(item) {
-            let Transform::Translate { delta_x, delta_y } = &edit.transform else {
-                bail!(
-                    "Primitive and hit-target center transforms currently support translation only"
-                );
-            };
-            if !delta_x.is_finite() || !delta_y.is_finite() {
-                bail!("Translation deltas must be finite");
-            }
-            let proposed_x = (x as f64 + *delta_x as f64) as f32;
-            let proposed_y = (y as f64 + *delta_y as f64) as f32;
-            if !proposed_x.is_finite()
-                || !proposed_y.is_finite()
-                || !(MIN_COORDINATE..=MAX_COORDINATE).contains(&proposed_x)
-                || !(MIN_COORDINATE..=MAX_COORDINATE).contains(&proposed_y)
-            {
-                bail!("Transformed object center is outside coordinate policy");
-            }
+            let (proposed_x, proposed_y) =
+                transform_center(x, y, &edit.transform, alignment_reference)?;
             let properties = [(property_x, x, proposed_x), (property_y, y, proposed_y)];
             let updates = properties
                 .into_iter()
@@ -217,6 +202,97 @@ pub fn plan(path: &Path, relative: &str, edit: &Edit) -> Result<crate::sequence_
     crate::sequence_plan::plan(path, relative, &sequence)
 }
 
+fn transform_center(
+    x: f32,
+    y: f32,
+    transform: &Transform,
+    alignment_reference: Option<&GameItemEnum>,
+) -> Result<(f32, f32)> {
+    let (proposed_x, proposed_y) = match transform {
+        Transform::Translate { delta_x, delta_y } => {
+            if !delta_x.is_finite() || !delta_y.is_finite() {
+                bail!("Translation deltas must be finite");
+            }
+            (x as f64 + *delta_x as f64, y as f64 + *delta_y as f64)
+        }
+        Transform::Align {
+            axis,
+            edge,
+            reference_index: _,
+            expected_reference_name: _,
+        } => {
+            let reference = alignment_reference.context("Alignment requires a reference item")?;
+            let target = match object_center(reference) {
+                Some((reference_x, reference_y, _, _)) => {
+                    (match axis {
+                        AlignmentAxis::X => reference_x,
+                        AlignmentAxis::Y => reference_y,
+                    }) as f64
+                }
+                None => alignment_value(control_points(reference)?, *axis, *edge)?,
+            };
+            match axis {
+                AlignmentAxis::X => (target, y as f64),
+                AlignmentAxis::Y => (x as f64, target),
+            }
+        }
+        Transform::Rotate {
+            pivot_x,
+            pivot_y,
+            degrees,
+        } => {
+            if !pivot_x.is_finite()
+                || !pivot_y.is_finite()
+                || !degrees.is_finite()
+                || !(-3600.0..=3600.0).contains(degrees)
+            {
+                bail!("Rotation pivot or angle is outside policy");
+            }
+            let radians = (*degrees as f64).to_radians();
+            let dx = x as f64 - *pivot_x as f64;
+            let dy = y as f64 - *pivot_y as f64;
+            (
+                *pivot_x as f64 + dx * radians.cos() - dy * radians.sin(),
+                *pivot_y as f64 + dx * radians.sin() + dy * radians.cos(),
+            )
+        }
+        Transform::Scale {
+            pivot_x,
+            pivot_y,
+            factor_x,
+            factor_y,
+        } => {
+            if !pivot_x.is_finite()
+                || !pivot_y.is_finite()
+                || !factor_x.is_finite()
+                || !factor_y.is_finite()
+                || *factor_x == 0.0
+                || *factor_y == 0.0
+                || factor_x.abs() > 100.0
+                || factor_y.abs() > 100.0
+            {
+                bail!("Scale factors or pivot are outside policy");
+            }
+            (
+                *pivot_x as f64 + (x as f64 - *pivot_x as f64) * *factor_x as f64,
+                *pivot_y as f64 + (y as f64 - *pivot_y as f64) * *factor_y as f64,
+            )
+        }
+    };
+    let proposed_x = proposed_x as f32;
+    let proposed_y = proposed_y as f32;
+    if !x.is_finite()
+        || !y.is_finite()
+        || !proposed_x.is_finite()
+        || !proposed_y.is_finite()
+        || !(MIN_COORDINATE..=MAX_COORDINATE).contains(&proposed_x)
+        || !(MIN_COORDINATE..=MAX_COORDINATE).contains(&proposed_y)
+    {
+        bail!("Transformed object center is outside coordinate policy");
+    }
+    Ok((proposed_x, proposed_y))
+}
+
 fn object_center(
     item: &GameItemEnum,
 ) -> Option<(
@@ -227,6 +303,76 @@ fn object_center(
 )> {
     use crate::property_plan::Property;
     match item {
+        GameItemEnum::Flipper(value) => Some((
+            value.center.x,
+            value.center.y,
+            Property::CenterX,
+            Property::CenterY,
+        )),
+        GameItemEnum::Bumper(value) => Some((
+            value.center.x,
+            value.center.y,
+            Property::CenterX,
+            Property::CenterY,
+        )),
+        GameItemEnum::Kicker(value) => Some((
+            value.center.x,
+            value.center.y,
+            Property::CenterX,
+            Property::CenterY,
+        )),
+        GameItemEnum::Gate(value) => Some((
+            value.center.x,
+            value.center.y,
+            Property::CenterX,
+            Property::CenterY,
+        )),
+        GameItemEnum::Plunger(value) => Some((
+            value.center.x,
+            value.center.y,
+            Property::CenterX,
+            Property::CenterY,
+        )),
+        GameItemEnum::Spinner(value) => Some((
+            value.center.x,
+            value.center.y,
+            Property::CenterX,
+            Property::CenterY,
+        )),
+        GameItemEnum::Timer(value) => Some((
+            value.center.x,
+            value.center.y,
+            Property::CenterX,
+            Property::CenterY,
+        )),
+        GameItemEnum::Decal(value) => Some((
+            value.center.x,
+            value.center.y,
+            Property::CenterX,
+            Property::CenterY,
+        )),
+        GameItemEnum::Light(value) if value.drag_points.is_empty() => Some((
+            value.center.x,
+            value.center.y,
+            Property::CenterX,
+            Property::CenterY,
+        )),
+        GameItemEnum::Trigger(value) if value.drag_points.is_empty() => Some((
+            value.center.x,
+            value.center.y,
+            Property::CenterX,
+            Property::CenterY,
+        )),
+        GameItemEnum::Flasher(value)
+            if value.drag_points.is_empty() && value.pos_x.is_some() && value.pos_y.is_some() =>
+        {
+            Some((
+                value.pos_x?,
+                value.pos_y?,
+                Property::FlasherPositionX,
+                Property::FlasherPositionY,
+            ))
+        }
         GameItemEnum::Primitive(value) => Some((
             value.position.x,
             value.position.y,
@@ -365,7 +511,26 @@ fn control_points(item: &GameItemEnum) -> Result<&[DragPoint]> {
         GameItemEnum::Wall(value) => &value.drag_points,
         GameItemEnum::Ramp(value) => &value.drag_points,
         GameItemEnum::Rubber(value) => &value.drag_points,
-        _ => bail!("Group transforms currently support walls, ramps and rubbers only"),
+        GameItemEnum::Trigger(value)
+            if matches!(
+                value.shape,
+                vpin::vpx::gameitem::trigger::TriggerShape::None
+            ) && !value.is_visible
+                && !value.drag_points.is_empty() =>
+        {
+            &value.drag_points
+        }
+        GameItemEnum::Light(value) if !value.is_backglass && !value.drag_points.is_empty() => {
+            &value.drag_points
+        }
+        GameItemEnum::Flasher(value)
+            if crate::geometry::supported_flasher(value) && !value.drag_points.is_empty() =>
+        {
+            &value.drag_points
+        }
+        _ => bail!(
+            "Group transforms support walls, ramps, rubbers, invisible polygon triggers, shaped playfield lights and supported flashers"
+        ),
     })
 }
 
@@ -402,7 +567,219 @@ fn same_value(left: crate::geometry_edit::Value, right: crate::geometry_edit::Va
 mod tests {
     use super::*;
     use std::path::PathBuf;
-    use vpin::vpx::gameitem::{hittarget::HitTarget, primitive::Primitive};
+    use vpin::vpx::gameitem::{
+        bumper::Bumper,
+        decal::Decal,
+        flasher::Flasher,
+        flipper::Flipper,
+        gate::Gate,
+        hittarget::HitTarget,
+        kicker::Kicker,
+        light::Light,
+        plunger::Plunger,
+        primitive::Primitive,
+        spinner::Spinner,
+        textbox::TextBox,
+        timer::Timer,
+        trigger::{Trigger, TriggerShape},
+    };
+
+    #[test]
+    fn translation_supports_center_only_objects_through_vcen_components() -> Result<()> {
+        let source_root = tempfile::tempdir()?;
+        let output_root = tempfile::tempdir()?;
+        let source_path = source_root.path().join("source.vpx");
+        vpin::vpx::new_minimal_vpx(&source_path)?;
+        let mut table = vpin::vpx::read(&source_path)?;
+
+        let mut flipper = Flipper::default();
+        flipper.name = "Flipper".into();
+        flipper.is_locked = false;
+        let mut bumper = Bumper::default();
+        bumper.name = "Bumper".into();
+        bumper.is_locked = false;
+        let mut kicker = Kicker::default();
+        kicker.name = "Kicker".into();
+        kicker.is_locked = false;
+        let mut gate = Gate::default();
+        gate.name = "Gate".into();
+        gate.is_locked = false;
+        let mut plunger = Plunger::default();
+        plunger.name = "Plunger".into();
+        plunger.is_locked = false;
+        let mut spinner = Spinner::default();
+        spinner.name = "Spinner".into();
+        spinner.is_locked = false;
+        let mut timer = Timer::default();
+        timer.name = "Timer".into();
+        timer.is_locked = false;
+        let mut decal = Decal::default();
+        decal.name = "Decal".into();
+        decal.is_locked = false;
+        let mut textbox = TextBox::default();
+        textbox.name = "NotSelected".into();
+
+        for item in [
+            GameItemEnum::Flipper(flipper),
+            GameItemEnum::Bumper(bumper),
+            GameItemEnum::Kicker(kicker),
+            GameItemEnum::Gate(gate),
+            GameItemEnum::Plunger(plunger),
+            GameItemEnum::Spinner(spinner),
+            GameItemEnum::Timer(timer),
+            GameItemEnum::Decal(decal),
+            GameItemEnum::TextBox(textbox),
+        ] {
+            table.add_game_item(item);
+        }
+        vpin::vpx::write(&source_path, &table)?;
+        let source = crate::change_plan::fingerprint(&source_path)?;
+        let unchanged_item = crate::apply_property::read_item_at(&source_path, 8)?;
+        let edit = Edit {
+            expected_source_sha256: source.sha256.clone(),
+            selection: [
+                "Flipper", "Bumper", "Kicker", "Gate", "Plunger", "Spinner", "Timer", "Decal",
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(index, expected_name)| Selection {
+                index,
+                expected_name: expected_name.into(),
+            })
+            .collect(),
+            transform: Transform::Translate {
+                delta_x: 5.0,
+                delta_y: -2.0,
+            },
+        };
+        let plan = plan(&source_path, "source.vpx", &edit)?;
+        assert_eq!(plan.edit.steps.len(), 16);
+        crate::sequence_plan::validate_plan(&source_path, "source.vpx", &plan)?;
+        crate::sequence_plan::apply(
+            source_root.path(),
+            output_root.path(),
+            None,
+            "translated.vpx",
+            &plan,
+            |_| Ok(()),
+        )?;
+
+        let output_path = output_root.path().join("translated.vpx");
+        let mut output = vpin::vpx::open(&output_path)?;
+        let output_items = output.read_gameitems()?;
+        for item in output_items.iter().take(8) {
+            let (x, y, _, _) = object_center(item).context("Translated center was not readable")?;
+            assert_eq!((x, y), (5.0, -2.0), "{}", item.name());
+        }
+        assert_eq!(
+            crate::apply_property::read_item_at(&output_path, 8)?,
+            unchanged_item
+        );
+        assert_eq!(crate::change_plan::fingerprint(&source_path)?, source);
+        Ok(())
+    }
+
+    #[test]
+    fn aligns_center_only_objects_to_polygon_reference_edges() -> Result<()> {
+        let source_root = tempfile::tempdir()?;
+        let source_path = source_root.path().join("source.vpx");
+        vpin::vpx::new_minimal_vpx(&source_path)?;
+        let mut table = vpin::vpx::read(&source_path)?;
+        let mut bumper = Bumper::default();
+        bumper.name = "Bumper".into();
+        bumper.center.x = 5.0;
+        bumper.center.y = 12.0;
+        let mut spinner = Spinner::default();
+        spinner.name = "Spinner".into();
+        spinner.center.x = 40.0;
+        spinner.center.y = 34.0;
+        table.add_game_item(GameItemEnum::Bumper(bumper));
+        table.add_game_item(GameItemEnum::Spinner(spinner));
+        table.add_game_item(wall("Reference", 0.0));
+        vpin::vpx::write(&source_path, &table)?;
+        let source = crate::change_plan::fingerprint(&source_path)?;
+        let edit = Edit {
+            expected_source_sha256: source.sha256.clone(),
+            selection: vec![
+                Selection {
+                    index: 0,
+                    expected_name: "Bumper".into(),
+                },
+                Selection {
+                    index: 1,
+                    expected_name: "Spinner".into(),
+                },
+            ],
+            transform: Transform::Align {
+                reference_index: 2,
+                expected_reference_name: "Reference".into(),
+                axis: AlignmentAxis::X,
+                edge: AlignmentEdge::Max,
+            },
+        };
+
+        let plan = plan(&source_path, "source.vpx", &edit)?;
+
+        assert_eq!(plan.edit.steps.len(), 2);
+        for step in &plan.edit.steps {
+            let crate::sequence_plan::Step::ObjectProperty(property) = step else {
+                bail!("Center alignment should use typed object-property steps");
+            };
+            assert_eq!(property.property, crate::property_plan::Property::CenterX);
+            assert_eq!(property.new_value, 20.0);
+        }
+        crate::sequence_plan::validate_plan(&source_path, "source.vpx", &plan)?;
+        assert_eq!(crate::change_plan::fingerprint(&source_path)?, source);
+        Ok(())
+    }
+
+    #[test]
+    fn translation_supports_center_only_light_trigger_and_positioned_flasher() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("center-layouts.vpx");
+        vpin::vpx::new_minimal_vpx(&path)?;
+        let mut table = vpin::vpx::read(&path)?;
+        let mut light = Light::default();
+        light.name = "PointLight".into();
+        light.is_backglass = false;
+        let mut trigger = Trigger::default();
+        trigger.name = "PointTrigger".into();
+        let mut flasher = Flasher::default();
+        flasher.name = "PositionedFlasher".into();
+        flasher.pos_x = Some(12.0);
+        flasher.pos_y = Some(24.0);
+        table.add_game_item(GameItemEnum::Light(light));
+        table.add_game_item(GameItemEnum::Trigger(trigger));
+        table.add_game_item(GameItemEnum::Flasher(flasher));
+        vpin::vpx::write(&path, &table)?;
+        let source = crate::change_plan::fingerprint(&path)?;
+        let edit = Edit {
+            expected_source_sha256: source.sha256.clone(),
+            selection: vec![
+                Selection {
+                    index: 0,
+                    expected_name: "PointLight".into(),
+                },
+                Selection {
+                    index: 1,
+                    expected_name: "PointTrigger".into(),
+                },
+                Selection {
+                    index: 2,
+                    expected_name: "PositionedFlasher".into(),
+                },
+            ],
+            transform: Transform::Translate {
+                delta_x: 3.0,
+                delta_y: 4.0,
+            },
+        };
+        let plan = plan(&path, "center-layouts.vpx", &edit)?;
+        assert_eq!(plan.edit.steps.len(), 6);
+        crate::sequence_plan::validate_plan(&path, "center-layouts.vpx", &plan)?;
+        assert_eq!(crate::change_plan::fingerprint(&path)?, source);
+        Ok(())
+    }
 
     fn wall(name: &str, offset_x: f32) -> GameItemEnum {
         let points = [(10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 20.0)]
@@ -417,6 +794,76 @@ mod tests {
         wall.name = name.into();
         wall.drag_points = points;
         GameItemEnum::Wall(wall)
+    }
+
+    fn polygon_points(offset_x: f32) -> Vec<DragPoint> {
+        [(10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 20.0)]
+            .into_iter()
+            .map(|(x, y)| DragPoint {
+                x: x + offset_x,
+                y,
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn group_translation_supports_additional_conservative_polygon_layouts() -> Result<()> {
+        let source_root = tempfile::tempdir()?;
+        let source_path = source_root.path().join("source.vpx");
+        vpin::vpx::new_minimal_vpx(&source_path)?;
+        let mut table = vpin::vpx::read(&source_path)?;
+
+        let mut light = Light::default();
+        light.name = "ShapedLight".into();
+        light.is_backglass = false;
+        light.drag_points = polygon_points(0.0);
+        table.add_game_item(GameItemEnum::Light(light));
+
+        let mut flasher = Flasher::default();
+        flasher.name = "PlayfieldFlasher".into();
+        flasher.drag_points = polygon_points(30.0);
+        table.add_game_item(GameItemEnum::Flasher(flasher));
+
+        let mut trigger = Trigger::default();
+        trigger.name = "InvisibleTrigger".into();
+        trigger.shape = TriggerShape::None;
+        trigger.is_visible = false;
+        trigger.center.x = 75.0;
+        trigger.center.y = 15.0;
+        trigger.drag_points = polygon_points(60.0);
+        table.add_game_item(GameItemEnum::Trigger(trigger));
+
+        vpin::vpx::write(&source_path, &table)?;
+        let source = crate::change_plan::fingerprint(&source_path)?;
+        let edit = Edit {
+            expected_source_sha256: source.sha256.clone(),
+            selection: vec![
+                Selection {
+                    index: 0,
+                    expected_name: "ShapedLight".into(),
+                },
+                Selection {
+                    index: 1,
+                    expected_name: "PlayfieldFlasher".into(),
+                },
+                Selection {
+                    index: 2,
+                    expected_name: "InvisibleTrigger".into(),
+                },
+            ],
+            transform: Transform::Translate {
+                delta_x: 5.0,
+                delta_y: -2.0,
+            },
+        };
+
+        let plan = plan(&source_path, "source.vpx", &edit)?;
+
+        assert_eq!(plan.edit.steps.len(), 3);
+        assert_eq!(crate::change_plan::fingerprint(&source_path)?, source);
+        crate::sequence_plan::validate_plan(&source_path, "source.vpx", &plan)?;
+        Ok(())
     }
 
     #[test]
@@ -653,13 +1100,48 @@ mod tests {
         );
         assert_eq!(crate::change_plan::fingerprint(&source_path)?, source);
 
-        let mut unsupported = edit;
-        unsupported.transform = Transform::Rotate {
+        let mut rotated = edit.clone();
+        rotated.transform = Transform::Rotate {
             pivot_x: 0.0,
             pivot_y: 0.0,
             degrees: 90.0,
         };
-        assert!(plan(&source_path, "source.vpx", &unsupported).is_err());
+        let rotated = plan(&source_path, "source.vpx", &rotated)?;
+        assert_eq!(rotated.edit.steps.len(), 4);
+        let rotation_values = rotated
+            .edit
+            .steps
+            .iter()
+            .map(|step| {
+                let crate::sequence_plan::Step::ObjectProperty(property) = step else {
+                    panic!("Expected typed center updates");
+                };
+                property.new_value
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(rotation_values, [-200.0, 100.0, -400.0, 300.0]);
+
+        let mut scaled = edit;
+        scaled.transform = Transform::Scale {
+            pivot_x: 0.0,
+            pivot_y: 0.0,
+            factor_x: 2.0,
+            factor_y: 0.5,
+        };
+        let scaled = plan(&source_path, "source.vpx", &scaled)?;
+        let scale_values = scaled
+            .edit
+            .steps
+            .iter()
+            .map(|step| {
+                let crate::sequence_plan::Step::ObjectProperty(property) = step else {
+                    panic!("Expected typed center updates");
+                };
+                property.new_value
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(scale_values, [200.0, 100.0, 600.0, 200.0]);
+        assert_eq!(crate::change_plan::fingerprint(&source_path)?, source);
         Ok(())
     }
 
@@ -762,9 +1244,9 @@ mod tests {
         vpin::vpx::new_minimal_vpx(&unsupported_path)?;
         let mut table = vpin::vpx::read(&unsupported_path)?;
         table.add_game_item(wall("Wall", 0.0));
-        let mut flipper = vpin::vpx::gameitem::flipper::Flipper::default();
-        flipper.name = "Flipper".into();
-        table.add_game_item(GameItemEnum::Flipper(flipper));
+        let mut textbox = vpin::vpx::gameitem::textbox::TextBox::default();
+        textbox.name = "TextBox".into();
+        table.add_game_item(GameItemEnum::TextBox(textbox));
         vpin::vpx::write(&unsupported_path, &table)?;
         let unsupported_source = crate::change_plan::fingerprint(&unsupported_path)?;
         let unsupported = Edit {
@@ -776,7 +1258,7 @@ mod tests {
                 },
                 Selection {
                     index: 1,
-                    expected_name: "Flipper".into(),
+                    expected_name: "TextBox".into(),
                 },
             ],
             transform: Transform::Translate {

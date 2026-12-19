@@ -257,6 +257,24 @@ pub(crate) fn properties(index: usize, item: &GameItemEnum) -> ObjectProperties 
                 "image": bounded(&v.image, &mut truncated),
                 "physics_material": v.physics_material.as_deref().map(|s| bounded(s, &mut truncated))}
         }),
+        GameItemEnum::Rubber(v) => json!({
+            "geometry": {"height": v.height,
+                "hit_height": v.hit_height,
+                "thickness": v.thickness,
+                "rotation_x": v.rot_x,
+                "rotation_y": v.rot_y,
+                "rotation_z": v.rot_z,
+                "drag_point_count": v.drag_points.len()},
+            "physics": {"elasticity": v.elasticity,
+                "elasticity_falloff": v.elasticity_falloff,
+                "friction": v.friction,
+                "scatter": v.scatter,
+                "overwrite_physics": v.overwrite_physics},
+            "flags": {"is_collidable": v.is_collidable},
+            "references": {"image": bounded(&v.image, &mut truncated),
+                "material": bounded(&v.material, &mut truncated),
+                "physics_material": v.physics_material.as_deref().map(|s| bounded(s, &mut truncated))}
+        }),
         GameItemEnum::Wall(v) => json!({
             "geometry": {"height_bottom": v.height_bottom,
                 "height_top": v.height_top,
@@ -375,7 +393,7 @@ pub fn get(path: &Path, index: usize) -> Result<ObjectProperties> {
 mod tests {
     use super::*;
     use vpin::vpx::gameitem::{
-        flipper::Flipper, light::Light, primitive::Primitive, textbox::TextBox,
+        flipper::Flipper, light::Light, primitive::Primitive, rubber::Rubber, textbox::TextBox,
     };
 
     #[test]
@@ -434,6 +452,31 @@ mod tests {
             3
         );
         assert!(result.properties["geometry"].get("drag_points").is_none());
+    }
+
+    #[test]
+    fn rubber_exposes_physics_geometry_and_references_without_control_points() {
+        let mut rubber = Rubber::default();
+        rubber.name = "OrbitRubber".into();
+        rubber.height = 18.0;
+        rubber.hit_height = Some(12.0);
+        rubber.elasticity = 0.7;
+        rubber.material = "RubberMaterial".into();
+        rubber.physics_material = Some("RubberPhysics".into());
+
+        let result = properties(4, &GameItemEnum::Rubber(rubber));
+
+        assert!(result.properties_supported);
+        assert_eq!(result.item_type, "Rubber");
+        assert_eq!(result.properties["geometry"]["height"], json!(18.0));
+        assert_eq!(result.properties["geometry"]["hit_height"], json!(12.0));
+        assert_eq!(result.properties["physics"]["elasticity"], json!(0.7f32));
+        assert_eq!(
+            result.properties["references"]["physics_material"],
+            json!("RubberPhysics")
+        );
+        assert!(result.properties["geometry"].get("drag_points").is_none());
+        assert_eq!(result.properties["geometry"]["drag_point_count"], json!(0));
     }
 
     #[test]

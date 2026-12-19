@@ -4,13 +4,13 @@ VPX MCP is a local Model Context Protocol server for Visual Pinball X. Connect C
 
 ## Highlights
 
-- 127 tools: 120 read-only and seven write-capable tools with independent write gates.
-- 213 supported numeric, typed and reference object fields; 16 creatable object types.
+- 129 tools: 122 read-only and seven write-capable tools with independent write gates.
+- 217 supported numeric, typed and reference object fields; 17 creatable object types.
 - Native static inspection, script and reference diagnostics, mesh complexity and consistency auditing.
 - Reviewed geometry, materials, collections, media, OBJ and restricted glTF/GLB authoring.
 - Dependency-aware sequential changes, verified backups and recovery.
 - Versioned project workflows, portable change sets, conservative contribution merges, explicit-reference planar alignment, reviewed primitive/hit-target center translation and planar reflection for supported shapes.
-- Read-only asset duplicate/orphan and timer event-candidate audits, exact screenshot metrics with matching metadata, setup preview and table-project starter.
+- Read-only asset duplicate/orphan, static physics and timer event-candidate audits; VPX 10.8 desktop lighting analysis with unvalidated within-table median proposals; exact screenshot metrics with matching metadata; setup preview and table-project starter.
 
 ## Installation
 
