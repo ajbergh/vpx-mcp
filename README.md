@@ -100,6 +100,7 @@ Start with the [step-by-step how-to guide](docs/HOW_TO.md). For enabling writes,
 | [Tool reference](docs/TOOL_REFERENCE.md) | All 132 tools and input conventions |
 | [Reviewed writes and recovery](docs/WRITES_AND_RECOVERY.md) | Copy-only approval, opt-in source editing, backups and restore |
 | [Development and testing](docs/DEVELOPMENT.md) | Architecture, tests, benchmarks and contributing |
+| [Compatibility matrix and evidence](docs/COMPATIBILITY_MATRIX.md) | Tested player/build/platform and saved-layout coverage, boundaries and extension guidance |
 | [Roadmap](docs/ROADMAP.md) | Current baseline and planned engineering milestones |
 | [Security policy](SECURITY.md) | Trust boundaries and reporting vulnerabilities |
 
@@ -109,7 +110,7 @@ See also the [documentation index](docs/README.md) and the checked-in [client co
 
 The PR #5 head passed Windows, Linux and macOS CI before squash merge; [workflow 50138835280](https://github.com/ajbergh/vpx-mcp/actions/runs/50138835280) is the verified baseline. The [Actions tab](https://github.com/ajbergh/vpx-mcp/actions) shows current per-revision results. Build from source; this guide does not assume a published release binary.
 
-Authoring is deliberately limited to supported native records and formats (principally 1072 and 1080). Removing or duplicating objects and changing collections has conservative dependency restrictions; dependency-cascading renaming and non-tail deletion are not implemented. Static validation is not runtime or gameplay certification. Read-only and copy-only regressions currently cover three supplied VPX 10.9 examples; the 25-table evidence target, full version compatibility matrix and representative-table performance evidence remain release gates. Use trusted files, isolated working copies and your own local backups.
+Authoring is deliberately limited to supported native records and formats (principally 1072 and 1080). Removing or duplicating objects and changing collections has conservative dependency restrictions; dependency-cascading renaming and non-tail deletion are not implemented. Static validation is not runtime or gameplay certification. The initial [compatibility matrix](docs/COMPATIBILITY_MATRIX.md) covers generated 1072/1080 structural checks and explicit 2051/7328 static profiles; 1081–1089 and newer layouts, the 25-table evidence target and representative-table performance remain open release gates. Read-only and copy-only regressions currently cover three supplied VPX 10.9 examples. Use trusted files, isolated working copies and your own local backups.
 
 ## Upstream and license
 
