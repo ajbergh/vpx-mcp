@@ -47,6 +47,7 @@ mod performance;
 mod physics_analysis;
 mod project;
 mod project_deployment;
+mod project_preservation;
 mod project_provenance;
 mod property_plan;
 mod reference_edit;

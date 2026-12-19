@@ -105,6 +105,9 @@ struct ProjectRoundTripRequest {
     project: String,
     /// Relative .vpx path beneath VPX_TABLES_ROOT; used as the exact round-trip base.
     table: String,
+    /// Assemble and verify a second candidate from the same private source snapshot.
+    #[serde(default)]
+    repeat_assembly: bool,
 }
 
 #[derive(Debug, serde::Serialize, JsonSchema)]
@@ -113,6 +116,7 @@ struct ProjectRoundTripReport {
     project_path: String,
     table_path: String,
     vpxtool_version: String,
+    vpxtool_executable: Fingerprint,
     status: String,
     exact_table_file_match: bool,
     semantic_drift_detected: bool,
@@ -124,7 +128,16 @@ struct ProjectRoundTripReport {
     classification_note: String,
     source_matches_fresh_extraction: project::DirectoryComparison,
     reextraction_matches_initial_extraction: project::DirectoryComparison,
+    reextraction_matches_source_snapshot: project::DirectoryComparison,
     native_comparison: semantic_diff::Comparison,
+    preservation: crate::project_preservation::Evidence,
+    repeated_assembly: Option<RepeatedAssemblyReport>,
+}
+
+#[derive(Debug, serde::Serialize, JsonSchema)]
+struct RepeatedAssemblyReport {
+    comparison: crate::project_preservation::Comparison,
+    reextracted_trees: project::DirectoryComparison,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -890,6 +903,49 @@ impl VpxServer {
             .context("Project workspace busy; retry after an active operation finishes")
             .map_err(internal)
     }
+
+    async fn roundtrip_candidate(
+        &self,
+        source: &std::path::Path,
+        candidate: &std::path::Path,
+        reextraction: &std::path::Path,
+    ) -> Result<Fingerprint, ErrorData> {
+        let assembled = self
+            .backend
+            .run(
+                Operation::Assemble,
+                &[source.to_owned(), candidate.to_owned()],
+            )
+            .await
+            .map_err(internal)?;
+        require_project_command_success(&assembled, "round-trip assembly").map_err(internal)?;
+        let fingerprint = change_plan::fingerprint(candidate).map_err(internal)?;
+        let verified = self
+            .backend
+            .run(Operation::Verify, &[candidate.to_owned()])
+            .await
+            .map_err(internal)?;
+        require_project_command_success(&verified, "round-trip verification").map_err(internal)?;
+        tokio::task::spawn_blocking({
+            let candidate = candidate.to_owned();
+            let fingerprint = fingerprint.clone();
+            move || StructuralVerification::verify(&candidate, &verified.stdout, &fingerprint)
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map_err(internal)?;
+        let extracted = self
+            .backend
+            .run(
+                Operation::Extract,
+                &[reextraction.to_owned(), candidate.to_owned()],
+            )
+            .await
+            .map_err(internal)?;
+        require_project_command_success(&extracted, "round-trip re-extraction")
+            .map_err(internal)?;
+        Ok(fingerprint)
+    }
 }
 
 fn invalid(err: anyhow::Error) -> ErrorData {
@@ -1329,32 +1385,42 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Run a private extraction/assembly/re-extraction check against an exact table base and the project's source tree. No project outputs are published. Reports exact tree and native comparisons, selected semantic drift, verified normalizations separately, and unknown stream differences; VPXTool 0.40.6 is required.",
+        description = "Compare a verified private build against a table base and source snapshot. Reports exact evidence, classified stored changes, verified narrow normalizations and unknowns. Optionally repeat assembly from the same snapshot. Requires VPXTool 0.40.6 and publishes no files.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_project_roundtrip(
         &self,
         Parameters(req): Parameters<ProjectRoundTripRequest>,
     ) -> Result<Json<ProjectRoundTripReport>, ErrorData> {
+        let _slot = self.project_slot()?;
+        let tool_before = change_plan::fingerprint(self.backend.executable()).map_err(internal)?;
         let version = self.project_tool_version().await?;
         let source_table = self.workspace.resolve(&req.table).map_err(invalid)?;
         let projects = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
-        let layout = projects.layout(&req.project).map_err(invalid)?;
+        let (layout, manifest, manifest_sha256) =
+            projects.snapshot(&req.project).map_err(invalid)?;
+        if manifest.toolchain.vpxtool != version {
+            return Err(invalid(anyhow::anyhow!(
+                "Project manifest VPXTool pin differs from the configured tool"
+            )));
+        }
         let source_fingerprint = change_plan::fingerprint(&source_table).map_err(internal)?;
-        let source_tree_before = tokio::task::spawn_blocking({
-            let source = layout.source_directory.clone();
-            move || project::directory_summary(&source)
-        })
-        .await
-        .map_err(|error| internal(error.into()))?
-        .map_err(invalid)?;
         let staging = tempfile::Builder::new()
             .prefix(".vpx-project-roundtrip-")
             .tempdir_in(&layout.root)
             .map_err(|error| internal(error.into()))?;
+        let snapshot = staging.path().join("source");
         let initial_extraction = staging.path().join("initial-extraction");
         let assembled_candidate = staging.path().join("candidate.vpx");
         let reextraction = staging.path().join("re-extraction");
+        let source_tree_before = tokio::task::spawn_blocking({
+            let source = layout.source_directory.clone();
+            let snapshot = snapshot.clone();
+            move || project::stage_source(&source, &snapshot)
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map_err(invalid)?;
 
         let extracted = self
             .backend
@@ -1365,101 +1431,133 @@ impl VpxServer {
             .await
             .map_err(internal)?;
         require_project_command_success(&extracted, "round-trip extraction").map_err(internal)?;
-        let source_matches_fresh_extraction = tokio::task::spawn_blocking({
-            let source = layout.source_directory.clone();
-            let extracted = initial_extraction.clone();
-            move || project::compare_directories(&extracted, &source, 0, 100)
-        })
-        .await
-        .map_err(|error| internal(error.into()))?
-        .map_err(internal)?;
-
-        let assembled = self
-            .backend
-            .run(
-                Operation::Assemble,
-                &[layout.source_directory.clone(), assembled_candidate.clone()],
-            )
+        let first = self
+            .roundtrip_candidate(&snapshot, &assembled_candidate, &reextraction)
+            .await?;
+        let repeat = if req.repeat_assembly {
+            let snapshot_summary = tokio::task::spawn_blocking({
+                let snapshot = snapshot.clone();
+                move || project::directory_summary(&snapshot)
+            })
             .await
+            .map_err(|error| internal(error.into()))?
             .map_err(internal)?;
-        require_project_command_success(&assembled, "round-trip assembly").map_err(internal)?;
-        let verified = self
-            .backend
-            .run(
-                Operation::Verify,
-                std::slice::from_ref(&assembled_candidate),
-            )
-            .await
-            .map_err(internal)?;
-        require_project_command_success(&verified, "round-trip verification").map_err(internal)?;
-        tokio::task::spawn_blocking({
-            let candidate = assembled_candidate.clone();
-            move || {
-                let mut table = vpin::vpx::open(&candidate)?;
-                table.read_version()?;
-                Ok::<(), anyhow::Error>(())
+            if snapshot_summary != source_tree_before {
+                return Err(internal(anyhow::anyhow!(
+                    "Private source snapshot changed before repeated assembly"
+                )));
+            }
+            let candidate = staging.path().join("repeat.vpx");
+            let tree = staging.path().join("repeat-extraction");
+            let fingerprint = self
+                .roundtrip_candidate(&snapshot, &candidate, &tree)
+                .await?;
+            Some((
+                projects.relative_file_path(&candidate).map_err(internal)?,
+                tree,
+                fingerprint,
+            ))
+        } else {
+            None
+        };
+        let tree_report = tokio::task::spawn_blocking({
+            let repeat_tree = repeat.as_ref().map(|(_, tree, _)| tree.clone());
+            let expected = source_tree_before.clone();
+            move || -> Result<_> {
+                let source_matches =
+                    project::compare_directories(&initial_extraction, &snapshot, 0, 100)?;
+                let base_to_candidate =
+                    project::compare_directories(&initial_extraction, &reextraction, 0, 100)?;
+                let source_to_candidate =
+                    project::compare_directories(&snapshot, &reextraction, 0, 100)?;
+                if source_matches.after != expected || source_to_candidate.before != expected {
+                    bail!("Private source snapshot changed during round-trip");
+                }
+                let repeat = repeat_tree
+                    .map(|tree| project::compare_directories(&reextraction, &tree, 0, 100))
+                    .transpose()?;
+                Ok((
+                    source_matches,
+                    base_to_candidate,
+                    source_to_candidate,
+                    repeat,
+                ))
             }
         })
         .await
         .map_err(|error| internal(error.into()))?
         .map_err(internal)?;
-
-        let reextracted = self
-            .backend
-            .run(
-                Operation::Extract,
-                &[reextraction.clone(), assembled_candidate.clone()],
-            )
-            .await
-            .map_err(internal)?;
-        require_project_command_success(&reextracted, "round-trip re-extraction")
-            .map_err(internal)?;
-        let reextraction_matches_initial_extraction = tokio::task::spawn_blocking({
-            let before = initial_extraction.clone();
-            let after = reextraction.clone();
-            move || project::compare_directories(&before, &after, 0, 100)
-        })
-        .await
-        .map_err(|error| internal(error.into()))?
-        .map_err(internal)?;
-
         let staged_relative = projects
             .relative_file_path(&assembled_candidate)
             .map_err(internal)?;
-        let native_comparison: semantic_diff::Comparison = self
+        let comparisons: crate::project_preservation::RoundTripComparisons = self
             .worker
             .run(
                 req.table.clone(),
-                NativeOp::CompareProjectNative {
+                NativeOp::CompareProjectPreservation {
                     modified_project_path: staged_relative,
-                    query: semantic_diff::Query {
-                        start_index: None,
-                        limit: Some(100),
-                    },
+                    repeat_project_path: repeat.as_ref().map(|(path, _, _)| path.clone()),
+                    vpxtool_version: version.clone(),
                 },
             )
             .await
             .map_err(internal)?;
-        if change_plan::fingerprint(&source_table).map_err(internal)? != source_fingerprint {
+        let crate::project_preservation::Comparison {
+            native: native_comparison,
+            evidence: preservation,
+        } = comparisons.base_to_candidate;
+        if native_comparison.original != source_fingerprint
+            || change_plan::fingerprint(&source_table).map_err(internal)? != source_fingerprint
+        {
             return Err(internal(anyhow::anyhow!(
                 "Table base changed during round-trip analysis"
             )));
         }
-        let source_tree_after = tokio::task::spawn_blocking({
-            let source = layout.source_directory.clone();
-            move || project::directory_summary(&source)
+        if native_comparison.modified != first {
+            return Err(internal(anyhow::anyhow!(
+                "Verified candidate changed before classification"
+            )));
+        }
+        let (live_layout, _, live_manifest) = projects.snapshot(&req.project).map_err(invalid)?;
+        let source_tree_after = tokio::task::spawn_blocking(move || {
+            project::directory_summary(&live_layout.source_directory)
         })
         .await
         .map_err(|error| internal(error.into()))?
         .map_err(internal)?;
-        if source_tree_before.file_count != source_tree_after.file_count
-            || source_tree_before.total_bytes != source_tree_after.total_bytes
-            || source_tree_before.sha256 != source_tree_after.sha256
-        {
+        if source_tree_before != source_tree_after || manifest_sha256 != live_manifest {
             return Err(internal(anyhow::anyhow!(
-                "Project source changed during round-trip analysis"
+                "Project source or manifest changed during round-trip analysis"
             )));
         }
+        if change_plan::fingerprint(self.backend.executable()).map_err(internal)? != tool_before {
+            return Err(internal(anyhow::anyhow!(
+                "VPXTool executable changed during round-trip analysis"
+            )));
+        }
+        let (
+            source_matches_fresh_extraction,
+            reextraction_matches_initial_extraction,
+            reextraction_matches_source_snapshot,
+            repeated_tree,
+        ) = tree_report;
+        let repeated_assembly = match (comparisons.repeated_candidates, repeated_tree, repeat) {
+            (None, None, None) => None,
+            (Some(comparison), Some(reextracted_trees), Some((_, _, verified)))
+                if comparison.native.original == first
+                    && comparison.native.modified == verified =>
+            {
+                Some(RepeatedAssemblyReport {
+                    comparison,
+                    reextracted_trees,
+                })
+            }
+            _ => {
+                return Err(internal(anyhow::anyhow!(
+                    "Repeated build evidence is incomplete or changed during classification"
+                )));
+            }
+        };
         let semantic_drift =
             native_comparison.script.changed || !native_comparison.setting_changes.is_empty();
         let exact = source_matches_fresh_extraction.exact_match
@@ -1472,24 +1570,45 @@ impl VpxServer {
         } else {
             "unknown_differences"
         };
+        let unclassified_native_stream_changes: Vec<_> = native_comparison
+            .changes
+            .iter()
+            .zip(&preservation.stream_findings)
+            .filter(|(_, finding)| finding.unknown_remainder)
+            .map(|(change, _)| change.clone())
+            .collect();
+        let known_serialization_changes = preservation
+            .stream_findings
+            .iter()
+            .filter(|finding| {
+                finding
+                    .categories
+                    .contains(&crate::project_preservation::Category::VerifiedNormalization)
+            })
+            .map(|finding| finding.evidence.clone())
+            .collect();
         Ok(Json(ProjectRoundTripReport {
-            schema_version: 1,
+            schema_version: 2,
             project_path: layout.relative_path,
             table_path: req.table.replace('\\', "/"),
             vpxtool_version: version,
+            vpxtool_executable: tool_before,
             status: status.into(),
             exact_table_file_match: native_comparison.exact_file_match,
             semantic_drift_detected: semantic_drift,
-            unclassified_native_stream_changes: native_comparison.changes.clone(),
-            unclassified_native_stream_changes_total: native_comparison.total_changed_streams,
+            unclassified_native_stream_changes_total: unclassified_native_stream_changes.len() + preservation.unassessed_streams,
+            unclassified_native_stream_changes,
             unclassified_native_stream_changes_truncated: native_comparison.next_index.is_some(),
             unknown_file_level_difference: !native_comparison.exact_file_match
                 && native_comparison.total_changed_streams == 0,
-            known_serialization_changes: Vec::new(),
-            classification_note: "No serialization-normalization allowlist has been validated for VPXTool 0.40.6; all non-exact tree and stream changes remain visible as differences, and the native comparison is limited to exact streams, script, and selected stored settings.".into(),
+            known_serialization_changes,
+            classification_note: "Classification identifies observed stored changes. The exact native comparison retains every reported change, including verified normalizations. Physical container bytes and unknown records can remain unassessed.".into(),
             source_matches_fresh_extraction,
             reextraction_matches_initial_extraction,
+            reextraction_matches_source_snapshot,
             native_comparison,
+            preservation,
+            repeated_assembly,
         }))
     }
 
