@@ -5,8 +5,9 @@ use crate::{
     backup, batch_plan,
     catalog::{CollectionPage, ItemDetail, ItemPage, ItemQuery, MemberPage},
     change_plan::{self, Edit, Fingerprint, Plan, PlanValidation},
-    changeset, compatibility_rules, coverage_diff, editor_review, field_diff, item_create,
-    item_remove, material_create, merge_analysis, modern_material, named_diff,
+    changeset, compatibility_finding_diff, compatibility_rules, coverage_diff, editor_review,
+    field_diff, item_create, item_remove, material_create, merge_analysis, modern_material,
+    named_diff,
     native::{ScriptPage, Summary},
     object_properties::ObjectProperties,
     project::{
@@ -1007,6 +1008,19 @@ impl VpxServer {
         Parameters(req): Parameters<ComparePlayerVersionsRequest>,
     ) -> Result<Json<compatibility_rules::CompatibilityReport>, ErrorData> {
         compatibility_rules::compare_profiles(req.profiles, &req.disabled_rule_ids)
+            .map(Json)
+            .map_err(invalid)
+    }
+
+    #[tool(
+        description = "Compare caller-supplied compatibility finding snapshots under an identical player profile, rules catalog, analysis configuration, analysis engine and check set. Reports new, existing, resolved and unassessed findings; a finding is never resolved when candidate coverage is incomplete. Produces deterministic JSON and Markdown. Does not execute detectors or independently verify snapshot evidence.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn vpx_compare_compatibility_findings(
+        &self,
+        Parameters(req): Parameters<compatibility_finding_diff::Request>,
+    ) -> Result<Json<compatibility_finding_diff::Report>, ErrorData> {
+        compatibility_finding_diff::compare(req.base, req.candidate)
             .map(Json)
             .map_err(invalid)
     }

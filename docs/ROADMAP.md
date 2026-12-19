@@ -2,7 +2,7 @@
 
 ## Release plan through 1.0
 
-**Current milestone:** GT-01–07 and CI-01–06 are implemented. CI-07 profile comparison and CI-08 source-linked build evidence are partially implemented; automated detectors and CI-14 base/candidate finding diffs remain open. The compatibility matrix separates player build/platform from saved layout. [Compatibility matrix](COMPATIBILITY_MATRIX.md) · [Compatibility evidence](COMPATIBILITY_EVIDENCE.json) · [Pipeline scope](GITHUB_PIPELINE.md#project-integrity-and-deployment)
+**Current milestone:** GT-01–07 and CI-01–06 are implemented. CI-07 profile comparison and CI-08 source-linked build evidence are partially implemented. CI-14 has an initial deterministic snapshot-diff contract; detector-produced snapshots and headless pipeline integration remain open. The compatibility matrix separates player build/platform from saved layout. [Compatibility matrix](COMPATIBILITY_MATRIX.md) · [Compatibility evidence](COMPATIBILITY_EVIDENCE.json) · [Pipeline scope](GITHUB_PIPELINE.md#project-integrity-and-deployment)
 
 Close the outstanding Table Engineering evidence and release gates below before making a 1.0 decision. R26 remains deferred until a supported OS-level isolation boundary and resource/cleanup controls are available and verified; the current local process wrapper is not sufficient to safely execute table code.
 
@@ -24,7 +24,7 @@ See the [table engineering plan](TABLE_ENGINEERING.md) for proposed tool contrac
 
 ## Compatibility delivery track
 
-The [VPXCompat adaptation plan](COMPATIBILITY.md) owns the CI-01–24 acceptance criteria. CI-01–06 are implemented with generated evidence; CI-07–08 have an initial explicit-profile evidence evaluator, while detector expansion and CI-14 finding diffs remain open. CI-09–24 remain future engineering tasks. The [GitHub pipeline](GITHUB_PIPELINE.md) owns their integration. Prior R-series completion statuses apply only to their original scope.
+The [VPXCompat adaptation plan](COMPATIBILITY.md) owns the CI-01–24 acceptance criteria. CI-01–06 are implemented with generated evidence; CI-07–08 have an initial explicit-profile evidence evaluator, and CI-14 has a caller-supplied snapshot diff contract. Detector expansion and GT-15–19 headless integration remain open. CI-09–24 remain future engineering tasks. The [GitHub pipeline](GITHUB_PIPELINE.md) owns their integration. Prior R-series completion statuses apply only to their original scope.
 
 | Target window | Work | Exit evidence |
 | --- | --- | --- |
@@ -65,8 +65,18 @@ from a source-reviewed fix and an unresolved issue change. Unlisted
 build/platform pairs return `unknown`; explicitly disabled rules remain in
 the result with their source evidence. This does not execute detectors,
 identify table-specific candidates, or establish player/gameplay behavior.
-CI-14 base/candidate finding diffs and the wider GT-15–19 headless pipeline
-remain open.
+
+`vpx_compare_compatibility_findings` compares caller-supplied normalized
+snapshots with stable JSON/Markdown output. It requires identical engine,
+catalog and analysis-configuration digests, explicit player profile, and
+check/version set. Coverage loss is represented as unassessed rather than
+resolved. The service does not validate snapshot provenance or execute
+detectors; generation from pinned headless inputs, GT-15–19 integration and
+policy enforcement remain open. Output contains only stable IDs, SHA-256
+identities, severities and safe coverage reason codes, not paths or source
+text. Finding IDs should hash check, rule and normalized subject identity,
+excluding severity and changing evidence so detail changes do not masquerade
+as new or resolved findings.
 
 Initial validation on this increment: locked Rust tests passed (212 passed,
 3 ignored), Python discovery passed (12 tests), actionlint passed, the

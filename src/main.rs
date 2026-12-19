@@ -20,6 +20,7 @@ mod catalog_remove;
 mod change_plan;
 mod changeset;
 mod collection_edit;
+mod compatibility_finding_diff;
 mod compatibility_rules;
 mod consistency;
 mod coverage_diff;
