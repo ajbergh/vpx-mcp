@@ -915,7 +915,7 @@ mod tests {
         };
         let new_code = b"' ==== PAD: inert conversion marker \xe9\r\n";
         let mut changed = vpin::vpx::read(&fixture.table)?;
-        changed.gamedata.code = vpin::vpx::model::StringWithEncoding::from(new_code.as_slice());
+        changed.gamedata.code = new_code.as_slice().into();
         vpin::vpx::write(&fixture.table, &changed)?;
         let mut current = fixture.resolve(7328, Platform::Windows)?;
         assert_eq!(current.embedded.as_ref().unwrap().sha256, sha(new_code));
