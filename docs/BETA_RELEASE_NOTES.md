@@ -9,7 +9,7 @@ VPX MCP is a local Model Context Protocol server for Visual Pinball X. Connect C
 - Native static inspection, script and reference diagnostics, mesh complexity and consistency auditing.
 - Reviewed geometry, materials, collections, media, OBJ and restricted glTF/GLB authoring.
 - Dependency-aware sequential changes, verified backups and recovery.
-- Versioned project workflows, portable change sets, conservative contribution merges and explicit-reference planar alignment.
+- Versioned project workflows, portable change sets, conservative contribution merges, explicit-reference planar alignment, reviewed primitive/hit-target center translation and planar reflection for supported shapes.
 - Read-only asset duplicate/orphan and timer event-candidate audits, exact screenshot metrics with matching metadata, setup preview and table-project starter.
 
 ## Installation

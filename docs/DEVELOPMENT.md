@@ -29,7 +29,7 @@ Local operator CLI --> transaction.rs --> same reviewed copy engines
 | Trust boundary | workspace.rs, backend.rs, worker.rs: relative paths, allowlisted commands, subprocess limits |
 | Inspection | native.rs, catalog.rs, assets.rs, object_properties.rs, references.rs, script_analysis.rs, structured_audit.rs |
 | Comparison | semantic_diff.rs, named_diff.rs, field_diff.rs |
-| Plans | change_plan.rs, property_plan.rs, typed_property.rs, table_plan.rs, reference_edit.rs, table_reference.rs |
+| Plans | change_plan.rs, property_plan.rs, typed_property.rs, table_plan.rs, reference_edit.rs, table_reference.rs, group_transform.rs |
 | Native structural operations | item_create.rs, item_remove.rs, geometry.rs, geometry_edit.rs, collection_edit.rs, material_create.rs, modern_material.rs, asset_create.rs, asset_remove.rs |
 | Meshes | mesh_asset.rs, mesh_edit.rs, mesh_inspect.rs |
 | Byte patch and publication | item_patch.rs, gamedata_records.rs, apply_plan.rs, apply_property.rs, apply_item.rs, apply_asset*.rs, apply_table.rs |

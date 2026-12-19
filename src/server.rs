@@ -2224,7 +2224,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Preview translation, rotation, scaling or alignment for 2–8 explicitly selected walls, ramps or rubbers. Alignment names an unchanged reference item, axis and min/center/max anchor; geometric transforms use a shared pivot. Preserves point Z and unrelated records, refuses ambiguous/locked/grouped items, and returns a validated authoring sequence. Read-only; no source or output is written.",
+        description = "Preview translation, rotation, scaling or alignment for 2–8 explicitly selected walls, ramps or rubbers, and translation of primitive or hit-target centers. Center objects support translation only. Alignment names an unchanged reference item, axis and min/center/max anchor; geometric transforms use a shared pivot. Preserves point Z and unrelated records, refuses ambiguous/locked/grouped items, and returns a validated authoring sequence. Read-only; no source or output is written.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_plan_group_transform(

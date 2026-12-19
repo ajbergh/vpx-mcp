@@ -1400,10 +1400,33 @@ def check_structural_authoring(server, vpxtool):
             assert any(row['text'] == 'Const NewValue = 7' for row in lines)
             c.call('vpx_plan_remove_game_item', {'path': table.name, 'edit': {
                 'expected_source_sha256': digest(table), 'index': 4, 'expected_name': 'Item4'}}, expect_error=True)
+            before_target = digest(table)
+            target = c.call('vpx_plan_create_game_item', {'path': table.name, 'edit': {
+                'expected_source_sha256': before_target, 'kind': 'hit_target',
+                'name': 'GroupTarget', 'x': 400.0, 'y': 500.0}})
+            assert target['new_index'] == 7
+            apply(target)
+            before_group_preview = digest(table)
+            group = c.call('vpx_plan_group_transform', {'path': table.name, 'edit': {
+                'expected_source_sha256': before_group_preview,
+                'selection': [
+                    {'index': 4, 'expected_name': 'Item4'},
+                    {'index': 7, 'expected_name': 'GroupTarget'},
+                ],
+                'transform': {'kind': 'translate', 'delta_x': 10.0, 'delta_y': 20.0},
+            }})
+            assert len(group['edit']['steps']) == 4, group
+            assert {step['edit']['property'] for step in group['edit']['steps']
+                    if step['kind'] == 'object_property'} == {
+                        'primitive_position_x', 'primitive_position_y',
+                        'hit_target_position_x', 'hit_target_position_y'}
+            assert c.call('vpx_validate_authoring_sequence', {
+                'path': table.name, 'plan': group})['plan_id'] == group['plan_id']
+            assert digest(table) == before_group_preview
             assert set(root.iterdir()) == {table}
         finally:
             c.close()
-    print('PASS: native table, objects, tail removal, restore, media insertion and full-script initialization')
+    print('PASS: native table, objects, group-center preview, tail removal, restore, media insertion and full-script initialization')
 
 
 def main():
