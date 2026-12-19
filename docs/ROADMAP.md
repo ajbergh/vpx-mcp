@@ -45,8 +45,12 @@ structural results, and companion revisions. Locked Rust validation passed
 (208 tests, 3 ignored), Python discovery passed (12 tests), actionlint passed,
 and release plus companion smoke passed. The explicit 2051 and 7328 profiles
 were exercised statically on generated 1072; player execution/gameplay was not
-run. See [COMPATIBILITY_EVIDENCE.json](COMPATIBILITY_EVIDENCE.json) and the
-[coverage boundaries](COMPATIBILITY_MATRIX.md); hosted PR checks remain pending.
+run. The Windows hosted workflow passed on PR #14 head `e635e423d15eca7a01b0e6b32aece93ec87ba23a`
+([run 50530536243](https://github.com/ajbergh/vpx-mcp/actions/runs/50530536243)).
+The PR remains open for review. See
+[COMPATIBILITY_EVIDENCE.json](COMPATIBILITY_EVIDENCE.json) and the
+[coverage boundaries](COMPATIBILITY_MATRIX.md); check the PR for subsequent
+documentation-only head checks.
 
 ## Implementation queue
 
