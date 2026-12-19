@@ -53,7 +53,7 @@ On Windows use `target/release/vpx-mcp.exe` and the actual VPXTool EXE. If runni
 
 For a Windows release build, run `scripts\build.bat` from the repository root, or invoke it by full path from another directory. It runs `cargo build --release --locked` and writes `target\release\vpx-mcp.exe`.
 
-The [CI workflow](../.github/workflows/ci.yml) currently runs harness unit tests, locked Rust tests, release build, pinned VPXTool installation and release-executable protocol smoke on Windows only. Linux and macOS runners are temporarily disabled, so passing CI does not validate those platforms. Validated binaries are uploaded as workflow artifacts; that is not a public versioned release. Superseded PR runs may be cancelled. Verify the workflow belongs to the reviewed head.
+The [CI workflow](../.github/workflows/ci.yml) currently runs harness unit tests, locked Rust tests, release build and release-executable protocol smoke on Windows only. It downloads the upstream VPXTool 0.40.6 Windows release, verifies its pinned SHA-256 and version output, and passes its explicit path to the smoke suite. Linux and macOS runners are temporarily disabled, so passing CI does not validate those platforms. Validated binaries are uploaded as workflow artifacts; that is not a public versioned release. Superseded PR runs may be cancelled. Verify the workflow belongs to the reviewed head.
 
 The smoke suite creates generated minimal tables/media, exercises typed tools, traversal/refusal, read-only fingerprints, asset and scene-analysis report shapes, approval/application, source backups and restoration. Do not substitute production or commercial tables in CI.
 

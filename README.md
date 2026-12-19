@@ -49,11 +49,7 @@ On Windows, you can run `scripts\build.bat` instead; it builds the release execu
 
 The executable is `target/release/vpx-mcp.exe` on Windows and `target/release/vpx-mcp` elsewhere.
 
-Install the VPXTool revision used by CI if you do not already have a compatible binary:
-
-```sh
-cargo install --git https://github.com/francisdb/vpxtool --rev baf64e0c63affb31b5bba51554026efc4e7095a6 --locked vpxtool
-```
+Install VPXTool separately. Standard Windows CI uses the [upstream 0.40.6 release](https://github.com/francisdb/vpxtool/releases/tag/v0.40.6); project extraction, assembly and round-trip checks require that version. See [Getting started](docs/GETTING_STARTED.md) for version-output requirements.
 
 ### 2. Connect your MCP client
 

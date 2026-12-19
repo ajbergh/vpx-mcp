@@ -33,7 +33,7 @@ gh workflow run release.yml --ref main -f publish=true -f acceptance_reviewed=tr
 
 The aggregate SHA256SUMS.txt and Windows archive are uploaded together. The archive contains the MIT license, generated third-party license report, CycloneDX SBOM, BUILD.json with source/target/hash metadata, docs and examples. The SBOM is a resolved Cargo graph inventory including build/test dependencies; it is not an attestation of the exact linked binary contents. Check the published release target and compare uploaded hashes; do not label a workflow artifact a release.
 
-VPXTool is separately installed: the tested upstream revision declares MIT in Cargo.toml but its LICENSE file contains Apache-2.0. Redistribution is deferred pending upstream license clarification and a separate dependency notice audit. CI installs the pinned revision for smoke tests only. Packages are unsigned and not notarized.
+VPXTool is separately installed: the upstream dependency declares MIT in Cargo.toml but its LICENSE file contains Apache-2.0. Redistribution is deferred pending upstream license clarification and a separate dependency notice audit. Standard Windows CI uses the checksummed upstream 0.40.6 release for smoke tests. The release workflow still builds upstream revision `baf64e0c63affb31b5bba51554026efc4e7095a6` (0.40.5); align it with the 0.40.6 requirement and validate the release workflow before publication. Packages are unsigned and not notarized.
 
 ## Real-table local acceptance
 

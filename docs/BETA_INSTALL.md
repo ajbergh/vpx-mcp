@@ -21,13 +21,7 @@ The package is not signed; do not bypass OS security warnings for unverified dow
 
 ## Install the separate VPXTool prerequisite
 
-VPX MCP requires a trusted, absolute VPXTool executable path at startup. VPXTool is **not bundled** with this beta. Obtain a compatible binary from [upstream releases](https://github.com/francisdb/vpxtool/releases) or build the exact tested revision:
-
-```sh
-cargo install --git https://github.com/francisdb/vpxtool --rev baf64e0c63affb31b5bba51554026efc4e7095a6 --locked vpxtool
-```
-
-The fallback build requires Rust and native build tools. The tested upstream package version is 0.40.6; other upstream versions are not certified. Run `vpxtool --version` and locate the absolute executable path using `Get-Command vpxtool` on Windows or `command -v vpxtool` on Unix.
+VPX MCP requires a trusted, absolute VPXTool executable path at startup. VPXTool is **not bundled** with this beta. Standard Windows CI uses the [upstream 0.40.6 release](https://github.com/francisdb/vpxtool/releases/tag/v0.40.6). Project extraction, assembly and round-trip checks require a parseable 0.40.6 version; a Cargo Git build may report only a commit hash and fail that check. Run `vpxtool --version` and locate the absolute executable path using `Get-Command vpxtool` on Windows or `command -v vpxtool` on Unix. Other upstream versions are not certified.
 
 ## Connect your client
 

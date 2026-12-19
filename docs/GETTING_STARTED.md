@@ -27,10 +27,9 @@ cd vpx-mcp
 rustup update stable
 cargo build --release --locked
 cargo test --locked
-cargo install --git https://github.com/francisdb/vpxtool --rev baf64e0c63affb31b5bba51554026efc4e7095a6 --locked vpxtool
 ```
 
-The last command installs the VPXTool CLI tested by the repository (upstream package 0.40.6). A compatible installed executable can be used instead. Both the native backend and CLI adapter are available, but a valid VPXTool path is currently required at server startup, even for native-only use.
+Install VPXTool separately from its [0.40.6 release](https://github.com/francisdb/vpxtool/releases/tag/v0.40.6). Standard Windows CI uses the upstream Windows x64 release archive and checks its SHA-256. Project extraction, assembly and round-trip checks require VPXTool 0.40.6 and a parseable semantic version from `vpxtool --version`; the tested Windows release reports `vpxtool git:v0.40.6`. A Cargo Git build may instead report only a commit hash and fail this version check. Both the native backend and CLI adapter are available, but a valid VPXTool path is currently required at server startup, even for native-only use.
 
 Locate the installed tools:
 
