@@ -71,6 +71,8 @@ Run `target/release/vpx-mcp.exe --doctor` (Windows) or `target/release/vpx-mcp -
 
 Project smoke exercises the release MCP server against generated VPX tables and the pinned VPXTool. It covers project discovery, absent-source initialization, first extraction, no-clobber refusal, assembly and revalidation, malformed or modified source, receipt and output drift, and player-specific deployment drift without rebuilding. Rust tests additionally drop a prepared build before publication and verify rejection of source changes between staging and publication. The Unix-only link and collision fixture uses a case-sensitive temporary filesystem. All tests use generated tables and inert script text.
 
+The same smoke builds generated 1072 and 1080 tables twice from private source snapshots. It checks the narrow empty-tag normalization, exact extracted trees, separately observed CFB metadata, and source-only entry loss. Rust fixtures cover mixed known and unknown GameData changes, opaque stream removal, named asset changes, and the unassessed count beyond the detail page.
+
 ## Local real-table inspection regression
 
 Use at least three distinct trusted licensed/user-owned tables, for example a legacy layout, a modern geometry/media-heavy layout and a script-heavy cabinet layout. Keep the report outside the table root. The harness copies tables into temporary workspaces and writes schema-version-2 JSON with sanitized fixture ordinals, MCP/VPXTool versions, host OS/architecture, the actual registered tool inventory, counts, timings and pass/partial/fail. It pins `VPX_TOOL_PROFILES=full` so a caller's profile setting cannot silently alter coverage. Reports never include table filenames, scripts or arbitrary command output.
