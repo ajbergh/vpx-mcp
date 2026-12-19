@@ -2,7 +2,7 @@
 
 [Roadmap](ROADMAP.md) · [Current capabilities](CAPABILITIES.md) · [Current tool reference](TOOL_REFERENCE.md)
 
-**Status: proposal.** The release numbers, schemas, tool names and configuration below are design targets. Check the running server's `tools/list` before calling any tool. Prefer extending a compatible operation over adding a redundant tool.
+**Status: implementation in progress.** Profiles, project/review workflows, selected authoring operations, and initial asset/performance/timer/visual/cabinet audits are implemented. The broader proposal and release gates below remain active; check the running server's `tools/list` before calling any tool. Prefer extending a compatible operation over adding a redundant tool.
 
 ## What success looks like
 
@@ -14,7 +14,7 @@ A maintainer receives physics, lighting and DOF contributions based on the same 
 | --- | --- |
 | VPX MCP | Local inspection, typed edits, comparison, project validation and evidence |
 | [VPXTool](https://github.com/francisdb/vpxtool) | Pinned extraction, assembly and verification where supported. Contribute reusable format fixes upstream. |
-| Proposed vpx-table-template | Repository layout, scripts, CI, contribution forms and release packaging |
+| In-repository `examples/table-project-template/` | Starter repository layout, scripts, CI and contribution forms; not a separately published GitHub template |
 | Individual table repositories | Source, credits, permissions, maintainers, playtesting and release decisions |
 | Client and Git host | Branches, commits, PRs, review permissions and distribution |
 
@@ -38,9 +38,13 @@ The local beta exposed 103 tools. Treat this as a snapshot. Capture the executab
 
 Candidate diagnostics: `vpx_doctor`, `vpx_get_capabilities`, `vpx_check_environment`, `vpx_check_compatibility`, `vpx_validate_installation`. Consolidate overlapping checks. Record controlled manual results using [runtime validation](RUNTIME_VALIDATION.md) separately from static results. A successful stdio test alone cannot verify any particular host integration.
 
+The read-only `scripts/preview_setup.py` utility now parses existing Codex TOML or VS Code JSON, reports whether a VPX entry exists without exposing its contents, renders a proposed configuration, and can invoke `vpx-mcp --doctor` for readiness. It never writes client configuration; actual native client discovery remains a separate REL-05 validation.
+
 ### Capability profiles
 
-Offer focused discovery while preserving existing clients. Test tool enumeration, schema compatibility, dependencies and denial behavior for each profile.
+Offer focused discovery while preserving existing clients. The initial implementation reads `VPX_TOOL_PROFILES` as a comma-separated union. Unset or `full` preserves the full tool inventory. `inspect`, `audit`, `author` and `optimize` filter registered routes in both tool discovery and invocation. Unknown profiles, duplicates and combining `full` with another profile fail startup. Profiles are visibility controls only: they do not enable source writes, bypass authorization or constrain the other configured filesystem roots.
+
+The `project` and `cabinet` profiles are available. `cabinet` groups static ROM, stored-reference and lexical integration evidence, plus known component-path checks under optional `VPX_CABINET_INSTALL_A_ROOT` and `VPX_CABINET_INSTALL_B_ROOT` directories. It does not resolve dynamic paths or prove a dependency absent when known candidate files are missing. The optional `runtime` profile remains unavailable. Do not expose a profile until its tools and protocol tests are delivered; profile selection never authorizes writes or execution.
 
 | Profile | Intended scope |
 | --- | --- |
@@ -62,7 +66,7 @@ command = 'D:\VPinballX-10.9.0\vpx-mcp.exe'
 [mcp_servers.vpx.env]
 VPX_TABLES_ROOT = 'D:\VPinballX-10.9.0\Tables'
 VPXTOOL_PATH = 'D:\VPinballX-10.9.0\vpxtool.exe'
-VPX_TOOL_PROFILES = 'inspect,audit,project,author'
+VPX_TOOL_PROFILES = 'inspect,audit,author'
 VPX_PROJECTS_ROOT = 'D:\VPX-Development'
 ```
 
@@ -103,20 +107,23 @@ require_backup = true
 
 These versions illustrate a test combination. Require independent compatibility evidence. Resolve relative paths under an approved root, reject traversal, link escapes and source/output overlap. A repository manifest cannot choose an arbitrary executable or relax host policy.
 
+R12–R16 provide strict schema-version-1 TOML through `vpx_project_discover` / `vpx_project_open`, private staged extraction and assembly, round-trip comparison, aggregate semantic coverage, and editor-save review. `VPX_PROJECTS_ROOT` must be a separate existing directory; project paths are relative to it. Source and build directories must be safe, disjoint relative paths, the build filename must be a single `.vpx` name, and existing declared paths cannot traverse symlinks or reparse points. Manifest toolchain values are descriptive only. Unknown fields, unsupported schema versions, and policies that weaken host write/backup safeguards are rejected. Extraction and assembly require `VPX_ENABLE_PROJECT_WRITES=1`, use VPXTool 0.40.6, validate private staging and refuse existing destinations; neither modifies a source table.
+
 | Candidate operations | Contract |
 | --- | --- |
 | `vpx_project_init`, `vpx_project_open` | Initialize an empty workspace or validate a versioned manifest without overwriting user files. |
 | `vpx_project_status`, `vpx_project_manifest` | Report source/build drift, inventory, fingerprints and toolchain identity. |
-| `vpx_project_extract`, `vpx_project_assemble` | Use the pinned tool in private staging. Publish only validated, distinct outputs. |
-| `vpx_project_validate`, `vpx_project_roundtrip` | Return structural, semantic and preservation results separately. |
-| `vpx_project_import_changes` | Compare an editor save against its exact base. Stage differences for approval in 0.3. |
+| `vpx_project_extract`, `vpx_project_assemble` | Implemented. Use VPXTool 0.40.6 in private staging; extraction/build outputs require explicit opt-in and no-clobber publication. |
+| `vpx_project_roundtrip` | Implemented as a private extraction/assembly/re-extraction check against an exact table base. Reports exact tree/native evidence and leaves unverified normalizations and raw differences visible. |
+| `vpx_compare_coverage` | Implemented aggregate comparison over exact streams, named objects/assets and optional selected fields; reports coverage gaps instead of claiming semantic equality. |
+| `vpx_project_review_editor_save` | Implemented read-only review against a caller-pinned base SHA-256 and expected scope. Reports incidental, ambiguous and unclassified changes; does not apply them. |
 | `vpx_project_clean` | Preview and remove only explicitly approved generated artifacts recorded by the project. |
 
 ### Round-trip gate
 
 1. Fingerprint an authorized original and inventory its streams, objects, script, dependencies and media.
 2. Extract to a fresh directory, assemble a new copy, verify structure, audit and extract again.
-3. Compare both extracted trees and native inventories. Report exact matches, understood serialization changes, semantic drift and unknown differences separately.
+3. Compare both extracted trees and native inventories. Report exact matches, understood serialization changes, semantic drift and unknown differences separately. The current allowlist of understood serialization changes is empty until a specific normalization is verified against the pinned tool.
 4. Fail closed on missing data, unexplained records, ambiguous identities or format upgrades. Repeat the build with the same inputs and check for new drift.
 5. Use extracted source as authoritative only for proven layouts. Retain the original locally for unsupported cases. Record manual gameplay evidence independently.
 
@@ -124,12 +131,14 @@ These versions illustrate a test combination. Require independent compatibility 
 
 Use one repository per table. Keep the pinned extraction layout under `src/table/`, optional authorized artwork, Blender and audio sources under `assets/`, helper scripts under `scripts/`, and baselines and playtest notes under `tests/`. Ignore disposable builds, local settings and NVRAM. Use LFS for appropriate large binaries and coordinate edits to shared textures and models.
 
-- **Editor authors** build a working copy, edit in VPX, save separately, extract into staging and approve the intended changes.
+- **Editor authors** build a working copy, edit in VPX, save separately, then call `vpx_project_review_editor_save` with the exact base SHA-256 and expected object/asset/field/script/setting scope. The report retains out-of-scope and unclassified differences for review; it does not apply them.
 - **MCP contributors** start from the same fingerprint, work on a short-lived branch, preview a typed change, rebuild and attach the report.
 - **Testers** use authorized candidate builds and record versions, reproduction steps, screenshots and cabinet or VR observations.
 - **Maintainers** request specialist review for physics, scripts, artwork, lighting, cabinet or VR changes. Revalidate the combined candidate, squash approved changes into protected main and tag releases with credits, dependencies, checksums and known issues.
 
-The template can supply setup, build, extract, compare and validation scripts, CODEOWNERS, issue forms and CI. Use public source only with redistribution rights. Where appropriate, use authorized private collaboration or distribute permitted changes against a separately obtained base. Keep ROMs external. Never publish restricted content through reports, patches or CI artifacts.
+`vpx_project_check` provides a read-only project CI report. Its schema-v1 JSON includes source-tree fingerprint, tool versions, build fingerprint/format/MAC status, aggregate static reference resolution counts, and script audit severity counts; its `markdown` field is a deterministic concise rendering. Missing source/build artifacts and unresolved or ambiguous references are surfaced as incomplete/warning outcomes. Findings do not execute scripts, include detailed source snippets, or establish runtime/editor/gameplay compatibility; external assets and dependencies, exact rebuild/round-trip comparisons, and manual playtesting remain separate checks. CI callers can persist the returned JSON and Markdown as artifacts without granting project write access.
+
+The in-repository starter at [`examples/table-project-template/`](../examples/table-project-template/) supplies a versioned manifest, metadata validation, pinned no-clobber build example, CI, CODEOWNERS placeholder, issue form and contribution template. It contains no table assets and is not a separately published GitHub template repository. Use public source only with redistribution rights. Where appropriate, use authorized private collaboration or distribute permitted changes against a separately obtained base. Keep ROMs external. Never publish restricted content through reports, patches or CI artifacts.
 
 ## 0.3 — contribution review and merging
 
@@ -148,7 +157,7 @@ Acceptance example: save a lighting contribution that also changes flipper stren
 
 ### B. Exchange reviewed changes
 
-Candidate operations: `vpx_changeset_create`, `vpx_changeset_inspect`, `vpx_changeset_validate`, `vpx_changeset_preview`, `vpx_changeset_apply`, `vpx_changeset_reverse`.
+Implemented operations: `vpx_changeset_create`, `vpx_changeset_inspect`, `vpx_changeset_validate`, `vpx_changeset_apply` and `vpx_changeset_reverse`.
 
 Illustrative payload with an abbreviated fingerprint. Final property names must match the typed edit schema.
 
@@ -170,7 +179,7 @@ Illustrative payload with an abbreviated fingerprint. Final property names must 
 }
 ```
 
-Start with allowlisted scalar edits. Bind every operation to a unique target, expected value, source fingerprint and checked dependencies. Reject unsupported schemas, mismatched bases, stale approvals, ambiguous names and missing assets. Recheck the reviewed digest before application. Write a candidate copy and verify typed readback. Reverse only if the current state matches the expected result and the inverse is lossless. Otherwise use a verified backup.
+The portable envelope wraps a typed same-source batch preview, binding each operation to its target, expected value, source fingerprint and checked inputs. Apply requires exact content ID, explicit confirmation and a bounded single-use transaction; it revalidates before publishing a no-clobber candidate copy with readback evidence. Reverse currently supports only scripts and scalar property edits and only when the current state matches the expected result and the inverse is lossless. Unsupported schema, stale base, ambiguous targets and missing assets are refused. Otherwise use a separately verified original or backup.
 
 ### C. Merge two contributions against a common base
 
@@ -183,11 +192,13 @@ Compute base-to-left and base-to-right deltas. Resolve identities against the ba
 | Different objects or independent properties | Propose combination only after dependency and coupled-value validation |
 | Identical edits to one property | Deduplicate |
 | Divergent values, delete versus edit, or ambiguous rename | Block and request a decision |
-| Independent script functions | Show a conservative text merge candidate for manual review in a later increment |
+| Independent script functions | Merge disjoint supported fragments into a reviewed plan after rebasing and combined validation; whole-script, overlapping and unsupported edits remain blocked or manual-review-only |
 | Competing binary assets | Require explicit selection |
 | Dynamic references, unknown records or unsupported layouts | Preserve unchanged bytes where proven safe, otherwise refuse |
 
 Test order-independent eligible edits, conflicting edits, stale bases, duplicate identities, cancellation and rollback. Compare the assembled candidate against the reviewed plan. Fail on unexpected changes. Emit versioned JSON and a concise Markdown report for CI with fingerprints, tool versions, coverage, conflicts, validation findings and outstanding manual checks.
+
+The change-set and merge routes are implemented. Disjoint supported script fragments can be merged into a bounded preview and validated against the common base; unsupported operation kinds still require manual review. `vpx_project_review_editor_save` and `vpx_compare_coverage` cover scoped/incidental change review and explicit comparison coverage; selected object-field comparisons now also summarize changed fields by geometry, physics, rendering, flags, mesh, and references domains. These summaries remain bounded to supported decoded fields and do not replace exact stream evidence.
 
 ## 0.4 — broader authoring
 
@@ -201,7 +212,11 @@ Extend the existing typed authoring matrix. Track read, create, update, duplicat
 | Triggers, hit targets, spinners, gates | Activation, animation, limits, movement and collision |
 | Plungers, decals, text boxes | Mechanical settings, placement, display and rendering |
 
-Add reviewed selection, relative moves, grouped rotation, scaling, alignment, mirroring, bulk edits, collection management, dependency-aware rename and removal. For authorized cross-table copies, map assets and dependencies explicitly. Test a grouped GI intensity change that preserves color and unrelated objects. Reject unsupported optional fields and prove exact unrelated-record preservation.
+Reviewed selection/group transforms, bulk property edits, collection editing, and conservative dependency-aware rename/removal are implemented for explicitly supported layouts. Wall/ramp/rubber, shaped playfield-light and supported flasher drag-point transforms include planar reflection through negative scale factors. Typed center edits support translation and reference alignment for flippers, bumpers, kickers, gates, plungers, spinners, timers, decals, point lights and point triggers, alongside primitive/hit-target centers and positioned flashers. Rename remains limited to unreferenced items with an empty script; removal is limited to eligible final catalog slots, with no cascade or reindexing. For authorized cross-table copies, map assets and dependencies explicitly. Grouped GI intensity edits preserve color and unrelated objects. Broader object-layout, lifecycle and 3D-transform coverage remains incomplete; unsupported optional fields fail closed and exact unrelated-record preservation is tested.
+
+`vpx_plan_group_transform` covers common-pivot planar translation, rotation and scaling for explicit wall/ramp/rubber, canonical invisible polygon-trigger, shaped playfield-light and supported flasher selections, plus alignment to a separately identified unchanged reference by axis and min/center/max anchor. Negative scale factors reflect selected coordinates around the corresponding pivot axis. Typed center edits additionally cover translation, rotation, scaling and alignment of anchor coordinates for flippers, bumpers, kickers, gates, plungers, spinners, timers, decals, point lights, point triggers, positioned flashers, primitives and hit targets. Center-only transforms move the anchor while preserving object orientation and dimensions. Polygon trigger centers remain coupled to the control-point mean; noncanonical trigger centers fail validation. Reflections preserve control-point order, so reflected contours reverse winding; collision/runtime behavior is not verified. The operation returns a normal validated authoring sequence of at most 16 steps, preserves point Z and unrelated records, and refuses part-group members or unsupported layouts. Multi-object typed property edits can be composed with `vpx_plan_batch`; transforms for other object layouts, 3D operations and automatic dependency rewriting remain unsupported.
+
+The initial TextBox lifecycle is also supported for append, configured duplication and tail removal. Coordinates use the 1000×750 backdrop space; creation places the first corner at x/y and defaults to a 100×50-unit rectangle, while duplication moves both corners and preserves the original rectangle dimensions. Read-only inspection covers display/rendering state; reviewed typed edits cover transparency, an explicitly stored DMD flag and font/background RGB. This does not add script/event wiring or display/runtime validation.
 
 ## 0.5 — auditing and optimization
 
@@ -211,10 +226,15 @@ Extend existing mesh audits, mesh previews and consistency checks. Rank findings
 | --- | --- |
 | `vpx_audit_textures`, `vpx_audit_audio`, `vpx_audit_materials` | Dimensions, sample sizes, redundant definitions and references |
 | `vpx_find_duplicate_assets`, `vpx_find_unused_candidates` | Exact duplicates, potential orphans and unresolved script references |
-| `vpx_audit_timers`, `vpx_audit_rendering` | Timer frequency, loop candidates, dynamic lights, reflections and geometry |
+| `vpx_audit_timers` (initial) | Stored enabled state/interval and lexical Timer event candidates; no scheduling/runtime claim |
+| `vpx_audit_rendering` | Dynamic lights, reflections, geometry and rendering-quality evidence |
 | `vpx_audit_performance`, `vpx_estimate_memory`, `vpx_plan_optimization` | Prioritized actions, decoded texture and mesh estimates, assumptions and tradeoffs |
 
-Preserve UV seams, normals, winding, material assignment and collision semantics. Never auto-delete potential orphans. Test an asset referenced through a computed name. Separate archive size, estimated decoded memory and measured runtime changes. Do not infer FPS improvements from static analysis.
+Preserve UV seams, normals, winding, material assignment and collision semantics. Never auto-delete potential orphans. A generated regression includes an image referenced through a computed script name and confirms it is reported only as `potentially_unreferenced`, with a clear dynamic-name limitation; this does not prove that the asset is unused. Separate archive size, estimated decoded memory and measured runtime changes. Do not infer FPS improvements from static analysis.
+
+`vpx_audit_assets` returns schema-v3 evidence, groups exact stored image/sound payload duplicates, reports potentially unreferenced image/material candidates from stored reference edges, and reports sounds without matching literal `PlaySound`/`StopSound` calls. It summarizes image dimensions/payload presence, sound payload-byte ranges/WAV profiles, finite material roughness/wrap-lighting/opacity ranges, and bounded direct observations for zero image dimensions, unlinked images without payload, empty sound payloads and zero WAV format fields. For known PNG/JPEG path extensions, bounded payload validation also reports decode-policy failures and stored-versus-decoded dimension mismatches; unknown formats are explicitly counted and skipped. Stored sound payloads and metadata are checked against the bounded plain-PCM policy; failures may be another format or unsupported parameters, not corrupt audio. These are structural checks only, not texture/audio/material/rendering quality verdicts. Sound payload bytes do not estimate decoded memory. Sound candidates are suppressed when script analysis is incomplete or any dynamic sound calls are present; ambiguous catalog names are reported as unassessed. Helper indirection and external/runtime references may still use a candidate. The tool never recommends automatic deletion. `vpx_audit_timers` reports stored timer enabled state, interval and backglass flag, plus lexical Timer event-handler candidates; it does not claim scheduling or execution. Schema-v2 `vpx_audit_performance` adds bounded mesh-review prioritization based on exact unused decoded vertex-buffer bytes and points to a per-primitive preview; it does not estimate final savings or optimize automatically. Dedicated texture/audio/material quality judgments, broader rendering analysis, and cross-domain optimization tradeoff recommendations remain outstanding.
+
+Status update: schema-v3 `vpx_audit_performance` now includes domain-separated resource tradeoff profiles for mesh, image and sound measures. This closes the cross-domain comparison item above; dedicated quality judgments and broader rendering analysis remain outside the implemented scope.
 
 ## 0.6 — physics and gameplay
 
@@ -222,11 +242,17 @@ Compare flippers, gravity, friction, slope, rubber elasticity, ball mass and siz
 
 Report locations, confidence and missing links before considering migration. Compare two fixtures with one known flipper change and a partially integrated routine. Confirm actual ball behavior through controlled playtests.
 
+Current static support includes `vpx_get_table_settings`, `vpx_physics_material_catalog`, selected typed-field comparison through `vpx_compare_coverage`, and `vpx_analyze_physics`. The analysis combines stored global settings, finite physics-material ranges, per-object physics/override/material-reference counts, and literal framework-name candidates with source line numbers. Candidate matches are not proof of framework integration, and the report provides no recommended physics target values. Dynamic script behavior, geometry quality, ball motion and gameplay equivalence are not established; controlled playtests remain separate.
+
 ## 0.7 — lighting and visuals
 
 Candidate operations: `vpx_analyze_lighting`, `vpx_analyze_gi`, `vpx_analyze_flashers`, `vpx_analyze_materials`, `vpx_analyze_shadows`, `vpx_plan_lighting_adjustment`, `vpx_compare_render_settings`, `vpx_compare_screenshots`.
 
 Inventory GI and flasher relationships, intensity distributions, fades, textures, transparency, reflections, materials and shadow integration. Propose separate desktop, cabinet and VR presets with tradeoffs. Test a scoped adjustment against protected fields. Compare supplied screenshots only with documented camera, lighting state and render settings. Flag incomparable captures.
+
+Current support includes the read-only typed light/flasher and material catalog, exact native and selected decoded-field comparisons through `vpx_compare_coverage`, and schema-v4 `vpx_analyze_lighting`. The analysis inventories stored light/flasher/reflection metadata, shared state-source links and primitive/flasher rendering configuration (visibility, static/3D mesh, image/material/map settings), counts unresolved stored image/material links, and proposes median intensity/falloff values for visible desktop role groups with at least three peers. Configuration and missing-link counts are not renderer results; these VPX 10.8 desktop values are heuristic, unvalidated review candidates. The report does not infer GI behavior from state links or establish visual quality; dynamic/script-driven references are outside the missing-link counts. `vpx_compare_screenshots` reports exact pixel metrics only when two rooted PNG/JPEG captures have matching caller-supplied camera, render-settings and lighting-state metadata and dimensions. Metadata is not independently verified; no perceptual score, rendered-output prediction or gameplay equivalence is provided.
+
+The current lighting report is schema-v4: unresolved image/material counts are additionally grouped by source type and stored relation. The performance report is schema-v3: its resource-tradeoff profiles compare stored and estimated measures for mesh, image and sound domains without a combined score or runtime-savings prediction.
 
 ## 0.8 — cabinet and dependency diagnostics
 

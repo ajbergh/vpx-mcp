@@ -21,7 +21,9 @@ pub struct ObjectProperties {
 
 fn bounded(s: &str, truncated: &mut bool) -> String {
     let mut end = s.len().min(256);
-    while !s.is_char_boundary(end) { end -= 1; }
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
     *truncated |= end < s.len();
     s[..end].to_owned()
 }
@@ -36,10 +38,31 @@ pub(crate) fn properties(index: usize, item: &GameItemEnum) -> ObjectProperties 
             "rendering":{"image":bounded(&v.image,&mut truncated),"material":bounded(&v.material,&mut truncated),"depth_bias":v.depth_bias},
             "flags":{"is_visible":v.is_visible,"is_collidable":v.is_collidable,"use_hit_event":v.use_hit_event,"is_reflection_enabled":v.is_reflection_enabled}
         }),
-        GameItemEnum::Timer(v) => json!({"geometry":{"center_vpu":[v.center.x,v.center.y],"backglass":v.backglass},
-            "timer":{"enabled":v.timer.is_enabled,"interval_ms":v.timer.interval}}),
-        GameItemEnum::Decal(v) => json!({"geometry":{"center_vpu":[v.center.x,v.center.y],"width":v.width,"height":v.height,"rotation":v.rotation,"backglass":v.backglass},
-            "rendering":{"image":bounded(&v.image,&mut truncated),"material":bounded(&v.material,&mut truncated),"surface":bounded(&v.surface,&mut truncated)}}),
+        GameItemEnum::Timer(v) => {
+            json!({"geometry":{"center_vpu":[v.center.x,v.center.y],"backglass":v.backglass},
+            "timer":{"enabled":v.timer.is_enabled,"interval_ms":v.timer.interval}})
+        }
+        GameItemEnum::TextBox(v) => {
+            let alignment = match &v.align {
+                vpin::vpx::gameitem::textbox::TextAlignment::Left => json!("left"),
+                vpin::vpx::gameitem::textbox::TextAlignment::Center => json!("center"),
+                vpin::vpx::gameitem::textbox::TextAlignment::Right => json!("right"),
+                vpin::vpx::gameitem::textbox::TextAlignment::Other(value) => json!(value),
+            };
+            json!({
+                "geometry":{"first_corner_backdrop":[v.ver1.x,v.ver1.y],"second_corner_backdrop":[v.ver2.x,v.ver2.y]},
+                "rendering":{"text":bounded(&v.text,&mut truncated),"font_name":bounded(v.font.name(),&mut truncated),
+                    "font_color_rgb":[v.font_color.r,v.font_color.g,v.font_color.b],
+                    "background_color_rgb":[v.back_color.r,v.back_color.g,v.back_color.b],
+                    "intensity_scale":v.intensity_scale,"alignment":alignment},
+                "flags":{"transparent":v.is_transparent,"is_dmd":v.is_dmd},
+                "timer":{"enabled":v.timer.is_enabled,"interval_ms":v.timer.interval}
+            })
+        }
+        GameItemEnum::Decal(v) => {
+            json!({"geometry":{"center_vpu":[v.center.x,v.center.y],"width":v.width,"height":v.height,"rotation":v.rotation,"backglass":v.backglass},
+            "rendering":{"image":bounded(&v.image,&mut truncated),"material":bounded(&v.material,&mut truncated),"surface":bounded(&v.surface,&mut truncated)}})
+        }
         GameItemEnum::Flipper(v) => json!({
             "geometry": {"center_vpu": [v.center.x, v.center.y],
                 "base_radius": v.base_radius,
@@ -234,6 +257,24 @@ pub(crate) fn properties(index: usize, item: &GameItemEnum) -> ObjectProperties 
                 "image": bounded(&v.image, &mut truncated),
                 "physics_material": v.physics_material.as_deref().map(|s| bounded(s, &mut truncated))}
         }),
+        GameItemEnum::Rubber(v) => json!({
+            "geometry": {"height": v.height,
+                "hit_height": v.hit_height,
+                "thickness": v.thickness,
+                "rotation_x": v.rot_x,
+                "rotation_y": v.rot_y,
+                "rotation_z": v.rot_z,
+                "drag_point_count": v.drag_points.len()},
+            "physics": {"elasticity": v.elasticity,
+                "elasticity_falloff": v.elasticity_falloff,
+                "friction": v.friction,
+                "scatter": v.scatter,
+                "overwrite_physics": v.overwrite_physics},
+            "flags": {"is_collidable": v.is_collidable},
+            "references": {"image": bounded(&v.image, &mut truncated),
+                "material": bounded(&v.material, &mut truncated),
+                "physics_material": v.physics_material.as_deref().map(|s| bounded(s, &mut truncated))}
+        }),
         GameItemEnum::Wall(v) => json!({
             "geometry": {"height_bottom": v.height_bottom,
                 "height_top": v.height_top,
@@ -330,8 +371,15 @@ pub(crate) fn properties(index: usize, item: &GameItemEnum) -> ObjectProperties 
         }),
         _ => Value::Null,
     };
-    ObjectProperties { schema_version: 1, index, name, item_type: item.type_name(),
-        properties_supported: !props.is_null(), properties: props, truncated }
+    ObjectProperties {
+        schema_version: 1,
+        index,
+        name,
+        item_type: item.type_name(),
+        properties_supported: !props.is_null(),
+        properties: props,
+        truncated,
+    }
 }
 
 pub fn get(path: &Path, index: usize) -> Result<ObjectProperties> {
@@ -344,7 +392,9 @@ pub fn get(path: &Path, index: usize) -> Result<ObjectProperties> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vpin::vpx::gameitem::{flipper::Flipper, primitive::Primitive, light::Light};
+    use vpin::vpx::gameitem::{
+        flipper::Flipper, light::Light, primitive::Primitive, rubber::Rubber, textbox::TextBox,
+    };
 
     #[test]
     fn flipper_geometry_physics_and_optional_values() {
@@ -363,7 +413,13 @@ mod tests {
         assert!(p.properties["physics"]["scatter"].is_null());
         assert!(p.properties["physics"]["friction"].is_null());
         assert!(p.truncated);
-        assert_eq!(p.properties["references"]["surface"].as_str().unwrap().len(), 256);
+        assert_eq!(
+            p.properties["references"]["surface"]
+                .as_str()
+                .unwrap()
+                .len(),
+            256
+        );
     }
 
     #[test]
@@ -373,16 +429,90 @@ mod tests {
         p.num_vertices = Some(24);
         let result = properties(0, &GameItemEnum::Primitive(Box::new(p)));
         assert_eq!(result.properties["mesh"]["num_vertices"], json!(24));
-        assert_eq!(result.properties["mesh"]["compressed_vertex_payload_bytes"], json!(4096));
-        assert!(result.properties["mesh"].get("compressed_vertices_data").is_none());
+        assert_eq!(
+            result.properties["mesh"]["compressed_vertex_payload_bytes"],
+            json!(4096)
+        );
+        assert!(
+            result.properties["mesh"]
+                .get("compressed_vertices_data")
+                .is_none()
+        );
         assert!(serde_json::to_vec(&result).unwrap().len() < 4096);
     }
 
     #[test]
     fn light_has_rgb_and_no_drag_point_payload() {
         let result = properties(0, &GameItemEnum::Light(Light::default()));
-        assert_eq!(result.properties["rendering"]["color_rgb"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            result.properties["rendering"]["color_rgb"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
         assert!(result.properties["geometry"].get("drag_points").is_none());
+    }
+
+    #[test]
+    fn rubber_exposes_physics_geometry_and_references_without_control_points() {
+        let mut rubber = Rubber::default();
+        rubber.name = "OrbitRubber".into();
+        rubber.height = 18.0;
+        rubber.hit_height = Some(12.0);
+        rubber.elasticity = 0.7;
+        rubber.material = "RubberMaterial".into();
+        rubber.physics_material = Some("RubberPhysics".into());
+
+        let result = properties(4, &GameItemEnum::Rubber(rubber));
+
+        assert!(result.properties_supported);
+        assert_eq!(result.item_type, "Rubber");
+        assert_eq!(result.properties["geometry"]["height"], json!(18.0));
+        assert_eq!(result.properties["geometry"]["hit_height"], json!(12.0));
+        assert_eq!(result.properties["physics"]["elasticity"], json!(0.7f32));
+        assert_eq!(
+            result.properties["references"]["physics_material"],
+            json!("RubberPhysics")
+        );
+        assert!(result.properties["geometry"].get("drag_points").is_none());
+        assert_eq!(result.properties["geometry"]["drag_point_count"], json!(0));
+    }
+
+    #[test]
+    fn text_box_snapshot_exposes_bounded_display_and_backdrop_fields() {
+        let mut textbox = TextBox::default();
+        textbox.name = "Score".into();
+        textbox.ver1.x = 25.0;
+        textbox.ver1.y = 35.0;
+        textbox.ver2.x = 125.0;
+        textbox.ver2.y = 85.0;
+        textbox.text = "S".repeat(300);
+        textbox.is_transparent = true;
+        textbox.timer.is_enabled = true;
+        textbox.timer.interval = 250;
+        let result = properties(2, &GameItemEnum::TextBox(textbox));
+        assert!(result.properties_supported);
+        assert_eq!(
+            result.properties["geometry"]["first_corner_backdrop"][0],
+            json!(25.0)
+        );
+        assert_eq!(
+            result.properties["geometry"]["second_corner_backdrop"][1],
+            json!(85.0)
+        );
+        assert_eq!(
+            result.properties["rendering"]["text"]
+                .as_str()
+                .unwrap()
+                .len(),
+            256
+        );
+        assert!(result.truncated);
+        assert_eq!(result.properties["rendering"]["alignment"], json!("left"));
+        assert_eq!(result.properties["flags"]["transparent"], json!(true));
+        assert_eq!(result.properties["timer"]["enabled"], json!(true));
+        assert_eq!(result.properties["timer"]["interval_ms"], json!(250));
     }
 
     #[test]
@@ -397,7 +527,10 @@ mod tests {
         table.add_game_item(GameItemEnum::Flipper(flipper));
         vpx::write(&path, &table)?;
         let before = std::fs::read(&path)?;
-        assert_eq!(get(&path, 0)?.properties["physics"]["strength"], json!(123.0));
+        assert_eq!(
+            get(&path, 0)?.properties["physics"]["strength"],
+            json!(123.0)
+        );
         assert!(get(&path, 100).is_err());
         assert_eq!(before, std::fs::read(&path)?);
         Ok(())

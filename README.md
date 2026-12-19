@@ -15,14 +15,19 @@ Written in Rust, it combines native [VPin](https://github.com/francisdb/vpin) pa
 | Explore a table | Browse objects, images, sounds, materials, collections, script and global settings; inspect geometry and embedded 3D meshes. |
 | Diagnose problems | Find missing or ambiguous stored references, inspect event-handler candidates, run static/AST audits and check MAC integrity. |
 | Compare revisions | Compare raw streams, named objects/assets, selected object fields and script fingerprints. |
-| Tune a table | Preview 147 numeric object properties, 27 Boolean flags, three RGB colors, one integer timer field, seven global properties and 35 object reference fields. |
-| Build table components | Create 16 supported object types, duplicate configured objects, rename eligible unreferenced items, edit six kinds of control-point geometry, and insert/delete points. |
+| Tune a table | Preview 149 numeric object properties, 29 Boolean flags, five RGB colors, one integer timer field, seven global properties and 35 object reference fields. |
+| Build table components | Create 17 supported object types; append, duplicate and conservatively remove tail TextBoxes; duplicate configured objects; rename eligible unreferenced items; edit six kinds of control-point geometry; and insert/delete points. |
 | Manage assets | Insert and replace PNG/JPEG/PCM WAV media, assign textures/materials/surfaces, create legacy or modern materials, edit collections, and conservatively remove final material/collection entries. |
 | Work with 3D models | Inspect and import static OBJ and restricted glTF/GLB geometry, install or replace primitive meshes, audit table-wide mesh complexity, preview exact mesh deduplication, diagnose topology and export paginated OBJ text. |
 | Automate larger changes | Review independent batches or dependency-aware sequences of 2–8 operations; publish one verified result. |
 | Recover | Inspect source backup history and restore an eligible prior revision with explicit confirmation. |
+| Organize projects | Discover and validate versioned project manifests; run static CI checks; extract, assemble and review round trips in a separate, confined workspace. |
 
-This implementation exposes **103 MCP tools: 100 read-only and three opt-in write-capable tools**. See [capability and format matrix](docs/CAPABILITIES.md) and the [complete tool reference](docs/TOOL_REFERENCE.md).
+The current working tree exposes **129 MCP tools: 122 read-only and seven write-capable tools**. Project extraction/assembly require the separate `VPX_ENABLE_PROJECT_WRITES=1` opt-in and never modify source tables. The read-only `vpx_project_check` tool returns a schema-versioned JSON object and deterministic Markdown suitable for CI; its static findings do not certify runtime behavior. `vpx_audit_performance` reports source-bound static mesh and media size summaries with explicit assumptions and cross-domain resource profiles, not runtime FPS or memory. `vpx_audit_assets` reports exact stored payload duplicates and reference candidates; sound candidates use literal `PlaySound`/`StopSound` evidence and may miss dynamic use. Schema-v3 asset-audit output includes bounded direct metadata observations, finite material parameter ranges, bounded PNG/JPEG payload validation with stored-dimension mismatch evidence, and a bounded plain-PCM parameter/payload check; these are structural checks, not quality verdicts, and no deletion is recommended. `vpx_analyze_physics` summarizes stored settings/material/object coverage and literal framework-name candidates, without claiming integration or gameplay. Schema-v4 `vpx_analyze_lighting` reports VPX 10.8 desktop light state, unvalidated within-table median proposals, primitive/flasher rendering configuration counts and unresolved stored image/material links grouped by source type and relation; these are metadata inventories, not renderer results, and lighting proposals need human review and visual validation. Dynamic/script references are outside the missing-link counts. `vpx_audit_timers` reports stored timer intervals and lexical event-handler candidates without claiming execution. `vpx_compare_screenshots` reports exact pixel metrics only for matching caller-supplied camera/render/lighting metadata and dimensions; it does not claim perceptual equivalence. `vpx_audit_cabinet_dependencies` correlates static script integration evidence with known files under optional configured installation roots without executing or changing them. `vpx_plan_group_transform` provides reviewed planar transforms and explicit-reference alignment for selected wall, ramp, rubber, shaped playfield-light and supported flasher geometry, plus translation, rotation, scaling and alignment of supported center-only anchors; it produces a normal authoring-sequence plan and never writes the source. Selected object-field comparisons include per-domain change summaries as well as paginated field details. Change sets and reviewed merge plans are revalidated and applied only to new, non-existing outputs under `VPX_OUTPUT_ROOT`, with `VPX_ENABLE_WRITES=1`, exact content IDs and explicit confirmation. Two contributions can be analyzed against their exact shared base before merge planning. See [capability and format matrix](docs/CAPABILITIES.md) and the [complete tool reference](docs/TOOL_REFERENCE.md).
+
+The schema-v3 performance audit ranks up to 64 mesh-preview candidates by exact unused decoded vertex-buffer bytes and groups mesh, image and sound stored/estimated resource measures with separate caveats. Measures use different bases; this is not a combined savings score or runtime prediction. The schema-v4 lighting audit groups unresolved stored image/material links by source type and relation, in addition to aggregate counts.
+
+Group transforms also support canonical invisible polygon triggers and update their stored center with the control-point mean; noncanonical trigger records are refused.
 
 ## Public beta
 
@@ -63,6 +68,14 @@ VPX_TABLES_ROOT = 'D:\VPX-Development\Tables'
 VPXTOOL_PATH = 'C:\Tools\vpxtool.exe'
 ```
 
+On Windows, `scripts/preview_setup.py` previews Codex CLI TOML or VS Code JSON configuration without writing it. It validates the supplied server, table-root and VPXTool paths; `--verify-server` additionally runs the server's read-only `--doctor` check. For example:
+
+```powershell
+python scripts\preview_setup.py --client codex --server 'C:\Tools\vpx-mcp.exe' --tables-root 'D:\VPX\Tables' --vpxtool 'D:\VPinballX\vpxtool.exe' --verify-server
+```
+
+An optional `--config` path is parsed to detect an existing VPX entry; configuration contents are not printed or modified. Release archives include the utility under `scripts\preview_setup.py`. It does not install a client or publish configuration.
+
 Restart or reconnect the client. See [Getting started](docs/GETTING_STARTED.md) for Windows/macOS/Linux setup, VS Code and Claude Desktop examples, configuration options and connection troubleshooting.
 
 ### 3. Try an inspection prompt
@@ -70,6 +83,8 @@ Restart or reconnect the client. See [Getting started](docs/GETTING_STARTED.md) 
 > Use the VPX MCP tools to list my tables. Summarize Development.vpx, list its flippers and identify missing stored references and script audit findings. Do not modify any files.
 
 Prefer the structured native tools for analysis. All table paths passed to tools are relative to `VPX_TABLES_ROOT`.
+
+The starter for a new table repository is in [`examples/table-project-template/`](examples/table-project-template/); it contains no table assets and requires project-specific review before use.
 
 ### 4. When ready, plan a change
 
@@ -84,7 +99,7 @@ Start with the [step-by-step how-to guide](docs/HOW_TO.md). For enabling writes,
 | [Getting started](docs/GETTING_STARTED.md) | Install, build, configure clients and verify connectivity |
 | [How-to guide](docs/HOW_TO.md) | Inspection, editing, table construction, media, mesh and sequence recipes |
 | [Capabilities](docs/CAPABILITIES.md) | Supported object types, field allowlists, format restrictions and limits |
-| [Tool reference](docs/TOOL_REFERENCE.md) | All 103 tools and input conventions |
+| [Tool reference](docs/TOOL_REFERENCE.md) | All 129 tools and input conventions |
 | [Reviewed writes and recovery](docs/WRITES_AND_RECOVERY.md) | Copy-only approval, opt-in source editing, backups and restore |
 | [Development and testing](docs/DEVELOPMENT.md) | Architecture, tests, benchmarks and contributing |
 | [Roadmap](docs/ROADMAP.md) | Current baseline and planned engineering milestones |
@@ -96,7 +111,7 @@ See also the [documentation index](docs/README.md) and the checked-in [client co
 
 The PR #5 head passed Windows, Linux and macOS CI before squash merge; [workflow 50138835280](https://github.com/ajbergh/vpx-mcp/actions/runs/50138835280) is the verified baseline. The [Actions tab](https://github.com/ajbergh/vpx-mcp/actions) shows current per-revision results. Build from source; this guide does not assume a published release binary.
 
-Authoring is deliberately limited to supported native records and formats (principally 1072 and 1080). Removing or duplicating objects and changing collections has conservative dependency restrictions; dependency-cascading renaming and non-tail deletion are not implemented. Static validation is not runtime or gameplay certification. Real-table regression and measured performance remain release gates. Use trusted files, isolated working copies and your own local backups.
+Authoring is deliberately limited to supported native records and formats (principally 1072 and 1080). Removing or duplicating objects and changing collections has conservative dependency restrictions; dependency-cascading renaming and non-tail deletion are not implemented. Static validation is not runtime or gameplay certification. Read-only and copy-only regressions currently cover three supplied VPX 10.9 examples; the 25-table evidence target, full version compatibility matrix and representative-table performance evidence remain release gates. Use trusted files, isolated working copies and your own local backups.
 
 ## Upstream and license
 

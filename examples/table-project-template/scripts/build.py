@@ -1,0 +1,55 @@
+"""Assemble and verify a new table candidate using the manifest's pinned VPXTool."""
+import argparse
+import pathlib
+import re
+import subprocess
+import sys
+
+from validate_manifest import load_manifest
+
+
+def run(command, timeout):
+    try:
+        result = subprocess.run(
+            command, capture_output=True, text=True, encoding="utf-8",
+            timeout=timeout, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError("VPXTool command could not complete") from exc
+    if result.returncode:
+        raise ValueError("VPXTool command failed; inspect local diagnostics")
+    return result.stdout.strip()
+
+
+def build(vpxtool):
+    manifest, source, output = load_manifest()
+    tool = pathlib.Path(vpxtool).expanduser()
+    if not tool.is_absolute() or not tool.is_file():
+        raise ValueError("--vpxtool must be an absolute path to an existing executable")
+    version = run([str(tool), "--version"], 30)
+    expected = manifest["toolchain"]["vpxtool"]
+    if not re.search(rf"(?<![0-9])v?{re.escape(expected)}(?![0-9])", version):
+        raise ValueError(f"VPXTool version does not match the manifest pin {expected}")
+    if output.exists():
+        raise FileExistsError("Refusing to overwrite an existing build output")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    run([str(tool), "assemble", str(source), str(output)], 120)
+    run([str(tool), "verify", "--json", str(output)], 120)
+    return output
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--vpxtool", required=True, help="Absolute path to pinned VPXTool 0.40.6")
+    args = parser.parse_args()
+    try:
+        output = build(args.vpxtool)
+    except (OSError, ValueError) as exc:
+        print(f"Build failed: {exc}", file=sys.stderr)
+        return 1
+    print(f"Verified candidate: {output.relative_to(pathlib.Path(__file__).resolve().parents[1])}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

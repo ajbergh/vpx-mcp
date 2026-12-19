@@ -2,8 +2,19 @@ use anyhow::{Context, Result, bail};
 use rmcp::schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::Value;
-use std::{path::{Path, PathBuf}, process::Stdio, sync::Arc, time::Duration};
-use tokio::{io::{AsyncRead, AsyncReadExt}, process::Command, sync::Semaphore, time::timeout};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt},
+    process::Command,
+    sync::Semaphore,
+    time::timeout,
+};
 
 const OUTPUT_LIMIT: usize = 512 * 1024;
 const TIMEOUT_SECS: u64 = 120;
@@ -25,6 +36,8 @@ pub enum Operation {
     Audit,
     Compare,
     OptimizePreview,
+    Extract,
+    Assemble,
 }
 
 impl Operation {
@@ -45,14 +58,37 @@ impl Operation {
             Self::Audit => &["audit"],
             Self::Compare => &["table", "diff"],
             Self::OptimizePreview => &["optimize", "--dry-run"],
+            Self::Extract => &["extract", "--output-dir"],
+            Self::Assemble => &["assemble"],
         }
     }
 
     fn expected_paths(self) -> usize {
         match self {
             Self::Version => 0,
-            Self::Compare => 2,
+            Self::Compare | Self::Extract | Self::Assemble => 2,
             _ => 1,
+        }
+    }
+
+    fn cli_args(self, paths: &[PathBuf]) -> Vec<OsString> {
+        match self {
+            Self::Extract => vec![
+                "extract".into(),
+                "--output-dir".into(),
+                paths[0].as_os_str().to_os_string(),
+                paths[1].as_os_str().to_os_string(),
+            ],
+            Self::Assemble => vec![
+                "assemble".into(),
+                paths[0].as_os_str().to_os_string(),
+                paths[1].as_os_str().to_os_string(),
+            ],
+            _ => {
+                let mut args: Vec<OsString> = self.args().iter().map(OsString::from).collect();
+                args.extend(paths.iter().map(|path| path.as_os_str().to_os_string()));
+                args
+            }
         }
     }
 }
@@ -88,42 +124,73 @@ impl Backend {
             bail!("VPXTOOL_PATH must point to a file");
         }
         #[cfg(windows)]
-        if !exe.extension().and_then(|x| x.to_str()).is_some_and(|x| x.eq_ignore_ascii_case("exe")) {
+        if !exe
+            .extension()
+            .and_then(|x| x.to_str())
+            .is_some_and(|x| x.eq_ignore_ascii_case("exe"))
+        {
             bail!("VPXTOOL_PATH must point to a native .exe, not a batch file");
         }
-        Ok(Self { exe, slots: Arc::new(Semaphore::new(2)) })
+        Ok(Self {
+            exe,
+            slots: Arc::new(Semaphore::new(2)),
+        })
     }
 
     pub async fn run(&self, operation: Operation, paths: &[PathBuf]) -> Result<CommandReport> {
         if paths.len() != operation.expected_paths() {
             bail!("Internal operation argument mismatch");
         }
-        let _permit = self.slots.try_acquire().context("Server busy; retry after an active operation completes")?;
+        let _permit = self
+            .slots
+            .try_acquire()
+            .context("Server busy; retry after an active operation completes")?;
         let mut cmd = Command::new(&self.exe);
-        cmd.args(operation.args()).args(paths)
-            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
-            .env("NO_COLOR", "1").env("CLICOLOR", "0").env("RUST_LOG", "warn")
+        cmd.args(operation.cli_args(paths))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .env("NO_COLOR", "1")
+            .env("CLICOLOR", "0")
+            .env("RUST_LOG", "warn")
             .kill_on_drop(true);
         let mut child = cmd.spawn().context("Failed to start vpxtool")?;
         let stdout = child.stdout.take().context("Missing stdout pipe")?;
         let stderr = child.stderr.take().context("Missing stderr pipe")?;
-        let (exit, (out, out_cut), (err, err_cut)) = timeout(Duration::from_secs(TIMEOUT_SECS), async move {
-            tokio::try_join!(child.wait(), read_bounded(stdout), read_bounded(stderr))
-        }).await.context("vpxtool timed out")??;
+        let (exit, (out, out_cut), (err, err_cut)) =
+            timeout(Duration::from_secs(TIMEOUT_SECS), async move {
+                tokio::try_join!(child.wait(), read_bounded(stdout), read_bounded(stderr))
+            })
+            .await
+            .context("vpxtool timed out")??;
         let exit_code = exit.code();
         let truncated = out_cut || err_cut;
-        let json = if !out_cut { serde_json::from_slice(&out).ok() } else { None };
+        let json = if !out_cut {
+            serde_json::from_slice(&out).ok()
+        } else {
+            None
+        };
         let status = if exit.success() {
             "completed"
-        } else if exit_code == Some(1) && matches!(operation, Operation::Audit | Operation::Compare | Operation::Verify) {
+        } else if exit_code == Some(1)
+            && matches!(
+                operation,
+                Operation::Audit | Operation::Compare | Operation::Verify
+            )
+        {
             "diagnostic_nonzero_review_output"
         } else {
             "command_failed"
         };
         Ok(CommandReport {
-            command: operation.args().join(" "), exit_code, exit_success: exit.success(), status: status.into(),
-            stdout: String::from_utf8_lossy(&out).into_owned(), stderr: String::from_utf8_lossy(&err).into_owned(),
-            truncated, json,
+            command: operation.args().join(" "),
+            exit_code,
+            exit_success: exit.success(),
+            status: status.into(),
+            stdout: String::from_utf8_lossy(&out).into_owned(),
+            stderr: String::from_utf8_lossy(&err).into_owned(),
+            truncated,
+            json,
         })
     }
 }
@@ -134,7 +201,9 @@ async fn read_bounded(mut input: impl AsyncRead + Unpin) -> std::io::Result<(Vec
     let mut truncated = false;
     loop {
         let n = input.read(&mut chunk).await?;
-        if n == 0 { break; }
+        if n == 0 {
+            break;
+        }
         let retain = n.min(OUTPUT_LIMIT.saturating_sub(result.len()));
         result.extend_from_slice(&chunk[..retain]);
         truncated |= retain < n;
@@ -148,8 +217,25 @@ mod tests {
 
     #[test]
     fn preview_always_passes_dry_run() {
-        assert_eq!(Operation::OptimizePreview.args(), &["optimize", "--dry-run"]);
+        assert_eq!(
+            Operation::OptimizePreview.args(),
+            &["optimize", "--dry-run"]
+        );
         assert_eq!(Operation::Compare.expected_paths(), 2);
+    }
+
+    #[test]
+    fn project_operations_use_fixed_argument_order() {
+        let output = PathBuf::from("staging");
+        let source = PathBuf::from("source.vpx");
+        assert_eq!(
+            Operation::Extract.cli_args(&[output.clone(), source.clone()]),
+            ["extract", "--output-dir", "staging", "source.vpx"].map(OsString::from),
+        );
+        assert_eq!(
+            Operation::Assemble.cli_args(&[PathBuf::from("src"), PathBuf::from("out.vpx")]),
+            ["assemble", "src", "out.vpx"].map(OsString::from),
+        );
     }
 
     #[tokio::test]

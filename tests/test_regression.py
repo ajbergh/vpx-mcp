@@ -2,7 +2,7 @@
 import pathlib
 import tempfile
 import unittest
-from regression import collect_files, page_check, RegressionFailure
+from regression import collect_files, extract_version, page_check, RegressionFailure
 
 
 class MockClient:
@@ -21,6 +21,11 @@ def page(count, rows, next_index):
 
 
 class RegressionTests(unittest.TestCase):
+    def test_extracts_only_version_token_from_command_output(self):
+        self.assertEqual(extract_version(r'C:\Tools\vpxtool.exe version 0.40.6'), '0.40.6')
+        self.assertEqual(extract_version('vpx-mcp 0.1.0-beta.1'), '0.1.0-beta.1')
+        self.assertIsNone(extract_version('version unavailable'))
+
     def test_cursor_progress_and_partial_coverage(self):
         client = MockClient([page(3, [1, 2], 2), page(3, [3], None)])
         result = page_check(client, 'catalog', 'fixture.vpx', {'limit': 2},

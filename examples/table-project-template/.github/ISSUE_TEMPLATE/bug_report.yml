@@ -1,0 +1,26 @@
+name: Bug report
+description: Report a reproducible table-project or validation issue.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Describe the observed behavior without attaching restricted table content.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+      description: Include tool versions, format/layout, and steps to reproduce.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Sanitized evidence
+      description: Paste relevant sanitized diagnostics; do not include ROMs, credentials, or restricted assets.
+    validations:
+      required: false

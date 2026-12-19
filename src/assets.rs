@@ -138,14 +138,19 @@ fn finite(v: f32) -> Option<f32> {
 
 fn bounded(s: &str, truncated: &mut bool) -> String {
     let mut end = s.len().min(256);
-    while !s.is_char_boundary(end) { end -= 1; }
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
     *truncated |= end < s.len();
     s[..end].to_owned()
 }
 
 // For sound, mirror vpin's interpretation of its stored path on this platform.
 fn extension(path: &str, truncated: &mut bool) -> Option<String> {
-    Path::new(path).extension().and_then(|s| s.to_str()).filter(|s| !s.is_empty())
+    Path::new(path)
+        .extension()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
         .map(|s| bounded(&s.to_ascii_lowercase(), truncated))
 }
 
@@ -161,15 +166,22 @@ fn validate(q: &AssetQuery) -> Result<()> {
     Ok(())
 }
 
-fn page<T, R>(all: &[T], q: &AssetQuery, source: &str,
-    name: impl Fn(&T) -> &str, row: impl Fn(usize, &T) -> R) -> Result<AssetPage<R>> {
+fn page<T, R>(
+    all: &[T],
+    q: &AssetQuery,
+    source: &str,
+    name: impl Fn(&T) -> &str,
+    row: impl Fn(usize, &T) -> R,
+) -> Result<AssetPage<R>> {
     validate(q)?;
     let needle = q.name_contains.as_deref().map(str::to_ascii_lowercase);
     let mut entries = Vec::new();
     let mut next_index = None;
     for (index, value) in all.iter().enumerate().skip(q.start_index.unwrap_or(0)) {
         if let Some(n) = &needle {
-            if !name(value).to_ascii_lowercase().contains(n.as_str()) { continue; }
+            if !name(value).to_ascii_lowercase().contains(n.as_str()) {
+                continue;
+            }
         }
         if entries.len() == q.limit.unwrap_or(50) {
             next_index = Some(index);
@@ -177,18 +189,29 @@ fn page<T, R>(all: &[T], q: &AssetQuery, source: &str,
         }
         entries.push(row(index, value));
     }
-    Ok(AssetPage { schema_version: 1, source: source.into(), total_entries: all.len(), entries, next_index })
+    Ok(AssetPage {
+        schema_version: 1,
+        source: source.into(),
+        total_entries: all.len(),
+        entries,
+        next_index,
+    })
 }
 
 fn image_row(index: usize, i: &ImageData) -> ImageRow {
     let mut truncated = false;
     ImageRow {
-        index, name: bounded(&i.name, &mut truncated),
+        index,
+        name: bounded(&i.name, &mut truncated),
         import_extension: extension(&i.path, &mut truncated),
-        stored_width: i.width, stored_height: i.height, linked: i.is_link(),
+        stored_width: i.width,
+        stored_height: i.height,
+        linked: i.is_link(),
         encoded_bytes: i.jpeg.as_ref().map(|p| p.data.len()),
         lzw_bytes: i.bits.as_ref().map(|b| b.lzw_compressed_data.len()),
-        is_opaque: i.is_opaque, alpha_test_value: finite(i.alpha_test_value), truncated,
+        is_opaque: i.is_opaque,
+        alpha_test_value: finite(i.alpha_test_value),
+        truncated,
     }
 }
 
@@ -197,69 +220,145 @@ fn sound_row(index: usize, s: &SoundData) -> SoundRow {
     let ext = extension(&s.path, &mut truncated);
     let wav_header = if ext.as_deref().is_none_or(|e| e == "wav") {
         Some(WavHeader {
-            format_tag: s.wave_form.format_tag, channels: s.wave_form.channels,
-            sample_rate_hz: s.wave_form.samples_per_sec, bits_per_sample: s.wave_form.bits_per_sample,
+            format_tag: s.wave_form.format_tag,
+            channels: s.wave_form.channels,
+            sample_rate_hz: s.wave_form.samples_per_sec,
+            bits_per_sample: s.wave_form.bits_per_sample,
         })
-    } else { None };
+    } else {
+        None
+    };
     SoundRow {
-        index, name: bounded(&s.name, &mut truncated), import_extension: ext,
-        payload_bytes: s.data.len(), output_target: u8::from(&s.output_target),
-        volume_offset: s.volume, balance_offset: s.balance, fade_offset: s.fade,
-        wav_header, truncated,
+        index,
+        name: bounded(&s.name, &mut truncated),
+        import_extension: ext,
+        payload_bytes: s.data.len(),
+        output_target: u8::from(&s.output_target),
+        volume_offset: s.volume,
+        balance_offset: s.balance,
+        fade_offset: s.fade,
+        wav_header,
+        truncated,
     }
 }
 
 pub fn images(path: &Path, q: &AssetQuery) -> Result<AssetPage<ImageRow>> {
     validate(q)?;
     let mut file = vpx::open(path).context("Cannot open VPX")?;
-    page(&file.read_images()?, q, "image_streams", |i| &i.name, image_row)
+    page(
+        &file.read_images()?,
+        q,
+        "image_streams",
+        |i| &i.name,
+        image_row,
+    )
 }
 
 pub fn sounds(path: &Path, q: &AssetQuery) -> Result<AssetPage<SoundRow>> {
     validate(q)?;
     let mut file = vpx::open(path).context("Cannot open VPX")?;
-    page(&file.read_sounds()?, q, "sound_streams", |s| &s.name, sound_row)
+    page(
+        &file.read_sounds()?,
+        q,
+        "sound_streams",
+        |s| &s.name,
+        sound_row,
+    )
 }
 
 fn material_page(data: &GameData, q: &AssetQuery) -> Result<AssetPage<MaterialRow>> {
     // Prefer the modern representation when present, even if empty.
     if let Some(modern) = &data.materials {
-        return page(modern, q, "modern_combined", |m| &m.name, |index, m| {
-            let mut truncated = false;
-            MaterialRow { index, name: bounded(&m.name, &mut truncated),
-                material_type: i32::from(&m.type_), roughness: finite(m.roughness),
-                wrap_lighting: finite(m.wrap_lighting), opacity: finite(m.opacity),
-                modern_edit_spec: crate::modern_material::discover(m), truncated }
-        });
+        return page(
+            modern,
+            q,
+            "modern_combined",
+            |m| &m.name,
+            |index, m| {
+                let mut truncated = false;
+                MaterialRow {
+                    index,
+                    name: bounded(&m.name, &mut truncated),
+                    material_type: i32::from(&m.type_),
+                    roughness: finite(m.roughness),
+                    wrap_lighting: finite(m.wrap_lighting),
+                    opacity: finite(m.opacity),
+                    modern_edit_spec: crate::modern_material::discover(m),
+                    truncated,
+                }
+            },
+        );
     }
-    page(&data.materials_old, q, "legacy_rendering", |m| &m.name, |index, m| {
-        let mut truncated = false;
-        MaterialRow { index, name: bounded(&m.name, &mut truncated),
-            material_type: if m.is_metal { 1 } else { 0 }, roughness: finite(m.roughness),
-            wrap_lighting: finite(m.wrap_lighting), opacity: finite(m.opacity), modern_edit_spec: None, truncated }
-    })
+    page(
+        &data.materials_old,
+        q,
+        "legacy_rendering",
+        |m| &m.name,
+        |index, m| {
+            let mut truncated = false;
+            MaterialRow {
+                index,
+                name: bounded(&m.name, &mut truncated),
+                material_type: if m.is_metal { 1 } else { 0 },
+                roughness: finite(m.roughness),
+                wrap_lighting: finite(m.wrap_lighting),
+                opacity: finite(m.opacity),
+                modern_edit_spec: None,
+                truncated,
+            }
+        },
+    )
 }
 
 fn physics_page(data: &GameData, q: &AssetQuery) -> Result<AssetPage<PhysicsRow>> {
     if let Some(modern) = &data.materials {
-        return page(modern, q, "modern_combined", |m| &m.name, |index, m| {
-            let mut truncated = false;
-            PhysicsRow { index, name: bounded(&m.name, &mut truncated),
-                elasticity: finite(m.elasticity), elasticity_falloff: finite(m.elasticity_falloff),
-                friction: finite(m.friction), scatter_angle_deg: finite(m.scatter_angle), truncated }
-        });
+        return page(
+            modern,
+            q,
+            "modern_combined",
+            |m| &m.name,
+            |index, m| {
+                let mut truncated = false;
+                PhysicsRow {
+                    index,
+                    name: bounded(&m.name, &mut truncated),
+                    elasticity: finite(m.elasticity),
+                    elasticity_falloff: finite(m.elasticity_falloff),
+                    friction: finite(m.friction),
+                    scatter_angle_deg: finite(m.scatter_angle),
+                    truncated,
+                }
+            },
+        );
     }
     if let Some(legacy) = &data.materials_physics_old {
-        return page(legacy, q, "legacy_physics", |m| &m.name, |index, m| {
-            let mut truncated = false;
-            PhysicsRow { index, name: bounded(&m.name, &mut truncated),
-                elasticity: finite(m.elasticity), elasticity_falloff: finite(m.elasticity_falloff),
-                friction: finite(m.friction), scatter_angle_deg: finite(m.scatter_angle), truncated }
-        });
+        return page(
+            legacy,
+            q,
+            "legacy_physics",
+            |m| &m.name,
+            |index, m| {
+                let mut truncated = false;
+                PhysicsRow {
+                    index,
+                    name: bounded(&m.name, &mut truncated),
+                    elasticity: finite(m.elasticity),
+                    elasticity_falloff: finite(m.elasticity_falloff),
+                    friction: finite(m.friction),
+                    scatter_angle_deg: finite(m.scatter_angle),
+                    truncated,
+                }
+            },
+        );
     }
     validate(q)?;
-    Ok(AssetPage { schema_version: 1, source: "legacy_physics_absent".into(),
-        total_entries: 0, entries: Vec::new(), next_index: None })
+    Ok(AssetPage {
+        schema_version: 1,
+        source: "legacy_physics_absent".into(),
+        total_entries: 0,
+        entries: Vec::new(),
+        next_index: None,
+    })
 }
 
 pub fn materials(path: &Path, q: &AssetQuery) -> Result<AssetPage<MaterialRow>> {
@@ -279,23 +378,37 @@ pub fn settings(path: &Path) -> Result<TableSettings> {
     let d = file.read_gamedata()?;
     let mut truncated = false;
     Ok(TableSettings {
-        schema_version: 1, left_vpu: finite(d.left), right_vpu: finite(d.right),
-        top_vpu: finite(d.top), bottom_vpu: finite(d.bottom),
-        width_vpu: finite(d.right - d.left), height_vpu: finite(d.bottom - d.top),
+        schema_version: 1,
+        left_vpu: finite(d.left),
+        right_vpu: finite(d.right),
+        top_vpu: finite(d.top),
+        bottom_vpu: finite(d.bottom),
+        width_vpu: finite(d.right - d.left),
+        height_vpu: finite(d.bottom - d.top),
         glass_top_height_vpu: finite(d.glass_top_height),
         glass_bottom_height_vpu: d.glass_bottom_height.and_then(finite),
-        gravity_internal: finite(d.gravity), friction: finite(d.friction),
-        elasticity: finite(d.elasticity), elastic_falloff: finite(d.elastic_falloff),
-        playfield_scatter_deg: finite(d.scatter), default_scatter_deg: finite(d.default_scatter),
-        slope_min_deg: finite(d.angle_tilt_min), slope_max_deg: finite(d.angle_tilt_max),
-        global_difficulty: finite(d.global_difficulty), nudge_time: finite(d.nudge_time),
-        physics_max_loops: d.physics_max_loops, override_physics: d.override_physics,
-        override_physics_flipper: d.override_physics_flipper, physics_profile: d.physic_profile,
+        gravity_internal: finite(d.gravity),
+        friction: finite(d.friction),
+        elasticity: finite(d.elasticity),
+        elastic_falloff: finite(d.elastic_falloff),
+        playfield_scatter_deg: finite(d.scatter),
+        default_scatter_deg: finite(d.default_scatter),
+        slope_min_deg: finite(d.angle_tilt_min),
+        slope_max_deg: finite(d.angle_tilt_max),
+        global_difficulty: finite(d.global_difficulty),
+        nudge_time: finite(d.nudge_time),
+        physics_max_loops: d.physics_max_loops,
+        override_physics: d.override_physics,
+        override_physics_flipper: d.override_physics_flipper,
+        physics_profile: d.physic_profile,
         playfield_image: bounded(&d.image, &mut truncated),
         playfield_material: bounded(&d.playfield_material, &mut truncated),
         backglass_desktop_image: bounded(&d.backglass_image_full_desktop, &mut truncated),
         backglass_fullscreen_image: bounded(&d.backglass_image_full_fullscreen, &mut truncated),
-        backglass_single_screen_image: d.backglass_image_full_single_screen.as_deref().map(|s| bounded(s, &mut truncated)),
+        backglass_single_screen_image: d
+            .backglass_image_full_single_screen
+            .as_deref()
+            .map(|s| bounded(s, &mut truncated)),
         color_grade_image: bounded(&d.image_color_grade, &mut truncated),
         ball_image: bounded(&d.ball_image, &mut truncated),
         ball_front_image: bounded(&d.ball_image_front, &mut truncated),
@@ -307,12 +420,19 @@ pub fn settings(path: &Path) -> Result<TableSettings> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vpin::vpx::{image::ImageDataBits, material::{Material, SaveMaterial, SavePhysicsMaterial}};
+    use vpin::vpx::{
+        image::ImageDataBits,
+        material::{Material, SaveMaterial, SavePhysicsMaterial},
+    };
 
     #[test]
     fn filters_and_pages_by_source_index() -> Result<()> {
         let all = ["Light A", "Other", "light B"];
-        let mut q = AssetQuery { name_contains: Some("LIGHT".into()), limit: Some(1), ..Default::default() };
+        let mut q = AssetQuery {
+            name_contains: Some("LIGHT".into()),
+            limit: Some(1),
+            ..Default::default()
+        };
         let p = page(&all, &q, "fixture", |s| *s, |i, s| (i, s.to_string()))?;
         assert_eq!(p.total_entries, 3);
         assert_eq!(p.entries[0].0, 0);
@@ -328,9 +448,15 @@ mod tests {
 
     #[test]
     fn bitmap_payload_size_and_nonfinite_values() {
-        let i = ImageData { name: "é".repeat(200), path: "texture.bmp".into(),
-            bits: Some(ImageDataBits { lzw_compressed_data: vec![1,2,3] }),
-            alpha_test_value: f32::NAN, ..Default::default() };
+        let i = ImageData {
+            name: "é".repeat(200),
+            path: "texture.bmp".into(),
+            bits: Some(ImageDataBits {
+                lzw_compressed_data: vec![1, 2, 3],
+            }),
+            alpha_test_value: f32::NAN,
+            ..Default::default()
+        };
         let row = image_row(0, &i);
         assert_eq!(row.import_extension.as_deref(), Some("bmp"));
         assert_eq!(row.lzw_bytes, Some(3));
@@ -344,12 +470,19 @@ mod tests {
     fn modern_and_legacy_materials_are_not_double_counted() -> Result<()> {
         let mut d = GameData::default();
         d.materials = None;
-        d.materials_old = vec![SaveMaterial { name: "Legacy".into(), ..Default::default() }];
+        d.materials_old = vec![SaveMaterial {
+            name: "Legacy".into(),
+            ..Default::default()
+        }];
         d.materials_physics_old = None;
         let q = AssetQuery::default();
         assert_eq!(material_page(&d, &q)?.source, "legacy_rendering");
         assert_eq!(physics_page(&d, &q)?.source, "legacy_physics_absent");
-        d.materials_physics_old = Some(vec![SavePhysicsMaterial { name: "Legacy".into(), friction: 0.2, ..Default::default() }]);
+        d.materials_physics_old = Some(vec![SavePhysicsMaterial {
+            name: "Legacy".into(),
+            friction: 0.2,
+            ..Default::default()
+        }]);
         assert_eq!(physics_page(&d, &q)?.entries[0].friction, Some(0.2));
         let mut modern = Material::default();
         modern.name = "Modern".into();

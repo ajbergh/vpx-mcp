@@ -25,14 +25,24 @@ EXPECTED = {
     'vpx_get_dependency_graph', 'vpx_find_asset_references', 'vpx_find_missing_references',
     'vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies', 'vpx_audit_structured',
     'vpx_get_unified_dependency_graph', 'vpx_find_script_references',
+    'vpx_project_discover', 'vpx_project_open', 'vpx_project_check',
+    'vpx_project_extract', 'vpx_project_assemble',
+    'vpx_project_roundtrip', 'vpx_project_review_editor_save',
     'vpx_get_table_fingerprint', 'vpx_plan_script_edit', 'vpx_validate_change_plan',
     'vpx_plan_property_edit', 'vpx_validate_property_plan',
     'vpx_inspect_replacement_asset', 'vpx_plan_image_replacement', 'vpx_plan_sound_replacement', 'vpx_validate_asset_plan',
     'vpx_plan_table_property_edit', 'vpx_validate_table_property_plan',
-    'vpx_plan_batch', 'vpx_validate_batch_plan',
+    'vpx_plan_batch', 'vpx_validate_batch_plan', 'vpx_plan_group_transform',
+    'vpx_audit_performance', 'vpx_audit_assets', 'vpx_analyze_lighting', 'vpx_analyze_physics', 'vpx_audit_timers', 'vpx_compare_screenshots',
+    'vpx_audit_cabinet_dependencies',
+    'vpx_changeset_create', 'vpx_changeset_inspect', 'vpx_changeset_validate',
+    'vpx_changeset_reverse', 'vpx_changeset_apply',
+    'vpx_merge_analyze', 'vpx_merge_plan', 'vpx_merge_validate',
+    'vpx_merge_apply', 'vpx_merge_validate_candidate',
     'vpx_get_write_capabilities', 'vpx_apply_source_edit', 'vpx_compare_native',
     'vpx_list_backups', 'vpx_inspect_backup', 'vpx_restore_backup',
-    'vpx_compare_objects', 'vpx_compare_assets', 'vpx_get_editable_properties', 'vpx_compare_object_fields',
+    'vpx_compare_objects', 'vpx_compare_assets', 'vpx_get_editable_properties',
+    'vpx_compare_object_fields', 'vpx_compare_coverage',
     'vpx_plan_create_game_item', 'vpx_validate_game_item_plan', 'vpx_plan_create_geometry', 'vpx_get_control_points',
     'vpx_plan_remove_game_item', 'vpx_validate_remove_game_item_plan', 'vpx_create_table', 'vpx_plan_insert_asset', 'vpx_validate_insert_asset_plan', 'vpx_plan_full_script', 'vpx_plan_duplicate_game_item', 'vpx_plan_assign_reference', 'vpx_validate_reference_plan', 'vpx_plan_create_material', 'vpx_validate_material_plan', 'vpx_plan_typed_property_edit', 'vpx_validate_typed_property_plan', 'vpx_plan_modern_material_edit', 'vpx_validate_modern_material_plan', 'vpx_plan_table_reference_edit', 'vpx_validate_table_reference_plan', 'vpx_plan_collection_edit', 'vpx_validate_collection_plan', 'vpx_plan_remove_catalog_entry', 'vpx_validate_remove_catalog_entry_plan', 'vpx_plan_rename_game_item', 'vpx_validate_rename_game_item_plan', 'vpx_plan_remove_asset', 'vpx_validate_remove_asset_plan', 'vpx_plan_control_point_edit', 'vpx_validate_control_point_plan', 'vpx_plan_control_point_topology', 'vpx_plan_authoring_sequence', 'vpx_validate_authoring_sequence', 'vpx_inspect_mesh_asset', 'vpx_plan_primitive_mesh', 'vpx_validate_primitive_mesh_plan', 'vpx_get_primitive_mesh', 'vpx_get_primitive_obj_page', 'vpx_audit_meshes', 'vpx_audit_table_consistency', 'vpx_preview_mesh_optimization',
 }
@@ -94,6 +104,222 @@ class Client:
         self.process.stdout.close()
 
 
+def check_tool_profiles(server, vpxtool):
+    """Verify profile discovery and that hidden tools cannot be called."""
+    with tempfile.TemporaryDirectory(prefix='vpx-profiles-smoke-') as directory:
+        root = pathlib.Path(directory)
+        base_env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPXTOOL_PATH': vpxtool}
+        base_env.pop('VPX_TOOL_PROFILES', None)
+        cases = {
+            'inspect': {'vpx_get_script'},
+            'audit': {'vpx_audit_table', 'vpx_get_dependency_graph', 'vpx_compare_screenshots',
+                      'vpx_audit_assets', 'vpx_analyze_lighting', 'vpx_analyze_physics', 'vpx_audit_timers'},
+            'author': {'vpx_plan_script_edit', 'vpx_apply_source_edit', 'vpx_changeset_create',
+                       'vpx_changeset_reverse', 'vpx_changeset_apply', 'vpx_merge_analyze',
+                       'vpx_merge_plan', 'vpx_merge_validate', 'vpx_merge_apply',
+                       'vpx_merge_validate_candidate', 'vpx_plan_group_transform'},
+            'optimize': {'vpx_preview_mesh_optimization', 'vpx_optimize_preview',
+                         'vpx_audit_performance'},
+            'project': {'vpx_project_discover', 'vpx_project_open', 'vpx_project_check',
+                        'vpx_project_extract', 'vpx_project_assemble',
+                        'vpx_project_roundtrip', 'vpx_project_review_editor_save'},
+            'cabinet': {'vpx_get_rom_name', 'vpx_get_unified_dependency_graph',
+                        'vpx_analyze_script_dependencies', 'vpx_audit_table_consistency',
+                        'vpx_audit_cabinet_dependencies'},
+            'audit,author': {'vpx_audit_table', 'vpx_plan_script_edit'},
+        }
+        category_tools = {}
+        for profile, required in cases.items():
+            client = Client(server, {**base_env, 'VPX_TOOL_PROFILES': profile})
+            try:
+                init = client.request('initialize', {'protocolVersion': '2025-11-25',
+                    'capabilities': {}, 'clientInfo': {'name': 'profile-smoke', 'version': '1'}})
+                assert 'result' in init, init
+                client.send({'method': 'notifications/initialized'})
+                tools = client.request('tools/list', {})['result']['tools']
+                names = {tool['name'] for tool in tools}
+                if profile in {'inspect', 'audit', 'author', 'optimize', 'project', 'cabinet'}:
+                    category_tools[profile] = names
+                assert required <= names, (profile, required - names)
+                assert all(tool['inputSchema']['type'] == 'object' for tool in tools), profile
+                if profile == 'inspect':
+                    assert 'vpx_plan_script_edit' not in names
+                    client.call('vpx_plan_script_edit', {}, expect_error=True)
+                    assert 'vpx_project_discover' not in names
+                    client.call('vpx_project_discover', {}, expect_error=True)
+                if profile == 'audit,author':
+                    assert 'vpx_get_script' not in names
+            finally:
+                client.close()
+
+        full = Client(server, base_env)
+        try:
+            init = full.request('initialize', {'protocolVersion': '2025-11-25',
+                'capabilities': {}, 'clientInfo': {'name': 'profile-default', 'version': '1'}})
+            assert 'result' in init, init
+            full.send({'method': 'notifications/initialized'})
+            assert {tool['name'] for tool in full.request('tools/list', {})['result']['tools']} == EXPECTED
+        finally:
+            full.close()
+        categorized = set().union(*category_tools.values())
+        assert categorized == EXPECTED, (sorted(EXPECTED - categorized),
+                                         sorted(categorized - EXPECTED))
+
+        invalid_env = {**base_env, 'VPX_TOOL_PROFILES': 'runtime'}
+        invalid = subprocess.run([server], env=invalid_env, capture_output=True,
+                                 text=True, encoding='utf-8', timeout=10)
+        assert invalid.returncode != 0 and 'Unsupported VPX_TOOL_PROFILES' in invalid.stderr, invalid
+    print('PASS: focused tool profiles, hidden-call denial, full default and invalid-profile refusal')
+
+
+def check_project_tools(server, vpxtool):
+    """Verify versioned project discovery and manifest path validation."""
+    with tempfile.TemporaryDirectory(prefix='vpx-project-smoke-') as directory:
+        root = pathlib.Path(directory)
+        tables = root / 'tables'
+        projects = root / 'projects'
+        valid = projects / 'Example'
+        invalid = projects / 'Invalid'
+        tables.mkdir()
+        valid.mkdir(parents=True)
+        invalid.mkdir()
+        base_table = tables / 'Review Base.vpx'
+        edited_table = tables / 'Editor Save.vpx'
+        subprocess.run([vpxtool, 'new', str(base_table)], check=True, timeout=120)
+        shutil.copyfile(base_table, edited_table)
+        manifest = '''[project]
+name = "Example Table"
+version = "1.0.0"
+schema_version = 1
+
+[source]
+directory = "src/table"
+format = "vpxtool"
+
+[build]
+directory = "build"
+filename = "Example Table.vpx"
+
+[toolchain]
+vpxtool = "0.40.6"
+vpx_target = "10.9"
+
+[validation]
+verify_structure = true
+audit_references = true
+check_missing_assets = true
+check_script_dependencies = true
+
+[safety]
+allow_source_overwrite = false
+require_backup = true
+'''
+        (valid / 'vpx-project.toml').write_text(manifest, encoding='utf-8')
+        (invalid / 'vpx-project.toml').write_text(
+            manifest.replace('src/table', '../outside'), encoding='utf-8')
+        env = dict(os.environ)
+        for key in ('VPX_ASSETS_ROOT', 'VPX_OUTPUT_ROOT', 'VPX_ENABLE_PROJECT_WRITES'):
+            env.pop(key, None)
+        env.update({'VPX_TABLES_ROOT': str(tables),
+                    'VPX_PROJECTS_ROOT': str(projects), 'VPXTOOL_PATH': vpxtool,
+                    'VPX_TOOL_PROFILES': 'project'})
+        client = Client(server, env)
+        try:
+            init = client.request('initialize', {'protocolVersion': '2025-11-25',
+                'capabilities': {}, 'clientInfo': {'name': 'project-smoke', 'version': '1'}})
+            assert 'result' in init, init
+            client.send({'method': 'notifications/initialized'})
+            listing = client.call('vpx_project_discover', {'max_depth': 4, 'limit': 10})
+            assert [entry['path'] for entry in listing['projects']] == ['Example'], listing
+            assert [entry['path'] for entry in listing['invalid_projects']] == ['Invalid'], listing
+            opened = client.call('vpx_project_open', {'path': 'Example'})
+            assert opened['manifest']['project']['schema_version'] == 1, opened
+            check = client.call('vpx_project_check', {'path': 'Example'})
+            assert check['schema_version'] == 1 and check['status'] == 'incomplete', check
+            assert check['runtime_tested'] is False, check
+            assert 'Runtime tested: no' in check['markdown'], check
+            assert any(row['code'] == 'build_missing' for row in check['checks']), check
+            client.call('vpx_project_open', {'path': '../outside'}, expect_error=True)
+            base_hash = hashlib.sha256(base_table.read_bytes()).hexdigest()
+            review = client.call('vpx_project_review_editor_save', {
+                'project': 'Example', 'base_table': base_table.name,
+                'edited_table': edited_table.name, 'expected_base_sha256': base_hash,
+                'scope': [{'kind': 'script'}]})
+            assert review['review']['exact_file_match'] and review['review']['unmatched_scope'], review
+            client.call('vpx_project_review_editor_save', {
+                'project': 'Example', 'base_table': base_table.name,
+                'edited_table': edited_table.name, 'expected_base_sha256': '0' * 64,
+                'scope': [{'kind': 'script'}]}, expect_error=True)
+            client.call('vpx_project_extract', {'project': 'Example', 'table': 'missing.vpx'},
+                        expect_error=True)
+            client.call('vpx_project_assemble', {'project': 'Example'}, expect_error=True)
+        finally:
+            client.close()
+        overlapping = Client(server, {**env, 'VPX_PROJECTS_ROOT': str(tables)})
+        try:
+            init = overlapping.request('initialize', {'protocolVersion': '2025-11-25',
+                'capabilities': {}, 'clientInfo': {'name': 'project-boundary-smoke', 'version': '1'}})
+            assert 'result' in init, init
+            overlapping.send({'method': 'notifications/initialized'})
+            overlapping.call('vpx_project_discover', {}, expect_error=True)
+        finally:
+            overlapping.close()
+    print('PASS: project discovery, manifest confinement and default-denied project writes')
+
+
+def check_environment_diagnostics(server):
+    """Verify --doctor works before normal server startup and emits no paths."""
+    with tempfile.TemporaryDirectory(prefix='vpx-doctor-smoke-') as directory:
+        root = pathlib.Path(directory)
+        env = dict(os.environ)
+        for key in ('VPX_TABLES_ROOT', 'VPXTOOL_PATH', 'VPX_OUTPUT_ROOT',
+                    'VPX_TOOL_PROFILES', 'VPX_ENABLE_MCP_WRITES', 'VPX_ENABLE_SOURCE_WRITES'):
+            env.pop(key, None)
+        env.update({'VPX_TABLES_ROOT': str(root), 'VPXTOOL_PATH': server,
+                    'VPX_TOOL_PROFILES': 'full'})
+        valid = subprocess.run([server, '--doctor'], env=env, capture_output=True,
+                               text=True, encoding='utf-8', timeout=20)
+        assert valid.returncode == 0, valid.stderr
+        report = json.loads(valid.stdout)
+        assert report['schema_version'] == 1 and report['ready_for_server'], report
+        assert next(c for c in report['checks'] if c['name'] == 'VPXTOOL_PATH')['version']
+        assert str(root) not in valid.stdout and server not in valid.stdout
+
+        invalid_env = dict(env)
+        invalid_env.pop('VPX_TABLES_ROOT')
+        invalid_env.pop('VPXTOOL_PATH')
+        invalid_env['VPX_TOOL_PROFILES'] = 'runtime'
+        invalid = subprocess.run([server, '--doctor'], env=invalid_env, capture_output=True,
+                                 text=True, encoding='utf-8', timeout=20)
+        assert invalid.returncode == 0, invalid.stderr
+        report = json.loads(invalid.stdout)
+        assert not report['ready_for_server'], report
+        codes = {check['code'] for check in report['checks']}
+        assert {'TABLE_ROOT_UNSET', 'VPXTOOL_PATH_UNSET', 'TOOL_PROFILE_INVALID'} <= codes
+        assert 'project' not in invalid.stdout
+
+        missing_root_write_env = {**invalid_env, 'VPX_ENABLE_MCP_WRITES': '1',
+                                 'VPX_ENABLE_SOURCE_WRITES': '1'}
+        missing_root_writes = subprocess.run([server, '--doctor'], env=missing_root_write_env,
+                                           capture_output=True, text=True, encoding='utf-8',
+                                           timeout=20)
+        report = json.loads(missing_root_writes.stdout)
+        assert not report['source_writes_ready'] and any(
+           c['code'] == 'TABLE_ROOT_REQUIRED_FOR_WRITES' for c in report['checks']), report
+
+        write_env = {**env, 'VPX_ENABLE_MCP_WRITES': '1', 'VPX_ENABLE_SOURCE_WRITES': '1'}
+        unavailable_backup = subprocess.run([server, '--doctor'], env=write_env,
+                                            capture_output=True, text=True, encoding='utf-8',
+                                            timeout=20)
+        report = json.loads(unavailable_backup.stdout)
+        assert report['ready_for_server'] and not report['source_writes_ready'], report
+        assert any(c['code'] == 'BACKUP_ROOT_INVALID' for c in report['checks']), report
+        extra = subprocess.run([server, '--doctor', 'extra'], env=env, capture_output=True,
+                               text=True, encoding='utf-8', timeout=20)
+        assert extra.returncode != 0 and not extra.stdout, extra
+    print('PASS: startup-independent environment diagnostics, stable codes, path redaction and write readiness')
+
+
 def check_local_apply(server, vpxtool):
     """Exercise the actual release executable, not only internal Rust functions."""
     with tempfile.TemporaryDirectory(prefix='vpx-edit-smoke-') as directory:
@@ -110,7 +336,7 @@ def check_local_apply(server, vpxtool):
         script.unlink()
         before = digest(table)
         env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPX_OUTPUT_ROOT': str(output),
-               'VPXTOOL_PATH': vpxtool}
+               'VPXTOOL_PATH': vpxtool, 'VPX_TOOL_PROFILES': 'full'}
         env.pop('VPX_ENABLE_WRITES', None)
         client = Client(server, env)
         try:
@@ -136,6 +362,58 @@ def check_local_apply(server, vpxtool):
                           {'kind': 'script', 'plan': plan}]
             batch = client.call('vpx_plan_batch', {'path': table.name, 'operations': operations})
             assert client.call('vpx_validate_batch_plan', {'path': table.name, 'plan': batch})['plan_id'] == batch['plan_id']
+            changeset = client.call('vpx_changeset_create', {
+                'path': table.name, 'description': 'Reviewed script and physics changes', 'plan': batch})
+            summary = client.call('vpx_changeset_inspect', {'changeset': changeset})
+            assert summary['changeset_id'] == changeset['changeset_id']
+            assert summary['operations'] == ['table_property', 'script'] and not summary['apply_enabled']
+            validation = client.call('vpx_changeset_validate', {'path': table.name, 'changeset': changeset})
+            assert validation['status'] == 'matches_current_source_and_inputs_preview_only'
+            old_elasticity = settings['elasticity']
+            new_elasticity = 0.6 if old_elasticity != 0.6 else 0.7
+            independent_physics = client.call('vpx_plan_table_property_edit', {'path': table.name, 'edit': {
+                'expected_source_sha256': before, 'property': 'elasticity',
+                'expected_value': old_elasticity, 'new_value': new_elasticity}})
+            independent_batch = client.call('vpx_plan_batch', {'path': table.name, 'operations': [
+                {'kind': 'script', 'plan': plan},
+                {'kind': 'table_property', 'plan': independent_physics}]})
+            independent_changeset = client.call('vpx_changeset_create', {
+                'path': table.name, 'description': 'Independent elasticity contribution',
+                'plan': independent_batch})
+            merge = client.call('vpx_merge_analyze', {
+                'path': table.name, 'left_changeset': changeset,
+                'right_changeset': independent_changeset})
+            assert merge['status'] == 'compatible' and merge['conflict_count'] == 0, merge
+            assert merge['deduplicated_operations'] == 1 and merge['combined_plan_id'], merge
+            merge_plan = client.call('vpx_merge_plan', {
+                'path': table.name, 'description': 'Reviewed combined contribution',
+                'left_changeset': changeset, 'right_changeset': independent_changeset})
+            merge_validation = client.call('vpx_merge_validate', {
+                'path': table.name, 'merge_plan': merge_plan})
+            assert merge_validation['status'] == 'matches_current_common_base_preview_only', merge_validation
+
+            conflict_value = 0.5 if old_friction not in (0.5, new_friction) else 0.7
+            conflicting_physics = client.call('vpx_plan_table_property_edit', {'path': table.name, 'edit': {
+                'expected_source_sha256': before, 'property': 'friction',
+                'expected_value': old_friction, 'new_value': conflict_value}})
+            conflicting_batch = client.call('vpx_plan_batch', {'path': table.name, 'operations': [
+                {'kind': 'script', 'plan': plan},
+                {'kind': 'table_property', 'plan': conflicting_physics}]})
+            conflicting_changeset = client.call('vpx_changeset_create', {
+                'path': table.name, 'description': 'Conflicting friction contribution',
+                'plan': conflicting_batch})
+            conflict_report = client.call('vpx_merge_analyze', {
+                'path': table.name, 'left_changeset': changeset,
+                'right_changeset': conflicting_changeset})
+            assert conflict_report['status'] == 'blocked' and conflict_report['conflict_count'] == 1, conflict_report
+            client.call('vpx_changeset_reverse', {'path': table.name, 'changeset': changeset}, expect_error=True)
+            client.call('vpx_changeset_apply', {
+                'path': table.name, 'output_name': 'Disabled.vpx', 'changeset': changeset,
+                'expected_changeset_id': changeset['changeset_id'],
+                'confirm_apply': True, 'ttl_seconds': 600,
+            }, expect_error=True)
+            tampered_changeset = {**changeset, 'description': 'Tampered description'}
+            client.call('vpx_changeset_inspect', {'changeset': tampered_changeset}, expect_error=True)
             client.call('vpx_plan_batch', {'path': table.name, 'operations': [operations[0], operations[0]]}, expect_error=True)
             bad_batch = client.call('vpx_plan_batch', {'path': table.name, 'operations': [
                 operations[0], {'kind': 'script', 'plan': bad}]})
@@ -236,7 +514,89 @@ def check_local_apply(server, vpxtool):
             assert verifier.call('vpx_get_table_settings', {'path': batch_target.name})['friction'] == new_friction
         finally:
             verifier.close()
-    print('PASS: local approval, single-use transaction, status, discard, verified copy, batch readback, late-failure rollback and no-clobber')
+        changeset_output = base / 'changeset-output'
+        reverse_output = base / 'reverse-output'
+        changeset_output.mkdir()
+        reverse_output.mkdir()
+        apply_client = Client(server, {**env, 'VPX_ENABLE_WRITES': '1',
+                                       'VPX_OUTPUT_ROOT': str(changeset_output)})
+        try:
+            init = apply_client.request('initialize', {'protocolVersion': '2025-11-25',
+                'capabilities': {}, 'clientInfo': {'name': 'changeset-apply-smoke', 'version': '1'}})
+            assert 'result' in init
+            apply_client.send({'method': 'notifications/initialized'})
+            applied = apply_client.call('vpx_changeset_apply', {
+                'path': table.name, 'output_name': table.name, 'changeset': changeset,
+                'expected_changeset_id': changeset['changeset_id'],
+                'confirm_apply': True, 'ttl_seconds': 600,
+            })
+            assert applied['status'] == 'published' and applied['receipt']['all_operations_readback'], applied
+            candidate = changeset_output / table.name
+            assert applied['receipt']['output']['sha256'] == digest(candidate)
+            assert digest(table) == before
+        finally:
+            apply_client.close()
+        reverse_client = Client(server, {**env, 'VPX_TABLES_ROOT': str(changeset_output),
+                                         'VPX_OUTPUT_ROOT': str(reverse_output),
+                                         'VPX_ENABLE_WRITES': '1'})
+        try:
+            init = reverse_client.request('initialize', {'protocolVersion': '2025-11-25',
+                'capabilities': {}, 'clientInfo': {'name': 'changeset-reverse-smoke', 'version': '1'}})
+            assert 'result' in init
+            reverse_client.send({'method': 'notifications/initialized'})
+            inverse = reverse_client.call('vpx_changeset_reverse', {
+                'path': table.name, 'changeset': changeset})
+            inverse_validation = reverse_client.call('vpx_changeset_validate', {
+                'path': table.name, 'changeset': inverse})
+            assert inverse_validation['status'] == 'matches_current_source_and_inputs_preview_only'
+            restored_status = reverse_client.call('vpx_changeset_apply', {
+                'path': table.name, 'output_name': 'Restored.vpx', 'changeset': inverse,
+                'expected_changeset_id': inverse['changeset_id'],
+                'confirm_apply': True, 'ttl_seconds': 600,
+            })
+            assert restored_status['status'] == 'published', restored_status
+            restored = reverse_output / 'Restored.vpx'
+            assert restored_status['receipt']['output']['sha256'] == digest(restored)
+        finally:
+            reverse_client.close()
+        restored_client = Client(server, {**env, 'VPX_TABLES_ROOT': str(reverse_output)})
+        try:
+            init = restored_client.request('initialize', {'protocolVersion': '2025-11-25',
+                'capabilities': {}, 'clientInfo': {'name': 'changeset-readback-smoke', 'version': '1'}})
+            assert 'result' in init
+            restored_client.send({'method': 'notifications/initialized'})
+            result = restored_client.call('vpx_read_script_page', {'path': 'Restored.vpx'})
+            assert any(row['text'] == 'Const TestValue = 1' for row in result['lines']), result
+            assert restored_client.call('vpx_get_table_settings', {'path': 'Restored.vpx'})['friction'] == old_friction
+        finally:
+            restored_client.close()
+        merge_output = base / 'merge-output'
+        merge_output.mkdir()
+        merge_client = Client(server, {**env, 'VPX_ENABLE_WRITES': '1',
+                                       'VPX_OUTPUT_ROOT': str(merge_output)})
+        try:
+            init = merge_client.request('initialize', {'protocolVersion': '2025-11-25',
+                'capabilities': {}, 'clientInfo': {'name': 'merge-smoke', 'version': '1'}})
+            assert 'result' in init
+            merge_client.send({'method': 'notifications/initialized'})
+            merge_client.call('vpx_merge_apply', {
+                'path': table.name, 'output_name': 'Merged.vpx', 'merge_plan': merge_plan,
+                'expected_merge_id': '0' * 64, 'confirm_apply': True, 'ttl_seconds': 600,
+            }, expect_error=True)
+            merged_status = merge_client.call('vpx_merge_apply', {
+                'path': table.name, 'output_name': 'Merged.vpx', 'merge_plan': merge_plan,
+                'expected_merge_id': merge_plan['merge_id'],
+                'confirm_apply': True, 'ttl_seconds': 600,
+            })
+            assert merged_status['status'] == 'published', merged_status
+            candidate_validation = merge_client.call('vpx_merge_validate_candidate', {
+                'path': table.name, 'candidate_path': 'Merged.vpx', 'merge_plan': merge_plan})
+            assert candidate_validation['matches_rebuilt_candidate'], candidate_validation
+            assert candidate_validation['status'] == 'matches_independently_rebuilt_candidate'
+            assert digest(table) == before
+        finally:
+            merge_client.close()
+    print('PASS: local and changeset approvals, merge execution, candidate rebuild, verified reversal and recovery')
 
 
 def check_external_asset_inspection(server, vpxtool):
@@ -258,13 +618,17 @@ def check_external_asset_inspection(server, vpxtool):
         wav = (b'RIFF' + struct.pack('<I', 36 + len(samples)) + b'WAVEfmt '
                + struct.pack('<IHHIIHH', 16, 1, 1, 44100, 88200, 2, 16)
                + b'data' + struct.pack('<I', len(samples)) + samples)
-        files = {'image.png': png, 'sound.wav': wav,
+        altered_png = (png[:8] + chunk(b'IHDR', struct.pack('>IIBBBBB', 2, 1, 8, 2, 0, 0, 0))
+                       + chunk(b'IDAT', zlib.compress(bytes([0, 0, 255, 0, 0, 255, 0])))
+                       + chunk(b'IEND', b''))
+        files = {'image.png': png, 'same.png': png, 'altered.png': altered_png,
+                 'sound.wav': wav,
                  'bad.png': png[:-5], 'wrong.jpg': png, 'bad.wav': wav[:-1]}
         for name, data in files.items():
             (assets / name).write_bytes(data)
         (base / 'outside.png').write_bytes(png)
         env = {**os.environ, 'VPX_TABLES_ROOT': str(tables), 'VPX_ASSETS_ROOT': str(assets),
-               'VPXTOOL_PATH': vpxtool}
+               'VPXTOOL_PATH': vpxtool, 'VPX_TOOL_PROFILES': 'full'}
         client = Client(server, env)
         try:
             init = client.request('initialize', {'protocolVersion': '2025-11-25',
@@ -275,6 +639,23 @@ def check_external_asset_inspection(server, vpxtool):
             assert image['fingerprint']['sha256'] == hashlib.sha256(png).hexdigest()
             assert image['media']['width'] == 2 and image['media']['height'] == 1
             assert image['media']['format'] == 'png' and not image['media']['transparent_pixels']
+            capture = {'camera': 'top', 'render_settings': 'desktop', 'lighting_state': 'GI-on'}
+            screenshot = client.call('vpx_compare_screenshots', {
+                'original_path': 'image.png', 'modified_path': 'same.png',
+                'original_metadata': capture, 'modified_metadata': capture})
+            assert screenshot['status'] == 'compared' and screenshot['exact_pixel_match']
+            changed = client.call('vpx_compare_screenshots', {
+                'original_path': 'image.png', 'modified_path': 'altered.png',
+                'original_metadata': capture, 'modified_metadata': capture})
+            assert changed['status'] == 'compared' and not changed['exact_pixel_match']
+            incomparable = client.call('vpx_compare_screenshots', {
+                'original_path': 'image.png', 'modified_path': 'altered.png',
+                'original_metadata': capture,
+                'modified_metadata': {**capture, 'camera': 'different'}})
+            assert incomparable['status'] == 'incomparable_metadata_mismatch'
+            client.call('vpx_compare_screenshots', {
+                'original_path': '../outside.png', 'modified_path': 'same.png',
+                'original_metadata': capture, 'modified_metadata': capture}, expect_error=True)
             sound = client.call('vpx_inspect_replacement_asset', {'path': 'sound.wav'})
             assert sound['payload_sha256'] == hashlib.sha256(samples).hexdigest()
             assert sound['media']['format'] == 'pcm_wav' and sound['media']['sample_frames'] == 2
@@ -309,7 +690,7 @@ def check_source_write(server, vpxtool):
         subprocess.run([vpxtool, 'new', str(table)], check=True, timeout=120)
         before = digest(table)
         env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPX_OUTPUT_ROOT': str(backups),
-               'VPXTOOL_PATH': vpxtool}
+               'VPXTOOL_PATH': vpxtool, 'VPX_TOOL_PROFILES': 'full'}
         for key in ('VPX_ENABLE_MCP_WRITES', 'VPX_ENABLE_SOURCE_WRITES'):
             env.pop(key, None)
         def connect(environment):
@@ -430,7 +811,7 @@ def check_source_write(server, vpxtool):
             assert {f['property'] for f in editable['fields']} == {
                 'flipper_strength', 'flipper_mass', 'flipper_elasticity', 'flipper_friction',
                 'flipper_start_angle', 'flipper_end_angle', 'flipper_height', 'flipper_return',
-                'flipper_ramp_up', 'flipper_elasticity_falloff'}
+                'flipper_ramp_up', 'flipper_elasticity_falloff', 'center_x', 'center_y'}
             assert all(f['eligible_for_preview'] for f in editable['fields'])
             diff = client.call('vpx_compare_object_fields', {'original': table.name, 'modified': table.name,
                 'name': 'NewFlipper'})
@@ -469,6 +850,7 @@ def check_structural_authoring(server, vpxtool):
         (assets / 'bell.wav').write_bytes(wav)
         env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPX_OUTPUT_ROOT': str(backups),
                'VPXTOOL_PATH': vpxtool, 'VPX_ASSETS_ROOT': str(assets)}
+        env['VPX_TOOL_PROFILES'] = 'full'
         for key in ('VPX_ENABLE_MCP_WRITES', 'VPX_ENABLE_SOURCE_WRITES'):
             env.pop(key, None)
         def connect(e):
@@ -521,6 +903,47 @@ def check_structural_authoring(server, vpxtool):
                 'backup_directory': removed['backup_directory'], 'expected_current_sha256': digest(table),
                 'expected_backup_sha256': before, 'confirm_restore': True}})
             assert restored['restored']['sha256'] == before == digest(table)
+            assert c.call('vpx_table_summary', {'path': table.name})['stored_game_items'] == 5
+            before_textbox = digest(table)
+            textbox = c.call('vpx_plan_create_game_item', {'path': table.name, 'edit': {
+                'expected_source_sha256': before_textbox, 'kind': 'text_box', 'name': 'SmokeTextBox',
+                'x': 500.0, 'y': 500.0}})
+            assert textbox['new_index'] == 5
+            apply(textbox)
+            textbox_properties = c.call('vpx_get_object_properties', {'path': table.name, 'index': 5})
+            assert textbox_properties['properties_supported']
+            assert textbox_properties['properties']['geometry']['first_corner_backdrop'] == [500.0, 500.0]
+            assert textbox_properties['properties']['rendering']['alignment'] == 'left'
+            editable = c.call('vpx_get_editable_properties', {'path': table.name, 'index': 5})
+            typed = {field['field']: field['eligible_for_preview'] for field in editable['typed_fields']}
+            assert all(typed.get(field) for field in (
+                'text_box_transparent', 'text_box_font_color', 'text_box_back_color'))
+            before_typed_edit = digest(table)
+            transparency = next(field for field in editable['typed_fields']
+                if field['field'] == 'text_box_transparent')
+            typed_plan = c.call('vpx_plan_typed_property_edit', {'path': table.name, 'edit': {
+                'expected_source_sha256': before_typed_edit, 'index': 5, 'expected_name': 'SmokeTextBox',
+                'field': 'text_box_transparent', 'expected_value': transparency['stored_value'],
+                'new_value': not transparency['stored_value']}})
+            assert c.call('vpx_validate_typed_property_plan', {
+                'path': table.name, 'plan': typed_plan})['plan_id'] == typed_plan['plan_id']
+            typed_change = apply(typed_plan)
+            assert c.call('vpx_get_object_properties', {'path': table.name, 'index': 5})[
+                'properties']['flags']['transparent']
+            restored_typed = c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                'backup_directory': typed_change['backup_directory'],
+                'expected_current_sha256': digest(table),
+                'expected_backup_sha256': before_typed_edit, 'confirm_restore': True}})
+            assert restored_typed['restored']['sha256'] == before_typed_edit == digest(table)
+            duplicate = c.call('vpx_plan_duplicate_game_item', {'path': table.name, 'edit': {
+                'expected_source_sha256': digest(table), 'index': 5, 'expected_name': 'SmokeTextBox',
+                'name': 'SmokeTextBoxClone', 'x': 650.0, 'y': 700.0}})
+            assert duplicate['kind'] == 'text_box' and duplicate['new_index'] == 6
+            apply(duplicate)
+            for index, name in [(6, 'SmokeTextBoxClone'), (5, 'SmokeTextBox')]:
+                removal = c.call('vpx_plan_remove_game_item', {'path': table.name, 'edit': {
+                    'expected_source_sha256': digest(table), 'index': index, 'expected_name': name}})
+                apply(removal)
             assert c.call('vpx_table_summary', {'path': table.name})['stored_game_items'] == 5
             for filename, name, kind in [('texture.png', 'Texture', 'image'), ('bell.wav', 'Bell', 'sound')]:
                 asset = assets / filename
@@ -790,6 +1213,12 @@ def check_structural_authoring(server, vpxtool):
                 assert c.call('vpx_validate_game_item_plan', {'path': table.name, 'plan': p})['plan_id'] == p['plan_id']
                 changed = apply(p)
                 assert c.call('vpx_table_summary', {'path': table.name})['stored_game_items'] == p['new_index'] + 1
+                if shape['kind'] == 'rubber':
+                    properties = c.call('vpx_get_object_properties', {
+                        'path': table.name, 'index': p['new_index']})
+                    assert properties['properties_supported'], properties
+                    assert properties['properties']['geometry']['height'] == 25.0, properties
+                    assert properties['properties']['physics'], properties
                 page = c.call('vpx_get_control_points', {'path': table.name, 'index': p['new_index'], 'limit': 2})
                 assert page['total_points'] == len(shape['points'])
                 assert page['next_start'] == 2 and page['points'][0]['x'] == shape['points'][0]['x']
@@ -977,10 +1406,33 @@ def check_structural_authoring(server, vpxtool):
             assert any(row['text'] == 'Const NewValue = 7' for row in lines)
             c.call('vpx_plan_remove_game_item', {'path': table.name, 'edit': {
                 'expected_source_sha256': digest(table), 'index': 4, 'expected_name': 'Item4'}}, expect_error=True)
+            before_target = digest(table)
+            target = c.call('vpx_plan_create_game_item', {'path': table.name, 'edit': {
+                'expected_source_sha256': before_target, 'kind': 'hit_target',
+                'name': 'GroupTarget', 'x': 400.0, 'y': 500.0}})
+            assert target['new_index'] == 7
+            apply(target)
+            before_group_preview = digest(table)
+            group = c.call('vpx_plan_group_transform', {'path': table.name, 'edit': {
+                'expected_source_sha256': before_group_preview,
+                'selection': [
+                    {'index': 4, 'expected_name': 'Item4'},
+                    {'index': 7, 'expected_name': 'GroupTarget'},
+                ],
+                'transform': {'kind': 'translate', 'delta_x': 10.0, 'delta_y': 20.0},
+            }})
+            assert len(group['edit']['steps']) == 4, group
+            assert {step['edit']['property'] for step in group['edit']['steps']
+                    if step['kind'] == 'object_property'} == {
+                        'primitive_position_x', 'primitive_position_y',
+                        'hit_target_position_x', 'hit_target_position_y'}
+            assert c.call('vpx_validate_authoring_sequence', {
+                'path': table.name, 'plan': group})['plan_id'] == group['plan_id']
+            assert digest(table) == before_group_preview
             assert set(root.iterdir()) == {table}
         finally:
             c.close()
-    print('PASS: native table, objects, tail removal, restore, media insertion and full-script initialization')
+    print('PASS: native table, objects, group-center preview, tail removal, restore, media insertion and full-script initialization')
 
 
 def main():
@@ -993,6 +1445,9 @@ def main():
         parser.error('vpxtool not found; supply --vpxtool')
     server = str(pathlib.Path(args.server).resolve(strict=True))
     vpxtool = str(pathlib.Path(args.vpxtool).resolve(strict=True))
+    check_environment_diagnostics(server)
+    check_tool_profiles(server, vpxtool)
+    check_project_tools(server, vpxtool)
     with tempfile.TemporaryDirectory() as directory:
         root = pathlib.Path(directory)
         original = root / 'Test Table.vpx'
@@ -1000,7 +1455,8 @@ def main():
         subprocess.run([vpxtool, 'new', str(original)], check=True, timeout=120)
         shutil.copyfile(original, modified)
         hashes = {p: digest(p) for p in (original, modified)}
-        env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPXTOOL_PATH': vpxtool}
+        env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPXTOOL_PATH': vpxtool,
+               'VPX_TOOL_PROFILES': 'full'}
         # The worker is an internal one-shot JSON protocol, never an MCP endpoint.
         def worker(request):
             return subprocess.run([server, '--native-worker'], input=request, capture_output=True,
@@ -1027,7 +1483,51 @@ def main():
             assert client.call('vpx_version', {})['exit_success']
             tables = client.call('vpx_list_tables', {'limit': 10})['tables']
             assert {t['path'] for t in tables} == {original.name, modified.name}, tables
-            for tool in sorted(EXPECTED - {'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary', 'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items', 'vpx_get_game_item', 'vpx_get_object_properties', 'vpx_collection_catalog', 'vpx_get_collection_members', 'vpx_image_catalog', 'vpx_sound_catalog', 'vpx_material_catalog', 'vpx_physics_material_catalog', 'vpx_get_table_settings', 'vpx_get_dependency_graph', 'vpx_find_asset_references', 'vpx_find_missing_references', 'vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies', 'vpx_audit_structured', 'vpx_get_unified_dependency_graph', 'vpx_find_script_references', 'vpx_get_table_fingerprint', 'vpx_plan_script_edit', 'vpx_validate_change_plan', 'vpx_plan_property_edit', 'vpx_validate_property_plan', 'vpx_inspect_replacement_asset', 'vpx_plan_image_replacement', 'vpx_plan_sound_replacement', 'vpx_validate_asset_plan', 'vpx_plan_table_property_edit', 'vpx_validate_table_property_plan', 'vpx_plan_batch', 'vpx_validate_batch_plan', 'vpx_get_write_capabilities', 'vpx_apply_source_edit', 'vpx_compare_native', 'vpx_list_backups', 'vpx_inspect_backup', 'vpx_restore_backup', 'vpx_compare_objects', 'vpx_compare_assets', 'vpx_get_editable_properties', 'vpx_compare_object_fields', 'vpx_plan_create_game_item', 'vpx_validate_game_item_plan', 'vpx_plan_create_geometry', 'vpx_get_control_points', 'vpx_plan_remove_game_item', 'vpx_validate_remove_game_item_plan', 'vpx_create_table', 'vpx_plan_insert_asset', 'vpx_validate_insert_asset_plan', 'vpx_plan_full_script', 'vpx_plan_duplicate_game_item', 'vpx_plan_assign_reference', 'vpx_validate_reference_plan', 'vpx_plan_create_material', 'vpx_validate_material_plan', 'vpx_plan_typed_property_edit', 'vpx_validate_typed_property_plan', 'vpx_plan_modern_material_edit', 'vpx_validate_modern_material_plan', 'vpx_plan_table_reference_edit', 'vpx_validate_table_reference_plan', 'vpx_plan_collection_edit', 'vpx_validate_collection_plan', 'vpx_plan_remove_catalog_entry', 'vpx_validate_remove_catalog_entry_plan', 'vpx_plan_rename_game_item', 'vpx_validate_rename_game_item_plan', 'vpx_plan_remove_asset', 'vpx_validate_remove_asset_plan', 'vpx_plan_control_point_edit', 'vpx_validate_control_point_plan', 'vpx_plan_control_point_topology', 'vpx_plan_authoring_sequence', 'vpx_validate_authoring_sequence', 'vpx_inspect_mesh_asset', 'vpx_plan_primitive_mesh', 'vpx_validate_primitive_mesh_plan', 'vpx_get_primitive_mesh', 'vpx_get_primitive_obj_page', 'vpx_audit_meshes', 'vpx_audit_table_consistency', 'vpx_preview_mesh_optimization'}):
+            structured_tools = {
+                'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary',
+                'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items', 'vpx_get_game_item',
+                'vpx_get_object_properties', 'vpx_collection_catalog', 'vpx_get_collection_members',
+                'vpx_image_catalog', 'vpx_sound_catalog', 'vpx_material_catalog', 'vpx_physics_material_catalog',
+                'vpx_get_table_settings', 'vpx_get_dependency_graph', 'vpx_find_asset_references',
+                'vpx_find_missing_references', 'vpx_list_script_functions', 'vpx_analyze_event_handlers',
+                'vpx_analyze_script_dependencies', 'vpx_audit_structured', 'vpx_get_unified_dependency_graph',
+                'vpx_find_script_references', 'vpx_get_table_fingerprint', 'vpx_plan_script_edit',
+                'vpx_validate_change_plan', 'vpx_plan_property_edit', 'vpx_validate_property_plan',
+                'vpx_inspect_replacement_asset', 'vpx_plan_image_replacement', 'vpx_plan_sound_replacement',
+                'vpx_validate_asset_plan', 'vpx_plan_table_property_edit', 'vpx_validate_table_property_plan',
+                'vpx_plan_batch', 'vpx_validate_batch_plan', 'vpx_plan_group_transform',
+                'vpx_audit_performance', 'vpx_audit_assets', 'vpx_analyze_lighting', 'vpx_analyze_physics', 'vpx_audit_timers', 'vpx_compare_screenshots',
+                'vpx_audit_cabinet_dependencies',
+                'vpx_changeset_create',
+                'vpx_changeset_inspect', 'vpx_changeset_validate', 'vpx_changeset_reverse',
+                'vpx_changeset_apply', 'vpx_merge_analyze', 'vpx_merge_plan',
+                'vpx_merge_validate', 'vpx_merge_apply', 'vpx_merge_validate_candidate',
+                'vpx_get_write_capabilities',
+                'vpx_apply_source_edit', 'vpx_compare_native', 'vpx_list_backups', 'vpx_inspect_backup',
+                'vpx_restore_backup', 'vpx_compare_objects', 'vpx_compare_assets', 'vpx_get_editable_properties',
+                'vpx_compare_object_fields', 'vpx_compare_coverage', 'vpx_project_discover', 'vpx_project_open',
+                'vpx_project_check',
+                'vpx_project_extract', 'vpx_project_assemble', 'vpx_project_roundtrip',
+                'vpx_project_review_editor_save', 'vpx_plan_create_game_item', 'vpx_validate_game_item_plan',
+                'vpx_plan_create_geometry', 'vpx_get_control_points', 'vpx_plan_remove_game_item',
+                'vpx_validate_remove_game_item_plan', 'vpx_create_table', 'vpx_plan_insert_asset',
+                'vpx_validate_insert_asset_plan', 'vpx_plan_full_script', 'vpx_plan_duplicate_game_item',
+                'vpx_plan_assign_reference', 'vpx_validate_reference_plan', 'vpx_plan_create_material',
+                'vpx_validate_material_plan', 'vpx_plan_typed_property_edit', 'vpx_validate_typed_property_plan',
+                'vpx_plan_modern_material_edit', 'vpx_validate_modern_material_plan',
+                'vpx_plan_table_reference_edit', 'vpx_validate_table_reference_plan',
+                'vpx_plan_collection_edit', 'vpx_validate_collection_plan', 'vpx_plan_remove_catalog_entry',
+                'vpx_validate_remove_catalog_entry_plan', 'vpx_plan_rename_game_item',
+                'vpx_validate_rename_game_item_plan', 'vpx_plan_remove_asset', 'vpx_validate_remove_asset_plan',
+                'vpx_plan_control_point_edit', 'vpx_validate_control_point_plan',
+                'vpx_plan_control_point_topology', 'vpx_plan_authoring_sequence',
+                'vpx_validate_authoring_sequence', 'vpx_inspect_mesh_asset', 'vpx_plan_primitive_mesh',
+                'vpx_validate_primitive_mesh_plan', 'vpx_get_primitive_mesh', 'vpx_get_primitive_obj_page',
+                'vpx_audit_meshes', 'vpx_audit_table_consistency', 'vpx_preview_mesh_optimization',
+                'vpx_compare_screenshots',
+                'vpx_audit_cabinet_dependencies',
+            }
+            for tool in sorted(EXPECTED - structured_tools):
                 report = client.call(tool, {'path': original.name})
                 assert not report['truncated'], report
                 # A fresh minimal table may lack a ROM and may contain audit findings.
@@ -1105,6 +1605,65 @@ def main():
             client.call('vpx_get_unified_dependency_graph', {'path': '../outside.vpx'}, expect_error=True)
             fingerprint = client.call('vpx_get_table_fingerprint', {'path': original.name})
             assert fingerprint['sha256'] == hashes[original] and fingerprint['bytes'] == original.stat().st_size, fingerprint
+            performance = client.call('vpx_audit_performance', {
+                'path': original.name,
+                'query': {'expected_source_sha256': fingerprint['sha256']},
+            })
+            assert performance['schema_version'] == 3 and performance['mesh_coverage'] == 'complete', performance
+            assert [row['domain'] for row in performance['resource_tradeoffs']] == ['mesh', 'image', 'sound'], performance
+            assert all(row['stored_payload_bytes'] == 0 for row in performance['resource_tradeoffs']), performance
+            assert not performance['mesh_optimization_candidates'], performance
+            assert performance['image_count'] == 0 and performance['sound_count'] == 0, performance
+            asset_audit = client.call('vpx_audit_assets', {'path': original.name})
+            assert asset_audit['schema_version'] == 3, asset_audit
+            assert asset_audit['source']['sha256'] == fingerprint['sha256'], asset_audit
+            assert asset_audit['image_content']['encoded_payloads'] == 0, asset_audit
+            assert asset_audit['image_content']['validated_payloads'] == 0, asset_audit
+            assert asset_audit['image_content']['unvalidated_payloads'] == 0, asset_audit
+            assert asset_audit['sound_content']['nonempty_payloads'] == 0, asset_audit
+            assert asset_audit['sound_content']['validated_pcm_payloads'] == 0, asset_audit
+            assert asset_audit['sound_content']['not_validated_by_pcm_policy'] == 0, asset_audit
+            assert not asset_audit['duplicate_payload_groups'], asset_audit
+            assert not asset_audit['potentially_unreferenced_images'], asset_audit
+            assert asset_audit['image_storage']['images_with_inline_payload'] == 0, asset_audit
+            assert asset_audit['sound_storage']['total_payload_bytes'] == 0, asset_audit
+            assert asset_audit['sound_storage']['min_payload_bytes'] is None, asset_audit
+            assert asset_audit['sound_storage']['max_payload_bytes'] is None, asset_audit
+            assert not asset_audit['sound_format_profiles'], asset_audit
+            assert asset_audit['sound_references']['script_analysis_status'] == 'complete', asset_audit
+            assert asset_audit['sound_references']['candidate_assessment_status'] == 'literal_scan_complete', asset_audit
+            assert not asset_audit['potentially_unreferenced_sounds'], asset_audit
+            assert not asset_audit['asset_observations'] and asset_audit['asset_observations_total'] == 0, asset_audit
+            assert not asset_audit['asset_observations_truncated'], asset_audit
+            lighting = client.call('vpx_analyze_lighting', {'path': original.name})
+            assert lighting['schema_version'] == 4, lighting
+            assert lighting['source']['sha256'] == fingerprint['sha256'], lighting
+            assert lighting['target_profile'] == 'VPX 10.8 desktop', lighting
+            assert lighting['desktop_heuristic_unvalidated'], lighting
+            assert lighting['inventory']['lights'] == 0, lighting
+            missing_refs = lighting['missing_rendering_references']
+            assert missing_refs['images'] == 0 and missing_refs['materials'] == 0, lighting
+            assert not missing_refs['image_groups'] and not missing_refs['material_groups'], lighting
+            assert not lighting['desktop_role_profiles'], lighting
+            physics = client.call('vpx_analyze_physics', {'path': original.name})
+            assert physics['schema_version'] == 1, physics
+            assert physics['source']['sha256'] == fingerprint['sha256'], physics
+            assert physics['items_total'] == 0 and physics['items_with_physics_properties'] == 0, physics
+            assert physics['physics_materials']['count'] == 0, physics
+            assert not physics['framework_candidates'], physics
+            timer_audit = client.call('vpx_audit_timers', {'path': original.name})
+            assert timer_audit['schema_version'] == 1, timer_audit
+            assert timer_audit['source']['sha256'] == fingerprint['sha256'], timer_audit
+            assert timer_audit['total_timers'] == 0, timer_audit
+            client.call('vpx_audit_performance', {
+                'path': original.name,
+                'query': {'expected_source_sha256': '0' * 64},
+            }, expect_error=True)
+            cabinet = client.call('vpx_audit_cabinet_dependencies', {'path': original.name})
+            assert cabinet['schema_version'] == 1
+            assert cabinet['configuration_status'] in {
+                'no_installations_configured', 'one_installation_configured',
+                'two_installations_compared'}
             client.call('vpx_plan_script_edit', {'path': original.name, 'edit': {'expected_source_sha256': '0' * 64, 'old_text': 'a', 'new_text': 'b'}}, expect_error=True)
             client.call('vpx_plan_script_edit', {'path': original.name, 'edit': {'expected_source_sha256': fingerprint['sha256'], 'old_text': 'unlikely_very_unique_token', 'new_text': 'b'}}, expect_error=True)
             client.call('vpx_validate_change_plan', {'path': original.name, 'plan': {}}, expect_error=True)
@@ -1136,10 +1695,18 @@ def main():
             client.call('vpx_validate_batch_plan', {'path': original.name, 'plan': {}}, expect_error=True)
             identical = client.call('vpx_compare_native', {'original': original.name, 'modified': original.name})
             assert identical['exact_file_match'] and identical['total_changed_streams'] == 0
+            coverage = client.call('vpx_compare_coverage', {
+                'original': original.name, 'modified': original.name})
+            assert coverage['exact_file_match'] and coverage['outcome'] == 'exact_file_match'
+            assert coverage['uncovered_areas'], coverage
             diff = client.call('vpx_compare_native', {'original': original.name, 'modified': modified.name, 'query': {'limit': 1}})
             assert diff['original']['sha256'] == hashes[original] and diff['modified']['sha256'] == hashes[modified]
             assert diff['total_changed_streams'] == diff['added_streams'] + diff['removed_streams'] + diff['modified_streams']
             assert len(diff['changes']) <= 1
+            coverage = client.call('vpx_compare_coverage', {
+                'original': original.name, 'modified': modified.name, 'query': {'limit': 1}})
+            assert coverage['exact_file_match'] and coverage['outcome'] == 'exact_file_match'
+            assert coverage['named_objects']['counts']['modified'] == 0
             client.call('vpx_compare_native', {'original': original.name, 'modified': '../outside.vpx'}, expect_error=True)
             for tool in ('vpx_compare_objects', 'vpx_compare_assets'):
                 equal = client.call(tool, {'original': original.name, 'modified': original.name})
@@ -1171,7 +1738,7 @@ def main():
             assert set(root.iterdir()) == set(hashes), 'Unexpected sidecar files'
         finally:
             client.close()
-    print('PASS: MCP handshake, 103 tools, path checks, worker failure recovery, and unchanged fixture hashes')
+    print('PASS: MCP handshake, 129 tools, path checks, worker failure recovery, and unchanged fixture hashes')
     check_local_apply(server, vpxtool)
     check_external_asset_inspection(server, vpxtool)
     check_source_write(server, vpxtool)
