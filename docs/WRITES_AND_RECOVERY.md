@@ -1,5 +1,13 @@
 # Reviewed writes, backups and recovery
 
+## Project output publication
+
+`VPX_ENABLE_PROJECT_WRITES=1` permits only new project artifacts under the separate project root. Initialization requires explicit confirmation. Extraction leaves the original VPX intact and reserves an absent destination. Assembly validates a private snapshot, refuses an existing VPX or receipt, and rechecks source and manifest before copying verified output into place.
+
+Keep a verified VPX with its `provenance.json`. To rebuild, archive those files together or configure and review a new build directory. An interrupted assembly can leave a receipt without its VPX. A project check treats that pair as incomplete. Inspect the project and archive the incomplete evidence before retrying. A stale or invalid receipt never makes a candidate eligible for required checks. The receipt is local drift evidence from a trusted build process. Obtain publishable evidence by rebuilding the reviewed Git revision in trusted CI. [Project check and deployment](GITHUB_PIPELINE.md#project-integrity-and-deployment)
+
+If extraction fails after reserving its destination, inspect any remaining files and archive the incomplete destination before retrying. Publication preserves files created in the destination by another process.
+
 VPX MCP is read-only by default. There are two separate publication modes: a local operator-controlled copy workflow and an explicitly enabled MCP source-write workflow. The latter replaces the selected VPX. Begin with a disposable table and close Visual Pinball and other editors before modifying it.
 
 ## Choose the right publication mode

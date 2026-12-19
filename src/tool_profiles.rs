@@ -147,6 +147,7 @@ fn is_cabinet_tool(name: &str) -> bool {
             | "vpx_analyze_script_dependencies"
             | "vpx_audit_table_consistency"
             | "vpx_audit_cabinet_dependencies"
+            | "vpx_resolve_active_script"
     )
 }
 
@@ -162,6 +163,7 @@ fn is_inspection_tool(name: &str) -> bool {
     name == "vpx_version"
         || name == "vpx_table_summary"
         || name == "vpx_search_script"
+        || name == "vpx_resolve_active_script"
         || name == "vpx_find_game_items"
         || name == "vpx_verify_table"
         || name == "vpx_collection_catalog"

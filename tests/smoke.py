@@ -26,7 +26,8 @@ EXPECTED = {
     'vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies', 'vpx_audit_structured',
     'vpx_get_unified_dependency_graph', 'vpx_find_script_references',
     'vpx_project_discover', 'vpx_project_open', 'vpx_project_check',
-    'vpx_project_extract', 'vpx_project_assemble',
+    'vpx_project_init', 'vpx_project_extract', 'vpx_project_assemble',
+    'vpx_resolve_active_script', 'vpx_project_deployment_status',
     'vpx_project_roundtrip', 'vpx_project_review_editor_save',
     'vpx_get_table_fingerprint', 'vpx_plan_script_edit', 'vpx_validate_change_plan',
     'vpx_plan_property_edit', 'vpx_validate_property_plan',
@@ -111,7 +112,7 @@ def check_tool_profiles(server, vpxtool):
         base_env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPXTOOL_PATH': vpxtool}
         base_env.pop('VPX_TOOL_PROFILES', None)
         cases = {
-            'inspect': {'vpx_get_script'},
+            'inspect': {'vpx_get_script', 'vpx_resolve_active_script'},
             'audit': {'vpx_audit_table', 'vpx_get_dependency_graph', 'vpx_compare_screenshots',
                       'vpx_audit_assets', 'vpx_analyze_lighting', 'vpx_analyze_physics', 'vpx_audit_timers'},
             'author': {'vpx_plan_script_edit', 'vpx_apply_source_edit', 'vpx_changeset_create',
@@ -121,8 +122,9 @@ def check_tool_profiles(server, vpxtool):
             'optimize': {'vpx_preview_mesh_optimization', 'vpx_optimize_preview',
                          'vpx_audit_performance'},
             'project': {'vpx_project_discover', 'vpx_project_open', 'vpx_project_check',
-                        'vpx_project_extract', 'vpx_project_assemble',
-                        'vpx_project_roundtrip', 'vpx_project_review_editor_save'},
+                        'vpx_project_init', 'vpx_project_extract', 'vpx_project_assemble',
+                        'vpx_project_roundtrip', 'vpx_project_review_editor_save',
+                        'vpx_project_deployment_status'},
             'cabinet': {'vpx_get_rom_name', 'vpx_get_unified_dependency_graph',
                         'vpx_analyze_script_dependencies', 'vpx_audit_table_consistency',
                         'vpx_audit_cabinet_dependencies'},
@@ -235,7 +237,7 @@ require_backup = true
             opened = client.call('vpx_project_open', {'path': 'Example'})
             assert opened['manifest']['project']['schema_version'] == 1, opened
             check = client.call('vpx_project_check', {'path': 'Example'})
-            assert check['schema_version'] == 1 and check['status'] == 'incomplete', check
+            assert check['schema_version'] == 2 and check['status'] == 'incomplete', check
             assert check['runtime_tested'] is False, check
             assert 'Runtime tested: no' in check['markdown'], check
             assert any(row['code'] == 'build_missing' for row in check['checks']), check
@@ -253,6 +255,8 @@ require_backup = true
             client.call('vpx_project_extract', {'project': 'Example', 'table': 'missing.vpx'},
                         expect_error=True)
             client.call('vpx_project_assemble', {'project': 'Example'}, expect_error=True)
+            client.call('vpx_project_init', {'path': 'New', 'name': 'New', 'version': '1', 'confirm': True},
+                        expect_error=True)
         finally:
             client.close()
         overlapping = Client(server, {**env, 'VPX_PROJECTS_ROOT': str(tables)})
@@ -265,6 +269,165 @@ require_backup = true
         finally:
             overlapping.close()
     print('PASS: project discovery, manifest confinement and default-denied project writes')
+
+
+def check_project_integrity_and_deployment(server, vpxtool):
+    with tempfile.TemporaryDirectory(prefix='vpx-project-integrity-') as directory:
+        root = pathlib.Path(directory)
+        tables, projects, app, preferences = (root / name for name in ('tables', 'projects', 'app', 'preferences'))
+        for path in (tables, projects, app, preferences, app / 'scripts'):
+            path.mkdir()
+        original = tables / 'Clean.vpx'
+        subprocess.run([vpxtool, 'new', str(original)], check=True, timeout=120)
+        original_hash = digest(original)
+        env = {**os.environ, 'VPX_TABLES_ROOT': str(tables), 'VPX_PROJECTS_ROOT': str(projects),
+               'VPXTOOL_PATH': vpxtool, 'VPX_ENABLE_PROJECT_WRITES': '1', 'VPX_TOOL_PROFILES': 'full',
+               'VPX_SCRIPT_ROOTS': json.dumps({'app': str(app), 'preferences': str(preferences)})}
+        for key in ('VPX_ASSETS_ROOT', 'VPX_OUTPUT_ROOT', 'VPX_CABINET_INSTALL_A_ROOT',
+                    'VPX_CABINET_INSTALL_B_ROOT'):
+            env.pop(key, None)
+        client = Client(server, env)
+        try:
+            assert 'result' in client.request('initialize', {'protocolVersion': '2025-11-25',
+                'capabilities': {}, 'clientInfo': {'name': 'integrity-smoke', 'version': '1'}})
+            client.send({'method': 'notifications/initialized'})
+            init = {'path': 'New', 'name': 'Generated Table', 'version': '1.0', 'confirm': True}
+            args = {'path': 'New'}
+            assembly = {'project': 'New'}
+            extraction = {**assembly, 'table': original.name}
+            project = projects / 'New'
+            source = project / 'src' / 'table'
+            game = source / 'gamedata.json'
+            manifest = project / 'vpx-project.toml'
+            candidate = project / 'build' / 'Generated Table.vpx'
+            receipt = candidate.with_name('provenance.json')
+
+            def check(state, status=None):
+                report = client.call('vpx_project_check', args)
+                assert report['build_state'] == state, report
+                if status:
+                    assert report['status'] == status, report
+                assert not report['runtime_tested']
+                return report
+
+            client.call('vpx_project_init', {**init, 'confirm': False}, expect_error=True)
+            assert not project.exists()
+            project.mkdir()
+            keep = project / 'notes.txt'
+            keep.write_bytes(b'keep')
+            client.call('vpx_project_init', init)
+            client.call('vpx_project_init', init, expect_error=True)
+            assert not source.exists() and keep.read_bytes() == b'keep'
+            assert check('missing_source', 'incomplete')['lifecycle'] == 'initialized'
+            client.call('vpx_project_assemble', assembly, expect_error=True)
+            source.mkdir(parents=True)
+            blocked = source / 'keep.txt'
+            blocked.write_bytes(b'keep')
+            client.call('vpx_project_extract', extraction, expect_error=True)
+            assert blocked.read_bytes() == b'keep'
+            blocked.unlink()
+            source.rmdir()
+            client.call('vpx_project_extract', extraction)
+            client.call('vpx_project_extract', extraction, expect_error=True)
+            assert check('missing_build', 'incomplete')['lifecycle'] == 'extracted'
+            valid_json = game.read_bytes()
+            game.write_bytes(b'{invalid')
+            check('invalid_source', 'failed')
+            client.call('vpx_project_assemble', assembly, expect_error=True)
+            assert not receipt.exists() and not candidate.exists()
+            assert not list(project.glob('.vpx-project-assemble-*'))
+            game.write_bytes(valid_json)
+            client.call('vpx_project_assemble', assembly)
+            client.call('vpx_project_assemble', assembly, expect_error=True)
+            check('verified', 'passed')
+            build_bytes, receipt_bytes = candidate.read_bytes(), receipt.read_bytes()
+            original_manifest = manifest.read_bytes()
+
+            game.write_bytes(b'{invalid')
+            check('invalid_source', 'failed')
+            game.write_bytes(valid_json + b' ')
+            assert 'source_changed' in check('stale_build', 'failed')['provenance']['issues']
+            game.write_bytes(valid_json)
+            extra = source / 'new.txt'
+            extra.touch()
+            check('stale_build', 'failed')
+            extra.unlink()
+            game.unlink()
+            check('invalid_source', 'failed')
+            game.write_bytes(valid_json)
+            manifest.write_bytes(original_manifest + b'\n# different bytes\n')
+            assert 'manifest_changed' in check('stale_build', 'failed')['provenance']['issues']
+            manifest.write_bytes(original_manifest)
+            altered_receipt = json.loads(receipt_bytes)
+            altered_receipt['evidence']['project_name'] = 'Edited'
+            receipt.write_text(json.dumps(altered_receipt), encoding='utf-8')
+            assert 'provenance_invalid' in check('unknown_provenance', 'failed')['provenance']['issues']
+            receipt.unlink()
+            assert 'provenance_missing' in check('unknown_provenance', 'failed')['provenance']['issues']
+            receipt.write_bytes(receipt_bytes)
+            candidate.write_bytes(b'invalid')
+            assert 'output_changed' in check('invalid_build', 'failed')['provenance']['issues']
+            candidate.write_bytes(build_bytes)
+            check('verified', 'passed')
+
+            deployed = tables / 'Installed' / 'Variant.vpx'
+            deployed.parent.mkdir()
+            deployed.write_bytes(build_bytes)
+            profile = {'id': 'cabinet', 'player_build': 7328, 'platform': 'windows',
+                       'application_root': 'app', 'preferences_root': 'preferences'}
+            request = {**args, 'profile': profile, 'deployed_table': 'Installed/Variant.vpx'}
+
+            def deployment(**kwargs):
+                return client.call('vpx_project_deployment_status', {**request, **kwargs})
+
+            initial = deployment()
+            assert initial['status'] == 'recorded' and initial['record']['selected']['origin'] == 'embedded', initial
+            expect = {'expected_deployment_sha256': initial['deployment_sha256']}
+            assert deployment(**expect)['status'] == 'verified'
+            folder = deployed.with_name('Installed.vbs')
+            folder.write_bytes(b"' folder\r\n")
+            folder_result = deployment(**expect)
+            assert folder_result['status'] == 'stale' and folder_result['record']['selected']['origin'] == 'folder_name'
+            external = deployed.with_suffix('.vbs')
+            external.write_bytes(b'PlaySound "example"\r\n')
+            selected = deployment()
+            assert selected['status'] == 'recorded' and selected['record']['selected']['origin'] == 'table_name'
+            assert selected['scripts']['conflicting_overrides'] and selected['scripts']['embedded_shadowed']
+            script_args = {'path': request['deployed_table']}
+            read = client.call('vpx_read_script_page', {**script_args, 'effective_profile': profile})
+            assert read['lines'][0]['text'] == 'PlaySound "example"'
+            assert client.call('vpx_read_script_page', script_args)['total_lines'] == 0
+            dependencies = client.call('vpx_analyze_script_dependencies', {
+                **script_args, 'effective_profile': profile})
+            assert dependencies['entries'][0]['literal'] == 'example', dependencies
+            external.write_bytes(b"' non-UTF-8: \x80")
+            modified = deployment(expected_deployment_sha256=selected['deployment_sha256'])
+            assert modified['status'] == 'stale' and not modified['record']['selected']['identity']['utf8']
+            external.unlink()
+            assert deployment()['record']['selected']['origin'] == 'folder_name'
+            old = {**profile, 'player_build': 2051, 'preferences_root': None}
+            assert deployment(profile=old)['record']['selected']['origin'] == 'embedded'
+            configured = app / 'scripts' / external.name
+            configured.write_bytes(b'')
+            assert deployment(profile=old)['record']['selected']['identity']['bytes'] == 0
+            configured.unlink()
+            folder.unlink()
+            assert deployment(**expect)['status'] == 'verified'
+            assert deployment(profile={**profile, 'preferences_root': 'omitted'})['status'] == 'incomplete'
+            assert deployment(profile={**profile, 'player_build': 9999})['status'] == 'incomplete'
+            assert deployment(profile={**profile, 'id': 'alternate'}, **expect)['status'] == 'stale'
+            unavailable = deployment(deployed_table='Installed/Missing.vpx')
+            assert unavailable['status'] == 'incomplete' and 'deployment_table_unavailable' in unavailable['issues']
+            renamed = deployed.with_name('Renamed.vpx')
+            deployed.rename(renamed)
+            assert deployment(deployed_table='Installed/Renamed.vpx', **expect)['status'] == 'stale'
+            client.call('vpx_project_deployment_status', {**request, 'deployed_table': '../outside.vpx'},
+                        expect_error=True)
+        finally:
+            client.close()
+        assert digest(original) == original_hash and receipt.read_bytes() == receipt_bytes
+        assert candidate.read_bytes() == build_bytes
+    print('PASS: project initialization, extraction, receipt drift, and separate effective script deployment')
 
 
 def check_environment_diagnostics(server):
@@ -1448,6 +1611,7 @@ def main():
     check_environment_diagnostics(server)
     check_tool_profiles(server, vpxtool)
     check_project_tools(server, vpxtool)
+    check_project_integrity_and_deployment(server, vpxtool)
     with tempfile.TemporaryDirectory() as directory:
         root = pathlib.Path(directory)
         original = root / 'Test Table.vpx'
@@ -1506,8 +1670,8 @@ def main():
                 'vpx_apply_source_edit', 'vpx_compare_native', 'vpx_list_backups', 'vpx_inspect_backup',
                 'vpx_restore_backup', 'vpx_compare_objects', 'vpx_compare_assets', 'vpx_get_editable_properties',
                 'vpx_compare_object_fields', 'vpx_compare_coverage', 'vpx_project_discover', 'vpx_project_open',
-                'vpx_project_check',
-                'vpx_project_extract', 'vpx_project_assemble', 'vpx_project_roundtrip',
+                'vpx_project_check', 'vpx_project_deployment_status', 'vpx_resolve_active_script',
+                'vpx_project_init', 'vpx_project_extract', 'vpx_project_assemble', 'vpx_project_roundtrip',
                 'vpx_project_review_editor_save', 'vpx_plan_create_game_item', 'vpx_validate_game_item_plan',
                 'vpx_plan_create_geometry', 'vpx_get_control_points', 'vpx_plan_remove_game_item',
                 'vpx_validate_remove_game_item_plan', 'vpx_create_table', 'vpx_plan_insert_asset',
@@ -1738,7 +1902,7 @@ def main():
             assert set(root.iterdir()) == set(hashes), 'Unexpected sidecar files'
         finally:
             client.close()
-    print('PASS: MCP handshake, 129 tools, path checks, worker failure recovery, and unchanged fixture hashes')
+    print(f'PASS: MCP handshake, {len(EXPECTED)} tools, path checks, worker failure recovery, and unchanged fixture hashes')
     check_local_apply(server, vpxtool)
     check_external_asset_inspection(server, vpxtool)
     check_source_write(server, vpxtool)

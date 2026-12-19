@@ -115,6 +115,10 @@ pub struct Backend {
 }
 
 impl Backend {
+    pub fn executable(&self) -> &Path {
+        &self.exe
+    }
+
     pub fn new(exe: &Path) -> Result<Self> {
         if !exe.is_absolute() {
             bail!("VPXTOOL_PATH must be an absolute path to the trusted executable");

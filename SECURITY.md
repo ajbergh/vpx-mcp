@@ -19,6 +19,8 @@ Use only trusted inputs. If investigating potentially untrusted VPX data, impose
 
 ## Read-only inspection and planning
 
+Project checks verify current hashes against a local build receipt and rerun structural and static checks. A receipt identifies one build from trusted tooling and does not authenticate a producer. Effective script resolution reads bounded regular files beneath the table directory or explicitly configured script-root aliases. It refuses linked inputs and emits relative names and exact digests. Preserve local reports privately until their contents have been reviewed for sharing.
+
 All but three MCP tools are read-only with respect to user table files. Previews and validation may create private temporary files, notably sequential simulations. MCP annotations are advisory; actual flags and filesystem permissions enforce publication gates.
 
 Catalogs and graph calls may parse entire object/media streams before returning small pages. The parent permits two concurrent native workers, 64 KiB requests, 4 MiB stdout and 16 KiB stderr captures, 120-second read deadlines and 600-second write deadlines; CLI adapter operations have two concurrent slots, 120-second deadlines and 512 KiB per output stream. Termination/reaping is attempted on failures; this does not provide memory, process-tree or privilege isolation.

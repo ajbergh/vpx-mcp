@@ -30,7 +30,21 @@ Use one repository per community table. Keep a minimal contract fixture in MCP a
 | The embedded template workflow checked metadata only. MCP CI selected test_regression.py explicitly. | Exercise all Python suites and require source builds in populated table repositories. Keep empty starter validation distinct. |
 | Editor review classifies changes without importing them. Change sets are capped at 64 KiB. Merge coverage is conservative for scalar and script operations. | Provide selective import and honest manual conflicts. No arbitrary binary merge claims. |
 
-The standalone scaffold starts with local build receipts and generated source in the example. These do not fix the Rust checker or the embedded starter. Treat all GT items as acceptance targets until their evidence is linked.
+The standalone scaffold and generated example have local Python receipts. The MCP workflow has its own native receipt and validates the same manifest layout. The baseline observations above describe the pre-milestone implementation.
+
+### Project integrity and deployment
+
+GT-01–03 add manifest initialization, a first-extraction baseline, and source-bound build receipts. CI-01–04 identify the exact top-level script selected by a pinned player policy and produce a separate deployment record. The release-binary smoke exercises initialized, extracted, modified and validated projects with generated files, including a stale build and a deployment-only change. GT-05–06 gain generated regressions and full Python test discovery. Hosted runs and clean cross-repository release rehearsals remain distinct evidence.
+
+The core Windows workflow tests a clean initialized starter and the generated 1072 example. It runs their Python pipelines, then independently assembles the same source with MCP into an empty build directory. The pinned repositories contain fixture source only. [Template bf646a0](https://github.com/ajbergh/vpx-table-template/tree/bf646a045bde545161563a32981365df4e122e52) · [Example 37b20ec](https://github.com/ajbergh/vpx-example-table/tree/37b20ecf81736ba455fe67ad38b0dfea15c7707c)
+
+The schema-v1 MCP build receipt lives at `<build.directory>/provenance.json`. It records project name and version, Git HEAD where available in the project checkout, exact manifest SHA-256, source inventory, output path and fingerprint, VPXTool and MCP version and executable fingerprints, and structural verification. The receipt binds the VPXTool verification digest to the exact published binary. It records runtime testing as false. The schema-v2 `vpx_project_check` response rechecks the receipt and performs current native parse, MAC, static reference and script checks. Only `status=passed` satisfies the static build gate. Lifecycle state is derived from artifacts and evidence. Release status requires the future packaging and approval workflow.
+
+Source inventory uses UTF-8 relative paths with forward slashes, exact case and bytewise sort order. Each directory or regular file contributes path bytes, a NUL delimiter, one byte for the directory flag, an unsigned 64-bit little-endian size and the ASCII SHA-256 hex of file contents. A directory contributes zero size and an empty digest. The root is omitted. Empty directories, empty files and all file byte changes therefore have distinct effects. The manifest digest is over raw TOML. The receipt's evidence hash is over compact UTF-8 JSON in schema field order. Deployment links the exact receipt-file bytes, the output hash, player profile, search policy, candidate inventory, and embedded and selected fingerprints. External sidecars belong outside the extracted source tree.
+
+The current template and example `scripts/pipeline.py` use a flat Python receipt and a file-only JSON inventory hash. A schema-v1 Python receipt and a schema-v1 MCP receipt use different contracts. Use each producer's checker for its artifacts. Assemble the same reviewed source with MCP into a fresh build destination when MCP provenance or deployment is required. Keep both repos' existing checks active while the shared headless workflow is developed.
+
+Assembly builds from a private snapshot and compares it against the source again before committing evidence. A change to source files, the manifest, the tools or the current Git revision during assembly aborts publication. A crash between receipt and candidate publication leaves incomplete evidence that the checker rejects. Archive interrupted or stale artifacts before retrying. Repeated VPX assemblies can have different binary hashes. A receipt labels one build, so byte equality across runs requires separate evidence. [Reviewed writes and recovery](WRITES_AND_RECOVERY.md#project-output-publication)
 
 ## Compatibility integration
 
@@ -129,7 +143,7 @@ Exit when physics, lighting and script contributions produce one tested release 
 
 ## Suggested MCP increments
 
-1. Initialization, build provenance, stale detection, test discovery and negative fixtures (GT-01–03, GT-05–06).
+1. Initialization, build provenance, stale detection and deployment evidence exist in MCP (GT-01–03, CI-01–04). Generated negative fixtures and broad test discovery cover the local GT-05–06 increment.
 2. Preservation classification and compatibility evidence (GT-04, GT-07).
 3. Headless build verification, diff and reporting contracts (GT-15–19).
 4. Fingerprinted editor copies, selective import and portable export (GT-22–27).
@@ -146,4 +160,4 @@ Work on the starter and reference repositories can proceed alongside these incre
 
 Both committed workflows passed local actionlint. Separate negative tests with the same pipeline script rejected missing source during build, an existing extraction directory, an existing build, valid JSON with changed bytes and invalid game data. Repeated local assemblies yielded different output hashes. Investigate serialization variability under GT-04 before claiming byte reproducibility. A receipt identifies an individual build only.
 
-GitHub returned no hosted run records at review time. Confirm clean hosted runs, release-archive verification and branch policies independently. The standalone scripts currently assume fixed source/build paths, a hard-link capable filesystem and the pinned tool. They perform structural checks only. Next, port the lifecycle and stale-source regression into MCP, automate the negative suite and add a baseline-versus-candidate PR report.
+GitHub returned no hosted run records for those companion revisions at review time. The standalone scripts assume fixed source/build paths, a hard-link capable filesystem and the pinned tool. Confirm companion hosted runs, release-archive verification and branch policies independently. GT-04 and GT-07 are the next integrity deliverables before a baseline-versus-candidate PR report.

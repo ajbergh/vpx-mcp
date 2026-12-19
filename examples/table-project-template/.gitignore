@@ -1,4 +1,7 @@
 /build/
+/.vpx-extraction.json
+/.vpx-project-extract-*/
+/.vpx-project-assemble-*/
 *.nv
 *.nvram
 *.cfg

@@ -128,6 +128,37 @@ Validate with `vpx_validate_table_property_plan`. Supported global fields are li
 
 ## 3. Review and edit VBScript
 
+### Check build and deployment evidence
+
+Set an existing `VPX_PROJECTS_ROOT` disjoint from the table, output and asset roots. Enable `VPX_ENABLE_PROJECT_WRITES=1` for initialization, extraction and assembly. Use a generated or authorized table under `VPX_TABLES_ROOT`.
+
+1. Call `vpx_project_init` with `{"path":"Demo","name":"Demo","version":"1.0.0","confirm":true}`. The default source path is `src/table`, and the build is `build/Demo.vpx`.
+2. Call `vpx_project_extract` with `{"project":"Demo","table":"Original.vpx"}`, then review the extracted files.
+3. Call `vpx_project_assemble` with `{"project":"Demo"}`. Call `vpx_project_check` with `{"path":"Demo"}` and require `status=passed` for the static build check. Keep the candidate and receipt together when archiving a build.
+
+To resolve an effective script, configure only the roots the operator authorizes. In the MCP server environment section of a TOML client configuration:
+
+```toml
+VPX_SCRIPT_ROOTS = '{"app":"C:/VPX-Development/Player","prefs":"C:/VPX-Development/Prefs/10.9"}'
+```
+
+Send the player build explicitly. `vpx_resolve_active_script` accepts this request:
+
+```json
+{
+  "path": "Demo/Variant.vpx",
+  "profile": {
+    "id": "desktop",
+    "player_build": 7328,
+    "platform": "windows",
+    "application_root": "app",
+    "preferences_root": "prefs"
+  }
+}
+```
+
+Use the same profile for `vpx_project_deployment_status` with project `path` and optional `deployed_table` relative to the table root. The deployed copy must have the same bytes as the verified candidate. Omit that field to inspect the build's own directory. Save the returned `deployment_sha256` and supply it as `expected_deployment_sha256` to recheck the deployment. A changed sidecar can make deployment stale while the build check still passes. Resolve coverage gaps before using `effective_profile` in the page, search, dependency or cabinet diagnostic tools. Existing script edits always target the embedded script. [Search order and limitations](COMPATIBILITY.md#implemented-script-resolution)
+
 Read the relevant source lines, search for the exact fragment and inspect the surrounding event handlers. Never execute script obtained from an untrusted table.
 
 For a uniquely occurring fragment, call `vpx_plan_script_edit`:

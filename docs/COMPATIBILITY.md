@@ -2,7 +2,7 @@
 
 [Engineering roadmap](ROADMAP.md) · [GitHub pipeline](GITHUB_PIPELINE.md) · [Table engineering](TABLE_ENGINEERING.md)
 
-**Decision, 19 December 2026.** Build compatibility analysis into the Rust server. Preserve the GT-01–34 delivery sequence and R09–26 safety requirements. CI-01–24 below are compatibility work IDs. All are planned. A workflow run alone does not complete an item.
+**Decision, 19 December 2026.** Build compatibility analysis into the Rust server and preserve the GT-01–34 delivery sequence and R09–26 safety requirements. CI-01–04 cover script identity and deployment. CI-05–24 track subsequent compatibility work.
 
 ## Origin and scope
 
@@ -67,6 +67,21 @@ P0 establishes trustworthy deployment and PR evidence. P1 expands analysis and r
 
 ## Engineering contracts
 
+### Implemented script resolution
+
+VPX MCP adapts VPXCompat's exact embedded and sidecar identity, bounded reads and distinction between observed overrides and compatibility findings. The reviewed upstream and fetched upstream tip were both `ebb5bde5a8a026a43ce97461bb618e6190c59c45`. This increment uses the concepts from `main.go`, `table.go`, `script.go` and the catalog design. The Rust implementation reuses the existing BIFF parser and follows the pinned players for search order. Converted tables remain eligible for inspection. Unsupported CODE framing and unsupported players have explicit coverage outcomes. The version-delta detectors, issue catalog and snapshots remain future work. [VPXCompat baseline](https://github.com/rrzz/vpxcompat/tree/ebb5bde5a8a026a43ce97461bb618e6190c59c45)
+
+| Player profile | Top-level script lookup |
+| --- | --- |
+| **10.8.0 build 2051, Windows** | Table basename in the table directory, then the application's `scripts` directory, then embedded CODE. A folder-named sidecar is inventoried as an ineligible observation. |
+| **10.9 Beta 2 build 7328, desktop** | Table basename in the table directory, its `user` and `scripts` subdirectories, the application root and its `user`, `scripts`, `tables` subdirectories, then the preference root and its `user` and `scripts` subdirectories. The folder basename in the table's directory is the final external fallback. |
+
+The 7328 locator tests the exact path, then searches components using ASCII case folding when exact lookup misses. The resolver reports collisions and preserves an exact match for a case-sensitive target when it can identify one. Windows modeling uses case-insensitive matching with conservative collision refusal. Host filesystem aliases, Windows Unicode case behavior, mobile targets, unusual case-sensitive mounts and inaccessible candidates can require manual verification. [2051 loader](https://github.com/vpinball/vpinball/blob/v10.8.0-2051-28dd6c3/vpinball.cpp#L1061) · [7328 loader](https://github.com/vpinball/vpinball/blob/v10.9.0-7328-01908a0fb/src/parts/pintable.cpp#L1563) · [7328 file locator](https://github.com/vpinball/vpinball/blob/v10.9.0-7328-01908a0fb/src/core/FileLocator.cpp#L414) · [7328 case matching](https://github.com/vpinball/vpinball/blob/v10.9.0-7328-01908a0fb/src/core/def.cpp#L655)
+
+The report separates exact byte identity, eligible precedence, selected origin, conflicting contents and coverage. Unknown or higher-priority unreadable inputs leave selection unresolved. Lower-priority gaps can coexist with a known choice and still block deployment verification. The shared-folder indicator counts sibling VPX files as potential recipients. A previous report can identify an embedded edit hidden by the same effective bytes. The source selection models the top-level script only. Included or dynamic code, runtime engine behavior, editor-specific modes and real cabinet configuration remain outside that evidence.
+
+CI-01–04 have generated-fixture coverage in the Rust suite and VPXTool-backed protocol smoke. Static source review establishes the rules above. Actual launches of the pinned players and representative cabinet evidence remain separate acceptance work.
+
 ### Resolve before analyzing
 
 Use [the pinned player source](https://github.com/vpinball/vpinball/blob/v10.9.0-7328-01908a0fb/src/parts/pintable.cpp) to model the table-name search, folder-name fallback and embedded default. Check the build's actual locator rules and case behavior. Only inspect configured roots. Missing host search paths, unreadable candidates or unresolved collisions must be visible. Never claim a private cabinet selection from an isolated CI checkout.
@@ -93,7 +108,7 @@ Use inventory, compatibility, deep, integrity and release modes with bounded con
 
 ## First implementation sequence
 
-1. GT-01–03 and CI-01–04. Add clean initialization, receipt checks and deployment identities with sidecar regressions.
-2. GT-04–07 and CI-05–08. Publish preservation evidence, target matrix, schema and a small upstream-backed rule set.
+1. GT-01–03 and CI-01–04. Initialization, build receipt checks and separate deployment evidence are implemented in MCP. Generated regressions cover sidecar drift.
+2. GT-04–07 and CI-05–08. Extend preservation evidence and cross-repository rehearsals, publish the target matrix, and add a small upstream-backed rule set.
 3. GT-15–19 and CI-14. Add a headless base/candidate comparison using the generated example and a separate authorized 108x fixture. Establish report behavior before enforcing it.
 4. Expand CI-09–13 and CI-22–24 alongside editor import and collaboration. Schedule CI-15–21 independently of required builds. Keep runtime control deferred under R26.

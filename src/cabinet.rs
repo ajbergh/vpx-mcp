@@ -70,6 +70,8 @@ pub struct Installation {
 pub struct Report {
     pub schema_version: u32,
     pub source: Fingerprint,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effective_script: Option<crate::script_sources::SelectedScript>,
     pub requirements: Vec<Requirement>,
     pub uncertain_evidence: Vec<UncertainEvidence>,
     pub installations: Vec<Installation>,
@@ -157,15 +159,39 @@ fn installation(id: &str, root: &Path, requirements: &[Requirement]) -> Result<I
 }
 
 pub fn audit(path: &Path) -> Result<Report> {
-    let root_a = configured_root("VPX_CABINET_INSTALL_A_ROOT")?;
-    let root_b = configured_root("VPX_CABINET_INSTALL_B_ROOT")?;
-    audit_with_roots(path, root_a.as_deref(), root_b.as_deref())
+    audit_selected(path, None)
 }
 
+pub fn audit_selected(
+    path: &Path,
+    script: Option<(String, crate::script_sources::SelectedScript, Fingerprint)>,
+) -> Result<Report> {
+    let root_a = configured_root("VPX_CABINET_INSTALL_A_ROOT")?;
+    let root_b = configured_root("VPX_CABINET_INSTALL_B_ROOT")?;
+    audit_script(path, root_a.as_deref(), root_b.as_deref(), script)
+}
+
+#[cfg(test)]
 fn audit_with_roots(path: &Path, root_a: Option<&Path>, root_b: Option<&Path>) -> Result<Report> {
+    audit_script(path, root_a, root_b, None)
+}
+
+fn audit_script(
+    path: &Path,
+    root_a: Option<&Path>,
+    root_b: Option<&Path>,
+    effective: Option<(String, crate::script_sources::SelectedScript, Fingerprint)>,
+) -> Result<Report> {
     let source = change_plan::fingerprint(path)?;
-    let mut file = vpx::open(path).context("Cannot open VPX table")?;
-    let script = file.read_gamedata()?.code.string;
+    let (script, effective_script) = if let Some((script, identity, expected)) = effective {
+        if source != expected {
+            bail!("Table changed after effective script resolution");
+        }
+        (script, Some(identity))
+    } else {
+        let mut file = vpx::open(path).context("Cannot open VPX table")?;
+        (file.read_gamedata()?.code.string, None)
+    };
     let mut by_component = BTreeMap::<String, Evidence>::new();
     let mut uncertain_evidence = Vec::new();
     script_analysis::visit_links(&script, |line, _, link| {
@@ -191,15 +217,14 @@ fn audit_with_roots(path: &Path, root_a: Option<&Path>, root_b: Option<&Path>) -
         } else if matches!(
             category,
             "com_activation" | "com_or_file_binding" | "external_script_hint" | "dynamic_code"
-        ) {
-            if uncertain_evidence.len() < 200 {
-                uncertain_evidence.push(UncertainEvidence {
-                    category: category.into(),
-                    line,
-                    api: bounded(api),
-                    literal: literal.map(bounded),
-                });
-            }
+        ) && uncertain_evidence.len() < 200
+        {
+            uncertain_evidence.push(UncertainEvidence {
+                category: category.into(),
+                line,
+                api: bounded(api),
+                literal: literal.map(bounded),
+            });
         }
     })?;
     let requirements: Vec<_> = by_component
@@ -213,10 +238,10 @@ fn audit_with_roots(path: &Path, root_a: Option<&Path>, root_b: Option<&Path>) -
         .collect();
     let mut installations = Vec::new();
     if let Some(root) = root_a {
-        installations.push(installation("installation_a", &root, &requirements)?);
+        installations.push(installation("installation_a", root, &requirements)?);
     }
     if let Some(root) = root_b {
-        installations.push(installation("installation_b", &root, &requirements)?);
+        installations.push(installation("installation_b", root, &requirements)?);
     }
     if change_plan::fingerprint(path)? != source {
         bail!("Table changed during cabinet dependency audit");
@@ -229,6 +254,7 @@ fn audit_with_roots(path: &Path, root_a: Option<&Path>, root_b: Option<&Path>) -
     Ok(Report {
         schema_version: 1,
         source,
+        effective_script,
         requirements,
         uncertain_evidence,
         installations,

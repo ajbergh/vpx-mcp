@@ -43,9 +43,13 @@ The independent batch path may compose fixed-width numeric patches and append-on
 Install stable Rust, Python 3 (CI uses 3.12) and the pinned VPXTool described in [Getting started](GETTING_STARTED.md). From the repository root:
 
 ```sh
+cargo fmt --all -- --check
+cargo check --locked
 cargo test --locked
+cargo clippy --locked --all-targets
 cargo build --release --locked
-python -m unittest discover -s tests -p test_regression.py
+python -m unittest discover -s tests -p 'test_*.py'
+actionlint -color -shellcheck= -pyflakes=
 python tests/smoke.py --server target/release/vpx-mcp --vpxtool /absolute/path/to/vpxtool
 ```
 
@@ -57,9 +61,15 @@ The [CI workflow](../.github/workflows/ci.yml) currently runs harness unit tests
 
 The smoke suite creates generated minimal tables/media, exercises typed tools, traversal/refusal, read-only fingerprints, asset and scene-analysis report shapes, approval/application, source backups and restoration. Do not substitute production or commercial tables in CI.
 
+The companion integration smoke copies the pinned public starter and generated example into isolated temporary projects. It checks the Python pipelines, rejects their receipts under the MCP verification contract, then builds the same source with MCP and checks drift. To run it with local companion checkouts, provide `--template` and `--example` alongside the release binary and pinned VPXTool paths.
+
+```powershell
+python tests/project_pipeline_smoke.py --server target/release/vpx-mcp.exe --vpxtool $env:VPXTOOL_PATH --template ../vpx-table-template --example ../vpx-example-table
+```
+
 Run `target/release/vpx-mcp.exe --doctor` (Windows) or `target/release/vpx-mcp --doctor` to check the required startup configuration before connecting a client. It emits stable JSON codes without reporting filesystem paths; `ready_for_server` summarizes required configuration, while `source_writes_ready` separately reflects optional backup/write configuration. It probes only the fixed VPXTool version command and never opens a table or launches Visual Pinball.
 
-Project smoke coverage uses generated TOML manifests to verify schema validation, root-relative paths, invalid-manifest reporting, and project-profile discovery. It does not require licensed tables or VPXTool extraction.
+Project smoke exercises the release MCP server against generated VPX tables and the pinned VPXTool. It covers project discovery, absent-source initialization, first extraction, no-clobber refusal, assembly and revalidation, malformed or modified source, receipt and output drift, and player-specific deployment drift without rebuilding. Rust tests additionally drop a prepared build before publication and verify rejection of source changes between staging and publication. The Unix-only link and collision fixture uses a case-sensitive temporary filesystem. All tests use generated tables and inert script text.
 
 ## Local real-table inspection regression
 
