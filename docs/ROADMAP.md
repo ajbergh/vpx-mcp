@@ -2,7 +2,7 @@
 
 ## Release plan through 1.0
 
-**Current milestone:** GT-01–04 and CI-01–04 are implemented in MCP. Generated fixtures cover stale artifacts, project round trips, player lookup and deployment drift. GT-05–06 add generated regressions, broad Python discovery and pinned companion pipeline rehearsals. Next, publish GT-07 and CI-06 evidence across layouts and player builds, and define the CI-05 rule schema. [Pipeline scope](GITHUB_PIPELINE.md#project-integrity-and-deployment) · [Compatibility scope](COMPATIBILITY.md#implemented-script-resolution)
+**Current milestone:** GT-01–06 and CI-01–04 are implemented in MCP. The focused GT-07/CI-05/CI-06 increment adds a sanitized executable evidence report, strict versioned manual-only compatibility rules, and a tested matrix that separates player build/platform from saved layout. Final locked validation and hosted PR checks are tracked below. [Compatibility matrix](COMPATIBILITY_MATRIX.md) · [Compatibility evidence](COMPATIBILITY_EVIDENCE.json) · [Pipeline scope](GITHUB_PIPELINE.md#project-integrity-and-deployment)
 
 Close the outstanding Table Engineering evidence and release gates below before making a 1.0 decision. R26 remains deferred until a supported OS-level isolation boundary and resource/cleanup controls are available and verified; the current local process wrapper is not sufficient to safely execute table code.
 
@@ -24,7 +24,7 @@ See the [table engineering plan](TABLE_ENGINEERING.md) for proposed tool contrac
 
 ## Compatibility delivery track
 
-The [VPXCompat adaptation plan](COMPATIBILITY.md) owns the CI-01–24 acceptance criteria. These are future engineering tasks. The [GitHub pipeline](GITHUB_PIPELINE.md) owns their integration. Prior R-series completion statuses apply only to their original scope.
+The [VPXCompat adaptation plan](COMPATIBILITY.md) owns the CI-01–24 acceptance criteria. CI-01–06 now have implementation and generated evidence; CI-07–24 remain future engineering tasks. The [GitHub pipeline](GITHUB_PIPELINE.md) owns their integration. Prior R-series completion statuses apply only to their original scope.
 
 | Target window | Work | Exit evidence |
 | --- | --- | --- |
@@ -33,6 +33,24 @@ The [VPXCompat adaptation plan](COMPATIBILITY.md) owns the CI-01–24 acceptance
 | 0.4–0.8 | GT-22–34 with CI-09–13 and CI-22–24 | Domain audits, cross-repository fixtures, targeted playtests and reviewed copy remediation. |
 | Independent, optional | CI-15–21 | Private incremental catalog, VPS and community script matching, read-only archives and sanitized exports. Core builds remain offline-capable. |
 | 0.9 / 1.0 | Compatibility evidence and R26 review | Publish supported targets, regression coverage, unresolved cases and manual results. Keep runtime isolation a separate decision. |
+
+### GT-07 / CI-05–06 implementation evidence
+
+The tested source revision is `17c87492192a4135c5b4f650e40d1eca3c8071b7`.
+Its release executable advertised `0.1.0-beta.1`; the compatibility report
+records its SHA-256 and exact 132-tool runtime inventory so matching beta
+version strings cannot conceal different builds. The report also binds the
+VPXTool 0.40.6 executable digest, Windows x64 platform, generated 1072/1080
+structural results, and companion revisions. Locked Rust validation passed
+(208 tests, 3 ignored), Python discovery passed (12 tests), actionlint passed,
+and release plus companion smoke passed. The explicit 2051 and 7328 profiles
+were exercised statically on generated 1072; player execution/gameplay was not
+run. The Windows hosted workflow passed on PR #14 head `e635e423d15eca7a01b0e6b32aece93ec87ba23a`
+([run 50530536243](https://github.com/ajbergh/vpx-mcp/actions/runs/50530536243)).
+The PR remains open for review. See
+[COMPATIBILITY_EVIDENCE.json](COMPATIBILITY_EVIDENCE.json) and the
+[coverage boundaries](COMPATIBILITY_MATRIX.md); check the PR for subsequent
+documentation-only head checks.
 
 ## Implementation queue
 

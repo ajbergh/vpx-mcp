@@ -19,6 +19,8 @@ Follow the [compatibility engineering plan](COMPATIBILITY.md) and [pipeline acce
 
 Test the same candidate in two environments, one with a folder override and one without. The binary fingerprint must match, deployment evidence must differ, and analysis must identify the bytes used. Rehearse an inaccessible search root, different case, a table rename and a rule disabled on one side. No skipped comparison may be labeled resolved.
 
+CI-05 now provides a strict data-only rule catalog and reviewed source schema, validated at startup and in Rust tests. Its detector registry is empty: rules are manual regression prompts until CI-07–08 implement and register detectors. The [coverage matrix](COMPATIBILITY_MATRIX.md) keeps explicit player profiles separate from saved VPX formats.
+
 ## What success looks like
 
 A maintainer receives physics, lighting and DOF contributions based on the same table. They can inspect each contribution, separate accidental editor changes, resolve conflicts, assemble one candidate, review validation evidence and give testers a reproducible build. The AI client can then prepare a PR using its own Git integration. Unsupported changes stay visible for manual review.

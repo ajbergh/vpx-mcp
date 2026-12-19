@@ -64,7 +64,7 @@ In a Windows fixture rehearsal, VPXTool 0.40.6 added the empty tag list to a gen
 
 ## Compatibility integration
 
-Use the [compatibility plan](COMPATIBILITY.md) for the authorized VPXCompat refactor. The GT backlog remains authoritative for the contributor workflow. The compatibility IDs define testable analysis behavior.
+Use the [compatibility plan](COMPATIBILITY.md) for the authorized VPXCompat refactor. The GT backlog remains authoritative for the contributor workflow. The compatibility IDs define testable analysis behavior. GT-07 and CI-05–06 publish [sanitized executable evidence](COMPATIBILITY_EVIDENCE.json), a tested [player/build/platform and saved-layout matrix](COMPATIBILITY_MATRIX.md), and a strict data-only rule catalog. Rules do not execute code or claim detector coverage.
 
 | Pipeline step | Inputs | Evidence |
 | --- | --- | --- |
@@ -89,7 +89,7 @@ P0 items establish the core workflow. P1 items broaden contribution or distribut
 | GT-04 | P0 | Classify exact, verified normalization, metadata, semantic, asset, loss and unknown differences. Cover repeated assembly and unknown records. |
 | GT-05 | P0 | Generate clean build fixtures, repeat from a fresh checkout, test cancellation, drift and failure cleanup. |
 | GT-06 | P0 | Discover all applicable Python suites, run locked Rust tests, release protocol smoke and scaffold integration checks. |
-| GT-07 | P0 | Publish tested MCP revision, tool inventory, VPXTool pin, editor build, layout and platform matrix. Separate beta builds by revision. |
+| GT-07 | P0 | Implemented — publish tested MCP revision and executable digest, actual tool inventory, VPXTool version/digest, Windows platform and generated-layout results. Player execution remains unclaimed. |
 
 Exit when broken source and stale candidates cannot satisfy required checks.
 
@@ -160,7 +160,7 @@ Exit when physics, lighting and script contributions produce one tested release 
 ## Suggested MCP increments
 
 1. Initialization, build provenance, stale detection and deployment evidence exist in MCP (GT-01–03, CI-01–04). Generated negative fixtures and broad test discovery cover the local GT-05–06 increment.
-2. Preservation classification and compatibility evidence (GT-04, GT-07).
+2. Preservation classification and compatibility evidence (GT-04, GT-07, CI-05–06). The compatibility rules remain manual-only until CI-07–08 add registered detectors.
 3. Headless build verification, diff and reporting contracts (GT-15–19).
 4. Fingerprinted editor copies, selective import and portable export (GT-22–27).
 5. End-to-end collaboration tests against pinned template and example revisions (GT-28–34).
@@ -176,4 +176,4 @@ Work on the starter and reference repositories can proceed alongside these incre
 
 Both committed workflows passed local actionlint. Separate negative tests with the same pipeline script rejected missing source during build, an existing extraction directory, an existing build, valid JSON with changed bytes and invalid game data. Repeated local assemblies yielded different output hashes. Investigate serialization variability under GT-04 before claiming byte reproducibility. A receipt identifies an individual build only.
 
-The standalone scripts assume fixed source/build paths, a hard-link capable filesystem and the pinned tool. The MCP Windows job rehearses both pinned companion revisions. Companion release-archive verification and branch policy still need separate evidence. GT-07 extends the evidence matrix before a baseline-versus-candidate PR report.
+The standalone scripts assume fixed source/build paths, a hard-link capable filesystem and the pinned tool. The MCP Windows job rehearses both pinned companion revisions. Companion release-archive verification and branch policy still need separate evidence. GT-07 evidence is tied to the exact tested source revision and release executable digest; CI-06 does not infer a player's compatibility from saved file layout.
