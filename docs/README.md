@@ -15,6 +15,9 @@ This documentation describes the current implementation on main, including the t
 | Check exact field and format support | [Capabilities](CAPABILITIES.md) |
 | Find an MCP tool by name | [Tool reference](TOOL_REFERENCE.md) |
 | Develop, test or contribute | [Development](DEVELOPMENT.md) |
+| Plan table repository automation | [GitHub pipeline](GITHUB_PIPELINE.md) |
+| Review the VPXCompat adaptation and rule design | [Compatibility engineering](COMPATIBILITY.md) |
+| Review project and authoring architecture | [Table engineering](TABLE_ENGINEERING.md) |
 | See what is next | [Roadmap](ROADMAP.md) |
 
 Read the [security policy](../SECURITY.md) before enabling writes. All examples assume local trusted VPX copies, not production tables. The server never runs the game or embedded script.

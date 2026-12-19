@@ -4,6 +4,21 @@
 
 **Status: implementation in progress.** Profiles, project/review workflows, selected authoring operations, and initial asset/performance/timer/visual/cabinet audits are implemented. The broader proposal and release gates below remain active; check the running server's `tools/list` before calling any tool. Prefer extending a compatible operation over adding a redundant tool.
 
+## Compatibility architecture
+
+Follow the [compatibility engineering plan](COMPATIBILITY.md) and [pipeline acceptance matrix](GITHUB_PIPELINE.md). Port selected upstream behavior into small typed Rust services. The following boundaries are proposed.
+
+| Layer | Integration and invariant |
+| --- | --- |
+| Workspace and project | Resolve read-only script candidates within allowed roots. Bind a deployment snapshot to an immutable build receipt. A physical file hash alone cannot identify selected code. |
+| Script, reference and cabinet analysis | Pass a common resolved script snapshot to each analyzer. Preserve embedded-only defaults and label the bytes analyzed. Report incomplete host coverage explicitly. |
+| Native comparison and domain audits | Feed existing stored settings, geometry, sound and script evidence into versioned detectors. Reuse established pagination and unsupported-layout rules. |
+| Report and automation | Use one result model for MCP, headless checks and sanitized Markdown. Stable rule IDs and subject identity drive diffs. Record separate rule and detector versions. |
+| Change plans and recovery | A finding confers no write permission. Recheck table and selected-script identities before publishing a reviewed copy. Verify the post-edit selection and retain recovery evidence. |
+| Optional catalog | Persist local revision history outside the project. Keep SQLite and external data sources off the critical path for builds. |
+
+Test the same candidate in two environments, one with a folder override and one without. The binary fingerprint must match, deployment evidence must differ, and analysis must identify the bytes used. Rehearse an inaccessible search root, different case, a table rename and a rule disabled on one side. No skipped comparison may be labeled resolved.
+
 ## What success looks like
 
 A maintainer receives physics, lighting and DOF contributions based on the same table. They can inspect each contribution, separate accidental editor changes, resolve conflicts, assemble one candidate, review validation evidence and give testers a reproducible build. The AI client can then prepare a PR using its own Git integration. Unsupported changes stay visible for manual review.
@@ -275,6 +290,8 @@ Evaluate an optional isolated local companion. Require explicit selection of a t
 Collect startup results, script errors, screenshots, available event traces, FPS, frame time and CPU/GPU/memory readings where supported. Compare repeated runs with matching host, settings and test conditions. Mark unavailable metrics explicitly. Test timeout, forced cleanup, failed initialization and successful launch. A launch smoke test cannot certify gameplay.
 
 ## 1.0 — release decision
+
+- [ ] Publish target-specific script resolution and compatibility evidence with pinned rules, regression fixtures, explicit gaps and reproducible deployment records.
 
 - [ ] Record results for at least 25 authorized representative tables, including known exclusions and supported layouts.
 - [ ] Pass every supported mutation preservation regression and demonstrate recovery after injected failures.

@@ -1,0 +1,99 @@
+# VPX compatibility engineering plan
+
+[Engineering roadmap](ROADMAP.md) · [GitHub pipeline](GITHUB_PIPELINE.md) · [Table engineering](TABLE_ENGINEERING.md)
+
+**Decision, 19 December 2026.** Build compatibility analysis into the Rust server. Preserve the GT-01–34 delivery sequence and R09–26 safety requirements. CI-01–24 below are compatibility work IDs. All are planned. A workflow run alone does not complete an item.
+
+## Origin and scope
+
+The project maintainer reports receiving permission from the owner of [rrzz/vpxcompat](https://github.com/rrzz/vpxcompat) to refactor the capabilities needed for this project. Base the first port on [ebb5bde](https://github.com/rrzz/vpxcompat/tree/ebb5bde5a8a026a43ce97461bb618e6190c59c45). Preserve attribution and applicable notices. Record upstream file, revision, adapted behavior, deliberate differences and fixture evidence in each port PR. This records project-specific permission. It does not assign a new upstream license or establish redistribution rights for third-party data, scripts, artwork or tables.
+
+Use Go as an optional development reference on synthetic or authorized inputs. Keep production independent of Go, external scanners, live network access and any specific table generator. Compare structured results after removing paths, ordering and volatile metadata. Explain mismatches against pinned player sources. Do not import a private library index or publish table content as test data.
+
+| Reference at the reviewed revision | Rust responsibility | Deliberate adaptation |
+| --- | --- | --- |
+| [main.go](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/main.go) | Discovery, sidecars, scan policy, caching | Keep existing authorized inspection available. Report unsupported coverage explicitly for older/newer layouts and conversion markers. |
+| [script.go](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/script.go) | Script identity, static evidence and reviewed matching | Reuse existing parsers and edit plans. Keep raw bytes distinct from decoded display text. |
+| [delta.go](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/delta.go) and [issues.go](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/issues.go) | Version deltas and upstream issue detectors | Separate detector, evidence, target applicability, severity and suggested manual test. |
+| [Catalog design](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/catalog/README.md) | Local revision history, rule links and optional snapshots | Keep local paths private. Export only reviewed, allowlisted fields. |
+
+## Delivery and acceptance
+
+P0 establishes trustworthy deployment and PR evidence. P1 expands analysis and reviewed remediation. P2 is optional library scale work. Each completed row needs a commit, positive and negative tests, coverage limits and a sanitized report or workflow link.
+
+### A. Script identity and version foundations
+
+| ID | Priority | Acceptance test |
+| --- | --- | --- |
+| CI-01 | P0 | Inventory embedded bytes and eligible external VBS files, including same-stem and folder-name variants. Hash exact bytes. Test empty, mixed-ending, non-UTF-8 and inaccessible inputs. |
+| CI-02 | P0 | Resolve against explicit player build, platform and ordered search policy. Return selection trace, scope and unresolved ambiguity. Test each precedence combination and missing environment. |
+| CI-03 | P0 | Detect shadowed edits, case collisions, stale overrides and a shared folder script affecting multiple variants. Report identical bytes and different origins separately. |
+| CI-04 | P0 | Bind the deployment profile and selected script to GT-02/03 evidence. A sidecar-only edit or removal must invalidate deployment evidence even if table bytes stay identical. |
+| CI-05 | P0 | Define a versioned rule schema with stable IDs, reviewed sources, build ranges, confidence, detector IDs, prerequisites and playtests. Reject duplicate IDs, unknown detectors and invalid ranges. |
+| CI-06 | P0 | Publish a tested player/build/platform and file-layout matrix. Distinguish 1072, 1080–1089 and newer layouts. Never infer a player build from the file version. |
+
+### B. Version-aware analysis
+
+| ID | Priority | Acceptance test |
+| --- | --- | --- |
+| CI-07 | P0 | Compare 10.8.0 build 2051 with 10.9 Beta 2 build 7328 as a historical pair. Test a later build independently. Include unknown targets and disabled passes. |
+| CI-08 | P0 | Link static candidates to upstream issues and fixes. Test affected, fixed and unknown build boundaries. Keep resolved issues as regression prompts. |
+| CI-09 | P1 | Correlate WAV headers, channel routing, compressed overlap, retriggers and literal event calls. Distinguish possible overlap from observed playback. Flag dynamic names and external audio gaps. |
+| CI-10 | P1 | Check script APIs, includes, saved settings, nudge, COM/plugin assumptions and input conflicts against the selected script. Test comments, dynamic includes and missing host evidence. |
+| CI-11 | P1 | Detect candidate crossing wall edges, camera and display capture changes. Report object and points. Test valid neighboring edges and unsupported curved geometry. |
+| CI-12 | P1 | Separate gate clearance, kicker surface, short timers, ball constants and VPW tuning from required migration fixes. Preserve intentional nonstandard physics. |
+| CI-13 | P1 | Generate targeted manual tests with expected behavior, exact candidate identity and setup. Keep execution outside routine CI. |
+| CI-14 | P0 | Produce deterministic JSON and Markdown comparing base and candidate under identical rules. Test new, existing, resolved and unassessed findings. Feed GT-18/19. |
+
+### C. Local library intelligence
+
+| ID | Priority | Acceptance test |
+| --- | --- | --- |
+| CI-15 | P1 | Opt-in SQLite index outside projects, schema migrations and bounded reads. Test rebuild after interruption and deletion of local metadata. |
+| CI-16 | P1 | Track exact binary, semantic coverage, embedded script, effective script and project revisions separately. Equal scripts must not collapse different tables. |
+| CI-17 | P1 | Incremental scans invalidate on script selection, mode, profile, rules or snapshot changes. Verify uncached integrity, editing and release paths. |
+| CI-18 | P1 | Match optional local [VPS snapshots](https://virtualpinballspreadsheet.github.io/) by title, maker and year. Record digest, ambiguity and maintainer confirmation. Never infer release identity or rights from a title. |
+| CI-19 | P1 | Use a pinned local [community script catalog](https://github.com/jsm174/vpx-standalone-scripts) for exact original/replacement hashes. Refuse stale or ambiguous matches. Never fetch or execute scripts automatically. |
+| CI-20 | P2 | Read-only ZIP member and companion discovery. Limit member count, total expanded bytes, ratios, nesting and time. Reject unsafe paths and ambiguous duplicates. |
+
+### D. Community workflow
+
+| ID | Priority | Acceptance test |
+| --- | --- | --- |
+| CI-21 | P2 | Export sanitized JSONL with explicit approval. Reject private paths, raw script content, unexpected fields and broken record links on import. |
+| CI-22 | P1 | Review declarative rules in this repository with source citations, maintainer ownership, versioning and positive/negative fixtures. No executable expressions. Revisit a separate rules repo only after schema stability. |
+| CI-23 | P1 | Pin all three repository revisions. Rehearse a newly introduced finding, an unchanged historical issue, a true resolution and lost coverage across clean builds. |
+| CI-24 | P1 | Offer evidence-linked remediation through existing typed previews and change sets. Revalidate the base and effective script immediately before publishing a new copy. Verify the result and recovery path. |
+
+## Engineering contracts
+
+### Resolve before analyzing
+
+Use [the pinned player source](https://github.com/vpinball/vpinball/blob/v10.9.0-7328-01908a0fb/src/parts/pintable.cpp) to model the table-name search, folder-name fallback and embedded default. Check the build's actual locator rules and case behavior. Only inspect configured roots. Missing host search paths, unreadable candidates or unresolved collisions must be visible. Never claim a private cabinet selection from an isolated CI checkout.
+
+Preserve embedded defaults for existing callers. Introduce explicit inventory and resolution requests, then an optional effective selector for read-only analysis. Reuse the same resolution result for ROM, dependency, cabinet, diagnostics and comparison reports. Never redirect existing writes to external files. A shadowed embedded edit requires a warning and separate review.
+
+Keep the build receipt immutable. Link a separate deployment record to its digest and candidate SHA-256. Record schema, profile ID, player build, platform, search policy digest, ordered root aliases, selected origin, exact embedded and effective hashes, candidate inventory digest, coverage and reasons. Record missing inputs distinctly from empty files. Recompute before approval. A changed external script can stale deployment evidence while the source build remains valid. Never include absolute paths in public reports.
+
+### Rule evaluation and PR policy
+
+Start with [DIP state](https://github.com/vpinball/vpinball/issues/4586), [wall geometry](https://github.com/vpinball/vpinball/issues/4634) and [audio overlap](https://github.com/vpinball/vpinball/issues/4687). Check original reports, fixes and actual inclusion in target builds before enabling rules. A closed issue alone cannot establish a fixed build. Manual tests use disposable settings and NVRAM.
+
+1. Pin the same trusted rules, target, scan mode and dependency snapshots for both revisions. Record all digests and schema versions. Run proposed rule changes separately against fixtures.
+2. Use stable rule ID, target, domain and unique subject identity for matching. Keep changing line numbers and values in evidence. Treat renames and ambiguous identities as unassessed until reconciled.
+3. Distinguish evaluated, unsupported, skipped, incomplete and error per check. A missing pass or a truncated page cannot clear a finding. On partial failure retain usable evidence and signal incomplete coverage.
+4. Start advisory. After fixture review block new confirmed policy violations and missing mandatory coverage. Keep historical findings visible. Warnings, optional tuning and manual tests remain separate from hard failures. Any exception needs owner, reason, scope and expiry.
+5. Render a concise Markdown summary and versioned JSON with counts, examples, references, coverage, recommended tests and artifact hashes. Optional HTML can render the same sanitized report. Static results never certify gameplay.
+
+### Implementation boundaries
+
+Use typed Rust services behind MCP and the GT-15 headless entry point. Candidate names include vpx_list_script_sources, vpx_resolve_active_script, vpx_analyze_compatibility, vpx_compare_player_versions and vpx_generate_playtest_plan. Extend existing audit and comparison views when practical. Keep tool visibility distinct from write permissions. Do not ship arbitrary rule code.
+
+Use inventory, compatibility, deep, integrity and release modes with bounded concurrency and explicit coverage. Cache is a local convenience. Re-read exact inputs for verification and writes. Prefer copy-only previews for line endings, approved script replacements, lighting and geometry corrections. Never silently tune VPW settings, change player format, rewrite cabinet settings or package restricted material.
+
+## First implementation sequence
+
+1. GT-01–03 and CI-01–04. Add clean initialization, receipt checks and deployment identities with sidecar regressions.
+2. GT-04–07 and CI-05–08. Publish preservation evidence, target matrix, schema and a small upstream-backed rule set.
+3. GT-15–19 and CI-14. Add a headless base/candidate comparison using the generated example and a separate authorized 108x fixture. Establish report behavior before enforcing it.
+4. Expand CI-09–13 and CI-22–24 alongside editor import and collaboration. Schedule CI-15–21 independently of required builds. Keep runtime control deferred under R26.
