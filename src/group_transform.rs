@@ -1,8 +1,8 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use rmcp::schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use vpin::vpx::gameitem::{dragpoint::DragPoint, GameItemEnum};
+use vpin::vpx::gameitem::{GameItemEnum, dragpoint::DragPoint};
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -97,7 +97,10 @@ pub fn plan(path: &Path, relative: &str, edit: &Edit) -> Result<crate::sequence_
             expected_reference_name,
             ..
         } => {
-            if selection.iter().any(|selected| selected.index == *reference_index) {
+            if selection
+                .iter()
+                .any(|selected| selected.index == *reference_index)
+            {
                 bail!("Alignment reference must be separate from the items being aligned");
             }
             let reference = items
@@ -139,6 +142,46 @@ pub fn plan(path: &Path, relative: &str, edit: &Edit) -> Result<crate::sequence_
         if item.part_group_name().is_some_and(|name| !name.is_empty()) {
             bail!("Part-group members must be handled through a group-aware selection");
         }
+        if let Some((x, y, property_x, property_y)) = object_center(item) {
+            let Transform::Translate { delta_x, delta_y } = &edit.transform else {
+                bail!(
+                    "Primitive and hit-target center transforms currently support translation only"
+                );
+            };
+            if !delta_x.is_finite() || !delta_y.is_finite() {
+                bail!("Translation deltas must be finite");
+            }
+            let proposed_x = (x as f64 + *delta_x as f64) as f32;
+            let proposed_y = (y as f64 + *delta_y as f64) as f32;
+            if !proposed_x.is_finite()
+                || !proposed_y.is_finite()
+                || !(MIN_COORDINATE..=MAX_COORDINATE).contains(&proposed_x)
+                || !(MIN_COORDINATE..=MAX_COORDINATE).contains(&proposed_y)
+            {
+                bail!("Transformed object center is outside coordinate policy");
+            }
+            let properties = [(property_x, x, proposed_x), (property_y, y, proposed_y)];
+            let updates = properties
+                .into_iter()
+                .filter(|(_, expected, proposed)| expected.to_bits() != proposed.to_bits())
+                .collect::<Vec<_>>();
+            if steps.len() + updates.len() > crate::sequence_plan::MAX_STEPS {
+                bail!("Group transform exceeds the authoring-sequence step limit");
+            }
+            for (property, expected_value, new_value) in updates {
+                steps.push(crate::sequence_plan::Step::ObjectProperty(
+                    crate::property_plan::Edit {
+                        expected_source_sha256: source.sha256.clone(),
+                        index: selected.index,
+                        expected_name: selected.expected_name.clone(),
+                        property,
+                        expected_value,
+                        new_value,
+                    },
+                ));
+            }
+            continue;
+        }
         let points = transform_points(item, edit.transform.clone(), alignment_reference)?;
         let changes = points
             .into_iter()
@@ -174,6 +217,32 @@ pub fn plan(path: &Path, relative: &str, edit: &Edit) -> Result<crate::sequence_
     crate::sequence_plan::plan(path, relative, &sequence)
 }
 
+fn object_center(
+    item: &GameItemEnum,
+) -> Option<(
+    f32,
+    f32,
+    crate::property_plan::Property,
+    crate::property_plan::Property,
+)> {
+    use crate::property_plan::Property;
+    match item {
+        GameItemEnum::Primitive(value) => Some((
+            value.position.x,
+            value.position.y,
+            Property::PrimitivePositionX,
+            Property::PrimitivePositionY,
+        )),
+        GameItemEnum::HitTarget(value) => Some((
+            value.position.x,
+            value.position.y,
+            Property::HitTargetPositionX,
+            Property::HitTargetPositionY,
+        )),
+        _ => None,
+    }
+}
+
 fn transform_points(
     item: &GameItemEnum,
     transform: Transform,
@@ -194,9 +263,9 @@ fn transform_points(
             reference_index: _,
             expected_reference_name: _,
         } => {
-            let reference = control_points(alignment_reference.context(
-                "Alignment requires a separate reference item",
-            )?)?;
+            let reference = control_points(
+                alignment_reference.context("Alignment requires a separate reference item")?,
+            )?;
             if reference.is_empty() || reference.len() > 128 {
                 bail!("Alignment reference geometry point count is outside policy");
             }
@@ -224,7 +293,10 @@ fn transform_points(
                     if !delta_x.is_finite() || !delta_y.is_finite() {
                         bail!("Translation deltas must be finite");
                     }
-                    (point.x as f64 + delta_x as f64, point.y as f64 + delta_y as f64)
+                    (
+                        point.x as f64 + delta_x as f64,
+                        point.y as f64 + delta_y as f64,
+                    )
                 }
                 Transform::Rotate {
                     pivot_x,
@@ -264,15 +336,11 @@ fn transform_points(
                         bail!("Scale factors or pivot are outside policy");
                     }
                     (
-                        pivot_x as f64
-                            + (point.x as f64 - pivot_x as f64) * factor_x as f64,
-                        pivot_y as f64
-                            + (point.y as f64 - pivot_y as f64) * factor_y as f64,
+                        pivot_x as f64 + (point.x as f64 - pivot_x as f64) * factor_x as f64,
+                        pivot_y as f64 + (point.y as f64 - pivot_y as f64) * factor_y as f64,
                     )
                 }
-                Transform::Align { .. } => {
-                    (point.x as f64 + align_x, point.y as f64 + align_y)
-                }
+                Transform::Align { .. } => (point.x as f64 + align_x, point.y as f64 + align_y),
             };
             let proposed = crate::geometry_edit::Value {
                 x: x as f32,
@@ -301,11 +369,7 @@ fn control_points(item: &GameItemEnum) -> Result<&[DragPoint]> {
     })
 }
 
-fn alignment_value(
-    points: &[DragPoint],
-    axis: AlignmentAxis,
-    edge: AlignmentEdge,
-) -> Result<f64> {
+fn alignment_value(points: &[DragPoint], axis: AlignmentAxis, edge: AlignmentEdge) -> Result<f64> {
     let mut values = points.iter().map(|point| match axis {
         AlignmentAxis::X => point.x,
         AlignmentAxis::Y => point.y,
@@ -338,6 +402,7 @@ fn same_value(left: crate::geometry_edit::Value, right: crate::geometry_edit::Va
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use vpin::vpx::gameitem::{hittarget::HitTarget, primitive::Primitive};
 
     fn wall(name: &str, offset_x: f32) -> GameItemEnum {
         let points = [(10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 20.0)]
@@ -415,7 +480,7 @@ mod tests {
     }
 
     #[test]
-    fn rotation_and_scaling_use_a_shared_pivot() -> Result<()> {
+    fn rotation_scaling_and_reflection_use_a_shared_pivot() -> Result<()> {
         let item = wall("Geometry", 0.0);
         let rotated = transform_points(
             &item,
@@ -441,6 +506,160 @@ mod tests {
             None,
         )?;
         assert_eq!((scaled[0].1.x, scaled[0].1.y), (20.0, 5.0));
+
+        let reflected = transform_points(
+            &item,
+            Transform::Scale {
+                pivot_x: 15.0,
+                pivot_y: 15.0,
+                factor_x: -1.0,
+                factor_y: 1.0,
+            },
+            None,
+        )?;
+        assert_eq!((reflected[0].1.x, reflected[0].1.y), (20.0, 10.0));
+        assert_eq!(reflected[0].1.z, reflected[0].0.z);
+        assert_eq!(reflected[0].1.smooth, reflected[0].0.smooth);
+        Ok(())
+    }
+
+    #[test]
+    fn group_reflection_is_reviewed_and_preserves_the_source() -> Result<()> {
+        let source_root = tempfile::tempdir()?;
+        let output_root = tempfile::tempdir()?;
+        let source_path = source_root.path().join("source.vpx");
+        vpin::vpx::new_minimal_vpx(&source_path)?;
+        let mut table = vpin::vpx::read(&source_path)?;
+        table.add_game_item(wall("First", 0.0));
+        table.add_game_item(wall("Second", 30.0));
+        table.add_game_item(wall("Unchanged", 60.0));
+        vpin::vpx::write(&source_path, &table)?;
+        let source = crate::change_plan::fingerprint(&source_path)?;
+        let edit = Edit {
+            expected_source_sha256: source.sha256.clone(),
+            selection: vec![
+                Selection {
+                    index: 0,
+                    expected_name: "First".into(),
+                },
+                Selection {
+                    index: 1,
+                    expected_name: "Second".into(),
+                },
+            ],
+            transform: Transform::Scale {
+                pivot_x: 60.0,
+                pivot_y: 15.0,
+                factor_x: -1.0,
+                factor_y: 1.0,
+            },
+        };
+        let plan = plan(&source_path, "source.vpx", &edit)?;
+        assert_eq!(plan.edit.steps.len(), 2);
+        assert_eq!(crate::change_plan::fingerprint(&source_path)?, source);
+        crate::sequence_plan::apply(
+            source_root.path(),
+            output_root.path(),
+            None,
+            "reflected.vpx",
+            &plan,
+            |_| Ok(()),
+        )?;
+
+        let output_path = output_root.path().join("reflected.vpx");
+        let mut output = vpin::vpx::open(&output_path)?;
+        let items = output.read_gameitems()?;
+        let (GameItemEnum::Wall(first), GameItemEnum::Wall(second)) = (&items[0], &items[1]) else {
+            bail!("Expected wall items");
+        };
+        assert_eq!(first.drag_points[0].x, 110.0);
+        assert_eq!(second.drag_points[0].x, 80.0);
+        assert_eq!(
+            crate::apply_property::read_item_at(&output_path, 2)?,
+            crate::apply_property::read_item_at(&source_path, 2)?
+        );
+        assert_eq!(crate::change_plan::fingerprint(&source_path)?, source);
+        Ok(())
+    }
+
+    #[test]
+    fn group_translation_updates_primitive_and_hit_target_centers() -> Result<()> {
+        let source_root = tempfile::tempdir()?;
+        let output_root = tempfile::tempdir()?;
+        let source_path = source_root.path().join("source.vpx");
+        vpin::vpx::new_minimal_vpx(&source_path)?;
+        let mut table = vpin::vpx::read(&source_path)?;
+        let mut primitive = Primitive::default();
+        primitive.name = "Primitive".into();
+        primitive.is_locked = false;
+        primitive.position.x = 100.0;
+        primitive.position.y = 200.0;
+        let mut hit_target = HitTarget::default();
+        hit_target.name = "Target".into();
+        hit_target.is_locked = false;
+        hit_target.position.x = 300.0;
+        hit_target.position.y = 400.0;
+        table.add_game_item(GameItemEnum::Primitive(Box::new(primitive)));
+        table.add_game_item(GameItemEnum::HitTarget(hit_target));
+        table.add_game_item(wall("Unchanged", 0.0));
+        vpin::vpx::write(&source_path, &table)?;
+        let source = crate::change_plan::fingerprint(&source_path)?;
+        let edit = Edit {
+            expected_source_sha256: source.sha256.clone(),
+            selection: vec![
+                Selection {
+                    index: 0,
+                    expected_name: "Primitive".into(),
+                },
+                Selection {
+                    index: 1,
+                    expected_name: "Target".into(),
+                },
+            ],
+            transform: Transform::Translate {
+                delta_x: 25.0,
+                delta_y: -15.0,
+            },
+        };
+        let sequence = plan(&source_path, "source.vpx", &edit)?;
+        assert_eq!(sequence.edit.steps.len(), 4);
+        assert_eq!(crate::change_plan::fingerprint(&source_path)?, source);
+        crate::sequence_plan::apply(
+            source_root.path(),
+            output_root.path(),
+            None,
+            "translated.vpx",
+            &sequence,
+            |_| Ok(()),
+        )?;
+
+        let output_path = output_root.path().join("translated.vpx");
+        let mut output = vpin::vpx::open(&output_path)?;
+        let items = output.read_gameitems()?;
+        let GameItemEnum::Primitive(primitive) = &items[0] else {
+            bail!("Expected a primitive");
+        };
+        let GameItemEnum::HitTarget(hit_target) = &items[1] else {
+            bail!("Expected a hit target");
+        };
+        assert_eq!((primitive.position.x, primitive.position.y), (125.0, 185.0));
+        assert_eq!(
+            (hit_target.position.x, hit_target.position.y),
+            (325.0, 385.0)
+        );
+        assert_eq!(
+            crate::apply_property::read_item_at(&output_path, 2)?,
+            crate::apply_property::read_item_at(&source_path, 2)?
+        );
+        assert_eq!(crate::change_plan::fingerprint(&source_path)?, source);
+
+        let mut unsupported = edit;
+        unsupported.transform = Transform::Rotate {
+            pivot_x: 0.0,
+            pivot_y: 0.0,
+            degrees: 90.0,
+        };
+        assert!(plan(&source_path, "source.vpx", &unsupported).is_err());
         Ok(())
     }
 
@@ -497,8 +716,7 @@ mod tests {
         let output_path = output_root.path().join("aligned.vpx");
         let mut output = vpin::vpx::open(&output_path)?;
         let items = output.read_gameitems()?;
-        let (GameItemEnum::Wall(first), GameItemEnum::Wall(second)) = (&items[0], &items[1])
-        else {
+        let (GameItemEnum::Wall(first), GameItemEnum::Wall(second)) = (&items[0], &items[1]) else {
             bail!("Expected wall items");
         };
         assert_eq!(first.drag_points[0].x, second.drag_points[0].x);

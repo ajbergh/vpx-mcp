@@ -1,6 +1,33 @@
-use crate::{table_reference, transaction, merge_analysis, tool_profiles::ToolProfiles, project::{self, ProjectInfo, ProjectList, ProjectWorkspace, ProjectArtifactReport, ProjectCheckReport}, modern_material, typed_property, material_create, reference_edit, asset_create, table_create, item_remove, item_create, field_diff, named_diff, coverage_diff, editor_review, changeset, backup, semantic_diff, source_write, batch_plan, table_plan, asset_plan, property_plan, change_plan::{self, Edit, Fingerprint, Plan, PlanValidation}, structured_audit::{AuditQuery, AuditPage}, object_properties::ObjectProperties, worker::{Worker, NativeOp}, script_analysis::{ ScanQuery, Page, Procedure, Event, Dependency}, references::{ ReferenceQuery, ReferencePage, UnifiedQuery, UnifiedPage}, assets::{ AssetPage, AssetQuery, ImageRow, SoundRow, MaterialRow, PhysicsRow, TableSettings}, catalog::{ ItemQuery, ItemPage, ItemDetail, CollectionPage, MemberPage}, native::{ ScriptPage, Summary}, backend::{Backend, CommandReport, Operation}, workspace::{Workspace, TableList}};
+use crate::{
+    asset_create, asset_plan,
+    assets::{AssetPage, AssetQuery, ImageRow, MaterialRow, PhysicsRow, SoundRow, TableSettings},
+    backend::{Backend, CommandReport, Operation},
+    backup, batch_plan,
+    catalog::{CollectionPage, ItemDetail, ItemPage, ItemQuery, MemberPage},
+    change_plan::{self, Edit, Fingerprint, Plan, PlanValidation},
+    changeset, coverage_diff, editor_review, field_diff, item_create, item_remove, material_create,
+    merge_analysis, modern_material, named_diff,
+    native::{ScriptPage, Summary},
+    object_properties::ObjectProperties,
+    project::{
+        self, ProjectArtifactReport, ProjectCheckReport, ProjectInfo, ProjectList, ProjectWorkspace,
+    },
+    property_plan, reference_edit,
+    references::{ReferencePage, ReferenceQuery, UnifiedPage, UnifiedQuery},
+    script_analysis::{Dependency, Event, Page, Procedure, ScanQuery},
+    semantic_diff, source_write,
+    structured_audit::{AuditPage, AuditQuery},
+    table_create, table_plan, table_reference,
+    tool_profiles::ToolProfiles,
+    transaction, typed_property,
+    worker::{NativeOp, Worker},
+    workspace::{TableList, Workspace},
+};
 use anyhow::{Context, Result, bail};
-use rmcp::{ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema, tool, tool_handler, tool_router};
+use rmcp::{
+    ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema,
+    tool, tool_handler, tool_router,
+};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{env, path::PathBuf};
 
@@ -340,13 +367,22 @@ struct MergeCandidateRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct SequenceRequest {path:String,edit:crate::sequence_plan::Edit}
+struct SequenceRequest {
+    path: String,
+    edit: crate::sequence_plan::Edit,
+}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct ValidateSequenceRequest {path:String,plan:crate::sequence_plan::Plan}
+struct ValidateSequenceRequest {
+    path: String,
+    plan: crate::sequence_plan::Plan,
+}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct GroupTransformRequest {path:String,edit:crate::group_transform::Edit}
+struct GroupTransformRequest {
+    path: String,
+    edit: crate::group_transform::Edit,
+}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -445,66 +481,114 @@ struct ValidateItemAppendRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct ItemRemoveRequest { path: String, edit: item_remove::Edit }
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct ValidateItemRemoveRequest { path: String, plan: item_remove::Plan }
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct CreateTableRequest { path: String, request: table_create::Request }
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct AssetAppendRequest { path: String, edit: asset_create::Edit }
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct ValidateAssetAppendRequest { path: String, plan: asset_create::Plan }
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct FullScriptRequest { path: String, edit: crate::change_plan::FullEdit }
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct DuplicateItemRequest { path: String, edit: item_create::DuplicateEdit }
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct GeometryAppendRequest { path: String, edit: crate::geometry::Edit }
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct MeshEditRequest {path:String,edit:crate::mesh_edit::Edit}
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct ValidateMeshEditRequest {path:String,plan:crate::mesh_edit::Plan}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct ControlPointPageRequest { path:String,index:usize,start:Option<usize>,limit:Option<usize> }
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct PrimitiveMeshQueryRequest {path:String,query:crate::mesh_inspect::Query}
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct MeshAuditRequest {path:String,query:crate::mesh_inspect::AuditQuery}
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct PerformanceAuditRequest {path:String,query:crate::performance::Query}
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct ScreenshotCompareRequest {
-    original_path:String,
-    modified_path:String,
-    original_metadata:crate::visual_compare::CaptureMetadata,
-    modified_metadata:crate::visual_compare::CaptureMetadata,
+struct ItemRemoveRequest {
+    path: String,
+    edit: item_remove::Edit,
 }
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct CabinetAuditRequest {path:String}
+struct ValidateItemRemoveRequest {
+    path: String,
+    plan: item_remove::Plan,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct AssetAuditRequest {path:String}
+struct CreateTableRequest {
+    path: String,
+    request: table_create::Request,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AssetAppendRequest {
+    path: String,
+    edit: asset_create::Edit,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateAssetAppendRequest {
+    path: String,
+    plan: asset_create::Plan,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct FullScriptRequest {
+    path: String,
+    edit: crate::change_plan::FullEdit,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DuplicateItemRequest {
+    path: String,
+    edit: item_create::DuplicateEdit,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct GeometryAppendRequest {
+    path: String,
+    edit: crate::geometry::Edit,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct MeshEditRequest {
+    path: String,
+    edit: crate::mesh_edit::Edit,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ValidateMeshEditRequest {
+    path: String,
+    plan: crate::mesh_edit::Plan,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ControlPointPageRequest {
+    path: String,
+    index: usize,
+    start: Option<usize>,
+    limit: Option<usize>,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PrimitiveMeshQueryRequest {
+    path: String,
+    query: crate::mesh_inspect::Query,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct MeshAuditRequest {
+    path: String,
+    query: crate::mesh_inspect::AuditQuery,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PerformanceAuditRequest {
+    path: String,
+    query: crate::performance::Query,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ScreenshotCompareRequest {
+    original_path: String,
+    modified_path: String,
+    original_metadata: crate::visual_compare::CaptureMetadata,
+    modified_metadata: crate::visual_compare::CaptureMetadata,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CabinetAuditRequest {
+    path: String,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AssetAuditRequest {
+    path: String,
+}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct TimerAuditRequest {
@@ -514,78 +598,144 @@ struct TimerAuditRequest {
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct ConsistencyRequest {path:String,query:crate::consistency::Query}
+struct ConsistencyRequest {
+    path: String,
+    query: crate::consistency::Query,
+}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct AssignReferenceRequest { path: String, edit: reference_edit::Edit }
+struct AssignReferenceRequest {
+    path: String,
+    edit: reference_edit::Edit,
+}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct ValidateReferenceRequest { path: String, plan: reference_edit::Plan }
+struct ValidateReferenceRequest {
+    path: String,
+    plan: reference_edit::Plan,
+}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct TypedObjectPropertyRequest { path: String, edit: typed_property::Edit }
+struct TypedObjectPropertyRequest {
+    path: String,
+    edit: typed_property::Edit,
+}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct ValidateTypedObjectPropertyRequest { path: String, plan: typed_property::Plan }
+struct ValidateTypedObjectPropertyRequest {
+    path: String,
+    plan: typed_property::Plan,
+}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct ModernMaterialEditRequest { path: String, edit: modern_material::Edit }
+struct ModernMaterialEditRequest {
+    path: String,
+    edit: modern_material::Edit,
+}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct ValidateModernMaterialEditRequest { path: String, plan: modern_material::Plan }
+struct ValidateModernMaterialEditRequest {
+    path: String,
+    plan: modern_material::Plan,
+}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct TableReferenceEditRequest { path: String, edit: table_reference::Edit }
+struct TableReferenceEditRequest {
+    path: String,
+    edit: table_reference::Edit,
+}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct ValidateTableReferenceEditRequest { path: String, plan: table_reference::Plan }
+struct ValidateTableReferenceEditRequest {
+    path: String,
+    plan: table_reference::Plan,
+}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct CollectionEditRequest { path:String,edit:crate::collection_edit::Edit }
+struct CollectionEditRequest {
+    path: String,
+    edit: crate::collection_edit::Edit,
+}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct ValidateCollectionEditRequest { path:String,plan:crate::collection_edit::Plan }
+struct ValidateCollectionEditRequest {
+    path: String,
+    plan: crate::collection_edit::Plan,
+}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct CatalogRemoveRequest {path:String,edit:crate::catalog_remove::Edit}
+struct CatalogRemoveRequest {
+    path: String,
+    edit: crate::catalog_remove::Edit,
+}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct ValidateCatalogRemoveRequest {path:String,plan:crate::catalog_remove::Plan}
+struct ValidateCatalogRemoveRequest {
+    path: String,
+    plan: crate::catalog_remove::Plan,
+}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct ItemRenameRequest {path:String,edit:crate::item_rename::Edit}
+struct ItemRenameRequest {
+    path: String,
+    edit: crate::item_rename::Edit,
+}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct ValidateItemRenameRequest {path:String,plan:crate::item_rename::Plan}
+struct ValidateItemRenameRequest {
+    path: String,
+    plan: crate::item_rename::Plan,
+}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct AssetRemoveRequest { path:String,edit:crate::asset_remove::Edit }
+struct AssetRemoveRequest {
+    path: String,
+    edit: crate::asset_remove::Edit,
+}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct ValidateAssetRemoveRequest { path:String,plan:crate::asset_remove::Plan }
+struct ValidateAssetRemoveRequest {
+    path: String,
+    plan: crate::asset_remove::Plan,
+}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct GeometryEditRequest { path:String,edit:crate::geometry_edit::Edit }
+struct GeometryEditRequest {
+    path: String,
+    edit: crate::geometry_edit::Edit,
+}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct GeometryTopologyRequest { path:String,edit:crate::geometry_edit::TopologyEdit }
+struct GeometryTopologyRequest {
+    path: String,
+    edit: crate::geometry_edit::TopologyEdit,
+}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct ValidateGeometryEditRequest { path:String,plan:crate::geometry_edit::Plan }
+struct ValidateGeometryEditRequest {
+    path: String,
+    plan: crate::geometry_edit::Plan,
+}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct CreateLegacyMaterialRequest { path: String, edit: material_create::Edit }
+struct CreateLegacyMaterialRequest {
+    path: String,
+    edit: material_create::Edit,
+}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct ValidateLegacyMaterialRequest { path: String, plan: material_create::Plan }
+struct ValidateLegacyMaterialRequest {
+    path: String,
+    plan: material_create::Plan,
+}
 
 #[derive(Clone)]
 pub struct VpxServer {
@@ -620,20 +770,38 @@ impl VpxServer {
         })
     }
 
-    async fn native_read<T: DeserializeOwned>(&self, path: String, op: NativeOp) -> Result<Json<T>, ErrorData> {
+    async fn native_read<T: DeserializeOwned>(
+        &self,
+        path: String,
+        op: NativeOp,
+    ) -> Result<Json<T>, ErrorData> {
         self.workspace.resolve(&path).map_err(invalid)?;
         self.worker.run(path, op).await.map(Json).map_err(internal)
     }
 
-    async fn inspect(&self, operation: Operation, path: String) -> Result<Json<CommandReport>, ErrorData> {
+    async fn inspect(
+        &self,
+        operation: Operation,
+        path: String,
+    ) -> Result<Json<CommandReport>, ErrorData> {
         let path = self.workspace.resolve(&path).map_err(invalid)?;
-        self.backend.run(operation, &[path]).await.map(Json).map_err(internal)
+        self.backend
+            .run(operation, &[path])
+            .await
+            .map(Json)
+            .map_err(internal)
     }
 
     async fn project_tool_version(&self) -> Result<String, ErrorData> {
-        let report = self.backend.run(Operation::Version, &[]).await.map_err(internal)?;
+        let report = self
+            .backend
+            .run(Operation::Version, &[])
+            .await
+            .map_err(internal)?;
         if !report.exit_success || report.truncated {
-            return Err(internal(anyhow::anyhow!("VPXTool version probe failed or was truncated")));
+            return Err(internal(anyhow::anyhow!(
+                "VPXTool version probe failed or was truncated"
+            )));
         }
         let version = crate::doctor::extract_version(&report.stdout)
             .context("VPXTool returned an unrecognized version")
@@ -660,17 +828,27 @@ impl VpxServer {
     }
 }
 
-fn invalid(err: anyhow::Error) -> ErrorData { ErrorData::invalid_params(err.to_string(), None) }
-fn internal(err: anyhow::Error) -> ErrorData { ErrorData::internal_error(err.to_string(), None) }
+fn invalid(err: anyhow::Error) -> ErrorData {
+    ErrorData::invalid_params(err.to_string(), None)
+}
+fn internal(err: anyhow::Error) -> ErrorData {
+    ErrorData::internal_error(err.to_string(), None)
+}
 
 fn require_project_command_success(report: &CommandReport, operation: &str) -> Result<()> {
     if !report.exit_success || report.truncated {
-        bail!("VPXTool {operation} failed or returned truncated output (exit code {:?})", report.exit_code);
+        bail!(
+            "VPXTool {operation} failed or returned truncated output (exit code {:?})",
+            report.exit_code
+        );
     }
     Ok(())
 }
 
-fn project_relative_path(layout: &project::ProjectLayout, path: &std::path::Path) -> Result<String> {
+fn project_relative_path(
+    layout: &project::ProjectLayout,
+    path: &std::path::Path,
+) -> Result<String> {
     path.strip_prefix(&layout.root)
         .context("Project output escaped its workspace")
         .map(|path| path.to_string_lossy().replace('\\', "/"))
@@ -678,43 +856,104 @@ fn project_relative_path(layout: &project::ProjectLayout, path: &std::path::Path
 
 #[tool_router(router = tool_routes)]
 impl VpxServer {
-    #[tool(description = "Check the configured VPXTool executable version.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "Check the configured VPXTool executable version.",
+        annotations(read_only_hint = true)
+    )]
     async fn vpx_version(&self) -> Result<Json<CommandReport>, ErrorData> {
-        self.backend.run(Operation::Version, &[]).await.map(Json).map_err(internal)
+        self.backend
+            .run(Operation::Version, &[])
+            .await
+            .map(Json)
+            .map_err(internal)
     }
 
-    #[tool(description = "Discover VPX files in the configured local table root; returns relative paths and file sizes.", annotations(read_only_hint = true))]
-    async fn vpx_list_tables(&self, Parameters(req): Parameters<ListRequest>) -> Result<Json<TableList>, ErrorData> {
+    #[tool(
+        description = "Discover VPX files in the configured local table root; returns relative paths and file sizes.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_list_tables(
+        &self,
+        Parameters(req): Parameters<ListRequest>,
+    ) -> Result<Json<TableList>, ErrorData> {
         let workspace = self.workspace.clone();
-        tokio::task::spawn_blocking(move || workspace.list(req.max_depth.unwrap_or(5), req.limit.unwrap_or(200)))
-            .await.map_err(|e| internal(e.into()))?.map(Json).map_err(invalid)
+        tokio::task::spawn_blocking(move || {
+            workspace.list(req.max_depth.unwrap_or(5), req.limit.unwrap_or(200))
+        })
+        .await
+        .map_err(|e| internal(e.into()))?
+        .map(Json)
+        .map_err(invalid)
     }
 
-    #[tool(description = "Discover versioned VPX projects beneath VPX_PROJECTS_ROOT. Invalid manifests are reported separately; symlinks, reparse points and out-of-root paths are not followed.", annotations(read_only_hint = true))]
-    async fn vpx_project_discover(&self, Parameters(req): Parameters<ProjectListRequest>) -> Result<Json<ProjectList>, ErrorData> {
+    #[tool(
+        description = "Discover versioned VPX projects beneath VPX_PROJECTS_ROOT. Invalid manifests are reported separately; symlinks, reparse points and out-of-root paths are not followed.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_project_discover(
+        &self,
+        Parameters(req): Parameters<ProjectListRequest>,
+    ) -> Result<Json<ProjectList>, ErrorData> {
         let table_root = self.root.clone();
         tokio::task::spawn_blocking(move || {
-            ProjectWorkspace::from_env(&table_root)?.discover(req.max_depth.unwrap_or(4), req.limit.unwrap_or(100))
+            ProjectWorkspace::from_env(&table_root)?
+                .discover(req.max_depth.unwrap_or(4), req.limit.unwrap_or(100))
         })
-            .await.map_err(|e| internal(e.into()))?.map(Json).map_err(invalid)
+        .await
+        .map_err(|e| internal(e.into()))?
+        .map(Json)
+        .map_err(invalid)
     }
 
-    #[tool(description = "Validate and read a versioned vpx-project.toml from a project path relative to VPX_PROJECTS_ROOT. Enforces schema, source/build separation and path boundaries; never executes the manifest toolchain value.", annotations(read_only_hint = true))]
-    async fn vpx_project_open(&self, Parameters(req): Parameters<ProjectPathRequest>) -> Result<Json<ProjectInfo>, ErrorData> {
+    #[tool(
+        description = "Validate and read a versioned vpx-project.toml from a project path relative to VPX_PROJECTS_ROOT. Enforces schema, source/build separation and path boundaries; never executes the manifest toolchain value.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_project_open(
+        &self,
+        Parameters(req): Parameters<ProjectPathRequest>,
+    ) -> Result<Json<ProjectInfo>, ErrorData> {
         let table_root = self.root.clone();
-        tokio::task::spawn_blocking(move || ProjectWorkspace::from_env(&table_root)?.open(&req.path))
-            .await.map_err(|e| internal(e.into()))?.map(Json).map_err(invalid)
+        tokio::task::spawn_blocking(move || {
+            ProjectWorkspace::from_env(&table_root)?.open(&req.path)
+        })
+        .await
+        .map_err(|e| internal(e.into()))?
+        .map(Json)
+        .map_err(invalid)
     }
 
-    #[tool(description = "Run read-only project-wide checks and return a schema-versioned JSON report with deterministic Markdown for CI. Checks the complete source inventory and, when present, parses and verifies the build's VPX MAC plus static reference and script diagnostics. Missing builds and incomplete diagnostic detail are explicit; no table scripts or runtime are executed.", annotations(read_only_hint = true))]
-    async fn vpx_project_check(&self, Parameters(req): Parameters<ProjectPathRequest>) -> Result<Json<ProjectCheckReport>, ErrorData> {
+    #[tool(
+        description = "Run read-only project-wide checks and return a schema-versioned JSON report with deterministic Markdown for CI. Checks the complete source inventory and, when present, parses and verifies the build's VPX MAC plus static reference and script diagnostics. Missing builds and incomplete diagnostic detail are explicit; no table scripts or runtime are executed.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_project_check(
+        &self,
+        Parameters(req): Parameters<ProjectPathRequest>,
+    ) -> Result<Json<ProjectCheckReport>, ErrorData> {
         let table_root = self.root.clone();
-        tokio::task::spawn_blocking(move || ProjectWorkspace::from_env(&table_root)?.check(&req.path))
-            .await.map_err(|e| internal(e.into()))?.map(Json).map_err(invalid)
+        tokio::task::spawn_blocking(move || {
+            ProjectWorkspace::from_env(&table_root)?.check(&req.path)
+        })
+        .await
+        .map_err(|e| internal(e.into()))?
+        .map(Json)
+        .map_err(invalid)
     }
 
-    #[tool(description = "Extract a table from VPX_TABLES_ROOT into the manifest source directory using the pinned VPXTool version and private staging. Requires VPX_ENABLE_PROJECT_WRITES=1; refuses existing destinations, validates the extracted tree and never modifies the table source.", annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
-    async fn vpx_project_extract(&self, Parameters(req): Parameters<ProjectExtractRequest>) -> Result<Json<ProjectArtifactReport>, ErrorData> {
+    #[tool(
+        description = "Extract a table from VPX_TABLES_ROOT into the manifest source directory using the pinned VPXTool version and private staging. Requires VPX_ENABLE_PROJECT_WRITES=1; refuses existing destinations, validates the extracted tree and never modifies the table source.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn vpx_project_extract(
+        &self,
+        Parameters(req): Parameters<ProjectExtractRequest>,
+    ) -> Result<Json<ProjectArtifactReport>, ErrorData> {
         let version = self.project_write_tool_version().await?;
         let source = self.workspace.resolve(&req.table).map_err(invalid)?;
         let project_workspace = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
@@ -756,7 +995,8 @@ impl VpxServer {
         .await
         .map_err(|error| internal(error.into()))?
         .map_err(internal)?;
-        let output_path = project_relative_path(&layout, &layout.source_directory).map_err(internal)?;
+        let output_path =
+            project_relative_path(&layout, &layout.source_directory).map_err(internal)?;
         Ok(Json(ProjectArtifactReport {
             schema_version: 1,
             operation: "extract".into(),
@@ -771,8 +1011,19 @@ impl VpxServer {
         }))
     }
 
-    #[tool(description = "Assemble the manifest source directory into its configured build output using the pinned VPXTool version and private staging. Requires VPX_ENABLE_PROJECT_WRITES=1; validates the candidate and refuses to overwrite an existing build file.", annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
-    async fn vpx_project_assemble(&self, Parameters(req): Parameters<ProjectAssembleRequest>) -> Result<Json<ProjectArtifactReport>, ErrorData> {
+    #[tool(
+        description = "Assemble the manifest source directory into its configured build output using the pinned VPXTool version and private staging. Requires VPX_ENABLE_PROJECT_WRITES=1; validates the candidate and refuses to overwrite an existing build file.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn vpx_project_assemble(
+        &self,
+        Parameters(req): Parameters<ProjectAssembleRequest>,
+    ) -> Result<Json<ProjectArtifactReport>, ErrorData> {
         let version = self.project_write_tool_version().await?;
         let project_workspace = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
         let layout = project_workspace.layout(&req.project).map_err(invalid)?;
@@ -846,7 +1097,8 @@ impl VpxServer {
         .map_err(|error| internal(error.into()))?
         .map_err(internal)?;
         let output_path = project_relative_path(&layout, &layout.build_output).map_err(internal)?;
-        let input_path = project_relative_path(&layout, &layout.source_directory).map_err(internal)?;
+        let input_path =
+            project_relative_path(&layout, &layout.source_directory).map_err(internal)?;
         Ok(Json(ProjectArtifactReport {
             schema_version: 1,
             operation: "assemble".into(),
@@ -857,12 +1109,20 @@ impl VpxServer {
             file_count: 1,
             total_bytes: bytes,
             sha256,
-            verification: format!("VPXTool verify exited successfully; native parser accepted VPX version {native_version}"),
+            verification: format!(
+                "VPXTool verify exited successfully; native parser accepted VPX version {native_version}"
+            ),
         }))
     }
 
-    #[tool(description = "Run a private extraction/assembly/re-extraction check against an exact table base and the project's source tree. No project outputs are published. Reports exact tree and native comparisons, selected semantic drift, verified normalizations separately, and unknown stream differences; VPXTool 0.40.6 is required.", annotations(read_only_hint = true))]
-    async fn vpx_project_roundtrip(&self, Parameters(req): Parameters<ProjectRoundTripRequest>) -> Result<Json<ProjectRoundTripReport>, ErrorData> {
+    #[tool(
+        description = "Run a private extraction/assembly/re-extraction check against an exact table base and the project's source tree. No project outputs are published. Reports exact tree and native comparisons, selected semantic drift, verified normalizations separately, and unknown stream differences; VPXTool 0.40.6 is required.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_project_roundtrip(
+        &self,
+        Parameters(req): Parameters<ProjectRoundTripRequest>,
+    ) -> Result<Json<ProjectRoundTripReport>, ErrorData> {
         let version = self.project_tool_version().await?;
         let source_table = self.workspace.resolve(&req.table).map_err(invalid)?;
         let projects = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
@@ -939,7 +1199,8 @@ impl VpxServer {
             )
             .await
             .map_err(internal)?;
-        require_project_command_success(&reextracted, "round-trip re-extraction").map_err(internal)?;
+        require_project_command_success(&reextracted, "round-trip re-extraction")
+            .map_err(internal)?;
         let reextraction_matches_initial_extraction = tokio::task::spawn_blocking({
             let before = initial_extraction.clone();
             let after = reextraction.clone();
@@ -986,8 +1247,8 @@ impl VpxServer {
                 "Project source changed during round-trip analysis"
             )));
         }
-        let semantic_drift = native_comparison.script.changed
-            || !native_comparison.setting_changes.is_empty();
+        let semantic_drift =
+            native_comparison.script.changed || !native_comparison.setting_changes.is_empty();
         let exact = source_matches_fresh_extraction.exact_match
             && reextraction_matches_initial_extraction.exact_match
             && native_comparison.exact_file_match;
@@ -1019,8 +1280,14 @@ impl VpxServer {
         }))
     }
 
-    #[tool(description = "Review a VPX Editor save against a caller-pinned exact base. The caller supplies expected object/asset/field/script/setting scope; in-scope, out-of-scope, and unclassified changes plus raw stream differences remain visible. Read-only; does not import or apply changes.", annotations(read_only_hint = true))]
-    async fn vpx_project_review_editor_save(&self, Parameters(req): Parameters<ProjectEditorReviewRequest>) -> Result<Json<ProjectEditorReviewResponse>, ErrorData> {
+    #[tool(
+        description = "Review a VPX Editor save against a caller-pinned exact base. The caller supplies expected object/asset/field/script/setting scope; in-scope, out-of-scope, and unclassified changes plus raw stream differences remain visible. Read-only; does not import or apply changes.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_project_review_editor_save(
+        &self,
+        Parameters(req): Parameters<ProjectEditorReviewRequest>,
+    ) -> Result<Json<ProjectEditorReviewResponse>, ErrorData> {
         let project_workspace = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
         let layout = project_workspace.layout(&req.project).map_err(invalid)?;
         let base = self.workspace.resolve(&req.base_table).map_err(invalid)?;
@@ -1053,9 +1320,7 @@ impl VpxServer {
             )
             .await
             .map_err(internal)?;
-        if review.base.sha256 != actual_base.sha256
-            || review.base.bytes != actual_base.bytes
-        {
+        if review.base.sha256 != actual_base.sha256 || review.base.bytes != actual_base.bytes {
             return Err(internal(anyhow::anyhow!(
                 "Editor review base changed while the comparison was running"
             )));
@@ -1069,153 +1334,394 @@ impl VpxServer {
         }))
     }
 
-    #[tool(description = "Structured native table summary: metadata, stored counts, lock state and script size. No media decoding.", annotations(read_only_hint = true))]
-    async fn vpx_table_summary(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<Summary>, ErrorData> {
+    #[tool(
+        description = "Structured native table summary: metadata, stored counts, lock state and script size. No media decoding.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_table_summary(
+        &self,
+        Parameters(req): Parameters<TableRequest>,
+    ) -> Result<Json<Summary>, ErrorData> {
         self.native_read(req.path, NativeOp::Summary).await
     }
 
-    #[tool(description = "Read embedded VBScript by numbered page; continue with next_line. Does not execute scripts.", annotations(read_only_hint = true))]
-    async fn vpx_read_script_page(&self, Parameters(req): Parameters<ScriptRequest>) -> Result<Json<ScriptPage>, ErrorData> {
-        self.native_read(req.path, NativeOp::Script { start: req.start_line.unwrap_or(1), limit: req.limit.unwrap_or(50), query: None }).await
+    #[tool(
+        description = "Read embedded VBScript by numbered page; continue with next_line. Does not execute scripts.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_read_script_page(
+        &self,
+        Parameters(req): Parameters<ScriptRequest>,
+    ) -> Result<Json<ScriptPage>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::Script {
+                start: req.start_line.unwrap_or(1),
+                limit: req.limit.unwrap_or(50),
+                query: None,
+            },
+        )
+        .await
     }
 
-    #[tool(description = "Search script text using ASCII case-insensitive literal matching. May match comments and strings; follow next_line.", annotations(read_only_hint = true))]
-    async fn vpx_search_script(&self, Parameters(req): Parameters<SearchRequest>) -> Result<Json<ScriptPage>, ErrorData> {
-        self.native_read(req.path, NativeOp::Script { start: req.start_line.unwrap_or(1), limit: req.limit.unwrap_or(50), query: Some(req.query) }).await
+    #[tool(
+        description = "Search script text using ASCII case-insensitive literal matching. May match comments and strings; follow next_line.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_search_script(
+        &self,
+        Parameters(req): Parameters<SearchRequest>,
+    ) -> Result<Json<ScriptPage>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::Script {
+                start: req.start_line.unwrap_or(1),
+                limit: req.limit.unwrap_or(50),
+                query: Some(req.query),
+            },
+        )
+        .await
     }
 
-    #[tool(description = "Find game items by name, type or exact asset reference, with structured metadata and file-order pagination. No media payloads returned.", annotations(read_only_hint = true))]
-    async fn vpx_find_game_items(&self, Parameters(req): Parameters<FindItemsRequest>) -> Result<Json<ItemPage>, ErrorData> {
-        self.native_read(req.path, NativeOp::FindItems(req.query.unwrap_or_default())).await
+    #[tool(
+        description = "Find game items by name, type or exact asset reference, with structured metadata and file-order pagination. No media payloads returned.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_find_game_items(
+        &self,
+        Parameters(req): Parameters<FindItemsRequest>,
+    ) -> Result<Json<ItemPage>, ErrorData> {
+        self.native_read(req.path, NativeOp::FindItems(req.query.unwrap_or_default()))
+            .await
     }
 
-    #[tool(description = "Read one game item's structured metadata and image/material/group references by zero-based file index.", annotations(read_only_hint = true))]
-    async fn vpx_get_game_item(&self, Parameters(req): Parameters<ItemIndexRequest>) -> Result<Json<ItemDetail>, ErrorData> {
-        self.native_read(req.path, NativeOp::GetItem { index: req.index }).await
+    #[tool(
+        description = "Read one game item's structured metadata and image/material/group references by zero-based file index.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_get_game_item(
+        &self,
+        Parameters(req): Parameters<ItemIndexRequest>,
+    ) -> Result<Json<ItemDetail>, ErrorData> {
+        self.native_read(req.path, NativeOp::GetItem { index: req.index })
+            .await
     }
 
-    #[tool(description = "Inspect selected type-specific stored geometry, physics, rendering, flags and asset names of a game item by file index. Supported: flipper, bumper, light, flasher, primitive, kicker, ramp, wall, plunger and trigger. Never returns meshes or full drag-point arrays.", annotations(read_only_hint = true))]
-    async fn vpx_get_object_properties(&self, Parameters(req): Parameters<ItemIndexRequest>) -> Result<Json<ObjectProperties>, ErrorData> {
-        self.native_read(req.path, NativeOp::ObjectProperties { index: req.index }).await
+    #[tool(
+        description = "Inspect selected type-specific stored geometry, physics, rendering, flags and asset names of a game item by file index. Supported: flipper, bumper, light, flasher, primitive, kicker, ramp, wall, plunger and trigger. Never returns meshes or full drag-point arrays.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_get_object_properties(
+        &self,
+        Parameters(req): Parameters<ItemIndexRequest>,
+    ) -> Result<Json<ObjectProperties>, ErrorData> {
+        self.native_read(req.path, NativeOp::ObjectProperties { index: req.index })
+            .await
     }
 
-    #[tool(description = "Preview removing only the last embedded image or sound. Requires empty script, unique exact name, no linked images or unknown items, and no detected stored reference or name occurrence in other streams. Conservative refusal, not proof of runtime dependency absence. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_plan_remove_asset(&self, Parameters(req): Parameters<AssetRemoveRequest>) -> Result<Json<crate::asset_remove::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanAssetRemove(req.edit)).await
+    #[tool(
+        description = "Preview removing only the last embedded image or sound. Requires empty script, unique exact name, no linked images or unknown items, and no detected stored reference or name occurrence in other streams. Conservative refusal, not proof of runtime dependency absence. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_remove_asset(
+        &self,
+        Parameters(req): Parameters<AssetRemoveRequest>,
+    ) -> Result<Json<crate::asset_remove::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanAssetRemove(req.edit))
+            .await
     }
 
-    #[tool(description = "Recompute a reviewed tail asset removal against current source and dependency policy. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_validate_remove_asset_plan(&self, Parameters(req): Parameters<ValidateAssetRemoveRequest>) -> Result<Json<PlanValidation>, ErrorData> {
-        self.native_read(req.path, NativeOp::ValidateAssetRemove(req.plan)).await
+    #[tool(
+        description = "Recompute a reviewed tail asset removal against current source and dependency policy. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_validate_remove_asset_plan(
+        &self,
+        Parameters(req): Parameters<ValidateAssetRemoveRequest>,
+    ) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateAssetRemove(req.plan))
+            .await
     }
 
-    #[tool(description = "Preview appending a collection or replacing its exact ordered membership and event/group flags without renaming. Requires empty script, exact source and canonical target, unique unlocked member objects. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_plan_collection_edit(&self, Parameters(req): Parameters<CollectionEditRequest>) -> Result<Json<crate::collection_edit::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanCollection(req.edit)).await
+    #[tool(
+        description = "Preview appending a collection or replacing its exact ordered membership and event/group flags without renaming. Requires empty script, exact source and canonical target, unique unlocked member objects. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_collection_edit(
+        &self,
+        Parameters(req): Parameters<CollectionEditRequest>,
+    ) -> Result<Json<crate::collection_edit::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanCollection(req.edit))
+            .await
     }
 
-    #[tool(description = "Recompute a reviewed collection edit against the exact current source. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_validate_collection_plan(&self, Parameters(req): Parameters<ValidateCollectionEditRequest>) -> Result<Json<PlanValidation>, ErrorData> {
-        self.native_read(req.path, NativeOp::ValidateCollection(req.plan)).await
+    #[tool(
+        description = "Recompute a reviewed collection edit against the exact current source. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_validate_collection_plan(
+        &self,
+        Parameters(req): Parameters<ValidateCollectionEditRequest>,
+    ) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateCollection(req.plan))
+            .await
     }
 
-    #[tool(description = "Preview conservative tail removal of a material or collection. Requires exact source/name/index, canonical rows or collection stream, empty script, known items and no retained narrow/wide name occurrence. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_plan_remove_catalog_entry(&self, Parameters(req): Parameters<CatalogRemoveRequest>) -> Result<Json<crate::catalog_remove::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanCatalogRemove(req.edit)).await
+    #[tool(
+        description = "Preview conservative tail removal of a material or collection. Requires exact source/name/index, canonical rows or collection stream, empty script, known items and no retained narrow/wide name occurrence. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_remove_catalog_entry(
+        &self,
+        Parameters(req): Parameters<CatalogRemoveRequest>,
+    ) -> Result<Json<crate::catalog_remove::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanCatalogRemove(req.edit))
+            .await
     }
 
-    #[tool(description = "Recompute a reviewed material or collection tail-removal plan against the exact source. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_validate_remove_catalog_entry_plan(&self, Parameters(req): Parameters<ValidateCatalogRemoveRequest>) -> Result<Json<PlanValidation>, ErrorData> {
-        self.native_read(req.path, NativeOp::ValidateCatalogRemove(req.plan)).await
+    #[tool(
+        description = "Recompute a reviewed material or collection tail-removal plan against the exact source. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_validate_remove_catalog_entry_plan(
+        &self,
+        Parameters(req): Parameters<ValidateCatalogRemoveRequest>,
+    ) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateCatalogRemove(req.plan))
+            .await
     }
 
-    #[tool(description = "Preview renaming a canonical unreferenced game item. Requires empty script, unique unlocked identity, no group/collection/surface dependency and no old/new name occurrence in retained records. No cascade or script rewrite. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_plan_rename_game_item(&self, Parameters(req): Parameters<ItemRenameRequest>) -> Result<Json<crate::item_rename::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanItemRename(req.edit)).await
+    #[tool(
+        description = "Preview renaming a canonical unreferenced game item. Requires empty script, unique unlocked identity, no group/collection/surface dependency and no old/new name occurrence in retained records. No cascade or script rewrite. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_rename_game_item(
+        &self,
+        Parameters(req): Parameters<ItemRenameRequest>,
+    ) -> Result<Json<crate::item_rename::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanItemRename(req.edit))
+            .await
     }
 
-    #[tool(description = "Recompute the exact source-bound unreferenced item rename preview. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_validate_rename_game_item_plan(&self, Parameters(req): Parameters<ValidateItemRenameRequest>) -> Result<Json<PlanValidation>, ErrorData> {
-        self.native_read(req.path, NativeOp::ValidateItemRename(req.plan)).await
+    #[tool(
+        description = "Recompute the exact source-bound unreferenced item rename preview. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_validate_rename_game_item_plan(
+        &self,
+        Parameters(req): Parameters<ValidateItemRenameRequest>,
+    ) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateItemRename(req.plan))
+            .await
     }
 
-    #[tool(description = "List collections with member counts and event/group flags; follow next_index for more rows.", annotations(read_only_hint = true))]
-    async fn vpx_collection_catalog(&self, Parameters(req): Parameters<CollectionRequest>) -> Result<Json<CollectionPage>, ErrorData> {
-        self.native_read(req.path, NativeOp::Collections { start: req.start_index.unwrap_or(0), limit: req.limit.unwrap_or(50) }).await
+    #[tool(
+        description = "List collections with member counts and event/group flags; follow next_index for more rows.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_collection_catalog(
+        &self,
+        Parameters(req): Parameters<CollectionRequest>,
+    ) -> Result<Json<CollectionPage>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::Collections {
+                start: req.start_index.unwrap_or(0),
+                limit: req.limit.unwrap_or(50),
+            },
+        )
+        .await
     }
 
-    #[tool(description = "Read ordered collection members by collection index, with pagination. Member names are stored references, not validated objects.", annotations(read_only_hint = true))]
-    async fn vpx_get_collection_members(&self, Parameters(req): Parameters<MembersRequest>) -> Result<Json<MemberPage>, ErrorData> {
-        self.native_read(req.path, NativeOp::Members { index: req.collection_index, start: req.start_index.unwrap_or(0), limit: req.limit.unwrap_or(50) }).await
+    #[tool(
+        description = "Read ordered collection members by collection index, with pagination. Member names are stored references, not validated objects.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_get_collection_members(
+        &self,
+        Parameters(req): Parameters<MembersRequest>,
+    ) -> Result<Json<MemberPage>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::Members {
+                index: req.collection_index,
+                start: req.start_index.unwrap_or(0),
+                limit: req.limit.unwrap_or(50),
+            },
+        )
+        .await
     }
 
-    #[tool(description = "Structured embedded image metadata: stored dimensions, import extension, linked state and inline payload sizes. No image bytes returned.", annotations(read_only_hint = true))]
-    async fn vpx_image_catalog(&self, Parameters(req): Parameters<AssetRequest>) -> Result<Json<AssetPage<ImageRow>>, ErrorData> {
-        self.native_read(req.path, NativeOp::Images(req.query.unwrap_or_default())).await
+    #[tool(
+        description = "Structured embedded image metadata: stored dimensions, import extension, linked state and inline payload sizes. No image bytes returned.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_image_catalog(
+        &self,
+        Parameters(req): Parameters<AssetRequest>,
+    ) -> Result<Json<AssetPage<ImageRow>>, ErrorData> {
+        self.native_read(req.path, NativeOp::Images(req.query.unwrap_or_default()))
+            .await
     }
 
-    #[tool(description = "Structured sound metadata: payload sizes, stored routing, offsets and WAV headers when applicable. No audio bytes returned.", annotations(read_only_hint = true))]
-    async fn vpx_sound_catalog(&self, Parameters(req): Parameters<AssetRequest>) -> Result<Json<AssetPage<SoundRow>>, ErrorData> {
-        self.native_read(req.path, NativeOp::Sounds(req.query.unwrap_or_default())).await
+    #[tool(
+        description = "Structured sound metadata: payload sizes, stored routing, offsets and WAV headers when applicable. No audio bytes returned.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_sound_catalog(
+        &self,
+        Parameters(req): Parameters<AssetRequest>,
+    ) -> Result<Json<AssetPage<SoundRow>>, ErrorData> {
+        self.native_read(req.path, NativeOp::Sounds(req.query.unwrap_or_default()))
+            .await
     }
 
-    #[tool(description = "Paginated native rendering material catalog. Reports modern or legacy storage, not runtime rendering behavior.", annotations(read_only_hint = true))]
-    async fn vpx_material_catalog(&self, Parameters(req): Parameters<AssetRequest>) -> Result<Json<AssetPage<MaterialRow>>, ErrorData> {
-        self.native_read(req.path, NativeOp::Materials(req.query.unwrap_or_default())).await
+    #[tool(
+        description = "Paginated native rendering material catalog. Reports modern or legacy storage, not runtime rendering behavior.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_material_catalog(
+        &self,
+        Parameters(req): Parameters<AssetRequest>,
+    ) -> Result<Json<AssetPage<MaterialRow>>, ErrorData> {
+        self.native_read(req.path, NativeOp::Materials(req.query.unwrap_or_default()))
+            .await
     }
 
-    #[tool(description = "Paginated physics material catalog: stored elasticity, falloff, friction and scatter. Reports modern or legacy storage.", annotations(read_only_hint = true))]
-    async fn vpx_physics_material_catalog(&self, Parameters(req): Parameters<AssetRequest>) -> Result<Json<AssetPage<PhysicsRow>>, ErrorData> {
-        self.native_read(req.path, NativeOp::PhysicsMaterials(req.query.unwrap_or_default())).await
+    #[tool(
+        description = "Paginated physics material catalog: stored elasticity, falloff, friction and scatter. Reports modern or legacy storage.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_physics_material_catalog(
+        &self,
+        Parameters(req): Parameters<AssetRequest>,
+    ) -> Result<Json<AssetPage<PhysicsRow>>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::PhysicsMaterials(req.query.unwrap_or_default()),
+        )
+        .await
     }
 
-    #[tool(description = "Structured stored playfield dimensions, physics profile and global settings. Does not resolve runtime INI overrides.", annotations(read_only_hint = true))]
-    async fn vpx_get_table_settings(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<TableSettings>, ErrorData> {
+    #[tool(
+        description = "Structured stored playfield dimensions, physics profile and global settings. Does not resolve runtime INI overrides.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_get_table_settings(
+        &self,
+        Parameters(req): Parameters<TableRequest>,
+    ) -> Result<Json<TableSettings>, ErrorData> {
         self.native_read(req.path, NativeOp::Settings).await
     }
 
-    #[tool(description = "Paginated static graph of selected table, object and collection stored-name references. Not a complete script or runtime dependency graph.", annotations(read_only_hint = true))]
-    async fn vpx_get_dependency_graph(&self, Parameters(req): Parameters<ReferenceRequest>) -> Result<Json<ReferencePage>, ErrorData> {
-        self.native_read(req.path, NativeOp::Graph(req.query.unwrap_or_default())).await
+    #[tool(
+        description = "Paginated static graph of selected table, object and collection stored-name references. Not a complete script or runtime dependency graph.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_get_dependency_graph(
+        &self,
+        Parameters(req): Parameters<ReferenceRequest>,
+    ) -> Result<Json<ReferencePage>, ErrorData> {
+        self.native_read(req.path, NativeOp::Graph(req.query.unwrap_or_default()))
+            .await
     }
 
-    #[tool(description = "Reverse lookup of stored references by exact target_name in query; optionally filter target_kind. ASCII case-insensitive.", annotations(read_only_hint = true))]
-    async fn vpx_find_asset_references(&self, Parameters(req): Parameters<ReferenceRequest>) -> Result<Json<ReferencePage>, ErrorData> {
-        self.native_read(req.path, NativeOp::Reverse(req.query.unwrap_or_default())).await
+    #[tool(
+        description = "Reverse lookup of stored references by exact target_name in query; optionally filter target_kind. ASCII case-insensitive.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_find_asset_references(
+        &self,
+        Parameters(req): Parameters<ReferenceRequest>,
+    ) -> Result<Json<ReferencePage>, ErrorData> {
+        self.native_read(req.path, NativeOp::Reverse(req.query.unwrap_or_default()))
+            .await
     }
 
-    #[tool(description = "Find explicit stored references with no match in the selected catalog. Candidates for review, not proof of runtime failures; excludes unavailable catalogs.", annotations(read_only_hint = true))]
-    async fn vpx_find_missing_references(&self, Parameters(req): Parameters<ReferenceRequest>) -> Result<Json<ReferencePage>, ErrorData> {
-        self.native_read(req.path, NativeOp::Missing(req.query.unwrap_or_default())).await
+    #[tool(
+        description = "Find explicit stored references with no match in the selected catalog. Candidates for review, not proof of runtime failures; excludes unavailable catalogs.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_find_missing_references(
+        &self,
+        Parameters(req): Parameters<ReferenceRequest>,
+    ) -> Result<Json<ReferencePage>, ErrorData> {
+        self.native_read(req.path, NativeOp::Missing(req.query.unwrap_or_default()))
+            .await
     }
 
-    #[tool(description = "Inventory lexical VBScript Sub, Function and Property declarations with source lines. Not a semantic parser.", annotations(read_only_hint = true))]
-    async fn vpx_list_script_functions(&self, Parameters(req): Parameters<AnalysisRequest>) -> Result<Json<Page<Procedure>>, ErrorData> {
-        self.native_read(req.path, NativeOp::Procedures(req.query.unwrap_or_default())).await
+    #[tool(
+        description = "Inventory lexical VBScript Sub, Function and Property declarations with source lines. Not a semantic parser.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_list_script_functions(
+        &self,
+        Parameters(req): Parameters<AnalysisRequest>,
+    ) -> Result<Json<Page<Procedure>>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::Procedures(req.query.unwrap_or_default()),
+        )
+        .await
     }
 
-    #[tool(description = "Identify lexical VBScript event-handler candidates and correlate owner prefixes with stored table, object and collection names. No runtime binding validation.", annotations(read_only_hint = true))]
-    async fn vpx_analyze_event_handlers(&self, Parameters(req): Parameters<AnalysisRequest>) -> Result<Json<Page<Event>>, ErrorData> {
-        self.native_read(req.path, NativeOp::Events(req.query.unwrap_or_default())).await
+    #[tool(
+        description = "Identify lexical VBScript event-handler candidates and correlate owner prefixes with stored table, object and collection names. No runtime binding validation.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_analyze_event_handlers(
+        &self,
+        Parameters(req): Parameters<AnalysisRequest>,
+    ) -> Result<Json<Page<Event>>, ErrorData> {
+        self.native_read(req.path, NativeOp::Events(req.query.unwrap_or_default()))
+            .await
     }
 
-    #[tool(description = "Find lexical dependency hints in VBScript: COM activation, sound/music, DOF, LoadVPM, external scripts and dynamic code. Reports only simple literal arguments when recognized; not a semantic analysis.", annotations(read_only_hint = true))]
-    async fn vpx_analyze_script_dependencies(&self, Parameters(req): Parameters<AnalysisRequest>) -> Result<Json<Page<Dependency>>, ErrorData> {
-        self.native_read(req.path, NativeOp::Dependencies(req.query.unwrap_or_default())).await
+    #[tool(
+        description = "Find lexical dependency hints in VBScript: COM activation, sound/music, DOF, LoadVPM, external scripts and dynamic code. Reports only simple literal arguments when recognized; not a semantic analysis.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_analyze_script_dependencies(
+        &self,
+        Parameters(req): Parameters<AnalysisRequest>,
+    ) -> Result<Json<Page<Dependency>>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::Dependencies(req.query.unwrap_or_default()),
+        )
+        .await
     }
 
-    #[tool(description = "Audit lexical cabinet dependencies and compare them with up to two explicitly configured installation roots (VPX_CABINET_INSTALL_A_ROOT and VPX_CABINET_INSTALL_B_ROOT). Reports supporting script lines, known component candidate paths, missing candidates and uncertain dynamic/external references. Does not execute or modify installation files; missing candidates are not proof of absence. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_audit_cabinet_dependencies(&self, Parameters(req): Parameters<CabinetAuditRequest>) -> Result<Json<crate::cabinet::Report>, ErrorData> {
+    #[tool(
+        description = "Audit lexical cabinet dependencies and compare them with up to two explicitly configured installation roots (VPX_CABINET_INSTALL_A_ROOT and VPX_CABINET_INSTALL_B_ROOT). Reports supporting script lines, known component candidate paths, missing candidates and uncertain dynamic/external references. Does not execute or modify installation files; missing candidates are not proof of absence. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_audit_cabinet_dependencies(
+        &self,
+        Parameters(req): Parameters<CabinetAuditRequest>,
+    ) -> Result<Json<crate::cabinet::Report>, ErrorData> {
         self.native_read(req.path, NativeOp::CabinetAudit).await
     }
 
-    #[tool(description = "Find exact duplicate stored image/sound payloads and potentially unreferenced images/materials using only stored payload and static reference evidence. Reports hashes and source indices, never claims candidates are safe to delete, and does not modify assets. Dynamic/script/external dependencies may be missed. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_audit_assets(&self, Parameters(req): Parameters<AssetAuditRequest>) -> Result<Json<crate::asset_audit::Report>, ErrorData> {
+    #[tool(
+        description = "Find exact duplicate stored image/sound payloads and potentially unreferenced images/materials/sounds; sound candidates use literal PlaySound/StopSound calls only. Summarize stored image and sound payloads, WAV metadata profiles, and material storage/type counts. These are not quality verdicts; dynamic/script/external dependencies may be missed, and no deletion is implied. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_audit_assets(
+        &self,
+        Parameters(req): Parameters<AssetAuditRequest>,
+    ) -> Result<Json<crate::asset_audit::Report>, ErrorData> {
         self.native_read(req.path, NativeOp::AssetAudit).await
     }
 
-    #[tool(description = "Inventory stored timer enabled state, interval and backglass flag, and report lexical Timer event-handler candidates. Event candidates do not prove execution or runtime scheduling. Read-only; never executes scripts.", annotations(read_only_hint = true))]
-    async fn vpx_audit_timers(&self, Parameters(req): Parameters<TimerAuditRequest>) -> Result<Json<crate::timer_audit::Report>, ErrorData> {
+    #[tool(
+        description = "Inventory stored timer enabled state, interval and backglass flag, and report lexical Timer event-handler candidates. Event candidates do not prove execution or runtime scheduling. Read-only; never executes scripts.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_audit_timers(
+        &self,
+        Parameters(req): Parameters<TimerAuditRequest>,
+    ) -> Result<Json<crate::timer_audit::Report>, ErrorData> {
         self.native_read(
             req.path,
             NativeOp::TimerAudit(req.query.unwrap_or_default()),
@@ -1223,103 +1729,268 @@ impl VpxServer {
         .await
     }
 
-    #[tool(description = "Run the pinned VPin structured consistency audit, including AST-based VBScript diagnostics. Filter by scope, severity and code. Findings are not proof of runtime correctness; never executes script.", annotations(read_only_hint = true))]
-    async fn vpx_audit_structured(&self, Parameters(req): Parameters<AuditRequest>) -> Result<Json<AuditPage>, ErrorData> {
-        self.native_read(req.path, NativeOp::StructuredAudit(req.query.unwrap_or_default())).await
+    #[tool(
+        description = "Run the pinned VPin structured consistency audit, including AST-based VBScript diagnostics. Filter by scope, severity and code. Findings are not proof of runtime correctness; never executes script.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_audit_structured(
+        &self,
+        Parameters(req): Parameters<AuditRequest>,
+    ) -> Result<Json<AuditPage>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::StructuredAudit(req.query.unwrap_or_default()),
+        )
+        .await
     }
 
-    #[tool(description = "Combine stored table references and lexical VBScript event, explicit member receiver, literal sound, COM, music/file and DOF evidence. Filter related_name for one-hop impact review. Not a runtime resolver.", annotations(read_only_hint = true))]
-    async fn vpx_get_unified_dependency_graph(&self, Parameters(req): Parameters<UnifiedRequest>) -> Result<Json<UnifiedPage>, ErrorData> {
-        self.native_read(req.path, NativeOp::UnifiedGraph(req.query.unwrap_or_default())).await
+    #[tool(
+        description = "Combine stored table references and lexical VBScript event, explicit member receiver, literal sound, COM, music/file and DOF evidence. Filter related_name for one-hop impact review. Not a runtime resolver.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_get_unified_dependency_graph(
+        &self,
+        Parameters(req): Parameters<UnifiedRequest>,
+    ) -> Result<Json<UnifiedPage>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::UnifiedGraph(req.query.unwrap_or_default()),
+        )
+        .await
     }
 
-    #[tool(description = "Find lexical script reference candidates for an exact target_name; includes event-owner, receiver and selected literal API evidence. Not exhaustive semantic references.", annotations(read_only_hint = true))]
-    async fn vpx_find_script_references(&self, Parameters(req): Parameters<UnifiedRequest>) -> Result<Json<UnifiedPage>, ErrorData> {
-        self.native_read(req.path, NativeOp::ScriptReferences(req.query.unwrap_or_default())).await
+    #[tool(
+        description = "Find lexical script reference candidates for an exact target_name; includes event-owner, receiver and selected literal API evidence. Not exhaustive semantic references.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_find_script_references(
+        &self,
+        Parameters(req): Parameters<UnifiedRequest>,
+    ) -> Result<Json<UnifiedPage>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::ScriptReferences(req.query.unwrap_or_default()),
+        )
+        .await
     }
 
-    #[tool(description = "Compute streaming SHA-256 and size of a source VPX for read-only change planning. Does not verify VPX integrity.", annotations(read_only_hint = true))]
-    async fn vpx_get_table_fingerprint(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<Fingerprint>, ErrorData> {
+    #[tool(
+        description = "Compute streaming SHA-256 and size of a source VPX for read-only change planning. Does not verify VPX integrity.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_get_table_fingerprint(
+        &self,
+        Parameters(req): Parameters<TableRequest>,
+    ) -> Result<Json<Fingerprint>, ErrorData> {
         self.native_read(req.path, NativeOp::Fingerprint).await
     }
 
-    #[tool(description = "Preview one exact unique VBScript fragment replacement, bound to an expected source SHA-256. Returns a stateless manifest; no files modified, no apply authorization or runtime validation.", annotations(read_only_hint = true))]
-    async fn vpx_plan_script_edit(&self, Parameters(req): Parameters<PlanScriptRequest>) -> Result<Json<Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanScriptEdit(req.edit)).await
+    #[tool(
+        description = "Preview one exact unique VBScript fragment replacement, bound to an expected source SHA-256. Returns a stateless manifest; no files modified, no apply authorization or runtime validation.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_script_edit(
+        &self,
+        Parameters(req): Parameters<PlanScriptRequest>,
+    ) -> Result<Json<Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanScriptEdit(req.edit))
+            .await
     }
 
-    #[tool(description = "Recompute a read-only script change manifest against the current source; reject stale or modified previews. Does not apply changes or approve execution.", annotations(read_only_hint = true))]
-    async fn vpx_validate_change_plan(&self, Parameters(req): Parameters<ValidatePlanRequest>) -> Result<Json<PlanValidation>, ErrorData> {
-        self.native_read(req.path, NativeOp::ValidateChangePlan(req.plan)).await
+    #[tool(
+        description = "Recompute a read-only script change manifest against the current source; reject stale or modified previews. Does not apply changes or approve execution.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_validate_change_plan(
+        &self,
+        Parameters(req): Parameters<ValidatePlanRequest>,
+    ) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateChangePlan(req.plan))
+            .await
     }
 
-    #[tool(description = "Preview one allowlisted numeric object property change. Requires exact source SHA-256, object index/name and expected stored value. Read-only MCP preview; may be reviewed and applied separately using the local operator transaction CLI.", annotations(read_only_hint = true))]
-    async fn vpx_plan_property_edit(&self, Parameters(req): Parameters<PropertyPlanRequest>) -> Result<Json<property_plan::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanPropertyEdit(req.edit)).await
+    #[tool(
+        description = "Preview one allowlisted numeric object property change. Requires exact source SHA-256, object index/name and expected stored value. Read-only MCP preview; may be reviewed and applied separately using the local operator transaction CLI.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_property_edit(
+        &self,
+        Parameters(req): Parameters<PropertyPlanRequest>,
+    ) -> Result<Json<property_plan::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanPropertyEdit(req.edit))
+            .await
     }
 
-    #[tool(description = "Recompute a property preview against its source, detecting stale or modified manifests. No property writes or apply authorization.", annotations(read_only_hint = true))]
-    async fn vpx_validate_property_plan(&self, Parameters(req): Parameters<ValidatePropertyPlanRequest>) -> Result<Json<PlanValidation>, ErrorData> {
-        self.native_read(req.path, NativeOp::ValidatePropertyPlan(req.plan)).await
+    #[tool(
+        description = "Recompute a property preview against its source, detecting stale or modified manifests. No property writes or apply authorization.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_validate_property_plan(
+        &self,
+        Parameters(req): Parameters<ValidatePropertyPlanRequest>,
+    ) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidatePropertyPlan(req.plan))
+            .await
     }
 
-    #[tool(description = "Inspect a replacement PNG, JPEG or canonical PCM WAV under explicitly configured VPX_ASSETS_ROOT. Returns format metadata and SHA-256, not media bytes. No table write.", annotations(read_only_hint = true))]
-    async fn vpx_inspect_replacement_asset(&self, Parameters(req): Parameters<ReplacementRequest>) -> Result<Json<asset_plan::Replacement>, ErrorData> {
-        self.worker.run(req.path, NativeOp::InspectReplacement).await.map(Json).map_err(internal)
+    #[tool(
+        description = "Inspect a replacement PNG, JPEG or canonical PCM WAV under explicitly configured VPX_ASSETS_ROOT. Returns format metadata and SHA-256, not media bytes. No table write.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_inspect_replacement_asset(
+        &self,
+        Parameters(req): Parameters<ReplacementRequest>,
+    ) -> Result<Json<asset_plan::Replacement>, ErrorData> {
+        self.worker
+            .run(req.path, NativeOp::InspectReplacement)
+            .await
+            .map(Json)
+            .map_err(internal)
     }
 
-    #[tool(description = "Inspect a bounded self-contained triangulated OBJ or restricted static glTF/GLB under VPX_ASSETS_ROOT. Requires indexed positions, UVs and unit normals. Returns native vertex/index hashes, counts and bounds; never follows material libraries or external files. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_inspect_mesh_asset(&self, Parameters(req): Parameters<ReplacementRequest>) -> Result<Json<crate::mesh_asset::Summary>, ErrorData> {
-        self.worker.run(req.path, NativeOp::InspectMesh).await.map(Json).map_err(internal)
+    #[tool(
+        description = "Inspect a bounded self-contained triangulated OBJ or restricted static glTF/GLB under VPX_ASSETS_ROOT. Requires indexed positions, UVs and unit normals. Returns native vertex/index hashes, counts and bounds; never follows material libraries or external files. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_inspect_mesh_asset(
+        &self,
+        Parameters(req): Parameters<ReplacementRequest>,
+    ) -> Result<Json<crate::mesh_asset::Summary>, ErrorData> {
+        self.worker
+            .run(req.path, NativeOp::InspectMesh)
+            .await
+            .map(Json)
+            .map_err(internal)
     }
 
-    #[tool(description = "Preview installation or replacement of a static primitive mesh using a reviewed OBJ or static glTF/GLB under VPX_ASSETS_ROOT. Requires exact source and mesh hashes, target name/index and expected use-mesh flag. Preserves nonmesh records. Animated/playfield/bounded primitives refused. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_plan_primitive_mesh(&self, Parameters(req): Parameters<MeshEditRequest>) -> Result<Json<crate::mesh_edit::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanMeshEdit(req.edit)).await
+    #[tool(
+        description = "Preview installation or replacement of a static primitive mesh using a reviewed OBJ or static glTF/GLB under VPX_ASSETS_ROOT. Requires exact source and mesh hashes, target name/index and expected use-mesh flag. Preserves nonmesh records. Animated/playfield/bounded primitives refused. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_primitive_mesh(
+        &self,
+        Parameters(req): Parameters<MeshEditRequest>,
+    ) -> Result<Json<crate::mesh_edit::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanMeshEdit(req.edit))
+            .await
     }
 
-    #[tool(description = "Recompute a reviewed primitive mesh plan against exact source and mesh input. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_validate_primitive_mesh_plan(&self, Parameters(req): Parameters<ValidateMeshEditRequest>) -> Result<Json<PlanValidation>, ErrorData> {
-        self.native_read(req.path, NativeOp::ValidateMeshEdit(req.plan)).await
+    #[tool(
+        description = "Recompute a reviewed primitive mesh plan against exact source and mesh input. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_validate_primitive_mesh_plan(
+        &self,
+        Parameters(req): Parameters<ValidateMeshEditRequest>,
+    ) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateMeshEdit(req.plan))
+            .await
     }
 
-    #[tool(description = "Preview replacement of an existing uniquely named inline PNG/JPEG image by catalog index, with exact source and replacement SHA-256, matching format/dimensions/color/transparency. Read-only MCP preview; a separate reviewed local transaction can apply supported assets.", annotations(read_only_hint = true))]
-    async fn vpx_plan_image_replacement(&self, Parameters(req): Parameters<AssetPlanRequest>) -> Result<Json<asset_plan::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanAsset { kind: asset_plan::Kind::Image, edit: req.edit }).await
+    #[tool(
+        description = "Preview replacement of an existing uniquely named inline PNG/JPEG image by catalog index, with exact source and replacement SHA-256, matching format/dimensions/color/transparency. Read-only MCP preview; a separate reviewed local transaction can apply supported assets.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_image_replacement(
+        &self,
+        Parameters(req): Parameters<AssetPlanRequest>,
+    ) -> Result<Json<asset_plan::Plan>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::PlanAsset {
+                kind: asset_plan::Kind::Image,
+                edit: req.edit,
+            },
+        )
+        .await
     }
 
-    #[tool(description = "Preview replacement of an existing uniquely named PCM WAV sound by catalog index and source/replacement hashes. Requires matching audio format parameters, records routing; duration may differ. Read-only MCP preview; a separate reviewed local transaction can apply supported assets.", annotations(read_only_hint = true))]
-    async fn vpx_plan_sound_replacement(&self, Parameters(req): Parameters<AssetPlanRequest>) -> Result<Json<asset_plan::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanAsset { kind: asset_plan::Kind::Sound, edit: req.edit }).await
+    #[tool(
+        description = "Preview replacement of an existing uniquely named PCM WAV sound by catalog index and source/replacement hashes. Requires matching audio format parameters, records routing; duration may differ. Read-only MCP preview; a separate reviewed local transaction can apply supported assets.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_sound_replacement(
+        &self,
+        Parameters(req): Parameters<AssetPlanRequest>,
+    ) -> Result<Json<asset_plan::Plan>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::PlanAsset {
+                kind: asset_plan::Kind::Sound,
+                edit: req.edit,
+            },
+        )
+        .await
     }
 
-    #[tool(description = "Recompute a read-only image/sound replacement preview against both current inputs. Rejects stale or modified manifests; no apply authorization.", annotations(read_only_hint = true))]
-    async fn vpx_validate_asset_plan(&self, Parameters(req): Parameters<ValidateAssetPlanRequest>) -> Result<Json<PlanValidation>, ErrorData> {
-        self.native_read(req.path, NativeOp::ValidateAssetPlan(req.plan)).await
+    #[tool(
+        description = "Recompute a read-only image/sound replacement preview against both current inputs. Rejects stale or modified manifests; no apply authorization.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_validate_asset_plan(
+        &self,
+        Parameters(req): Parameters<ValidateAssetPlanRequest>,
+    ) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateAssetPlan(req.plan))
+            .await
     }
 
-    #[tool(description = "Preview a single global stored physics property change: gravity_internal, friction, elasticity, elastic_falloff, slope_min_deg, slope_max_deg or global_difficulty. Requires exact source SHA-256 and expected f32 value. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_plan_table_property_edit(&self, Parameters(req): Parameters<TablePropertyRequest>) -> Result<Json<table_plan::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanTableProperty(req.edit)).await
+    #[tool(
+        description = "Preview a single global stored physics property change: gravity_internal, friction, elasticity, elastic_falloff, slope_min_deg, slope_max_deg or global_difficulty. Requires exact source SHA-256 and expected f32 value. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_table_property_edit(
+        &self,
+        Parameters(req): Parameters<TablePropertyRequest>,
+    ) -> Result<Json<table_plan::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanTableProperty(req.edit))
+            .await
     }
 
-    #[tool(description = "Recompute a global table property preview against the current source. Reject stale or changed manifests. No write or approval authorization.", annotations(read_only_hint = true))]
-    async fn vpx_validate_table_property_plan(&self, Parameters(req): Parameters<ValidateTablePropertyRequest>) -> Result<Json<PlanValidation>, ErrorData> {
-        self.native_read(req.path, NativeOp::ValidateTableProperty(req.plan)).await
+    #[tool(
+        description = "Recompute a global table property preview against the current source. Reject stale or changed manifests. No write or approval authorization.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_validate_table_property_plan(
+        &self,
+        Parameters(req): Parameters<ValidateTablePropertyRequest>,
+    ) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateTableProperty(req.plan))
+            .await
     }
 
-    #[tool(description = "Compose 2–8 validated same-source previews into an ordered batch, including typed, reference, point, multiple item/media appends, one tail item removal, or an exclusive GameData-bound collection/material/table-reference/asset-removal operation. Reject duplicate/exclusive stream conflicts and structural plus script combinations. Each operation has kind and plan. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_plan_batch(&self, Parameters(req): Parameters<BatchRequest>) -> Result<Json<batch_plan::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanBatch(req.operations)).await
+    #[tool(
+        description = "Compose 2–8 validated same-source previews into an ordered batch, including typed, reference, point, multiple item/media appends, one tail item removal, or an exclusive GameData-bound collection/material/table-reference/asset-removal operation. Reject duplicate/exclusive stream conflicts and structural plus script combinations. Each operation has kind and plan. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_batch(
+        &self,
+        Parameters(req): Parameters<BatchRequest>,
+    ) -> Result<Json<batch_plan::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanBatch(req.operations))
+            .await
     }
 
-    #[tool(description = "Recompute an ordered batch preview against its current source and replacement assets. No writes or approval authorization.", annotations(read_only_hint = true))]
-    async fn vpx_validate_batch_plan(&self, Parameters(req): Parameters<ValidateBatchRequest>) -> Result<Json<PlanValidation>, ErrorData> {
-        self.native_read(req.path, NativeOp::ValidateBatch(req.plan)).await
+    #[tool(
+        description = "Recompute an ordered batch preview against its current source and replacement assets. No writes or approval authorization.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_validate_batch_plan(
+        &self,
+        Parameters(req): Parameters<ValidateBatchRequest>,
+    ) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateBatch(req.plan))
+            .await
     }
 
-    #[tool(description = "Package a validated same-source batch preview as a portable schema-v1 change set. The content ID is deterministic and binds the full typed plan; no approval or writes are granted.", annotations(read_only_hint = true))]
-    async fn vpx_changeset_create(&self, Parameters(req): Parameters<ChangeSetCreateRequest>) -> Result<Json<changeset::ChangeSet>, ErrorData> {
+    #[tool(
+        description = "Package a validated same-source batch preview as a portable schema-v1 change set. The content ID is deterministic and binds the full typed plan; no approval or writes are granted.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_changeset_create(
+        &self,
+        Parameters(req): Parameters<ChangeSetCreateRequest>,
+    ) -> Result<Json<changeset::ChangeSet>, ErrorData> {
         self.native_read(
             req.path,
             NativeOp::CreateChangeSet {
@@ -1330,27 +2001,56 @@ impl VpxServer {
         .await
     }
 
-    #[tool(description = "Inspect the content-bound change-set envelope and summarize its base, operations and preview-only status without reading or writing a table.", annotations(read_only_hint = true))]
-    async fn vpx_changeset_inspect(&self, Parameters(req): Parameters<ChangeSetInspectRequest>) -> Result<Json<changeset::Summary>, ErrorData> {
-        changeset::inspect(&req.changeset).map(Json).map_err(invalid)
+    #[tool(
+        description = "Inspect the content-bound change-set envelope and summarize its base, operations and preview-only status without reading or writing a table.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_changeset_inspect(
+        &self,
+        Parameters(req): Parameters<ChangeSetInspectRequest>,
+    ) -> Result<Json<changeset::Summary>, ErrorData> {
+        changeset::inspect(&req.changeset)
+            .map(Json)
+            .map_err(invalid)
     }
 
-    #[tool(description = "Revalidate a portable change set against its exact current table and inputs. Rejects tampering, unsupported schemas and stale bases; does not authorize or apply changes.", annotations(read_only_hint = true))]
-    async fn vpx_changeset_validate(&self, Parameters(req): Parameters<ChangeSetValidateRequest>) -> Result<Json<changeset::Validation>, ErrorData> {
-        self.native_read(
-            req.path,
-            NativeOp::ValidateChangeSet(req.changeset),
+    #[tool(
+        description = "Revalidate a portable change set against its exact current table and inputs. Rejects tampering, unsupported schemas and stale bases; does not authorize or apply changes.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_changeset_validate(
+        &self,
+        Parameters(req): Parameters<ChangeSetValidateRequest>,
+    ) -> Result<Json<changeset::Validation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateChangeSet(req.changeset))
+            .await
+    }
+
+    #[tool(
+        description = "Create a new preview-only inverse change set after confirming that the current table exactly matches the original set's proposed result. Supports script and allowlisted scalar property edits; unsupported operations and stale or ambiguous states are refused.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_changeset_reverse(
+        &self,
+        Parameters(req): Parameters<ChangeSetReverseRequest>,
+    ) -> Result<Json<changeset::ChangeSet>, ErrorData> {
+        self.native_read(req.path, NativeOp::ReverseChangeSet(req.changeset))
+            .await
+    }
+
+    #[tool(
+        description = "Apply a portable change set to a new, non-existing output file through the single-use reviewed transaction engine. Requires VPX_ENABLE_WRITES=1, exact expected_changeset_id, confirm_apply=true, configured VPX_OUTPUT_ROOT, a current matching source and a 1–3600 second transaction lifetime. Source is never overwritten; inspect transaction status after interruption.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
         )
-        .await
-    }
-
-    #[tool(description = "Create a new preview-only inverse change set after confirming that the current table exactly matches the original set's proposed result. Supports script and allowlisted scalar property edits; unsupported operations and stale or ambiguous states are refused.", annotations(read_only_hint = true))]
-    async fn vpx_changeset_reverse(&self, Parameters(req): Parameters<ChangeSetReverseRequest>) -> Result<Json<changeset::ChangeSet>, ErrorData> {
-        self.native_read(req.path, NativeOp::ReverseChangeSet(req.changeset)).await
-    }
-
-    #[tool(description = "Apply a portable change set to a new, non-existing output file through the single-use reviewed transaction engine. Requires VPX_ENABLE_WRITES=1, exact expected_changeset_id, confirm_apply=true, configured VPX_OUTPUT_ROOT, a current matching source and a 1–3600 second transaction lifetime. Source is never overwritten; inspect transaction status after interruption.", annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
-    async fn vpx_changeset_apply(&self, Parameters(req): Parameters<ChangeSetApplyRequest>) -> Result<Json<transaction::Status>, ErrorData> {
+    )]
+    async fn vpx_changeset_apply(
+        &self,
+        Parameters(req): Parameters<ChangeSetApplyRequest>,
+    ) -> Result<Json<transaction::Status>, ErrorData> {
         if env::var("VPX_ENABLE_WRITES").ok().as_deref() != Some("1") {
             return Err(invalid(anyhow::anyhow!(
                 "Change-set application requires explicit VPX_ENABLE_WRITES=1"
@@ -1358,7 +2058,11 @@ impl VpxServer {
         }
         let output_root = env::var_os("VPX_OUTPUT_ROOT")
             .map(PathBuf::from)
-            .ok_or_else(|| invalid(anyhow::anyhow!("Set VPX_OUTPUT_ROOT for reviewed application")))?;
+            .ok_or_else(|| {
+                invalid(anyhow::anyhow!(
+                    "Set VPX_OUTPUT_ROOT for reviewed application"
+                ))
+            })?;
         transaction::apply_changeset(
             &self.root,
             &output_root,
@@ -1373,8 +2077,14 @@ impl VpxServer {
         .map_err(invalid)
     }
 
-    #[tool(description = "Analyze two portable change sets against one exact common base. Revalidates both inputs, identifies identical edits, overlapping script ranges, same-target divergence, unsupported operations and combined batch constraints. Read-only; compatible results still require a separately reviewed merge plan and apply.", annotations(read_only_hint = true))]
-    async fn vpx_merge_analyze(&self, Parameters(req): Parameters<MergeAnalyzeRequest>) -> Result<Json<merge_analysis::Report>, ErrorData> {
+    #[tool(
+        description = "Analyze two portable change sets against one exact common base. Revalidates both inputs, identifies identical edits, overlapping script ranges, same-target divergence, unsupported operations and combined batch constraints. Read-only; compatible results still require a separately reviewed merge plan and apply.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_merge_analyze(
+        &self,
+        Parameters(req): Parameters<MergeAnalyzeRequest>,
+    ) -> Result<Json<merge_analysis::Report>, ErrorData> {
         merge_analysis::validate_input_size(&req.left_changeset, &req.right_changeset)
             .map_err(invalid)?;
         self.native_read(
@@ -1387,8 +2097,14 @@ impl VpxServer {
         .await
     }
 
-    #[tool(description = "Create a deterministic, provenance-bound merge preview from two change sets that pass common-base analysis. Combines identical operations once, merges disjoint supported script fragments, and reruns the batch validator. Conflicts, unsupported operations, ambiguous script spans and policy violations block the plan; this does not write a table.", annotations(read_only_hint = true))]
-    async fn vpx_merge_plan(&self, Parameters(req): Parameters<MergePlanRequest>) -> Result<Json<merge_analysis::MergePlan>, ErrorData> {
+    #[tool(
+        description = "Create a deterministic, provenance-bound merge preview from two change sets that pass common-base analysis. Combines identical operations once, merges disjoint supported script fragments, and reruns the batch validator. Conflicts, unsupported operations, ambiguous script spans and policy violations block the plan; this does not write a table.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_merge_plan(
+        &self,
+        Parameters(req): Parameters<MergePlanRequest>,
+    ) -> Result<Json<merge_analysis::MergePlan>, ErrorData> {
         merge_analysis::validate_input_size(&req.left_changeset, &req.right_changeset)
             .map_err(invalid)?;
         self.native_read(
@@ -1402,14 +2118,32 @@ impl VpxServer {
         .await
     }
 
-    #[tool(description = "Revalidate the merge envelope and merged change set against their exact current common base. Rejects tampering and stale inputs; preview-only.", annotations(read_only_hint = true))]
-    async fn vpx_merge_validate(&self, Parameters(req): Parameters<MergeValidateRequest>) -> Result<Json<merge_analysis::MergeValidation>, ErrorData> {
+    #[tool(
+        description = "Revalidate the merge envelope and merged change set against their exact current common base. Rejects tampering and stale inputs; preview-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_merge_validate(
+        &self,
+        Parameters(req): Parameters<MergeValidateRequest>,
+    ) -> Result<Json<merge_analysis::MergeValidation>, ErrorData> {
         merge_analysis::validate_merge_plan_size(&req.merge_plan).map_err(invalid)?;
-        self.native_read(req.path, NativeOp::ValidateMergePlan(req.merge_plan)).await
+        self.native_read(req.path, NativeOp::ValidateMergePlan(req.merge_plan))
+            .await
     }
 
-    #[tool(description = "Apply a reviewed merge plan only to a new, non-existing output file through the single-use transaction engine. Requires VPX_ENABLE_WRITES=1, exact expected_merge_id, confirm_apply=true, configured VPX_OUTPUT_ROOT and a 1–3600 second TTL. Revalidates the merge plan; never overwrites the source.", annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
-    async fn vpx_merge_apply(&self, Parameters(req): Parameters<MergeApplyRequest>) -> Result<Json<transaction::Status>, ErrorData> {
+    #[tool(
+        description = "Apply a reviewed merge plan only to a new, non-existing output file through the single-use transaction engine. Requires VPX_ENABLE_WRITES=1, exact expected_merge_id, confirm_apply=true, configured VPX_OUTPUT_ROOT and a 1–3600 second TTL. Revalidates the merge plan; never overwrites the source.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn vpx_merge_apply(
+        &self,
+        Parameters(req): Parameters<MergeApplyRequest>,
+    ) -> Result<Json<transaction::Status>, ErrorData> {
         if env::var("VPX_ENABLE_WRITES").ok().as_deref() != Some("1") {
             return Err(invalid(anyhow::anyhow!(
                 "Merge application requires explicit VPX_ENABLE_WRITES=1"
@@ -1422,12 +2156,15 @@ impl VpxServer {
         }
         let output_root = env::var_os("VPX_OUTPUT_ROOT")
             .map(PathBuf::from)
-            .ok_or_else(|| invalid(anyhow::anyhow!("Set VPX_OUTPUT_ROOT for reviewed merge application")))?;
+            .ok_or_else(|| {
+                invalid(anyhow::anyhow!(
+                    "Set VPX_OUTPUT_ROOT for reviewed merge application"
+                ))
+            })?;
         let base = Workspace::new(&self.root)
             .and_then(|workspace| workspace.resolve(&req.path))
             .map_err(invalid)?;
-        merge_analysis::validate_merge_plan(&base, &req.path, &req.merge_plan)
-            .map_err(invalid)?;
+        merge_analysis::validate_merge_plan(&base, &req.path, &req.merge_plan).map_err(invalid)?;
         transaction::apply_changeset(
             &self.root,
             &output_root,
@@ -1442,13 +2179,24 @@ impl VpxServer {
         .map_err(invalid)
     }
 
-    #[tool(description = "Independently rebuild the reviewed merge candidate in private staging, verify its MAC and compare exact output fingerprints with the published candidate under VPX_OUTPUT_ROOT. Read-only; reports mismatches without modifying either table.", annotations(read_only_hint = true))]
-    async fn vpx_merge_validate_candidate(&self, Parameters(req): Parameters<MergeCandidateRequest>) -> Result<Json<merge_analysis::CandidateValidation>, ErrorData> {
+    #[tool(
+        description = "Independently rebuild the reviewed merge candidate in private staging, verify its MAC and compare exact output fingerprints with the published candidate under VPX_OUTPUT_ROOT. Read-only; reports mismatches without modifying either table.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_merge_validate_candidate(
+        &self,
+        Parameters(req): Parameters<MergeCandidateRequest>,
+    ) -> Result<Json<merge_analysis::CandidateValidation>, ErrorData> {
         merge_analysis::validate_merge_plan_size(&req.merge_plan).map_err(invalid)?;
         let output_root = env::var_os("VPX_OUTPUT_ROOT")
             .map(PathBuf::from)
-            .ok_or_else(|| invalid(anyhow::anyhow!("Set VPX_OUTPUT_ROOT to inspect the candidate")))?;
-        let output_root = dunce::canonicalize(output_root).map_err(|error| invalid(error.into()))?;
+            .ok_or_else(|| {
+                invalid(anyhow::anyhow!(
+                    "Set VPX_OUTPUT_ROOT to inspect the candidate"
+                ))
+            })?;
+        let output_root =
+            dunce::canonicalize(output_root).map_err(|error| invalid(error.into()))?;
         Workspace::new(&output_root)
             .and_then(|workspace| workspace.resolve(&req.candidate_path))
             .map_err(invalid)?;
@@ -1463,85 +2211,239 @@ impl VpxServer {
         .await
     }
 
-    #[tool(description = "Simulate 2–8 ordered typed authoring steps on private temporary VPX copies. Later steps can refer to objects or assets created earlier. Every step binds the original source SHA-256, exact expected values and complete intermediate stream-state evidence. No source or public output writes. Use reviewed apply only after approval.", annotations(read_only_hint = true))]
-    async fn vpx_plan_authoring_sequence(&self, Parameters(req): Parameters<SequenceRequest>) -> Result<Json<crate::sequence_plan::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanSequence(req.edit)).await
+    #[tool(
+        description = "Simulate 2–8 ordered typed authoring steps on private temporary VPX copies. Later steps can refer to objects or assets created earlier. Every step binds the original source SHA-256, exact expected values and complete intermediate stream-state evidence. No source or public output writes. Use reviewed apply only after approval.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_authoring_sequence(
+        &self,
+        Parameters(req): Parameters<SequenceRequest>,
+    ) -> Result<Json<crate::sequence_plan::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanSequence(req.edit))
+            .await
     }
 
-    #[tool(description = "Preview translation, rotation, scaling or alignment for 2–8 explicitly selected walls, ramps or rubbers. Alignment names an unchanged reference item, axis and min/center/max anchor; geometric transforms use a shared pivot. Preserves point Z and unrelated records, refuses ambiguous/locked/grouped items, and returns a validated authoring sequence. Read-only; no source or output is written.", annotations(read_only_hint = true))]
-    async fn vpx_plan_group_transform(&self, Parameters(req): Parameters<GroupTransformRequest>) -> Result<Json<crate::sequence_plan::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanGroupTransform(req.edit)).await
+    #[tool(
+        description = "Preview translation, rotation, scaling or alignment for 2–8 explicitly selected walls, ramps or rubbers. Alignment names an unchanged reference item, axis and min/center/max anchor; geometric transforms use a shared pivot. Preserves point Z and unrelated records, refuses ambiguous/locked/grouped items, and returns a validated authoring sequence. Read-only; no source or output is written.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_group_transform(
+        &self,
+        Parameters(req): Parameters<GroupTransformRequest>,
+    ) -> Result<Json<crate::sequence_plan::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanGroupTransform(req.edit))
+            .await
     }
 
-    #[tool(description = "Repeat the private authoring simulation and verify all ordered reviewed evidence against the exact current source and media inputs. No public writes.", annotations(read_only_hint = true))]
-    async fn vpx_validate_authoring_sequence(&self, Parameters(req): Parameters<ValidateSequenceRequest>) -> Result<Json<PlanValidation>, ErrorData> {
-        self.native_read(req.path, NativeOp::ValidateSequence(req.plan)).await
+    #[tool(
+        description = "Repeat the private authoring simulation and verify all ordered reviewed evidence against the exact current source and media inputs. No public writes.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_validate_authoring_sequence(
+        &self,
+        Parameters(req): Parameters<ValidateSequenceRequest>,
+    ) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateSequence(req.plan))
+            .await
     }
 
-    #[tool(description = "Report whether opt-in MCP source writes are enabled and the required confirmation/backup policy. Does not modify files.", annotations(read_only_hint = true))]
-    async fn vpx_get_write_capabilities(&self) -> Result<Json<source_write::Capabilities>, ErrorData> {
+    #[tool(
+        description = "Report whether opt-in MCP source writes are enabled and the required confirmation/backup policy. Does not modify files.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_get_write_capabilities(
+        &self,
+    ) -> Result<Json<source_write::Capabilities>, ErrorData> {
         Ok(Json(source_write::capabilities(&self.root)))
     }
 
-    #[tool(description = "DESTRUCTIVE: replace the existing source VPX at its current path with a verified reviewed script, object, global property, asset replacement/insertion, item append/removal or batch edit. Requires explicit host enablement, matching reviewed_plan_id, confirm_source_write=true, current source fingerprint and mandatory retained backup. Close Visual Pinball/editor first. Never executes scripts. An interrupted call may have changed the file; inspect before retrying.", annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false))]
-    async fn vpx_apply_source_edit(&self, Parameters(req): Parameters<SourceWriteRequest>) -> Result<Json<source_write::Receipt>, ErrorData> {
+    #[tool(
+        description = "DESTRUCTIVE: replace the existing source VPX at its current path with a verified reviewed script, object, global property, asset replacement/insertion, item append/removal or batch edit. Requires explicit host enablement, matching reviewed_plan_id, confirm_source_write=true, current source fingerprint and mandatory retained backup. Close Visual Pinball/editor first. Never executes scripts. An interrupted call may have changed the file; inspect before retrying.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn vpx_apply_source_edit(
+        &self,
+        Parameters(req): Parameters<SourceWriteRequest>,
+    ) -> Result<Json<source_write::Receipt>, ErrorData> {
         if !source_write::capabilities(&self.root).source_writes_enabled {
-            return Err(invalid(anyhow::anyhow!("MCP source writes disabled or backup root invalid")));
+            return Err(invalid(anyhow::anyhow!(
+                "MCP source writes disabled or backup root invalid"
+            )));
         }
-        self.workspace.resolve_for_write(&req.path).map_err(invalid)?;
-        self.worker.run(req.path, NativeOp::ApplySource(req.request)).await.map(Json).map_err(internal)
+        self.workspace
+            .resolve_for_write(&req.path)
+            .map_err(invalid)?;
+        self.worker
+            .run(req.path, NativeOp::ApplySource(req.request))
+            .await
+            .map(Json)
+            .map_err(internal)
     }
 
-    #[tool(description = "Compare two VPX files by exact non-MAC stream hashes, decoded script fingerprints/first differing line and selected stored table settings. Paginated changed stream slots, not stable object identity or a full semantic diff. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_compare_native(&self, Parameters(req): Parameters<CompareNativeRequest>) -> Result<Json<semantic_diff::Comparison>, ErrorData> {
+    #[tool(
+        description = "Compare two VPX files by exact non-MAC stream hashes, decoded script fingerprints/first differing line and selected stored table settings. Paginated changed stream slots, not stable object identity or a full semantic diff. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_compare_native(
+        &self,
+        Parameters(req): Parameters<CompareNativeRequest>,
+    ) -> Result<Json<semantic_diff::Comparison>, ErrorData> {
         self.workspace.resolve(&req.modified).map_err(invalid)?;
-        self.native_read(req.original, NativeOp::CompareNative { modified: req.modified, query: req.query.unwrap_or_default() }).await
+        self.native_read(
+            req.original,
+            NativeOp::CompareNative {
+                modified: req.modified,
+                query: req.query.unwrap_or_default(),
+            },
+        )
+        .await
     }
 
-    #[tool(description = "List source-write backup records for an exact relative VPX path in the configured backup root. Paginated metadata only; does not verify bytes or infer publication history. Read-only, available with writes disabled.", annotations(read_only_hint = true))]
-    async fn vpx_list_backups(&self, Parameters(req): Parameters<ListBackupsRequest>) -> Result<Json<backup::Page>, ErrorData> {
-        self.native_read(req.path, NativeOp::ListBackups(req.query.unwrap_or_default())).await
+    #[tool(
+        description = "List source-write backup records for an exact relative VPX path in the configured backup root. Paginated metadata only; does not verify bytes or infer publication history. Read-only, available with writes disabled.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_list_backups(
+        &self,
+        Parameters(req): Parameters<ListBackupsRequest>,
+    ) -> Result<Json<backup::Page>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::ListBackups(req.query.unwrap_or_default()),
+        )
+        .await
     }
 
-    #[tool(description = "Inspect one source-write backup: verify original and candidate hashes/MAC, compare current source fingerprint and report restore eligibility. Read-only; not authenticated provenance.", annotations(read_only_hint = true))]
-    async fn vpx_inspect_backup(&self, Parameters(req): Parameters<InspectBackupRequest>) -> Result<Json<backup::Inspection>, ErrorData> {
-        self.native_read(req.path, NativeOp::InspectBackup { backup_directory: req.backup_directory }).await
+    #[tool(
+        description = "Inspect one source-write backup: verify original and candidate hashes/MAC, compare current source fingerprint and report restore eligibility. Read-only; not authenticated provenance.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_inspect_backup(
+        &self,
+        Parameters(req): Parameters<InspectBackupRequest>,
+    ) -> Result<Json<backup::Inspection>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::InspectBackup {
+                backup_directory: req.backup_directory,
+            },
+        )
+        .await
     }
 
-    #[tool(description = "DESTRUCTIVE: restore verified original bytes from a root-bound backup only if the current source still matches that backup's candidate. Both write flags, expected current and backup SHA-256, confirm_restore=true, and mandatory new recovery backup required. Close external editors; inspect before retrying interrupted calls.", annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false))]
-    async fn vpx_restore_backup(&self, Parameters(req): Parameters<RestoreBackupRequest>) -> Result<Json<backup::RestoreReceipt>, ErrorData> {
+    #[tool(
+        description = "DESTRUCTIVE: restore verified original bytes from a root-bound backup only if the current source still matches that backup's candidate. Both write flags, expected current and backup SHA-256, confirm_restore=true, and mandatory new recovery backup required. Close external editors; inspect before retrying interrupted calls.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn vpx_restore_backup(
+        &self,
+        Parameters(req): Parameters<RestoreBackupRequest>,
+    ) -> Result<Json<backup::RestoreReceipt>, ErrorData> {
         if !source_write::capabilities(&self.root).source_writes_enabled {
-            return Err(invalid(anyhow::anyhow!("MCP source writes disabled or backup root invalid")));
+            return Err(invalid(anyhow::anyhow!(
+                "MCP source writes disabled or backup root invalid"
+            )));
         }
-        self.workspace.resolve_for_write(&req.path).map_err(invalid)?;
-        self.worker.run(req.path, NativeOp::RestoreBackup(req.request)).await.map(Json).map_err(internal)
+        self.workspace
+            .resolve_for_write(&req.path)
+            .map_err(invalid)?;
+        self.worker
+            .run(req.path, NativeOp::RestoreBackup(req.request))
+            .await
+            .map(Json)
+            .map_err(internal)
     }
 
-    #[tool(description = "Compare game items by unique ASCII-case-insensitive stored name and exact stream fingerprints. Reports added, removed, modified, moved-only, ambiguous and optionally unchanged groups; duplicate names are never paired. Not a runtime or field-level semantic diff.", annotations(read_only_hint = true))]
-    async fn vpx_compare_objects(&self, Parameters(req): Parameters<CompareNamedRequest>) -> Result<Json<named_diff::Page>, ErrorData> {
+    #[tool(
+        description = "Compare game items by unique ASCII-case-insensitive stored name and exact stream fingerprints. Reports added, removed, modified, moved-only, ambiguous and optionally unchanged groups; duplicate names are never paired. Not a runtime or field-level semantic diff.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_compare_objects(
+        &self,
+        Parameters(req): Parameters<CompareNamedRequest>,
+    ) -> Result<Json<named_diff::Page>, ErrorData> {
         self.workspace.resolve(&req.modified).map_err(invalid)?;
-        self.native_read(req.original, NativeOp::CompareNamed { modified: req.modified, assets: false, query: req.query.unwrap_or_default() }).await
+        self.native_read(
+            req.original,
+            NativeOp::CompareNamed {
+                modified: req.modified,
+                assets: false,
+                query: req.query.unwrap_or_default(),
+            },
+        )
+        .await
     }
 
-    #[tool(description = "Compare named images and sounds in two tables, using unique case-insensitive names within each kind and exact stored stream fingerprints. Duplicate names remain ambiguous. No payloads returned.", annotations(read_only_hint = true))]
-    async fn vpx_compare_assets(&self, Parameters(req): Parameters<CompareNamedRequest>) -> Result<Json<named_diff::Page>, ErrorData> {
+    #[tool(
+        description = "Compare named images and sounds in two tables, using unique case-insensitive names within each kind and exact stored stream fingerprints. Duplicate names remain ambiguous. No payloads returned.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_compare_assets(
+        &self,
+        Parameters(req): Parameters<CompareNamedRequest>,
+    ) -> Result<Json<named_diff::Page>, ErrorData> {
         self.workspace.resolve(&req.modified).map_err(invalid)?;
-        self.native_read(req.original, NativeOp::CompareNamed { modified: req.modified, assets: true, query: req.query.unwrap_or_default() }).await
+        self.native_read(
+            req.original,
+            NativeOp::CompareNamed {
+                modified: req.modified,
+                assets: true,
+                query: req.query.unwrap_or_default(),
+            },
+        )
+        .await
     }
 
-    #[tool(description = "List finite stored numeric properties supported by the editor for one object, current values, policy bounds and exact BIFF record eligibility. Read-only; does not authorize writes.", annotations(read_only_hint = true))]
-    async fn vpx_get_editable_properties(&self, Parameters(req): Parameters<ItemIndexRequest>) -> Result<Json<property_plan::EditableFields>, ErrorData> {
-        self.native_read(req.path, NativeOp::EditableFields { index: req.index }).await
+    #[tool(
+        description = "List finite stored numeric properties supported by the editor for one object, current values, policy bounds and exact BIFF record eligibility. Read-only; does not authorize writes.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_get_editable_properties(
+        &self,
+        Parameters(req): Parameters<ItemIndexRequest>,
+    ) -> Result<Json<property_plan::EditableFields>, ErrorData> {
+        self.native_read(req.path, NativeOp::EditableFields { index: req.index })
+            .await
     }
 
-    #[tool(description = "Compare selected decoded geometry, physics, rendering, flags, mesh metadata and references for one uniquely named object in two VPX tables. Returns paginated changed fields and raw stream fingerprints. Duplicate names refused; unsupported, truncated or null fields limit coverage. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_compare_object_fields(&self, Parameters(req): Parameters<CompareFieldsRequest>) -> Result<Json<field_diff::Comparison>, ErrorData> {
+    #[tool(
+        description = "Compare selected decoded geometry, physics, rendering, flags, mesh metadata and references for one uniquely named object in two VPX tables. Returns paginated changed fields and raw stream fingerprints. Duplicate names refused; unsupported, truncated or null fields limit coverage. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_compare_object_fields(
+        &self,
+        Parameters(req): Parameters<CompareFieldsRequest>,
+    ) -> Result<Json<field_diff::Comparison>, ErrorData> {
         self.workspace.resolve(&req.modified).map_err(invalid)?;
-        self.native_read(req.original, NativeOp::CompareFields { modified: req.modified, name: req.name, query: req.query.unwrap_or_default() }).await
+        self.native_read(
+            req.original,
+            NativeOp::CompareFields {
+                modified: req.modified,
+                name: req.name,
+                query: req.query.unwrap_or_default(),
+            },
+        )
+        .await
     }
 
-    #[tool(description = "Aggregate exact non-MAC stream, named object, named image/sound and optionally selected decoded-field comparisons. Reports explicit coverage gaps, pagination and ambiguity; incomplete coverage is never presented as semantic equality. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_compare_coverage(&self, Parameters(req): Parameters<CompareCoverageRequest>) -> Result<Json<coverage_diff::Report>, ErrorData> {
+    #[tool(
+        description = "Aggregate exact non-MAC stream, named object, named image/sound and optionally selected decoded-field comparisons. Reports explicit coverage gaps, pagination and ambiguity; incomplete coverage is never presented as semantic equality. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_compare_coverage(
+        &self,
+        Parameters(req): Parameters<CompareCoverageRequest>,
+    ) -> Result<Json<coverage_diff::Report>, ErrorData> {
         self.workspace.resolve(&req.modified).map_err(invalid)?;
         self.native_read(
             req.original,
@@ -1554,16 +2456,25 @@ impl VpxServer {
         .await
     }
 
-    #[tool(description = "Compare two PNG/JPEG screenshots confined to VPX_ASSETS_ROOT. Requires caller-supplied matching camera, render-settings and lighting-state metadata and equal dimensions before pixel metrics are produced. Reports exact differing pixels and mean absolute RGBA-channel error; metadata is not independently verified and no perceptual, lighting or gameplay equivalence is claimed. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_compare_screenshots(&self, Parameters(req): Parameters<ScreenshotCompareRequest>) -> Result<Json<crate::visual_compare::Report>, ErrorData> {
+    #[tool(
+        description = "Compare two PNG/JPEG screenshots confined to VPX_ASSETS_ROOT. Requires caller-supplied matching camera, render-settings and lighting-state metadata and equal dimensions before pixel metrics are produced. Reports exact differing pixels and mean absolute RGBA-channel error; metadata is not independently verified and no perceptual, lighting or gameplay equivalence is claimed. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_compare_screenshots(
+        &self,
+        Parameters(req): Parameters<ScreenshotCompareRequest>,
+    ) -> Result<Json<crate::visual_compare::Report>, ErrorData> {
         tokio::task::spawn_blocking(move || {
             let root = crate::asset_plan::configured_root()?;
-            crate::visual_compare::compare(&root, &crate::visual_compare::Request {
-                original_path:req.original_path,
-                modified_path:req.modified_path,
-                original_metadata:req.original_metadata,
-                modified_metadata:req.modified_metadata,
-            })
+            crate::visual_compare::compare(
+                &root,
+                &crate::visual_compare::Request {
+                    original_path: req.original_path,
+                    modified_path: req.modified_path,
+                    original_metadata: req.original_metadata,
+                    modified_metadata: req.modified_metadata,
+                },
+            )
         })
         .await
         .map_err(|error| ErrorData::internal_error(error.to_string(), None))?
@@ -1571,230 +2482,545 @@ impl VpxServer {
         .map_err(invalid)
     }
 
-    #[tool(description = "Preview appending a new default flipper, bumper, kicker, light, plunger, spinner, gate, primitive, hit target, timer or decal at a finite playfield position. Requires a unique script-friendly stored name and matching source fingerprint; supported format version and canonical item slots only. No automatic script wiring, materials, collection membership or gameplay certification. Read-only source preview.", annotations(read_only_hint = true))]
-    async fn vpx_plan_create_game_item(&self, Parameters(req): Parameters<ItemAppendRequest>) -> Result<Json<item_create::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanItemAppend(req.edit)).await
+    #[tool(
+        description = "Preview appending a new default flipper, bumper, kicker, light, plunger, spinner, gate, primitive, hit target, timer, decal or text box at a finite position. Text boxes use 1000x750 backdrop coordinates, x/y as the first corner and a canonical 100x50-unit rectangle. Requires a unique script-friendly stored name and matching source fingerprint; supported format version and canonical item slots only. No automatic script wiring, materials, collection membership or gameplay certification. Read-only source preview.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_create_game_item(
+        &self,
+        Parameters(req): Parameters<ItemAppendRequest>,
+    ) -> Result<Json<item_create::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanItemAppend(req.edit))
+            .await
     }
 
-    #[tool(description = "Preview selective XY and smoothing changes to existing wall/ramp/rubber/invisible polygon trigger/shaped playfield light/ordinary playfield flasher points, plus ramp Z. Requires explicit sized nested records, exact source and point values, unlocked points and valid proposed control geometry. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_plan_control_point_edit(&self, Parameters(req): Parameters<GeometryEditRequest>) -> Result<Json<crate::geometry_edit::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanGeometryEdit(req.edit)).await
+    #[tool(
+        description = "Preview selective XY and smoothing changes to existing wall/ramp/rubber/invisible polygon trigger/shaped playfield light/ordinary playfield flasher points, plus ramp Z. Requires explicit sized nested records, exact source and point values, unlocked points and valid proposed control geometry. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_control_point_edit(
+        &self,
+        Parameters(req): Parameters<GeometryEditRequest>,
+    ) -> Result<Json<crate::geometry_edit::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanGeometryEdit(req.edit))
+            .await
     }
 
-    #[tool(description = "Preview inserting or deleting one point, or a batch of 2–16 insert/delete actions with original-list indices, on a supported control polygon/path. Validate the final polygon atomically. Requires unlocked auto-textured non-slingshot points and canonical deleted records. Use existing point-plan validation and reviewed apply. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_plan_control_point_topology(&self, Parameters(req): Parameters<GeometryTopologyRequest>) -> Result<Json<crate::geometry_edit::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanGeometryTopology(req.edit)).await
+    #[tool(
+        description = "Preview inserting or deleting one point, or a batch of 2–16 insert/delete actions with original-list indices, on a supported control polygon/path. Validate the final polygon atomically. Requires unlocked auto-textured non-slingshot points and canonical deleted records. Use existing point-plan validation and reviewed apply. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_control_point_topology(
+        &self,
+        Parameters(req): Parameters<GeometryTopologyRequest>,
+    ) -> Result<Json<crate::geometry_edit::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanGeometryTopology(req.edit))
+            .await
     }
 
-    #[tool(description = "Recompute a reviewed control point edit against current source. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_validate_control_point_plan(&self, Parameters(req): Parameters<ValidateGeometryEditRequest>) -> Result<Json<PlanValidation>, ErrorData> {
-        self.native_read(req.path, NativeOp::ValidateGeometryEdit(req.plan)).await
+    #[tool(
+        description = "Recompute a reviewed control point edit against current source. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_validate_control_point_plan(
+        &self,
+        Parameters(req): Parameters<ValidateGeometryEditRequest>,
+    ) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateGeometryEdit(req.plan))
+            .await
     }
 
-    #[tool(description = "Read a bounded page of stored control points for walls, ramps, rubbers, triggers, lights or flashers. Returns coordinates, smoothing, texture/slingshot flags and source fingerprint; no generated mesh. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_get_control_points(&self, Parameters(req): Parameters<ControlPointPageRequest>) -> Result<Json<crate::geometry::PointPage>, ErrorData> {
-        self.native_read(req.path, NativeOp::ControlPoints {index:req.index,start:req.start.unwrap_or(0),limit:req.limit.unwrap_or(64)}).await
+    #[tool(
+        description = "Read a bounded page of stored control points for walls, ramps, rubbers, triggers, lights or flashers. Returns coordinates, smoothing, texture/slingshot flags and source fingerprint; no generated mesh. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_get_control_points(
+        &self,
+        Parameters(req): Parameters<ControlPointPageRequest>,
+    ) -> Result<Json<crate::geometry::PointPage>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::ControlPoints {
+                index: req.index,
+                start: req.start.unwrap_or(0),
+                limit: req.limit.unwrap_or(64),
+            },
+        )
+        .await
     }
 
-    #[tool(description = "Inspect an existing primitive base mesh by index and exact name; optional source hash and bounded vertex/triangle pages. Returns native bounds, hashes and index topology diagnostics. No animation decoding, export files or runtime validation. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_get_primitive_mesh(&self, Parameters(req): Parameters<PrimitiveMeshQueryRequest>) -> Result<Json<crate::mesh_inspect::Page>, ErrorData> {
-        self.native_read(req.path, NativeOp::InspectPrimitiveMesh(req.query)).await
+    #[tool(
+        description = "Inspect an existing primitive base mesh by index and exact name; optional source hash and bounded vertex/triangle pages. Returns native bounds, hashes and index topology diagnostics. No animation decoding, export files or runtime validation. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_get_primitive_mesh(
+        &self,
+        Parameters(req): Parameters<PrimitiveMeshQueryRequest>,
+    ) -> Result<Json<crate::mesh_inspect::Page>, ErrorData> {
+        self.native_read(req.path, NativeOp::InspectPrimitiveMesh(req.query))
+            .await
     }
 
-    #[tool(description = "Combine source-bound mesh diagnostics, stored and lexical references, upstream static findings and MAC verification. Independent bounded cursors; no runtime execution. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_audit_table_consistency(&self, Parameters(req): Parameters<ConsistencyRequest>) -> Result<Json<crate::consistency::Report>, ErrorData> {
-        self.native_read(req.path, NativeOp::Consistency(req.query)).await
+    #[tool(
+        description = "Combine source-bound mesh diagnostics, stored and lexical references, upstream static findings and MAC verification. Independent bounded cursors; no runtime execution. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_audit_table_consistency(
+        &self,
+        Parameters(req): Parameters<ConsistencyRequest>,
+    ) -> Result<Json<crate::consistency::Report>, ErrorData> {
+        self.native_read(req.path, NativeOp::Consistency(req.query))
+            .await
     }
 
-    #[tool(description = "Audit a bounded page of stored item slots for primitive base-mesh complexity and index topology diagnostics. Returns page-only aggregates, per-primitive evidence, failed slot counts and a source-bound cursor. No runtime or collision certification. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_audit_meshes(&self, Parameters(req): Parameters<MeshAuditRequest>) -> Result<Json<crate::mesh_inspect::AuditPage>, ErrorData> {
-        self.native_read(req.path, NativeOp::AuditMeshes(req.query)).await
+    #[tool(
+        description = "Audit a bounded page of stored item slots for primitive base-mesh complexity and index topology diagnostics. Returns page-only aggregates, per-primitive evidence, failed slot counts and a source-bound cursor. No runtime or collision certification. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_audit_meshes(
+        &self,
+        Parameters(req): Parameters<MeshAuditRequest>,
+    ) -> Result<Json<crate::mesh_inspect::AuditPage>, ErrorData> {
+        self.native_read(req.path, NativeOp::AuditMeshes(req.query))
+            .await
     }
 
-    #[tool(description = "Aggregate source-bound static mesh complexity, embedded image/audio payload sizes and conservative memory estimates. Requires the exact source SHA-256. Reports incomplete mesh coverage and assumptions; no runtime, FPS or gameplay claims. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_audit_performance(&self, Parameters(req): Parameters<PerformanceAuditRequest>) -> Result<Json<crate::performance::Report>, ErrorData> {
-        self.native_read(req.path, NativeOp::PerformanceAudit(req.query)).await
+    #[tool(
+        description = "Aggregate source-bound static mesh complexity, embedded image/audio payload sizes and conservative memory estimates. Requires the exact source SHA-256. Reports incomplete mesh coverage and assumptions; no runtime, FPS or gameplay claims. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_audit_performance(
+        &self,
+        Parameters(req): Parameters<PerformanceAuditRequest>,
+    ) -> Result<Json<crate::performance::Report>, ErrorData> {
+        self.native_read(req.path, NativeOp::PerformanceAudit(req.query))
+            .await
     }
 
-    #[tool(description = "Preview exact full-vertex deduplication and unused-vertex removal for a source-bound static primitive. Preserves every triangle corner attribute and order; reports potential decoded-byte savings and candidate hashes, not runtime equivalence. No apply operation. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_preview_mesh_optimization(&self, Parameters(req): Parameters<PrimitiveMeshQueryRequest>) -> Result<Json<crate::mesh_inspect::OptimizationPreview>, ErrorData> {
-        self.native_read(req.path, NativeOp::MeshOptimizationPreview(req.query)).await
+    #[tool(
+        description = "Preview exact full-vertex deduplication and unused-vertex removal for a source-bound static primitive. Preserves every triangle corner attribute and order; reports potential decoded-byte savings and candidate hashes, not runtime equivalence. No apply operation. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_preview_mesh_optimization(
+        &self,
+        Parameters(req): Parameters<PrimitiveMeshQueryRequest>,
+    ) -> Result<Json<crate::mesh_inspect::OptimizationPreview>, ErrorData> {
+        self.native_read(req.path, NativeOp::MeshOptimizationPreview(req.query))
+            .await
     }
 
-    #[tool(description = "Return a bounded read-only OBJ text page for a static primitive base mesh. Requires exact source SHA-256 and part vertices or triangles; concatenate all vertex pages then triangle pages. No filesystem output, material library, animation or runtime execution.", annotations(read_only_hint = true))]
-    async fn vpx_get_primitive_obj_page(&self, Parameters(req): Parameters<PrimitiveMeshQueryRequest>) -> Result<Json<crate::mesh_inspect::ObjPage>, ErrorData> {
-        self.native_read(req.path, NativeOp::PrimitiveObjPage(req.query)).await
+    #[tool(
+        description = "Return a bounded read-only OBJ text page for a static primitive base mesh. Requires exact source SHA-256 and part vertices or triangles; concatenate all vertex pages then triangle pages. No filesystem output, material library, animation or runtime execution.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_get_primitive_obj_page(
+        &self,
+        Parameters(req): Parameters<PrimitiveMeshQueryRequest>,
+    ) -> Result<Json<crate::mesh_inspect::ObjPage>, ErrorData> {
+        self.native_read(req.path, NativeOp::PrimitiveObjPage(req.query))
+            .await
     }
 
-    #[tool(description = "Preview creating a wall polygon, flat ramp path, rubber loop, ordinary flasher polygon, shaped playfield light or invisible trigger polygon from bounded XY control points. Checks dimensions, playfield bounds and control segment intersections; no runtime mesh or gameplay certification. Validate with vpx_validate_game_item_plan. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_plan_create_geometry(&self, Parameters(req): Parameters<GeometryAppendRequest>) -> Result<Json<item_create::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanGeometryAppend(req.edit)).await
+    #[tool(
+        description = "Preview creating a wall polygon, flat ramp path, rubber loop, ordinary flasher polygon, shaped playfield light or invisible trigger polygon from bounded XY control points. Checks dimensions, playfield bounds and control segment intersections; no runtime mesh or gameplay certification. Validate with vpx_validate_game_item_plan. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_create_geometry(
+        &self,
+        Parameters(req): Parameters<GeometryAppendRequest>,
+    ) -> Result<Json<item_create::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanGeometryAppend(req.edit))
+            .await
     }
 
-    #[tool(description = "Recompute a reviewed append-only object creation manifest. Checks exact source, generated stream fingerprint, count and name uniqueness. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_validate_game_item_plan(&self, Parameters(req): Parameters<ValidateItemAppendRequest>) -> Result<Json<PlanValidation>, ErrorData> {
-        self.native_read(req.path, NativeOp::ValidateItemAppend(req.plan)).await
+    #[tool(
+        description = "Recompute a reviewed append-only object creation manifest. Checks exact source, generated stream fingerprint, count and name uniqueness. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_validate_game_item_plan(
+        &self,
+        Parameters(req): Parameters<ValidateItemAppendRequest>,
+    ) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateItemAppend(req.plan))
+            .await
     }
 
-    #[tool(description = "Preview removing only the last canonical game-item slot. Requires an empty script, unique unlocked supported object, and no detected collection or group dependency. No reindexing. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_plan_remove_game_item(&self, Parameters(req): Parameters<ItemRemoveRequest>) -> Result<Json<item_remove::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanItemRemove(req.edit)).await
+    #[tool(
+        description = "Preview removing only the last canonical game-item slot. Requires an empty script, unique unlocked supported object, and no detected collection or group dependency. No reindexing. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_remove_game_item(
+        &self,
+        Parameters(req): Parameters<ItemRemoveRequest>,
+    ) -> Result<Json<item_remove::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanItemRemove(req.edit))
+            .await
     }
 
-    #[tool(description = "Recompute a conservative tail-item removal manifest against the current source. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_validate_remove_game_item_plan(&self, Parameters(req): Parameters<ValidateItemRemoveRequest>) -> Result<Json<PlanValidation>, ErrorData> {
-        self.native_read(req.path, NativeOp::ValidateItemRemove(req.plan)).await
+    #[tool(
+        description = "Recompute a conservative tail-item removal manifest against the current source. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_validate_remove_game_item_plan(
+        &self,
+        Parameters(req): Parameters<ValidateItemRemoveRequest>,
+    ) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateItemRemove(req.plan))
+            .await
     }
 
-    #[tool(description = "Create a new empty native VPX in the table root, using the pinned VPin default template. Requires both write flags, valid backup root and confirm_create=true. Single safe filename only, never overwrites any file; no existing source to back up. No runtime execution.", annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false))]
-    async fn vpx_create_table(&self, Parameters(req): Parameters<CreateTableRequest>) -> Result<Json<table_create::Receipt>, ErrorData> {
+    #[tool(
+        description = "Create a new empty native VPX in the table root, using the pinned VPin default template. Requires both write flags, valid backup root and confirm_create=true. Single safe filename only, never overwrites any file; no existing source to back up. No runtime execution.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn vpx_create_table(
+        &self,
+        Parameters(req): Parameters<CreateTableRequest>,
+    ) -> Result<Json<table_create::Receipt>, ErrorData> {
         if !source_write::capabilities(&self.root).source_writes_enabled {
-            return Err(invalid(anyhow::anyhow!("MCP source writes disabled or backup root invalid")));
+            return Err(invalid(anyhow::anyhow!(
+                "MCP source writes disabled or backup root invalid"
+            )));
         }
         crate::apply_plan::validate_output_name(&req.path).map_err(invalid)?;
-        self.worker.run(req.path, NativeOp::CreateTable(req.request)).await.map(Json).map_err(internal)
+        self.worker
+            .run(req.path, NativeOp::CreateTable(req.request))
+            .await
+            .map(Json)
+            .map_err(internal)
     }
 
-    #[tool(description = "Preview inserting a unique named PNG/JPEG image or canonical PCM WAV sound from the configured asset root. Binds exact source and media fingerprints and generated stream. Format 1072 only; no automatic assignment. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_plan_insert_asset(&self, Parameters(req): Parameters<AssetAppendRequest>) -> Result<Json<asset_create::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanAssetAppend(req.edit)).await
+    #[tool(
+        description = "Preview inserting a unique named PNG/JPEG image or canonical PCM WAV sound from the configured asset root. Binds exact source and media fingerprints and generated stream. Format 1072 only; no automatic assignment. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_insert_asset(
+        &self,
+        Parameters(req): Parameters<AssetAppendRequest>,
+    ) -> Result<Json<asset_create::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanAssetAppend(req.edit))
+            .await
     }
 
-    #[tool(description = "Recompute a source-bound image or PCM sound insertion manifest, including input and generated stream hashes. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_validate_insert_asset_plan(&self, Parameters(req): Parameters<ValidateAssetAppendRequest>) -> Result<Json<PlanValidation>, ErrorData> {
-        self.native_read(req.path, NativeOp::ValidateAssetAppend(req.plan)).await
+    #[tool(
+        description = "Recompute a source-bound image or PCM sound insertion manifest, including input and generated stream hashes. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_validate_insert_asset_plan(
+        &self,
+        Parameters(req): Parameters<ValidateAssetAppendRequest>,
+    ) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateAssetAppend(req.plan))
+            .await
     }
 
-    #[tool(description = "Preview initialization of an empty script or exact whole-script replacement. Requires current source SHA-256 and decoded script SHA-256. Old and new scripts limited to 8192 UTF-8 bytes each, bounded manifest. Never executes script; use vpx_validate_change_plan and reviewed apply workflow.", annotations(read_only_hint = true))]
-    async fn vpx_plan_full_script(&self, Parameters(req): Parameters<FullScriptRequest>) -> Result<Json<Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanFullScript(req.edit)).await
+    #[tool(
+        description = "Preview initialization of an empty script or exact whole-script replacement. Requires current source SHA-256 and decoded script SHA-256. Old and new scripts limited to 8192 UTF-8 bytes each, bounded manifest. Never executes script; use vpx_validate_change_plan and reviewed apply workflow.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_full_script(
+        &self,
+        Parameters(req): Parameters<FullScriptRequest>,
+    ) -> Result<Json<Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanFullScript(req.edit))
+            .await
     }
 
-    #[tool(description = "Preview duplicating a configured flipper, bumper, kicker, plunger, spinner, gate, playfield light (including supported shaped lights), primitive, hit target, playfield timer, playfield decal, wall, ramp, rubber, ordinary playfield flasher or invisible polygon trigger in an empty-script table. Changes only clone name and XY center or translates every geometry point from the first-point anchor (or stored trigger/light center); original stream and other bytes preserved. Grouped or collected originals refused. Use existing item-plan validation and reviewed apply workflow.", annotations(read_only_hint = true))]
-    async fn vpx_plan_duplicate_game_item(&self, Parameters(req): Parameters<DuplicateItemRequest>) -> Result<Json<item_create::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanItemDuplicate(req.edit)).await
+    #[tool(
+        description = "Preview duplicating a configured flipper, bumper, kicker, plunger, spinner, gate, playfield light (including supported shaped lights), primitive, hit target, playfield timer, playfield decal, text box, wall, ramp, rubber, ordinary playfield flasher or invisible polygon trigger in an empty-script table. Changes only clone name and XY center, translates both text-box corners from the first-corner anchor, or translates every geometry point from the first-point anchor (or stored trigger/light center); original stream and other bytes preserved. Grouped or collected originals refused. Use existing item-plan validation and reviewed apply workflow.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_duplicate_game_item(
+        &self,
+        Parameters(req): Parameters<DuplicateItemRequest>,
+    ) -> Result<Json<item_create::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanItemDuplicate(req.edit))
+            .await
     }
 
-    #[tool(description = "Preview assigning an existing uniquely named embedded image, rendering/physics material or named unlocked wall surface to a supported explicit object field (empty surface clears assignment). Requires exact current value and source hash; absent BIFF tags are refused. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_plan_assign_reference(&self, Parameters(req): Parameters<AssignReferenceRequest>) -> Result<Json<reference_edit::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanReference(req.edit)).await
+    #[tool(
+        description = "Preview assigning an existing uniquely named embedded image, rendering/physics material or named unlocked wall surface to a supported explicit object field (empty surface clears assignment). Requires exact current value and source hash; absent BIFF tags are refused. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_assign_reference(
+        &self,
+        Parameters(req): Parameters<AssignReferenceRequest>,
+    ) -> Result<Json<reference_edit::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanReference(req.edit))
+            .await
     }
 
-    #[tool(description = "Recompute a reviewed image/material reference assignment against current source and catalog. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_validate_reference_plan(&self, Parameters(req): Parameters<ValidateReferenceRequest>) -> Result<Json<PlanValidation>, ErrorData> {
-        self.native_read(req.path, NativeOp::ValidateReference(req.plan)).await
+    #[tool(
+        description = "Recompute a reviewed image/material reference assignment against current source and catalog. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_validate_reference_plan(
+        &self,
+        Parameters(req): Parameters<ValidateReferenceRequest>,
+    ) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateReference(req.plan))
+            .await
     }
 
-    #[tool(description = "Preview changing an explicit stored boolean, RGB or timer integer object field. Values must be JSON booleans or arrays of three bytes. Exact source hash, old value and unique unlocked object required; noncanonical or absent records refused. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_plan_typed_property_edit(&self, Parameters(req): Parameters<TypedObjectPropertyRequest>) -> Result<Json<typed_property::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanTypedProperty(req.edit)).await
+    #[tool(
+        description = "Preview changing an explicit stored boolean, RGB or timer integer object field. Values must be JSON booleans or arrays of three bytes. Exact source hash, old value and unique unlocked object required; noncanonical or absent records refused. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_typed_property_edit(
+        &self,
+        Parameters(req): Parameters<TypedObjectPropertyRequest>,
+    ) -> Result<Json<typed_property::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanTypedProperty(req.edit))
+            .await
     }
 
-    #[tool(description = "Recompute a reviewed typed boolean or RGB object property plan against the current source. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_validate_typed_property_plan(&self, Parameters(req): Parameters<ValidateTypedObjectPropertyRequest>) -> Result<Json<PlanValidation>, ErrorData> {
-        self.native_read(req.path, NativeOp::ValidateTypedProperty(req.plan)).await
+    #[tool(
+        description = "Recompute a reviewed typed boolean or RGB object property plan against the current source. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_validate_typed_property_plan(
+        &self,
+        Parameters(req): Parameters<ValidateTypedObjectPropertyRequest>,
+    ) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateTypedProperty(req.plan))
+            .await
     }
 
-    #[tool(description = "Preview appending or replacing a modern material in a format-1080 table with complete parallel compatibility rows. Omit expected_material to append; supply the complete expected original material to replace without renaming. Noncanonical target records refused. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_plan_modern_material_edit(&self, Parameters(req): Parameters<ModernMaterialEditRequest>) -> Result<Json<modern_material::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanModernMaterial(req.edit)).await
+    #[tool(
+        description = "Preview appending or replacing a modern material in a format-1080 table with complete parallel compatibility rows. Omit expected_material to append; supply the complete expected original material to replace without renaming. Noncanonical target records refused. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_modern_material_edit(
+        &self,
+        Parameters(req): Parameters<ModernMaterialEditRequest>,
+    ) -> Result<Json<modern_material::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanModernMaterial(req.edit))
+            .await
     }
 
-    #[tool(description = "Recompute a reviewed modern material append or replacement against exact source bytes. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_validate_modern_material_plan(&self, Parameters(req): Parameters<ValidateModernMaterialEditRequest>) -> Result<Json<PlanValidation>, ErrorData> {
-        self.native_read(req.path, NativeOp::ValidateModernMaterial(req.plan)).await
+    #[tool(
+        description = "Recompute a reviewed modern material append or replacement against exact source bytes. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_validate_modern_material_plan(
+        &self,
+        Parameters(req): Parameters<ValidateModernMaterialEditRequest>,
+    ) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateModernMaterial(req.plan))
+            .await
     }
 
-    #[tool(description = "Preview assigning an existing embedded image or rendering material to an explicit table-level reference. Requires exact old reference and source hash, unique exact catalog name, and canonical stored record. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_plan_table_reference_edit(&self, Parameters(req): Parameters<TableReferenceEditRequest>) -> Result<Json<table_reference::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanTableReference(req.edit)).await
+    #[tool(
+        description = "Preview assigning an existing embedded image or rendering material to an explicit table-level reference. Requires exact old reference and source hash, unique exact catalog name, and canonical stored record. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_table_reference_edit(
+        &self,
+        Parameters(req): Parameters<TableReferenceEditRequest>,
+    ) -> Result<Json<table_reference::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanTableReference(req.edit))
+            .await
     }
 
-    #[tool(description = "Recompute a reviewed table reference assignment against current source and catalog. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_validate_table_reference_plan(&self, Parameters(req): Parameters<ValidateTableReferenceEditRequest>) -> Result<Json<PlanValidation>, ErrorData> {
-        self.native_read(req.path, NativeOp::ValidateTableReference(req.plan)).await
+    #[tool(
+        description = "Recompute a reviewed table reference assignment against current source and catalog. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_validate_table_reference_plan(
+        &self,
+        Parameters(req): Parameters<ValidateTableReferenceEditRequest>,
+    ) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateTableReference(req.plan))
+            .await
     }
 
-    #[tool(description = "Preview creating a new legacy rendering/physics material in a version-1072 table with canonical legacy material arrays. Binds source and exact GameData changes. Modern/mixed material catalogs refused. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_plan_create_material(&self, Parameters(req): Parameters<CreateLegacyMaterialRequest>) -> Result<Json<material_create::Plan>, ErrorData> {
-        self.native_read(req.path, NativeOp::PlanMaterialAppend(req.edit)).await
+    #[tool(
+        description = "Preview creating a new legacy rendering/physics material in a version-1072 table with canonical legacy material arrays. Binds source and exact GameData changes. Modern/mixed material catalogs refused. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_create_material(
+        &self,
+        Parameters(req): Parameters<CreateLegacyMaterialRequest>,
+    ) -> Result<Json<material_create::Plan>, ErrorData> {
+        self.native_read(req.path, NativeOp::PlanMaterialAppend(req.edit))
+            .await
     }
 
-    #[tool(description = "Validate a reviewed legacy material append plan by recomputing exact GameData changes. Read-only.", annotations(read_only_hint = true))]
-    async fn vpx_validate_material_plan(&self, Parameters(req): Parameters<ValidateLegacyMaterialRequest>) -> Result<Json<PlanValidation>, ErrorData> {
-        self.native_read(req.path, NativeOp::ValidateMaterialAppend(req.plan)).await
+    #[tool(
+        description = "Validate a reviewed legacy material append plan by recomputing exact GameData changes. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_validate_material_plan(
+        &self,
+        Parameters(req): Parameters<ValidateLegacyMaterialRequest>,
+    ) -> Result<Json<PlanValidation>, ErrorData> {
+        self.native_read(req.path, NativeOp::ValidateMaterialAppend(req.plan))
+            .await
     }
 
-    #[tool(description = "Read embedded table metadata.", annotations(read_only_hint = true))]
-    async fn vpx_get_table_info(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<CommandReport>, ErrorData> {
+    #[tool(
+        description = "Read embedded table metadata.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_get_table_info(
+        &self,
+        Parameters(req): Parameters<TableRequest>,
+    ) -> Result<Json<CommandReport>, ErrorData> {
         self.inspect(Operation::Info, req.path).await
     }
 
-    #[tool(description = "Read embedded VBScript as text. Never executes the script.", annotations(read_only_hint = true))]
-    async fn vpx_get_script(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<CommandReport>, ErrorData> {
+    #[tool(
+        description = "Read embedded VBScript as text. Never executes the script.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_get_script(
+        &self,
+        Parameters(req): Parameters<TableRequest>,
+    ) -> Result<Json<CommandReport>, ErrorData> {
         self.inspect(Operation::Script, req.path).await
     }
 
-    #[tool(description = "Inspect global table settings.", annotations(read_only_hint = true))]
-    async fn vpx_get_game_data(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<CommandReport>, ErrorData> {
+    #[tool(
+        description = "Inspect global table settings.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_get_game_data(
+        &self,
+        Parameters(req): Parameters<TableRequest>,
+    ) -> Result<Json<CommandReport>, ErrorData> {
         self.inspect(Operation::GameData, req.path).await
     }
 
-    #[tool(description = "List table elements and their references.", annotations(read_only_hint = true))]
-    async fn vpx_list_game_items(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<CommandReport>, ErrorData> {
+    #[tool(
+        description = "List table elements and their references.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_list_game_items(
+        &self,
+        Parameters(req): Parameters<TableRequest>,
+    ) -> Result<Json<CommandReport>, ErrorData> {
         self.inspect(Operation::GameItems, req.path).await
     }
 
-    #[tool(description = "List embedded image assets.", annotations(read_only_hint = true))]
-    async fn vpx_list_images(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<CommandReport>, ErrorData> {
+    #[tool(
+        description = "List embedded image assets.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_list_images(
+        &self,
+        Parameters(req): Parameters<TableRequest>,
+    ) -> Result<Json<CommandReport>, ErrorData> {
         self.inspect(Operation::Images, req.path).await
     }
 
-    #[tool(description = "List embedded sound assets.", annotations(read_only_hint = true))]
-    async fn vpx_list_sounds(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<CommandReport>, ErrorData> {
+    #[tool(
+        description = "List embedded sound assets.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_list_sounds(
+        &self,
+        Parameters(req): Parameters<TableRequest>,
+    ) -> Result<Json<CommandReport>, ErrorData> {
         self.inspect(Operation::Sounds, req.path).await
     }
 
-    #[tool(description = "List table materials.", annotations(read_only_hint = true))]
-    async fn vpx_list_materials(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<CommandReport>, ErrorData> {
+    #[tool(
+        description = "List table materials.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_list_materials(
+        &self,
+        Parameters(req): Parameters<TableRequest>,
+    ) -> Result<Json<CommandReport>, ErrorData> {
         self.inspect(Operation::Materials, req.path).await
     }
 
-    #[tool(description = "List object collections.", annotations(read_only_hint = true))]
-    async fn vpx_list_collections(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<CommandReport>, ErrorData> {
+    #[tool(
+        description = "List object collections.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_list_collections(
+        &self,
+        Parameters(req): Parameters<TableRequest>,
+    ) -> Result<Json<CommandReport>, ErrorData> {
         self.inspect(Operation::Collections, req.path).await
     }
 
-    #[tool(description = "Identify the table ROM name when available.", annotations(read_only_hint = true))]
-    async fn vpx_get_rom_name(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<CommandReport>, ErrorData> {
+    #[tool(
+        description = "Identify the table ROM name when available.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_get_rom_name(
+        &self,
+        Parameters(req): Parameters<TableRequest>,
+    ) -> Result<Json<CommandReport>, ErrorData> {
         self.inspect(Operation::RomName, req.path).await
     }
 
-    #[tool(description = "List paths in the extracted-table representation without extracting files.", annotations(read_only_hint = true))]
-    async fn vpx_list_contents(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<CommandReport>, ErrorData> {
+    #[tool(
+        description = "List paths in the extracted-table representation without extracting files.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_list_contents(
+        &self,
+        Parameters(req): Parameters<TableRequest>,
+    ) -> Result<Json<CommandReport>, ErrorData> {
         self.inspect(Operation::Contents, req.path).await
     }
 
-    #[tool(description = "Check VPX signature or MAC integrity. Does not prove runtime compatibility.", annotations(read_only_hint = true))]
-    async fn vpx_verify_table(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<CommandReport>, ErrorData> {
+    #[tool(
+        description = "Check VPX signature or MAC integrity. Does not prove runtime compatibility.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_verify_table(
+        &self,
+        Parameters(req): Parameters<TableRequest>,
+    ) -> Result<Json<CommandReport>, ErrorData> {
         self.inspect(Operation::Verify, req.path).await
     }
 
-    #[tool(description = "Report consistency and script findings; inspect exit status and output.", annotations(read_only_hint = true))]
-    async fn vpx_audit_table(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<CommandReport>, ErrorData> {
+    #[tool(
+        description = "Report consistency and script findings; inspect exit status and output.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_audit_table(
+        &self,
+        Parameters(req): Parameters<TableRequest>,
+    ) -> Result<Json<CommandReport>, ErrorData> {
         self.inspect(Operation::Audit, req.path).await
     }
 
-    #[tool(description = "Preview optimization via forced dry-run; does not rewrite the table.", annotations(read_only_hint = true))]
-    async fn vpx_optimize_preview(&self, Parameters(req): Parameters<TableRequest>) -> Result<Json<CommandReport>, ErrorData> {
+    #[tool(
+        description = "Preview optimization via forced dry-run; does not rewrite the table.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_optimize_preview(
+        &self,
+        Parameters(req): Parameters<TableRequest>,
+    ) -> Result<Json<CommandReport>, ErrorData> {
         self.inspect(Operation::OptimizePreview, req.path).await
     }
 
-    #[tool(description = "Compare two VPX tables semantically. A nonzero exit may indicate differences; review the report.", annotations(read_only_hint = true))]
-    async fn vpx_compare_tables(&self, Parameters(req): Parameters<CompareRequest>) -> Result<Json<CommandReport>, ErrorData> {
+    #[tool(
+        description = "Compare two VPX tables semantically. A nonzero exit may indicate differences; review the report.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_compare_tables(
+        &self,
+        Parameters(req): Parameters<CompareRequest>,
+    ) -> Result<Json<CommandReport>, ErrorData> {
         let original = self.workspace.resolve(&req.original).map_err(invalid)?;
         let modified = self.workspace.resolve(&req.modified).map_err(invalid)?;
-        self.backend.run(Operation::Compare, &[original, modified]).await.map(Json).map_err(internal)
+        self.backend
+            .run(Operation::Compare, &[original, modified])
+            .await
+            .map(Json)
+            .map_err(internal)
     }
 }
 

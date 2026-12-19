@@ -36,7 +36,9 @@ impl Workspace {
     pub fn resolve(&self, input: &str) -> Result<PathBuf> {
         let relative = Path::new(input);
         if relative.as_os_str().is_empty()
-            || relative.components().any(|part| !matches!(part, Component::Normal(_)))
+            || relative
+                .components()
+                .any(|part| !matches!(part, Component::Normal(_)))
         {
             bail!("Use a relative table path with no parent traversal");
         }
@@ -63,14 +65,20 @@ impl Workspace {
         let canonical = self.resolve(input)?;
         let mut path = self.root.clone();
         for part in Path::new(input).components() {
-            let Component::Normal(part) = part else { bail!("Invalid source path"); };
+            let Component::Normal(part) = part else {
+                bail!("Invalid source path");
+            };
             path.push(part);
             let metadata = std::fs::symlink_metadata(&path)?;
-            if metadata.file_type().is_symlink() { bail!("Source write through symlink refused"); }
+            if metadata.file_type().is_symlink() {
+                bail!("Source write through symlink refused");
+            }
             #[cfg(windows)]
             {
                 use std::os::windows::fs::MetadataExt;
-                if metadata.file_attributes() & 0x400 != 0 { bail!("Source write through reparse point refused"); }
+                if metadata.file_attributes() & 0x400 != 0 {
+                    bail!("Source write through reparse point refused");
+                }
             }
         }
         let metadata = std::fs::symlink_metadata(&canonical)?;
@@ -80,7 +88,9 @@ impl Workspace {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            if metadata.nlink() != 1 { bail!("Source write through hard-linked file refused"); }
+            if metadata.nlink() != 1 {
+                bail!("Source write through hard-linked file refused");
+            }
         }
         Ok(canonical)
     }
@@ -127,14 +137,23 @@ impl Workspace {
                 truncated = true;
                 break;
             }
-            tables.push(TableEntry { path: path.replace('\\', "/"), bytes: metadata.len() });
+            tables.push(TableEntry {
+                path: path.replace('\\', "/"),
+                bytes: metadata.len(),
+            });
         }
-        Ok(TableList { tables, truncated, skipped_entries })
+        Ok(TableList {
+            tables,
+            truncated,
+            skipped_entries,
+        })
     }
 }
 
 fn is_vpx(path: &Path) -> bool {
-    path.extension().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("vpx"))
+    path.extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("vpx"))
 }
 
 #[cfg(test)]
@@ -151,7 +170,10 @@ mod tests {
         assert!(ws.resolve("Test Table.VPX").is_ok());
         assert!(ws.resolve("ignore.txt").is_err());
         assert!(ws.resolve("../Test Table.VPX").is_err());
-        assert!(ws.resolve(root.path().join("Test Table.VPX").to_str().unwrap()).is_err());
+        assert!(
+            ws.resolve(root.path().join("Test Table.VPX").to_str().unwrap())
+                .is_err()
+        );
         assert_eq!(ws.list(2, 10)?.tables.len(), 1);
         assert!(ws.list(0, 10).is_err());
         assert!(ws.list(2, 1001).is_err());

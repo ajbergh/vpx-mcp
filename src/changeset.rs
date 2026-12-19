@@ -1,5 +1,5 @@
 //! Portable envelope for reviewed, fingerprint-bound batch plans.
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use rmcp::schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -225,7 +225,9 @@ fn reverse_operation(
                     if change_plan::sha(original.as_bytes()) != plan.original_script_sha256
                         || original.len() != plan.original_script_bytes
                     {
-                        bail!("Reconstructed original script does not match its recorded fingerprint");
+                        bail!(
+                            "Reconstructed original script does not match its recorded fingerprint"
+                        );
                     }
 
                     let inverse = if original.len() <= 8192 && script.len() <= 8192 {
@@ -249,7 +251,9 @@ fn reverse_operation(
                             },
                         )?
                     } else {
-                        bail!("Large script deletions cannot be reversed losslessly by the current policy");
+                        bail!(
+                            "Large script deletions cannot be reversed losslessly by the current policy"
+                        );
                     };
                     (original, inverse)
                 }

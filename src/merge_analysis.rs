@@ -1,5 +1,5 @@
 //! Read-only three-way compatibility analysis for two changesets on one base.
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use rmcp::schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::Path};
@@ -604,7 +604,7 @@ mod tests {
     use crate::{property_plan, table_plan};
     use vpin::vpx::{
         self,
-        gameitem::{flipper::Flipper, GameItemEnum},
+        gameitem::{GameItemEnum, flipper::Flipper},
     };
 
     fn fixture(path: &Path) -> Result<()> {
@@ -678,18 +678,22 @@ mod tests {
         let blocked = analyze(&path, "base.vpx", &left, &conflict)?;
         assert_eq!(blocked.status, "blocked");
         assert_eq!(blocked.conflict_count, 1);
-        assert!(create_merge_plan(
-            &path,
-            "base.vpx",
-            &left,
-            &conflict,
-            "Must be refused".into(),
-        )
-        .is_err());
-        assert!(blocked
-            .pair_decisions
-            .iter()
-            .any(|pair| pair.decision == "conflict"));
+        assert!(
+            create_merge_plan(
+                &path,
+                "base.vpx",
+                &left,
+                &conflict,
+                "Must be refused".into(),
+            )
+            .is_err()
+        );
+        assert!(
+            blocked
+                .pair_decisions
+                .iter()
+                .any(|pair| pair.decision == "conflict")
+        );
         Ok(())
     }
 
@@ -711,10 +715,12 @@ mod tests {
         let duplicate = analyze(&path, "base.vpx", &duplicate_left, &duplicate_right)?;
         assert_eq!(duplicate.status, "compatible");
         assert_eq!(duplicate.deduplicated_operations, 1);
-        assert!(duplicate
-            .pair_decisions
-            .iter()
-            .any(|pair| pair.decision == "duplicate"));
+        assert!(
+            duplicate
+                .pair_decisions
+                .iter()
+                .any(|pair| pair.decision == "duplicate")
+        );
 
         let source = change_plan::fingerprint(&path)?;
         let script_edit = |old: &str, new: &str| -> Result<Operation> {

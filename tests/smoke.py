@@ -904,6 +904,47 @@ def check_structural_authoring(server, vpxtool):
                 'expected_backup_sha256': before, 'confirm_restore': True}})
             assert restored['restored']['sha256'] == before == digest(table)
             assert c.call('vpx_table_summary', {'path': table.name})['stored_game_items'] == 5
+            before_textbox = digest(table)
+            textbox = c.call('vpx_plan_create_game_item', {'path': table.name, 'edit': {
+                'expected_source_sha256': before_textbox, 'kind': 'text_box', 'name': 'SmokeTextBox',
+                'x': 500.0, 'y': 500.0}})
+            assert textbox['new_index'] == 5
+            apply(textbox)
+            textbox_properties = c.call('vpx_get_object_properties', {'path': table.name, 'index': 5})
+            assert textbox_properties['properties_supported']
+            assert textbox_properties['properties']['geometry']['first_corner_backdrop'] == [500.0, 500.0]
+            assert textbox_properties['properties']['rendering']['alignment'] == 'left'
+            editable = c.call('vpx_get_editable_properties', {'path': table.name, 'index': 5})
+            typed = {field['field']: field['eligible_for_preview'] for field in editable['typed_fields']}
+            assert all(typed.get(field) for field in (
+                'text_box_transparent', 'text_box_font_color', 'text_box_back_color'))
+            before_typed_edit = digest(table)
+            transparency = next(field for field in editable['typed_fields']
+                if field['field'] == 'text_box_transparent')
+            typed_plan = c.call('vpx_plan_typed_property_edit', {'path': table.name, 'edit': {
+                'expected_source_sha256': before_typed_edit, 'index': 5, 'expected_name': 'SmokeTextBox',
+                'field': 'text_box_transparent', 'expected_value': transparency['stored_value'],
+                'new_value': not transparency['stored_value']}})
+            assert c.call('vpx_validate_typed_property_plan', {
+                'path': table.name, 'plan': typed_plan})['plan_id'] == typed_plan['plan_id']
+            typed_change = apply(typed_plan)
+            assert c.call('vpx_get_object_properties', {'path': table.name, 'index': 5})[
+                'properties']['flags']['transparent']
+            restored_typed = c.call('vpx_restore_backup', {'path': table.name, 'request': {
+                'backup_directory': typed_change['backup_directory'],
+                'expected_current_sha256': digest(table),
+                'expected_backup_sha256': before_typed_edit, 'confirm_restore': True}})
+            assert restored_typed['restored']['sha256'] == before_typed_edit == digest(table)
+            duplicate = c.call('vpx_plan_duplicate_game_item', {'path': table.name, 'edit': {
+                'expected_source_sha256': digest(table), 'index': 5, 'expected_name': 'SmokeTextBox',
+                'name': 'SmokeTextBoxClone', 'x': 650.0, 'y': 700.0}})
+            assert duplicate['kind'] == 'text_box' and duplicate['new_index'] == 6
+            apply(duplicate)
+            for index, name in [(6, 'SmokeTextBoxClone'), (5, 'SmokeTextBox')]:
+                removal = c.call('vpx_plan_remove_game_item', {'path': table.name, 'edit': {
+                    'expected_source_sha256': digest(table), 'index': index, 'expected_name': name}})
+                apply(removal)
+            assert c.call('vpx_table_summary', {'path': table.name})['stored_game_items'] == 5
             for filename, name, kind in [('texture.png', 'Texture', 'image'), ('bell.wav', 'Bell', 'sound')]:
                 asset = assets / filename
                 before = digest(table)
@@ -1546,6 +1587,14 @@ def main():
             assert asset_audit['source']['sha256'] == fingerprint['sha256'], asset_audit
             assert not asset_audit['duplicate_payload_groups'], asset_audit
             assert not asset_audit['potentially_unreferenced_images'], asset_audit
+            assert asset_audit['image_storage']['images_with_inline_payload'] == 0, asset_audit
+            assert asset_audit['sound_storage']['total_payload_bytes'] == 0, asset_audit
+            assert asset_audit['sound_storage']['min_payload_bytes'] is None, asset_audit
+            assert asset_audit['sound_storage']['max_payload_bytes'] is None, asset_audit
+            assert not asset_audit['sound_format_profiles'], asset_audit
+            assert asset_audit['sound_references']['script_analysis_status'] == 'complete', asset_audit
+            assert asset_audit['sound_references']['candidate_assessment_status'] == 'literal_scan_complete', asset_audit
+            assert not asset_audit['potentially_unreferenced_sounds'], asset_audit
             timer_audit = client.call('vpx_audit_timers', {'path': original.name})
             assert timer_audit['schema_version'] == 1, timer_audit
             assert timer_audit['source']['sha256'] == fingerprint['sha256'], timer_audit

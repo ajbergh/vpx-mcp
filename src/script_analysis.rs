@@ -78,9 +78,19 @@ struct Collector<'a, T> {
 
 impl<'a, T> Collector<'a, T> {
     fn new(q: &'a ScanQuery) -> Self {
-        Self { q, page: Page { schema_version: 1, analysis_mode: "lexical_candidates".into(),
-            total_matches: 0, entries: Vec::new(), next_line: None, next_offset: None },
-            last_line: 0, line_offset: 0 }
+        Self {
+            q,
+            page: Page {
+                schema_version: 1,
+                analysis_mode: "lexical_candidates".into(),
+                total_matches: 0,
+                entries: Vec::new(),
+                next_line: None,
+                next_offset: None,
+            },
+            last_line: 0,
+            line_offset: 0,
+        }
     }
 
     fn push(&mut self, line: usize, value: T) {
@@ -116,7 +126,10 @@ enum Token<'a> {
 }
 
 fn word<'a>(token: Option<&Token<'a>>) -> Option<&'a str> {
-    match token { Some(Token::Word(s)) => Some(*s), _ => None }
+    match token {
+        Some(Token::Word(s)) => Some(*s),
+        _ => None,
+    }
 }
 
 fn keyword(token: Option<&Token<'_>>, key: &str) -> bool {
@@ -129,7 +142,9 @@ fn symbol(token: Option<&Token<'_>>, value: u8) -> bool {
 
 fn bounded(s: &str, truncated: &mut bool) -> String {
     let mut end = s.len().min(256);
-    while !s.is_char_boundary(end) { end -= 1; }
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
     *truncated |= end < s.len();
     s[..end].to_owned()
 }
@@ -138,7 +153,9 @@ fn bounded(s: &str, truncated: &mut bool) -> String {
 /// Colon separators and explicit whitespace-underscore continuations are supported.
 /// All emitted findings use the first physical line of their logical statement.
 fn scan<'a>(source: &'a str, mut visit: impl FnMut(usize, &[Token<'a>])) -> Result<()> {
-    if source.len() > MAX_SCRIPT { bail!("Decoded script exceeds 8 MiB analysis limit"); }
+    if source.len() > MAX_SCRIPT {
+        bail!("Decoded script exceeds 8 MiB analysis limit");
+    }
     let mut tokens = Vec::new();
     let mut statement_line = 1;
     for (line_index, line) in source.lines().enumerate() {
@@ -148,75 +165,130 @@ fn scan<'a>(source: &'a str, mut visit: impl FnMut(usize, &[Token<'a>])) -> Resu
         let mut continued = false;
         while i < bytes.len() {
             let b = bytes[i];
-            if b.is_ascii_whitespace() { i += 1; continue; }
-            if b == b'\'' { break; }
-            if b == b':' {
-                if !tokens.is_empty() { visit(statement_line, &tokens); tokens.clear(); }
+            if b.is_ascii_whitespace() {
                 i += 1;
                 continue;
             }
-            if b == b'_' && i > 0 && bytes[i - 1].is_ascii_whitespace()
+            if b == b'\'' {
+                break;
+            }
+            if b == b':' {
+                if !tokens.is_empty() {
+                    visit(statement_line, &tokens);
+                    tokens.clear();
+                }
+                i += 1;
+                continue;
+            }
+            if b == b'_'
+                && i > 0
+                && bytes[i - 1].is_ascii_whitespace()
                 && bytes[i + 1..].iter().all(u8::is_ascii_whitespace)
             {
                 continued = true;
                 break;
             }
-            if tokens.is_empty() { statement_line = line_no; }
+            if tokens.is_empty() {
+                statement_line = line_no;
+            }
             let token = if b == b'"' {
                 i += 1;
                 let mut value = String::new();
                 let mut start = i;
                 let mut closed = false;
                 while i < bytes.len() {
-                    if bytes[i] != b'"' { i += 1; continue; }
+                    if bytes[i] != b'"' {
+                        i += 1;
+                        continue;
+                    }
                     value.push_str(&line[start..i]);
                     i += 1;
                     if i < bytes.len() && bytes[i] == b'"' {
-                        value.push('"'); i += 1; start = i;
-                    } else { closed = true; break; }
+                        value.push('"');
+                        i += 1;
+                        start = i;
+                    } else {
+                        closed = true;
+                        break;
+                    }
                 }
-                if closed { Token::Quoted(value) } else { Token::Other }
+                if closed {
+                    Token::Quoted(value)
+                } else {
+                    Token::Other
+                }
             } else if b.is_ascii_alphabetic() || b == b'_' {
                 let start = i;
                 i += 1;
-                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') { i += 1; }
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
                 let s = &line[start..i];
-                if s.eq_ignore_ascii_case("rem") && (tokens.is_empty()
-                    || keyword(tokens.last(), "then") || keyword(tokens.last(), "else")) { break; }
+                if s.eq_ignore_ascii_case("rem")
+                    && (tokens.is_empty()
+                        || keyword(tokens.last(), "then")
+                        || keyword(tokens.last(), "else"))
+                {
+                    break;
+                }
                 Token::Word(s)
             } else if b.is_ascii_digit() {
                 let start = i;
                 i += 1;
-                while i < bytes.len() && bytes[i].is_ascii_digit() { i += 1; }
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
                 Token::Number(&line[start..i])
             } else {
                 i += 1;
-                if b.is_ascii() { Token::Symbol(b) } else { Token::Other }
+                if b.is_ascii() {
+                    Token::Symbol(b)
+                } else {
+                    Token::Other
+                }
             };
             tokens.push(token);
-            if tokens.len() > MAX_STATEMENT_TOKENS { bail!("Script statement exceeds token limit"); }
+            if tokens.len() > MAX_STATEMENT_TOKENS {
+                bail!("Script statement exceeds token limit");
+            }
         }
         if !continued && !tokens.is_empty() {
             visit(statement_line, &tokens);
             tokens.clear();
         }
     }
-    if !tokens.is_empty() { visit(statement_line, &tokens); }
+    if !tokens.is_empty() {
+        visit(statement_line, &tokens);
+    }
     Ok(())
 }
 
 fn declaration<'a>(tokens: &[Token<'a>]) -> Option<(&'a str, &'static str)> {
     let mut i = 0;
-    while ["public", "private", "default", "static"].iter().any(|s| keyword(tokens.get(i), s)) { i += 1; }
-    let kind = if keyword(tokens.get(i), "sub") { "sub" }
-    else if keyword(tokens.get(i), "function") { "function" }
-    else if keyword(tokens.get(i), "property") {
+    while ["public", "private", "default", "static"]
+        .iter()
+        .any(|s| keyword(tokens.get(i), s))
+    {
         i += 1;
-        if keyword(tokens.get(i), "get") { "property_get" }
-        else if keyword(tokens.get(i), "let") { "property_let" }
-        else if keyword(tokens.get(i), "set") { "property_set" }
-        else { return None; }
-    } else { return None; };
+    }
+    let kind = if keyword(tokens.get(i), "sub") {
+        "sub"
+    } else if keyword(tokens.get(i), "function") {
+        "function"
+    } else if keyword(tokens.get(i), "property") {
+        i += 1;
+        if keyword(tokens.get(i), "get") {
+            "property_get"
+        } else if keyword(tokens.get(i), "let") {
+            "property_let"
+        } else if keyword(tokens.get(i), "set") {
+            "property_set"
+        } else {
+            return None;
+        }
+    } else {
+        return None;
+    };
     Some((word(tokens.get(i + 1))?, kind))
 }
 
@@ -226,7 +298,15 @@ fn procedures(source: &str, q: &ScanQuery) -> Result<Page<Procedure>> {
     scan(source, |line, tokens| {
         if let Some((name, kind)) = declaration(tokens) {
             let mut truncated = false;
-            c.push(line, Procedure { line, name: bounded(name, &mut truncated), kind: kind.into(), truncated });
+            c.push(
+                line,
+                Procedure {
+                    line,
+                    name: bounded(name, &mut truncated),
+                    kind: kind.into(),
+                    truncated,
+                },
+            );
         }
     })?;
     Ok(c.page)
@@ -240,7 +320,10 @@ struct Owners {
 impl Owners {
     fn add(&mut self, name: &str, kind: &'static str) {
         if !name.is_empty() {
-            let entry = self.names.entry(name.to_ascii_lowercase()).or_insert((0, kind));
+            let entry = self
+                .names
+                .entry(name.to_ascii_lowercase())
+                .or_insert((0, kind));
             entry.0 += 1;
         }
     }
@@ -254,71 +337,146 @@ impl Owners {
 }
 
 fn event_suffix(s: &str) -> bool {
-    ["init", "exit", "keydown", "keyup", "hit", "unhit", "timer", "animate",
-     "slingshot", "spin", "eos", "bos", "limit", "paused", "unpaused"]
-        .iter().any(|e| s.eq_ignore_ascii_case(e))
+    [
+        "init",
+        "exit",
+        "keydown",
+        "keyup",
+        "hit",
+        "unhit",
+        "timer",
+        "animate",
+        "slingshot",
+        "spin",
+        "eos",
+        "bos",
+        "limit",
+        "paused",
+        "unpaused",
+    ]
+    .iter()
+    .any(|e| s.eq_ignore_ascii_case(e))
 }
 
 fn events(source: &str, owners: &Owners, q: &ScanQuery) -> Result<Page<Event>> {
     q.validate()?;
     let mut c = Collector::new(q);
     scan(source, |line, tokens| {
-        let Some((name, "sub")) = declaration(tokens) else { return; };
-        let Some((owner, event)) = name.rsplit_once('_') else { return; };
-        if owner.is_empty() || event.is_empty() { return; }
+        let Some((name, "sub")) = declaration(tokens) else {
+            return;
+        };
+        let Some((owner, event)) = name.rsplit_once('_') else {
+            return;
+        };
+        if owner.is_empty() || event.is_empty() {
+            return;
+        }
         let (count, kind) = owners.get(owner);
-        if count == 0 && !event_suffix(event) { return; }
+        if count == 0 && !event_suffix(event) {
+            return;
+        }
         let mut truncated = false;
-        c.push(line, Event { line, procedure: bounded(name, &mut truncated),
-            owner_name: bounded(owner, &mut truncated), event_name: bounded(event, &mut truncated),
-            owner_candidates: count, owner_kind: kind.into(), truncated });
+        c.push(
+            line,
+            Event {
+                line,
+                procedure: bounded(name, &mut truncated),
+                owner_name: bounded(owner, &mut truncated),
+                event_name: bounded(event, &mut truncated),
+                owner_candidates: count,
+                owner_kind: kind.into(),
+                truncated,
+            },
+        );
     })?;
     Ok(c.page)
 }
 
 fn api_category(api: &str) -> Option<&'static str> {
     const APIS: &[(&str, &str)] = &[
-        ("CreateObject", "com_activation"), ("GetObject", "com_or_file_binding"),
-        ("PlaySound", "sound"), ("StopSound", "sound"), ("PlayMusic", "music"),
-        ("DOF", "dof"), ("LoadVPM", "pinmame_hint"), ("GetTextFile", "external_script_hint"),
-        ("Execute", "dynamic_code"), ("ExecuteGlobal", "dynamic_code"),
+        ("CreateObject", "com_activation"),
+        ("GetObject", "com_or_file_binding"),
+        ("PlaySound", "sound"),
+        ("StopSound", "sound"),
+        ("PlayMusic", "music"),
+        ("DOF", "dof"),
+        ("LoadVPM", "pinmame_hint"),
+        ("GetTextFile", "external_script_hint"),
+        ("Execute", "dynamic_code"),
+        ("ExecuteGlobal", "dynamic_code"),
     ];
-    APIS.iter().find(|(a, _)| a.eq_ignore_ascii_case(api)).map(|(_, c)| *c)
+    APIS.iter()
+        .find(|(a, _)| a.eq_ignore_ascii_case(api))
+        .map(|(_, c)| *c)
 }
 
 fn component(api: &str, value: &str, fallback: &'static str) -> &'static str {
-    if !api.eq_ignore_ascii_case("CreateObject") { return fallback; }
+    if !api.eq_ignore_ascii_case("CreateObject") {
+        return fallback;
+    }
     let value = value.to_ascii_lowercase();
-    if value.starts_with("vpinmame.") { "pinmame" }
-    else if value.starts_with("b2s.") { "b2s" }
-    else if value.starts_with("flexdmd.") { "flexdmd" }
-    else if value.starts_with("ultradmd.") { "ultradmd" }
-    else if value.starts_with("directoutput.") { "dof" }
-    else { fallback }
+    if value.starts_with("vpinmame.") {
+        "pinmame"
+    } else if value.starts_with("b2s.") {
+        "b2s"
+    } else if value.starts_with("flexdmd.") {
+        "flexdmd"
+    } else if value.starts_with("ultradmd.") {
+        "ultradmd"
+    } else if value.starts_with("directoutput.") {
+        "dof"
+    } else {
+        fallback
+    }
 }
 
-fn first_literal<'a>(tokens: &'a [Token<'_>], index: usize) -> (Option<&'a str>, Option<&'static str>) {
+fn first_literal<'a>(
+    tokens: &'a [Token<'_>],
+    index: usize,
+) -> (Option<&'a str>, Option<&'static str>) {
     let mut i = index + 1;
-    if symbol(tokens.get(i), b'(') { i += 1; }
+    if symbol(tokens.get(i), b'(') {
+        i += 1;
+    }
     let value = match tokens.get(i) {
         Some(Token::Quoted(s)) => (Some(s.as_str()), Some("string")),
         Some(Token::Number(s)) => (Some(*s), Some("decimal_integer")),
         _ => (None, None),
     };
     // Do not turn a prefix of an expression into a claimed literal argument.
-    if tokens.get(i + 1).is_none() || symbol(tokens.get(i + 1), b',') || symbol(tokens.get(i + 1), b')') {
+    if tokens.get(i + 1).is_none()
+        || symbol(tokens.get(i + 1), b',')
+        || symbol(tokens.get(i + 1), b')')
+    {
         value
-    } else { (None, None) }
+    } else {
+        (None, None)
+    }
 }
 
-fn visit_calls(tokens: &[Token<'_>], mut visit: impl FnMut(&str, &str, Option<&str>, Option<&str>)) {
-    if declaration(tokens).is_some() { return; }
+fn visit_calls(
+    tokens: &[Token<'_>],
+    mut visit: impl FnMut(&str, &str, Option<&str>, Option<&str>),
+) {
+    if declaration(tokens).is_some() {
+        return;
+    }
     for (i, token) in tokens.iter().enumerate() {
-        let Some(api) = word(Some(token)) else { continue; };
-        let Some(category) = api_category(api) else { continue; };
-        if symbol(tokens.get(i+1), b'=') || tokens.get(i+1).is_none()
-            || keyword(tokens.first(), "dim") || keyword(tokens.first(), "const")
-            || keyword(tokens.first(), "redim") || keyword(tokens.first(), "end") { continue; }
+        let Some(api) = word(Some(token)) else {
+            continue;
+        };
+        let Some(category) = api_category(api) else {
+            continue;
+        };
+        if symbol(tokens.get(i + 1), b'=')
+            || tokens.get(i + 1).is_none()
+            || keyword(tokens.first(), "dim")
+            || keyword(tokens.first(), "const")
+            || keyword(tokens.first(), "redim")
+            || keyword(tokens.first(), "end")
+        {
+            continue;
+        }
         let (value, literal_kind) = first_literal(tokens, i);
         let category = value.map_or(category, |v| component(api, v, category));
         visit(api, category, value, literal_kind);
@@ -331,9 +489,17 @@ fn dependencies(source: &str, q: &ScanQuery) -> Result<Page<Dependency>> {
     scan(source, |line, tokens| {
         visit_calls(tokens, |api, category, value, literal_kind| {
             let mut truncated = false;
-            c.push(line, Dependency { line, api: bounded(api, &mut truncated), category: category.into(),
-                literal: value.map(|v| bounded(v, &mut truncated)),
-                literal_kind: literal_kind.map(str::to_owned), truncated });
+            c.push(
+                line,
+                Dependency {
+                    line,
+                    api: bounded(api, &mut truncated),
+                    category: category.into(),
+                    literal: value.map(|v| bounded(v, &mut truncated)),
+                    literal_kind: literal_kind.map(str::to_owned),
+                    truncated,
+                },
+            );
         });
     })?;
     Ok(c.page)
@@ -342,12 +508,27 @@ fn dependencies(source: &str, q: &ScanQuery) -> Result<Page<Dependency>> {
 /// Untruncated evidence for the unified graph. All strings are borrowed for the
 /// duration of the callback; the graph owns only its bounded result page.
 pub(crate) enum Link<'a> {
-    EventOwner { procedure: &'a str, owner: &'a str, event: &'a str },
-    MemberReceiver { receiver: &'a str, member: &'a str },
-    Api { api: &'a str, category: &'a str, literal: Option<&'a str>, literal_kind: Option<&'a str> },
+    EventOwner {
+        procedure: &'a str,
+        owner: &'a str,
+        event: &'a str,
+    },
+    MemberReceiver {
+        receiver: &'a str,
+        member: &'a str,
+    },
+    Api {
+        api: &'a str,
+        category: &'a str,
+        literal: Option<&'a str>,
+        literal_kind: Option<&'a str>,
+    },
 }
 
-pub(crate) fn visit_links(source: &str, mut visit: impl FnMut(usize, &str, Link<'_>)) -> Result<()> {
+pub(crate) fn visit_links(
+    source: &str,
+    mut visit: impl FnMut(usize, &str, Link<'_>),
+) -> Result<()> {
     let mut procedure = None;
     scan(source, |line, tokens| {
         if let Some((name, kind)) = declaration(tokens) {
@@ -355,34 +536,62 @@ pub(crate) fn visit_links(source: &str, mut visit: impl FnMut(usize, &str, Link<
             if kind == "sub" {
                 if let Some((owner, event)) = name.rsplit_once('_') {
                     if !owner.is_empty() && !event.is_empty() {
-                        visit(line, name, Link::EventOwner { procedure: name, owner, event });
+                        visit(
+                            line,
+                            name,
+                            Link::EventOwner {
+                                procedure: name,
+                                owner,
+                                event,
+                            },
+                        );
                     }
                 }
             }
             return;
         }
-        if keyword(tokens.first(), "end") &&
-            ["sub", "function", "property"].iter().any(|k| keyword(tokens.get(1), k)) {
+        if keyword(tokens.first(), "end")
+            && ["sub", "function", "property"]
+                .iter()
+                .any(|k| keyword(tokens.get(1), k))
+        {
             procedure = None;
             return;
         }
         let scope = procedure.unwrap_or("<script>");
         for (i, token) in tokens.iter().enumerate() {
-            let Some(receiver) = word(Some(token)) else { continue; };
+            let Some(receiver) = word(Some(token)) else {
+                continue;
+            };
             // Only explicit unqualified receiver.member; never infer With/aliases.
-            if i > 0 && symbol(tokens.get(i - 1), b'.') { continue; }
-            if !symbol(tokens.get(i + 1), b'.') { continue; }
+            if i > 0 && symbol(tokens.get(i - 1), b'.') {
+                continue;
+            }
+            if !symbol(tokens.get(i + 1), b'.') {
+                continue;
+            }
             if let Some(member) = word(tokens.get(i + 2)) {
                 visit(line, scope, Link::MemberReceiver { receiver, member });
             }
         }
         visit_calls(tokens, |api, category, literal, literal_kind| {
-            visit(line, scope, Link::Api { api, category, literal, literal_kind });
+            visit(
+                line,
+                scope,
+                Link::Api {
+                    api,
+                    category,
+                    literal,
+                    literal_kind,
+                },
+            );
         });
     })
 }
 
-pub(crate) fn common_event_suffix(s: &str) -> bool { event_suffix(s) }
+pub(crate) fn common_event_suffix(s: &str) -> bool {
+    event_suffix(s)
+}
 
 pub fn list_procedures(path: &Path, q: &ScanQuery) -> Result<Page<Procedure>> {
     q.validate()?;
@@ -400,11 +609,17 @@ pub fn analyze_events(path: &Path, q: &ScanQuery) -> Result<Page<Event>> {
     q.validate()?;
     let mut file = vpx::open(path).context("Cannot open VPX")?;
     let data = file.read_gamedata()?;
-    if data.code.string.len() > MAX_SCRIPT { bail!("Decoded script exceeds 8 MiB analysis limit"); }
+    if data.code.string.len() > MAX_SCRIPT {
+        bail!("Decoded script exceeds 8 MiB analysis limit");
+    }
     let mut owners = Owners::default();
     owners.add(&data.name, "table");
-    for item in file.read_gameitems()? { owners.add(item.name(), "game_item"); }
-    for c in file.read_collections()? { owners.add(&c.name, "collection"); }
+    for item in file.read_gameitems()? {
+        owners.add(item.name(), "game_item");
+    }
+    for c in file.read_collections()? {
+        owners.add(&c.name, "collection");
+    }
     events(&data.code.string, &owners, q)
 }
 
@@ -426,14 +641,21 @@ mod tests {
     #[test]
     fn dependency_literals_and_same_line_paging() -> Result<()> {
         let s = "x = \"DOF 99\": Rem PlaySound \"fake\"\nSet d = CreateObject(\"FlexDMD.FlexDMD\"): DOF 101, DOFOn: PlaySound \"a\"\"b\"\nPlaySound \"prefix\" & id\nCall PlayMusic( _\n \"song.mp3\")\n";
-        let q = ScanQuery { limit: Some(2), ..Default::default() };
+        let q = ScanQuery {
+            limit: Some(2),
+            ..Default::default()
+        };
         let p = dependencies(s, &q)?;
         assert_eq!(p.total_matches, 5);
         assert_eq!(p.entries[0].category, "flexdmd");
         assert_eq!(p.entries[1].literal.as_deref(), Some("101"));
         assert_eq!(p.next_line, Some(2));
         assert_eq!(p.next_offset, Some(2));
-        let q = ScanQuery { start_line: p.next_line, start_offset: p.next_offset, limit: Some(3) };
+        let q = ScanQuery {
+            start_line: p.next_line,
+            start_offset: p.next_offset,
+            limit: Some(3),
+        };
         let p = dependencies(s, &q)?;
         assert_eq!(p.entries[0].literal.as_deref(), Some("a\"b"));
         assert_eq!(p.entries[1].literal, None);
@@ -464,9 +686,20 @@ mod tests {
         table.set_script("Sub Test_Hit()\n PlaySound \"Bell\"\nEnd Sub".into());
         vpx::write(&path, &table)?;
         let before = std::fs::read(&path)?;
-        assert_eq!(list_procedures(&path, &ScanQuery::default())?.total_matches, 1);
-        assert_eq!(analyze_dependencies(&path, &ScanQuery::default())?.entries[0].literal.as_deref(), Some("Bell"));
-        assert_eq!(analyze_events(&path, &ScanQuery::default())?.total_matches, 1);
+        assert_eq!(
+            list_procedures(&path, &ScanQuery::default())?.total_matches,
+            1
+        );
+        assert_eq!(
+            analyze_dependencies(&path, &ScanQuery::default())?.entries[0]
+                .literal
+                .as_deref(),
+            Some("Bell")
+        );
+        assert_eq!(
+            analyze_events(&path, &ScanQuery::default())?.total_matches,
+            1
+        );
         assert_eq!(before, std::fs::read(&path)?);
         Ok(())
     }

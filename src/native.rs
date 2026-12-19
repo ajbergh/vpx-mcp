@@ -44,18 +44,23 @@ pub fn summary(path: &Path) -> Result<Summary> {
     let info = file.read_tableinfo()?;
     let data = file.read_gamedata()?;
     let mut metadata_truncated = false;
-    let mut trim = |value: Option<String>| value.map(|s| {
-        let (text, truncated) = bounded(&s);
-        metadata_truncated |= truncated;
-        text
-    });
+    let mut trim = |value: Option<String>| {
+        value.map(|s| {
+            let (text, truncated) = bounded(&s);
+            metadata_truncated |= truncated;
+            text
+        })
+    };
     let table_name = trim(info.table_name);
     let author_name = trim(info.author_name);
     let table_version = trim(info.table_version);
     Ok(Summary {
         schema_version: 1,
         format_version: version.to_string(),
-        table_name, author_name, table_version, metadata_truncated,
+        table_name,
+        author_name,
+        table_version,
+        metadata_truncated,
         stored_game_items: data.gameitems_size,
         stored_images: data.images_size,
         stored_sounds: data.sounds_size,
@@ -116,9 +121,18 @@ fn page(script: &str, start: usize, limit: usize, query: Option<&str>) -> Result
             break;
         }
         let (text, truncated) = bounded(line);
-        lines.push(ScriptLine { line: index + 1, text, truncated });
+        lines.push(ScriptLine {
+            line: index + 1,
+            text,
+            truncated,
+        });
     }
-    Ok(ScriptPage { schema_version: 1, total_lines: script.lines().count(), lines, next_line })
+    Ok(ScriptPage {
+        schema_version: 1,
+        total_lines: script.lines().count(),
+        lines,
+        next_line,
+    })
 }
 
 #[cfg(test)]

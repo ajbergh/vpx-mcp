@@ -336,7 +336,8 @@ impl ProjectWorkspace {
                 summary: if stable {
                     "Source inventory remained unchanged during the check.".into()
                 } else {
-                    "Source inventory changed during the check; report evidence may be stale.".into()
+                    "Source inventory changed during the check; report evidence may be stale."
+                        .into()
                 },
             });
         }
@@ -815,10 +816,8 @@ pub fn compare_directories(
     let after_entries = directory_inventory(after)?;
     let before_summary = directory_summary(before)?;
     let after_summary = directory_summary(after)?;
-    let paths: std::collections::BTreeSet<_> = before_entries
-        .keys()
-        .chain(after_entries.keys())
-        .collect();
+    let paths: std::collections::BTreeSet<_> =
+        before_entries.keys().chain(after_entries.keys()).collect();
     let mut total_differences = 0usize;
     let mut differences = Vec::new();
     let mut next_index = None;
@@ -870,17 +869,26 @@ pub fn publish_extracted_directory(
     destination: &Path,
 ) -> Result<DirectorySummary> {
     let summary = directory_summary(staged_directory)?;
-    ensure_project_parent(project_root, destination.parent().context("Missing project output parent")?)?;
+    ensure_project_parent(
+        project_root,
+        destination
+            .parent()
+            .context("Missing project output parent")?,
+    )?;
     match fs::symlink_metadata(destination) {
         Ok(_) => bail!("Project extraction destination already exists"),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    fs::create_dir(destination).context("Cannot reserve project extraction destination without overwrite")?;
+    fs::create_dir(destination)
+        .context("Cannot reserve project extraction destination without overwrite")?;
     let result = copy_directory_contents(staged_directory, destination);
     if let Err(error) = result {
         return match fs::remove_dir_all(destination) {
-            Ok(()) => Err(error.context("Extraction publication failed; reserved destination was removed")),
+            Ok(()) => {
+                Err(error
+                    .context("Extraction publication failed; reserved destination was removed"))
+            }
             Err(cleanup) => Err(error.context(format!(
                 "Extraction publication failed and reserved destination cleanup failed: {cleanup}"
             ))),
@@ -890,7 +898,9 @@ pub fn publish_extracted_directory(
         Ok(summary) => summary,
         Err(error) => {
             return match fs::remove_dir_all(destination) {
-                Ok(()) => Err(error.context("Published extraction could not be verified; destination was removed")),
+                Ok(()) => Err(error.context(
+                    "Published extraction could not be verified; destination was removed",
+                )),
                 Err(cleanup) => Err(error.context(format!(
                     "Published extraction could not be verified and cleanup failed: {cleanup}"
                 ))),
@@ -903,7 +913,9 @@ pub fn publish_extracted_directory(
     {
         fs::remove_dir_all(destination)
             .context("Published extraction differs from staging and could not be cleaned up")?;
-        bail!("Published extraction differs from its validated staging tree; destination was removed");
+        bail!(
+            "Published extraction differs from its validated staging tree; destination was removed"
+        );
     }
     Ok(published)
 }
@@ -913,19 +925,25 @@ pub fn publish_assembled_file(
     staged_file: &Path,
     destination: &Path,
 ) -> Result<(u64, String)> {
-    ensure_project_parent(project_root, destination.parent().context("Missing project output parent")?)?;
+    ensure_project_parent(
+        project_root,
+        destination
+            .parent()
+            .context("Missing project output parent")?,
+    )?;
     match fs::symlink_metadata(destination) {
         Ok(_) => bail!("Project build destination already exists"),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    let staged_metadata = fs::symlink_metadata(staged_file)
-        .context("VPXTool assembly output is missing")?;
+    let staged_metadata =
+        fs::symlink_metadata(staged_file).context("VPXTool assembly output is missing")?;
     if !staged_metadata.is_file() || is_reparse(&staged_metadata) {
         bail!("VPXTool assembly output must be a regular file");
     }
     let mut staged = fs::File::open(staged_file).context("VPXTool assembly output is missing")?;
-    let mut temporary = NamedTempFile::new_in(destination.parent().context("Missing build directory")?)?;
+    let mut temporary =
+        NamedTempFile::new_in(destination.parent().context("Missing build directory")?)?;
     let mut digest = Sha256::new();
     let mut bytes = 0u64;
     let mut buffer = [0u8; 64 * 1024];
@@ -1431,22 +1449,25 @@ require_backup = true
         fs::create_dir_all(project.join("build"))?;
         fs::write(project.join(MANIFEST_FILE), MANIFEST)?;
         fs::write(project.join("src/table/source.bin"), b"source")?;
-        fs::write(
-            project.join("build/Example Table.vpx"),
-            b"not a VPX table",
-        )?;
+        fs::write(project.join("build/Example Table.vpx"), b"not a VPX table")?;
         let workspace = ProjectWorkspace {
             root: dunce::canonicalize(root.path())?,
         };
 
         let report = workspace.check("valid")?;
         assert_eq!(report.status, "failed");
-        assert!(report.checks.iter().any(|check| {
-            check.code == "build_parse_failed" && check.status == "error"
-        }));
-        assert!(report.checks.iter().any(|check| {
-            check.code == "build_mac" && check.status == "error"
-        }));
+        assert!(
+            report
+                .checks
+                .iter()
+                .any(|check| { check.code == "build_parse_failed" && check.status == "error" })
+        );
+        assert!(
+            report
+                .checks
+                .iter()
+                .any(|check| { check.code == "build_mac" && check.status == "error" })
+        );
         assert!(report.markdown.contains("build_parse_failed"));
         assert!(!report.markdown.contains("not a VPX table"));
         Ok(())
@@ -1460,8 +1481,7 @@ require_backup = true
         fs::write(staged.path().join("Images").join("playfield.png"), b"image")?;
         let destination = project.path().join("src").join("table");
 
-        let summary =
-            publish_extracted_directory(project.path(), staged.path(), &destination)?;
+        let summary = publish_extracted_directory(project.path(), staged.path(), &destination)?;
         assert_eq!(summary.file_count, 1);
         assert_eq!(summary.total_bytes, 5);
         assert_eq!(
@@ -1502,7 +1522,10 @@ require_backup = true
         let staged = tempfile::tempdir()?;
         let outside = tempfile::tempdir()?;
         fs::write(outside.path().join("outside.bin"), b"outside")?;
-        symlink(outside.path().join("outside.bin"), staged.path().join("linked.bin"))?;
+        symlink(
+            outside.path().join("outside.bin"),
+            staged.path().join("linked.bin"),
+        )?;
         let destination = project.path().join("src").join("table");
 
         assert!(publish_extracted_directory(project.path(), staged.path(), &destination).is_err());

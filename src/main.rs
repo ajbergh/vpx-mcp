@@ -1,69 +1,69 @@
-mod backend;
-mod native;
-mod catalog;
-mod assets;
+mod apply_asset;
+mod apply_asset_create;
+mod apply_batch;
+mod apply_item;
+mod apply_plan;
+mod apply_property;
+mod apply_table;
 mod asset_audit;
-mod timer_audit;
-mod references;
-mod script_analysis;
-mod server;
-mod workspace;
-mod worker;
-mod object_properties;
-mod structured_audit;
+mod asset_create;
+mod asset_patch;
+mod asset_plan;
+mod asset_remove;
+mod assets;
+mod backend;
+mod backup;
+mod batch_plan;
+mod cabinet;
+mod catalog;
+mod catalog_remove;
 mod change_plan;
 mod changeset;
-mod merge_analysis;
-mod apply_plan;
-mod transaction;
-mod property_plan;
-mod apply_property;
-mod asset_plan;
-mod asset_patch;
-mod apply_asset;
-mod table_plan;
-mod apply_table;
-mod batch_plan;
-mod sequence_plan;
-mod sequence_stage;
-mod apply_batch;
-mod source_write;
-mod semantic_diff;
-mod backup;
-mod named_diff;
-mod field_diff;
+mod collection_edit;
+mod consistency;
 mod coverage_diff;
+mod doctor;
 mod editor_review;
-mod item_create;
+mod field_diff;
+mod gamedata_records;
 mod geometry;
 mod geometry_edit;
+mod group_transform;
+mod item_create;
+mod item_patch;
+mod item_remove;
+mod item_rename;
+mod material_create;
+mod merge_analysis;
 mod mesh_asset;
 mod mesh_edit;
 mod mesh_inspect;
-mod consistency;
-mod collection_edit;
-mod group_transform;
-mod catalog_remove;
-mod item_rename;
-mod asset_remove;
-mod apply_item;
-mod item_remove;
-mod table_create;
-mod asset_create;
-mod apply_asset_create;
-mod item_patch;
-mod reference_edit;
-mod gamedata_records;
-mod material_create;
-mod typed_property;
 mod modern_material;
-mod table_reference;
-mod tool_profiles;
-mod doctor;
-mod project;
+mod named_diff;
+mod native;
+mod object_properties;
 mod performance;
+mod project;
+mod property_plan;
+mod reference_edit;
+mod references;
+mod script_analysis;
+mod semantic_diff;
+mod sequence_plan;
+mod sequence_stage;
+mod server;
+mod source_write;
+mod structured_audit;
+mod table_create;
+mod table_plan;
+mod table_reference;
+mod timer_audit;
+mod tool_profiles;
+mod transaction;
+mod typed_property;
 mod visual_compare;
-mod cabinet;
+mod worker;
+mod workspace;
 
 use anyhow::Result;
 use rmcp::{ServiceExt, transport::stdio};
@@ -86,8 +86,16 @@ async fn main() -> Result<()> {
         if arg == "--apply-reviewed-plan" {
             anyhow::bail!("Use --approve-reviewed-plan followed by --apply-transaction");
         }
-        if ["--approve-reviewed-plan", "--apply-transaction", "--transaction-status", "--discard-transaction", "--inspect-transaction"]
-            .iter().any(|command| arg == *command) {
+        if [
+            "--approve-reviewed-plan",
+            "--apply-transaction",
+            "--transaction-status",
+            "--discard-transaction",
+            "--inspect-transaction",
+        ]
+        .iter()
+        .any(|command| arg == *command)
+        {
             return transaction::cli(&arg, args);
         }
         if arg == "--native-worker" && args.next().is_none() {

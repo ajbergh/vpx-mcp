@@ -96,7 +96,11 @@ fn bounded(s: &str, truncated: &mut bool) -> String {
 
 fn references(values: Vec<&str>, truncated: &mut bool) -> Vec<String> {
     *truncated |= values.len() > 16;
-    values.into_iter().take(16).map(|s| bounded(s, truncated)).collect()
+    values
+        .into_iter()
+        .take(16)
+        .map(|s| bounded(s, truncated))
+        .collect()
 }
 
 fn item_row(index: usize, item: &GameItemEnum) -> Item {
@@ -108,7 +112,10 @@ fn item_row(index: usize, item: &GameItemEnum) -> Item {
         visible: item.is_visible(),
         locked: item.is_locked(),
         editor_layer: item.editor_layer(),
-        editor_layer_name: item.editor_layer_name().as_deref().map(|s| bounded(s, &mut truncated)),
+        editor_layer_name: item
+            .editor_layer_name()
+            .as_deref()
+            .map(|s| bounded(s, &mut truncated)),
         part_group: item.part_group_name().map(|s| bounded(s, &mut truncated)),
         images: references(item.images(), &mut truncated),
         materials: references(item.materials(), &mut truncated),
@@ -119,7 +126,10 @@ fn item_row(index: usize, item: &GameItemEnum) -> Item {
 
 fn validate_query(query: &ItemQuery) -> Result<()> {
     check_limit(query.limit.unwrap_or(20), 25)?;
-    for q in [&query.name_contains, &query.item_type, &query.reference].into_iter().flatten() {
+    for q in [&query.name_contains, &query.item_type, &query.reference]
+        .into_iter()
+        .flatten()
+    {
         if q.trim().is_empty() || q.len() > 256 || q.contains(['\r', '\n']) {
             bail!("Filters must contain 1–256 bytes on a single line");
         }
@@ -136,7 +146,11 @@ fn check_limit(limit: usize, max: usize) -> Result<()> {
 
 fn matches(item: &GameItemEnum, query: &ItemQuery) -> bool {
     if let Some(name) = &query.name_contains {
-        if !item.name().to_ascii_lowercase().contains(name.to_ascii_lowercase().as_str()) {
+        if !item
+            .name()
+            .to_ascii_lowercase()
+            .contains(name.to_ascii_lowercase().as_str())
+        {
             return false;
         }
     }
@@ -146,11 +160,14 @@ fn matches(item: &GameItemEnum, query: &ItemQuery) -> bool {
         }
     }
     if let Some(reference) = &query.reference {
-        if !item.images().into_iter()
+        if !item
+            .images()
+            .into_iter()
             .chain(item.materials())
             .chain(item.physics_material())
             .chain(item.part_group_name())
-            .any(|s| s.eq_ignore_ascii_case(reference)) {
+            .any(|s| s.eq_ignore_ascii_case(reference))
+        {
             return false;
         }
     }
@@ -161,7 +178,11 @@ fn item_page(items: &[GameItemEnum], query: &ItemQuery) -> Result<ItemPage> {
     validate_query(query)?;
     let mut rows = Vec::new();
     let mut next_index = None;
-    for (index, item) in items.iter().enumerate().skip(query.start_index.unwrap_or(0)) {
+    for (index, item) in items
+        .iter()
+        .enumerate()
+        .skip(query.start_index.unwrap_or(0))
+    {
         if !matches(item, query) {
             continue;
         }
@@ -171,7 +192,12 @@ fn item_page(items: &[GameItemEnum], query: &ItemQuery) -> Result<ItemPage> {
         }
         rows.push(item_row(index, item));
     }
-    Ok(ItemPage { schema_version: 1, total_items: items.len(), items: rows, next_index })
+    Ok(ItemPage {
+        schema_version: 1,
+        total_items: items.len(),
+        items: rows,
+        next_index,
+    })
 }
 
 pub fn find_items(path: &Path, query: &ItemQuery) -> Result<ItemPage> {
@@ -184,15 +210,22 @@ pub fn get_item(path: &Path, index: usize) -> Result<ItemDetail> {
     let mut file = vpx::open(path).context("Cannot open VPX")?;
     let items = file.read_gameitems()?;
     let item = items.get(index).context("Game item index out of range")?;
-    Ok(ItemDetail { schema_version: 1, item: item_row(index, item) })
+    Ok(ItemDetail {
+        schema_version: 1,
+        item: item_row(index, item),
+    })
 }
 
 fn collection_row(index: usize, c: &Collection) -> CollectionInfo {
     let mut name_truncated = false;
     let name = bounded(&c.name, &mut name_truncated);
     CollectionInfo {
-        index, name, name_truncated, member_count: c.items.len(),
-        fire_events: c.fire_events, stop_single_events: c.stop_single_events,
+        index,
+        name,
+        name_truncated,
+        member_count: c.items.len(),
+        fire_events: c.fire_events,
+        stop_single_events: c.stop_single_events,
         group_elements: c.group_elements,
     }
 }
@@ -201,11 +234,18 @@ pub fn collections(path: &Path, start: usize, limit: usize) -> Result<Collection
     check_limit(limit, 100)?;
     let mut file = vpx::open(path).context("Cannot open VPX")?;
     let all = file.read_collections()?;
-    let rows: Vec<_> = all.iter().enumerate().skip(start).take(limit)
-        .map(|(i, c)| collection_row(i, c)).collect();
+    let rows: Vec<_> = all
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(limit)
+        .map(|(i, c)| collection_row(i, c))
+        .collect();
     let end = start.saturating_add(rows.len());
     Ok(CollectionPage {
-        schema_version: 1, total_collections: all.len(), collections: rows,
+        schema_version: 1,
+        total_collections: all.len(),
+        collections: rows,
         next_index: (end < all.len()).then_some(end),
     })
 }
@@ -219,14 +259,27 @@ pub fn members(path: &Path, index: usize, start: usize, limit: usize) -> Result<
 }
 
 fn member_page(index: usize, c: &Collection, start: usize, limit: usize) -> MemberPage {
-    let members: Vec<_> = c.items.iter().enumerate().skip(start).take(limit).map(|(index, s)| {
-        let mut truncated = false;
-        let name = bounded(s, &mut truncated);
-        Member { index, name, truncated }
-    }).collect();
+    let members: Vec<_> = c
+        .items
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(limit)
+        .map(|(index, s)| {
+            let mut truncated = false;
+            let name = bounded(s, &mut truncated);
+            Member {
+                index,
+                name,
+                truncated,
+            }
+        })
+        .collect();
     let end = start.saturating_add(members.len());
     MemberPage {
-        schema_version: 1, collection: collection_row(index, c), members,
+        schema_version: 1,
+        collection: collection_row(index, c),
+        members,
         next_index: (end < c.items.len()).then_some(end),
     }
 }
@@ -238,15 +291,26 @@ mod tests {
 
     fn flipper(name: &str, image: &str) -> GameItemEnum {
         GameItemEnum::Flipper(Flipper {
-            name: name.into(), image: Some(image.into()), material: "Rubber".into(),
+            name: name.into(),
+            image: Some(image.into()),
+            material: "Rubber".into(),
             ..Default::default()
         })
     }
 
     #[test]
     fn combined_filters_and_source_index_pagination() -> Result<()> {
-        let items = vec![flipper("Left", "Texture"), flipper("Other", "Different"), flipper("Right", "texture")];
-        let mut query = ItemQuery { item_type: Some("flipper".into()), reference: Some("TEXTURE".into()), limit: Some(1), ..Default::default() };
+        let items = vec![
+            flipper("Left", "Texture"),
+            flipper("Other", "Different"),
+            flipper("Right", "texture"),
+        ];
+        let mut query = ItemQuery {
+            item_type: Some("flipper".into()),
+            reference: Some("TEXTURE".into()),
+            limit: Some(1),
+            ..Default::default()
+        };
         let first = item_page(&items, &query)?;
         assert_eq!(first.total_items, 3);
         assert_eq!(first.items[0].index, 0);
@@ -266,8 +330,11 @@ mod tests {
     #[test]
     fn collection_order_and_utf8_bounds() {
         let c = Collection {
-            name: "Lights".into(), items: vec!["A".into(), "B".into(), "é".repeat(200)],
-            fire_events: true, stop_single_events: false, group_elements: true,
+            name: "Lights".into(),
+            items: vec!["A".into(), "B".into(), "é".repeat(200)],
+            fire_events: true,
+            stop_single_events: false,
+            group_elements: true,
         };
         let first = member_page(0, &c, 0, 2);
         assert_eq!(first.collection.member_count, 3);
@@ -287,13 +354,19 @@ mod tests {
         let mut table = vpx::read(&path)?;
         table.add_game_item(flipper("TestFlipper", "Texture"));
         table.collections.push(Collection {
-            name: "Flippers".into(), items: vec!["TestFlipper".into()],
-            fire_events: true, stop_single_events: false, group_elements: true,
+            name: "Flippers".into(),
+            items: vec!["TestFlipper".into()],
+            fire_events: true,
+            stop_single_events: false,
+            group_elements: true,
         });
         table.gamedata.collections_size = table.collections.len() as u32;
         vpx::write(&path, &table)?;
         let before = std::fs::read(&path)?;
-        assert_eq!(find_items(&path, &ItemQuery::default())?.items[0].name, "TestFlipper");
+        assert_eq!(
+            find_items(&path, &ItemQuery::default())?.items[0].name,
+            "TestFlipper"
+        );
         assert_eq!(get_item(&path, 0)?.item.images, ["Texture"]);
         assert!(get_item(&path, 10).is_err());
         assert_eq!(collections(&path, 0, 10)?.collections[0].name, "Flippers");
