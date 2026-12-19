@@ -2,7 +2,9 @@
 
 ## Release plan through 1.0
 
-**Next action:** close the outstanding Table Engineering evidence and release gates below before making a 1.0 decision. R26 remains deferred until a supported OS-level isolation boundary and resource/cleanup controls are available and verified; the current local process wrapper is not sufficient to safely execute table code.
+**Next action:** start [GitHub table pipeline GT-01–GT-07](GITHUB_PIPELINE.md) with initialization, source-to-build provenance, stale detection and clean regression fixtures. Use the [standalone template](https://github.com/ajbergh/vpx-table-template) and [generated example](https://github.com/ajbergh/vpx-example-table) for end-to-end acceptance. The GT backlog tracks contributor workflows separately from the R09–R26 capability record.
+
+Close the outstanding Table Engineering evidence and release gates below before making a 1.0 decision. R26 remains deferred until a supported OS-level isolation boundary and resource/cleanup controls are available and verified; the current local process wrapper is not sufficient to safely execute table code.
 
 See the [table engineering plan](TABLE_ENGINEERING.md) for proposed tool contracts, profiles, project manifest, change-set example, merge rules, community workflow and acceptance tests. [Current capabilities](CAPABILITIES.md) and [tool reference](TOOL_REFERENCE.md) describe implemented behavior.
 
