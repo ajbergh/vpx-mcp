@@ -1,0 +1,53 @@
+"""Verify the in-repository table project starter remains self-consistent."""
+import importlib.util
+import pathlib
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+TEMPLATE_SCRIPTS = ROOT / "examples" / "table-project-template" / "scripts"
+VALIDATOR = TEMPLATE_SCRIPTS / "validate_manifest.py"
+sys.path.insert(0, str(TEMPLATE_SCRIPTS))
+try:
+    spec = importlib.util.spec_from_file_location("template_validator", VALIDATOR)
+    validator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(validator)
+    build_spec = importlib.util.spec_from_file_location(
+        "template_build", TEMPLATE_SCRIPTS / "build.py"
+    )
+    build = importlib.util.module_from_spec(build_spec)
+    build_spec.loader.exec_module(build)
+finally:
+    sys.path.remove(str(TEMPLATE_SCRIPTS))
+
+
+class TableProjectTemplateTests(unittest.TestCase):
+    def test_manifest_paths_are_valid_without_creating_a_build(self):
+        manifest, source, output = validator.load_manifest()
+        self.assertEqual(manifest["toolchain"]["vpxtool"], validator.PINNED_VPXTOOL)
+        self.assertTrue(source.is_dir())
+        self.assertFalse(output.exists())
+
+    def test_build_refuses_existing_output_before_assembly(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            source = root / "source"
+            source.mkdir()
+            output = root / "existing.vpx"
+            output.touch()
+            tool = root / "vpxtool.exe"
+            tool.touch()
+            with mock.patch.object(
+                build,
+                "load_manifest",
+                return_value=({"toolchain": {"vpxtool": "0.40.6"}}, source, output),
+            ), mock.patch.object(build, "run", return_value="VPXTool 0.40.6") as run:
+                with self.assertRaises(FileExistsError):
+                    build.build(tool)
+            run.assert_called_once_with([str(tool), "--version"], 30)
+
+
+if __name__ == "__main__":
+    unittest.main()

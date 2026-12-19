@@ -502,6 +502,15 @@ struct ScreenshotCompareRequest {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct CabinetAuditRequest {path:String}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AssetAuditRequest {path:String}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct TimerAuditRequest {
+    path: String,
+    query: Option<crate::timer_audit::Query>,
+}
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1200,6 +1209,20 @@ impl VpxServer {
         self.native_read(req.path, NativeOp::CabinetAudit).await
     }
 
+    #[tool(description = "Find exact duplicate stored image/sound payloads and potentially unreferenced images/materials using only stored payload and static reference evidence. Reports hashes and source indices, never claims candidates are safe to delete, and does not modify assets. Dynamic/script/external dependencies may be missed. Read-only.", annotations(read_only_hint = true))]
+    async fn vpx_audit_assets(&self, Parameters(req): Parameters<AssetAuditRequest>) -> Result<Json<crate::asset_audit::Report>, ErrorData> {
+        self.native_read(req.path, NativeOp::AssetAudit).await
+    }
+
+    #[tool(description = "Inventory stored timer enabled state, interval and backglass flag, and report lexical Timer event-handler candidates. Event candidates do not prove execution or runtime scheduling. Read-only; never executes scripts.", annotations(read_only_hint = true))]
+    async fn vpx_audit_timers(&self, Parameters(req): Parameters<TimerAuditRequest>) -> Result<Json<crate::timer_audit::Report>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::TimerAudit(req.query.unwrap_or_default()),
+        )
+        .await
+    }
+
     #[tool(description = "Run the pinned VPin structured consistency audit, including AST-based VBScript diagnostics. Filter by scope, severity and code. Findings are not proof of runtime correctness; never executes script.", annotations(read_only_hint = true))]
     async fn vpx_audit_structured(&self, Parameters(req): Parameters<AuditRequest>) -> Result<Json<AuditPage>, ErrorData> {
         self.native_read(req.path, NativeOp::StructuredAudit(req.query.unwrap_or_default())).await
@@ -1445,7 +1468,7 @@ impl VpxServer {
         self.native_read(req.path, NativeOp::PlanSequence(req.edit)).await
     }
 
-    #[tool(description = "Preview a reviewed group translation, rotation or scaling for 2–8 explicitly selected walls, ramps or rubbers. Uses a shared transform pivot, preserves point Z and all unrelated records, refuses ambiguous/locked/grouped items and returns a normal validated authoring sequence. Read-only; no source or output is written.", annotations(read_only_hint = true))]
+    #[tool(description = "Preview translation, rotation, scaling or alignment for 2–8 explicitly selected walls, ramps or rubbers. Alignment names an unchanged reference item, axis and min/center/max anchor; geometric transforms use a shared pivot. Preserves point Z and unrelated records, refuses ambiguous/locked/grouped items, and returns a validated authoring sequence. Read-only; no source or output is written.", annotations(read_only_hint = true))]
     async fn vpx_plan_group_transform(&self, Parameters(req): Parameters<GroupTransformRequest>) -> Result<Json<crate::sequence_plan::Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanGroupTransform(req.edit)).await
     }

@@ -1,6 +1,6 @@
 # MCP tool reference
 
-The current working tree registers **125 tools** in `src/server.rs` (the PR #7 baseline had 103). Descriptions below are based on the registered tool annotations. The live MCP `tools/list` input schemas are authoritative, including exact nested fields and enum values. See [How-to](HOW_TO.md) for concrete requests and [Capabilities](CAPABILITIES.md) for allowlists and limits.
+The current working tree registers **127 tools** in `src/server.rs` (the PR #7 baseline had 103). Descriptions below are based on the registered tool annotations. The live MCP `tools/list` input schemas are authoritative, including exact nested fields and enum values. See [How-to](HOW_TO.md) for concrete requests and [Capabilities](CAPABILITIES.md) for allowlists and limits.
 
 Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, `author`, `optimize`, `project` and `cabinet` to filter tool discovery and reject calls to hidden tools. Unset or `full` keeps the complete inventory. The `cabinet` profile exposes static dependency evidence only; `runtime` is not currently supported.
 
@@ -49,6 +49,8 @@ Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, 
 | `vpx_audit_table_consistency` | `path, query` | Combined source-bound static mesh, control-point policy, reference, upstream audit and MAC evidence; independent cursors. |
 | `vpx_audit_meshes` | `path, query` | Audit bounded item-slot pages for native primitive mesh complexity, topology diagnostics, failed slots and source-bound page totals. |
 | `vpx_audit_performance` | `path, query` | Aggregate source-bound static mesh, image and audio sizes and conservative estimates; incomplete coverage and assumptions are explicit, with no runtime/FPS claims. |
+| `vpx_audit_assets` | `path` | Group exact stored image/sound payload duplicates and report potentially unreferenced image/material candidates from stored references. Dynamic/script/external use may be missed; no deletion is implied. |
+| `vpx_audit_timers` | `path, query?` | Inventory stored timer enabled state, interval and backglass flag, plus lexical Timer event-handler candidates. Candidates do not prove execution or runtime scheduling. |
 | `vpx_compare_screenshots` | `original_path, modified_path, original_metadata, modified_metadata` | Compare rooted PNG/JPEG screenshots only when caller-supplied capture metadata and dimensions match; report exact pixel metrics, not perceptual equivalence. |
 | `vpx_audit_cabinet_dependencies` | `path` | Correlate lexical static integration hints with known component paths under optional `VPX_CABINET_INSTALL_A_ROOT` and `VPX_CABINET_INSTALL_B_ROOT` configuration. |
 | `vpx_preview_mesh_optimization` | `path, query` | Source-bound, read-only exact full-vertex deduplication and unused-vertex candidate analysis; no apply. |
@@ -163,7 +165,7 @@ Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, 
 | --- | --- | --- |
 | `vpx_plan_batch` | `path, operations` | Compose 2–8 validated same-source previews into an ordered batch, including typed, reference, point, multiple item/media appends, one tail item removal, or an exclusive GameData-bound collection/material/table-reference/asset-removal operation. Reject duplicate/exclusive stream conflicts and structural plus script combinations. Each operation has kind and plan. Read-only. |
 | `vpx_validate_batch_plan` | `path, plan` | Recompute an ordered batch preview against its current source and replacement assets. No writes or approval authorization. |
-| `vpx_plan_group_transform` | `path, edit` | Plan a common-pivot 2D translation, rotation or scaling for 2–8 explicitly selected wall/ramp/rubber shapes. Returns a normal authoring-sequence plan; grouped, ambiguous, locked and unsupported items are refused. |
+| `vpx_plan_group_transform` | `path, edit` | Plan a 2D translation, rotation, scaling or alignment for 2–8 explicitly selected wall/ramp/rubber shapes. Alignment uses a separately identified unchanged reference item, axis and min/center/max anchor. Returns a normal authoring-sequence plan; grouped, ambiguous, locked and unsupported items are refused. |
 | `vpx_changeset_create` | `path, description, plan` | Package a validated same-source batch preview as a portable schema-v1 change set with a deterministic content ID. No approval or writes. |
 | `vpx_changeset_inspect` | `changeset` | Verify the envelope ID and summarize its source fingerprint and typed operations without opening a table. |
 | `vpx_changeset_validate` | `path, changeset` | Recompute the embedded batch preview against current source and assets; reject tampering, unsupported schemas and stale bases. Preview-only. |

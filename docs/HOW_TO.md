@@ -112,6 +112,10 @@ Validate with `vpx_validate_typed_property_plan`. Boolean edits follow the same 
 
 Use the same typed planner with `field: timer_interval`, integer `expected_value` (e.g. 100) and integer `new_value` (e.g. 250). The proposed interval must be 1–600000 ms. Use `timer_enabled` with Boolean values to enable or disable a timer in a separate plan or ordered sequence. No event code is created or executed.
 
+### Audit timers
+
+Call `vpx_audit_timers` with `{"path":"Development.vpx","query":{"start_index":0,"limit":50}}`. It reports each timer's stored enabled state, interval and backglass flag, plus lexical `Timer` event-handler candidates. Continue from `next_index` on the same unchanged source; row `index` is the timer's source game-item index. Event candidates do not prove execution, scheduling, reachability or gameplay behavior.
+
 ### Adjust a global property
 
 Inspect `vpx_get_table_settings` first. Call `vpx_plan_table_property_edit`:

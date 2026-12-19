@@ -2,7 +2,7 @@
 
 [Roadmap](ROADMAP.md) · [Current capabilities](CAPABILITIES.md) · [Current tool reference](TOOL_REFERENCE.md)
 
-**Status: proposal, with profile filtering implemented as an initial increment.** Release numbers, project/change-set schemas and most tool names remain design targets. Check the running server's `tools/list` before calling any tool. Prefer extending a compatible operation over adding a redundant tool.
+**Status: implementation in progress.** Profiles, project/review workflows, selected authoring operations, and initial asset/performance/timer/visual/cabinet audits are implemented. The broader proposal and release gates below remain active; check the running server's `tools/list` before calling any tool. Prefer extending a compatible operation over adding a redundant tool.
 
 ## What success looks like
 
@@ -14,7 +14,7 @@ A maintainer receives physics, lighting and DOF contributions based on the same 
 | --- | --- |
 | VPX MCP | Local inspection, typed edits, comparison, project validation and evidence |
 | [VPXTool](https://github.com/francisdb/vpxtool) | Pinned extraction, assembly and verification where supported. Contribute reusable format fixes upstream. |
-| Proposed vpx-table-template | Repository layout, scripts, CI, contribution forms and release packaging |
+| In-repository `examples/table-project-template/` | Starter repository layout, scripts, CI and contribution forms; not a separately published GitHub template |
 | Individual table repositories | Source, credits, permissions, maintainers, playtesting and release decisions |
 | Client and Git host | Branches, commits, PRs, review permissions and distribution |
 
@@ -37,6 +37,8 @@ The local beta exposed 103 tools. Treat this as a snapshot. Capture the executab
 | REL-09 | P2 | Restore Linux and macOS CI and packaged smoke checks before claiming renewed support. |
 
 Candidate diagnostics: `vpx_doctor`, `vpx_get_capabilities`, `vpx_check_environment`, `vpx_check_compatibility`, `vpx_validate_installation`. Consolidate overlapping checks. Record controlled manual results using [runtime validation](RUNTIME_VALIDATION.md) separately from static results. A successful stdio test alone cannot verify any particular host integration.
+
+The read-only `scripts/preview_setup.py` utility now parses existing Codex TOML or VS Code JSON, reports whether a VPX entry exists without exposing its contents, renders a proposed configuration, and can invoke `vpx-mcp --doctor` for readiness. It never writes client configuration; actual native client discovery remains a separate REL-05 validation.
 
 ### Capability profiles
 
@@ -136,7 +138,7 @@ Use one repository per table. Keep the pinned extraction layout under `src/table
 
 `vpx_project_check` provides a read-only project CI report. Its schema-v1 JSON includes source-tree fingerprint, tool versions, build fingerprint/format/MAC status, aggregate static reference resolution counts, and script audit severity counts; its `markdown` field is a deterministic concise rendering. Missing source/build artifacts and unresolved or ambiguous references are surfaced as incomplete/warning outcomes. Findings do not execute scripts, include detailed source snippets, or establish runtime/editor/gameplay compatibility; external assets and dependencies, exact rebuild/round-trip comparisons, and manual playtesting remain separate checks. CI callers can persist the returned JSON and Markdown as artifacts without granting project write access.
 
-The template can supply setup, build, extract, compare and validation scripts, CODEOWNERS, issue forms and CI. Use public source only with redistribution rights. Where appropriate, use authorized private collaboration or distribute permitted changes against a separately obtained base. Keep ROMs external. Never publish restricted content through reports, patches or CI artifacts.
+The in-repository starter at [`examples/table-project-template/`](../examples/table-project-template/) supplies a versioned manifest, metadata validation, pinned no-clobber build example, CI, CODEOWNERS placeholder, issue form and contribution template. It contains no table assets and is not a separately published GitHub template repository. Use public source only with redistribution rights. Where appropriate, use authorized private collaboration or distribute permitted changes against a separately obtained base. Keep ROMs external. Never publish restricted content through reports, patches or CI artifacts.
 
 ## 0.3 — contribution review and merging
 
@@ -190,11 +192,13 @@ Compute base-to-left and base-to-right deltas. Resolve identities against the ba
 | Different objects or independent properties | Propose combination only after dependency and coupled-value validation |
 | Identical edits to one property | Deduplicate |
 | Divergent values, delete versus edit, or ambiguous rename | Block and request a decision |
-| Independent script functions | Show a conservative text merge candidate for manual review in a later increment |
+| Independent script functions | Merge disjoint supported fragments into a reviewed plan after rebasing and combined validation; whole-script, overlapping and unsupported edits remain blocked or manual-review-only |
 | Competing binary assets | Require explicit selection |
 | Dynamic references, unknown records or unsupported layouts | Preserve unchanged bytes where proven safe, otherwise refuse |
 
 Test order-independent eligible edits, conflicting edits, stale bases, duplicate identities, cancellation and rollback. Compare the assembled candidate against the reviewed plan. Fail on unexpected changes. Emit versioned JSON and a concise Markdown report for CI with fingerprints, tool versions, coverage, conflicts, validation findings and outstanding manual checks.
+
+The change-set and merge routes are implemented. Disjoint supported script fragments can be merged into a bounded preview and validated against the common base; unsupported operation kinds still require manual review. `vpx_project_review_editor_save` and `vpx_compare_coverage` cover scoped/incidental change review and explicit comparison coverage; the broader proposed per-domain diff-view tools are not separate endpoints.
 
 ## 0.4 — broader authoring
 
@@ -210,7 +214,7 @@ Extend the existing typed authoring matrix. Track read, create, update, duplicat
 
 Add reviewed selection, relative moves, grouped rotation, scaling, alignment, mirroring, bulk edits, collection management, dependency-aware rename and removal. For authorized cross-table copies, map assets and dependencies explicitly. Test a grouped GI intensity change that preserves color and unrelated objects. Reject unsupported optional fields and prove exact unrelated-record preservation.
 
-`vpx_plan_group_transform` now covers common-pivot planar translation, rotation and scaling for explicit wall/ramp/rubber selections, returning a normal validated authoring sequence. It preserves point Z and unrelated records, and refuses part-group members or unsupported layouts. Multi-object typed property edits can be composed with `vpx_plan_batch`; transforms for object centers, other geometry layouts, 3D operations and automatic dependency rewriting remain unsupported.
+`vpx_plan_group_transform` covers common-pivot planar translation, rotation and scaling for explicit wall/ramp/rubber selections, plus alignment to a separately identified unchanged reference by axis and min/center/max anchor. It returns a normal validated authoring sequence, preserves point Z and unrelated records, and refuses part-group members or unsupported layouts. Multi-object typed property edits can be composed with `vpx_plan_batch`; transforms for object centers, other geometry layouts, mirroring, 3D operations and automatic dependency rewriting remain unsupported.
 
 ## 0.5 — auditing and optimization
 
@@ -220,10 +224,13 @@ Extend existing mesh audits, mesh previews and consistency checks. Rank findings
 | --- | --- |
 | `vpx_audit_textures`, `vpx_audit_audio`, `vpx_audit_materials` | Dimensions, sample sizes, redundant definitions and references |
 | `vpx_find_duplicate_assets`, `vpx_find_unused_candidates` | Exact duplicates, potential orphans and unresolved script references |
-| `vpx_audit_timers`, `vpx_audit_rendering` | Timer frequency, loop candidates, dynamic lights, reflections and geometry |
+| `vpx_audit_timers` (initial) | Stored enabled state/interval and lexical Timer event candidates; no scheduling/runtime claim |
+| `vpx_audit_rendering` | Dynamic lights, reflections, geometry and rendering-quality evidence |
 | `vpx_audit_performance`, `vpx_estimate_memory`, `vpx_plan_optimization` | Prioritized actions, decoded texture and mesh estimates, assumptions and tradeoffs |
 
 Preserve UV seams, normals, winding, material assignment and collision semantics. Never auto-delete potential orphans. Test an asset referenced through a computed name. Separate archive size, estimated decoded memory and measured runtime changes. Do not infer FPS improvements from static analysis.
+
+`vpx_audit_assets` groups exact stored image/sound payload duplicates and reports potentially unreferenced image/material candidates from stored reference edges. The result labels these as candidates because script, computed-name and external/runtime references may be absent from the static graph; it never recommends automatic deletion. `vpx_audit_timers` reports stored timer enabled state, interval and backglass flag, plus lexical Timer event-handler candidates; it does not claim scheduling or execution. Dedicated texture/audio/material quality, rendering analysis, and prioritized optimization recommendations remain outstanding.
 
 ## 0.6 — physics and gameplay
 

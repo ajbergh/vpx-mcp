@@ -1,0 +1,7 @@
+/build/
+*.nv
+*.nvram
+*.cfg
+*.ini
+.vscode/
+.idea/

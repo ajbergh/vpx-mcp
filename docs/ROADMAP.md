@@ -2,7 +2,7 @@
 
 ## Release plan through 1.0
 
-**Next action:** R25 is complete. Keep R26 deferred until a supported OS-level isolation boundary and resource/cleanup controls are available and verified; the current local process wrapper is not sufficient to safely execute table code.
+**Next action:** close the outstanding Table Engineering evidence and release gates below before making a 1.0 decision. R26 remains deferred until a supported OS-level isolation boundary and resource/cleanup controls are available and verified; the current local process wrapper is not sufficient to safely execute table code.
 
 See the [table engineering plan](TABLE_ENGINEERING.md) for proposed tool contracts, profiles, project manifest, change-set example, merge rules, community workflow and acceptance tests. [Current capabilities](CAPABILITIES.md) and [tool reference](TOOL_REFERENCE.md) describe implemented behavior.
 
@@ -39,7 +39,7 @@ These are proposed work packages in review order. IDs preserve the original sequ
 | R19 | P1 | Three-way conflict analysis using a common base | Complete — read-only `vpx_merge_analyze` validates both portable change sets against one exact base, reports duplicates and conflicts, and validates compatible scalar/script candidates without applying them. Unsupported operation kinds are explicitly manual-review-only. |
 | R20 | P1 | Conservative merge execution and independent candidate validation | Complete — provenance-bound merge plans combine supported edits, pass the existing batch validator, apply only through single-use copy transactions, and independently rebuild published candidates. Conflicts and unsupported operations fail closed. |
 | R21 | P1 | Project-wide checks and versioned JSON and Markdown CI reports | Complete — `vpx_project_check` emits deterministic schema-v1 JSON and Markdown with source/build fingerprints, native parse/MAC checks, static reference/script summaries, explicit gaps and no runtime claims. |
-| R22 | P1 | Object coverage, dependency-safe editing and group transforms | Complete — reviewed common-pivot planar transforms for wall/ramp/rubber groups, existing multi-item typed batch edits, and grouped GI property preservation are covered. Broader typed/lifecycle gaps and unsupported layouts remain explicit follow-up work. |
+| R22 | P1 | Object coverage, dependency-safe editing and group transforms | Complete — reviewed common-pivot planar transforms and explicit-reference alignment for wall/ramp/rubber groups, existing multi-item typed batch edits, and grouped GI property preservation are covered. Broader typed/lifecycle gaps, mirroring and unsupported layouts remain explicit follow-up work. |
 | R23 | P1 | Performance audits and optimization previews | Complete — `vpx_audit_performance` aggregates source-bound static mesh/image/audio sizes with explicit estimates and incomplete coverage. Existing mesh optimization previews remain read-only and preserve triangle-corner attributes; no FPS or runtime-memory improvement is claimed. |
 | R24 | P1 | Physics analysis followed by lighting and visual comparison | Complete — existing source-bound typed physics/light field comparison and a new rooted PNG/JPEG pixel comparator with metadata/dimension comparability gates; no perceptual, rendering or gameplay equivalence claims. |
 | R25 | P2 | Read-only cabinet and dependency diagnostics | Complete — `vpx_audit_cabinet_dependencies` correlates lexical integration evidence with known candidate files under up to two explicitly configured installation roots. Dynamic paths and unknown install layouts stay uncertain; a missing known candidate is not proof of absence. |
@@ -158,6 +158,41 @@ The `cabinet` profile exposes read-only ROM, stored-reference, lexical script-de
 ### R26 status — runtime controller deferred
 
 The optional runtime controller is not implemented, and the `runtime` profile remains unavailable. A bounded subprocess timeout and process termination alone do not isolate VPX table scripts or dependencies from the host. This repository's safe-execution policy excludes arbitrary shell and runtime VBScript execution, so a controller must wait for a supported OS-level sandbox/containment design with testable resource limits, cancellation and process-tree cleanup; no supplied table was launched.
+
+## Remaining Table Engineering plan items
+
+These are evidence, compatibility and distribution deliverables in addition to the implemented roadmap increments. Passing generated tests or a protocol smoke does not by itself satisfy real-host or release qualification.
+
+| Plan area | Outstanding work | Current evidence/status |
+| --- | --- | --- |
+| Beta REL-01/02; 1.0 representative-table gate | Complete authorized inspection and copy-only preservation/recovery evidence across supported layouts; collect results for at least 25 representative tables, including exclusions. | Three supplied example tables were exercised for extraction, assembly and round-trip analysis. Generated mutation and recovery tests pass, but the 25-table corpus and broad real-table mutation evidence are outstanding. |
+| Beta REL-03; performance evidence | Run the opt-in generated dependent-replay benchmark on supported hosts and report host/tool versions, sizes, timings, memory and logical equality. | Generated runs on Windows 10 Pro / Ryzen 5 3600 with Rust 1.100.1, VPX MCP 0.1.0-beta.1 and VPXTool 0.40.6. Dependent replay (three trials): 20,480-byte input, 3,147,060-byte generated assets, 3,170,304-byte outputs; logical states matched. Single-stage preview was 1,080–1,100 ms, copy preview 1,259–1,265 ms and reviewed apply 1,097–1,104 ms. Sampled test-process working set peaked at 23,224,320 bytes; this is not peak heap. Independent append (one run): eight operations, 9,478,144-byte outputs, equal logical states; batch plan/apply 649/1,063 ms versus sequence plan/apply 1,831/1,820 ms. These are generated workloads on one host, not representative-table, repeated-host or runtime results. |
+| Beta REL-04; compatibility | Maintain separate VPX 10.7, 10.8 and 10.9 evidence by editor build, layout, inspection, native edits, round trip and gameplay. | No complete compatibility matrix or gameplay evidence is recorded. |
+| Beta REL-05; client integration | Test Codex CLI and the VS Code Codex extension separately for native discovery, version query, table enumeration and metadata read without shell fallback. | Native client setup results remain deferred. |
+| Beta REL-08/09; platform setup | Deliver a Windows setup-configuration preview that preserves existing settings; restore Linux/macOS CI and packaged smoke before claiming renewed support. | Read-only Codex/VS Code configuration preview and optional server doctor check are implemented. Linux/macOS release validation remains disabled/deferred. |
+| 0.2; community workflow | Decide and deliver the proposed table repository template (setup/build/validation scripts, CI, CODEOWNERS and contribution forms), or explicitly remove it from release scope. | An in-repository starter now includes a manifest validator, pinned no-clobber build example, CI, CODEOWNERS placeholder and contribution form. It has no table assets and is not a separately published GitHub template repository. |
+| 0.3-0.7; remaining capability boundaries | Track unsupported script-merge cases, broader typed/lifecycle coverage, desktop/cabinet/VR preset generation and other proposed analysis separately; preserve explicit manual-review and no-equivalence limits. | R20 merges supported disjoint script fragments; R22 adds explicit-reference alignment; asset duplicate/reference auditing and `vpx_audit_timers` are implemented. Typed/lifecycle gaps, mirroring, texture/audio/material quality, rendering analysis beyond timer inventory, framework/physics identification and lighting preset generation remain open. |
+| 0.8; cabinet evidence | Compare a working VPX 10.8 installation with a clean 10.9 installation and a deliberately missing dependency; retain uncertainty for dynamic paths. | Synthetic configured-root candidate tests pass; the specified real-install comparison is outstanding. |
+
+### Latest implementation validation
+
+- `cargo test --locked`: 172 passed, 0 failed, 3 ignored, including timer-audit inventory, pagination-limit and lexical-candidate tests.
+- `python -m unittest discover -s tests`: 12 passed; Python compilation checks pass.
+- Release build and VPXTool-backed MCP smoke pass for 127 tools, including empty-table timer-audit routing and unchanged fixture hashes. No supplied table was launched.
+- The generated dependent-replay benchmark passed all three trials with equal logical states; host, toolchain, input/output sizes, timings and sampled working set are recorded in the REL-03 row above. This is a single generated workload, not runtime/gameplay evidence.
+- The Windows archive was locally assembled, extracted, version-checked and checksum-checked; it includes the 127-tool reference, setup preview and table starter. This packaging-mechanics check used temporary placeholder notices, so release compliance still requires the workflow-generated third-party license report and audit.
+- Template manifest validation and no-clobber regression pass. The new audit modules pass targeted rustfmt checks; whole-repository `cargo fmt --check` still reports existing formatting differences in other modules, so no broad formatting changes were applied.
+
+### 1.0 release decision checklist
+
+| Gate from Table Engineering | Status |
+| --- | --- |
+| Results for at least 25 authorized representative tables, with exclusions and supported layouts documented | Open |
+| Preservation for every supported mutation and recovery demonstrated after injected failures | Partially covered by generated tests; full acceptance evidence open |
+| Extraction/assembly validated per supported layout; versioned change sets reproducible and conflicts explicit | Three supplied tables and supported change-set tests provide partial evidence; full layout matrix open |
+| Client/platform compatibility matrix backed by actual Codex CLI, VS Code and selected additional-client results | Open |
+| API stability, schema migration, setup, contributor workflow, limitations and troubleshooting documented | Feature documentation exists; release-level review and sign-off open |
+| Versioned packages and checksums verified; runtime support remains optional and isolated | Local Windows archive extraction/version/checksum mechanics verified with placeholder notices; release-grade compliance report/audit remains open. Runtime controller deferred under R26. |
 
 ## Current baseline
 

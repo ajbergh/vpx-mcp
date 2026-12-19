@@ -12,6 +12,21 @@ pub struct Selection {
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AlignmentAxis {
+    X,
+    Y,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AlignmentEdge {
+    Min,
+    Center,
+    Max,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Transform {
     Translate {
@@ -28,6 +43,12 @@ pub enum Transform {
         pivot_y: f32,
         factor_x: f32,
         factor_y: f32,
+    },
+    Align {
+        reference_index: usize,
+        expected_reference_name: String,
+        axis: AlignmentAxis,
+        edge: AlignmentEdge,
     },
 }
 
@@ -70,6 +91,35 @@ pub fn plan(path: &Path, relative: &str, edit: &Edit) -> Result<crate::sequence_
     {
         bail!("Group transform selection contains duplicate indices");
     }
+    let alignment_reference = match &edit.transform {
+        Transform::Align {
+            reference_index,
+            expected_reference_name,
+            ..
+        } => {
+            if selection.iter().any(|selected| selected.index == *reference_index) {
+                bail!("Alignment reference must be separate from the items being aligned");
+            }
+            let reference = items
+                .get(*reference_index)
+                .context("Alignment reference index is out of range")?;
+            if reference.name() != expected_reference_name
+                || items
+                    .iter()
+                    .filter(|candidate| candidate.name().eq_ignore_ascii_case(reference.name()))
+                    .count()
+                    != 1
+                || reference.is_locked() != Some(false)
+                || reference
+                    .part_group_name()
+                    .is_some_and(|name| !name.is_empty())
+            {
+                bail!("Alignment reference identity is stale, ambiguous, locked or grouped");
+            }
+            Some(reference)
+        }
+        _ => None,
+    };
 
     let mut steps = Vec::with_capacity(selection.len());
     for selected in selection {
@@ -89,7 +139,7 @@ pub fn plan(path: &Path, relative: &str, edit: &Edit) -> Result<crate::sequence_
         if item.part_group_name().is_some_and(|name| !name.is_empty()) {
             bail!("Part-group members must be handled through a group-aware selection");
         }
-        let points = transform_points(item, edit.transform)?;
+        let points = transform_points(item, edit.transform.clone(), alignment_reference)?;
         let changes = points
             .into_iter()
             .enumerate()
@@ -102,7 +152,7 @@ pub fn plan(path: &Path, relative: &str, edit: &Edit) -> Result<crate::sequence_
             })
             .collect::<Vec<_>>();
         if changes.is_empty() {
-            bail!("Group transform would leave a selected item unchanged");
+            continue;
         }
         steps.push(crate::sequence_plan::Step::ControlPoints(
             crate::geometry_edit::Edit {
@@ -112,6 +162,9 @@ pub fn plan(path: &Path, relative: &str, edit: &Edit) -> Result<crate::sequence_
                 changes,
             },
         ));
+    }
+    if steps.is_empty() {
+        bail!("Group transform would leave every selected item unchanged");
     }
 
     let sequence = crate::sequence_plan::Edit {
@@ -124,92 +177,101 @@ pub fn plan(path: &Path, relative: &str, edit: &Edit) -> Result<crate::sequence_
 fn transform_points(
     item: &GameItemEnum,
     transform: Transform,
+    alignment_reference: Option<&GameItemEnum>,
 ) -> Result<Vec<(crate::geometry_edit::Value, crate::geometry_edit::Value)>> {
-    let points: &[DragPoint] = match item {
-        GameItemEnum::Wall(value) => &value.drag_points,
-        GameItemEnum::Ramp(value) => &value.drag_points,
-        GameItemEnum::Rubber(value) => &value.drag_points,
-        _ => bail!("Group transforms currently support walls, ramps and rubbers only"),
-    };
+    let points = control_points(item)?;
     if points.is_empty() || points.len() > 128 {
         bail!("Selected geometry point count is outside policy");
     }
-    let (a, b, pivot) = match transform {
-        Transform::Translate { delta_x, delta_y } => {
-            if !delta_x.is_finite() || !delta_y.is_finite() {
-                bail!("Translation deltas must be finite");
-            }
-            (1.0, 0.0, (delta_x as f64, delta_y as f64, true))
-        }
-        Transform::Rotate {
-            pivot_x,
-            pivot_y,
-            degrees,
+    if points.iter().any(|point| point.is_locked) {
+        bail!("Selected geometry contains a locked control point");
+    }
+
+    let (align_x, align_y) = match transform {
+        Transform::Align {
+            axis,
+            edge,
+            reference_index: _,
+            expected_reference_name: _,
         } => {
-            if !pivot_x.is_finite()
-                || !pivot_y.is_finite()
-                || !degrees.is_finite()
-                || !(-3600.0..=3600.0).contains(&degrees)
-            {
-                bail!("Rotation pivot or angle is outside policy");
+            let reference = control_points(alignment_reference.context(
+                "Alignment requires a separate reference item",
+            )?)?;
+            if reference.is_empty() || reference.len() > 128 {
+                bail!("Alignment reference geometry point count is outside policy");
             }
-            let radians = (degrees as f64).to_radians();
-            (
-                radians.cos(),
-                radians.sin(),
-                (pivot_x as f64, pivot_y as f64, false),
-            )
-        }
-        Transform::Scale {
-            pivot_x,
-            pivot_y,
-            factor_x,
-            factor_y,
-        } => {
-            if !pivot_x.is_finite()
-                || !pivot_y.is_finite()
-                || !factor_x.is_finite()
-                || !factor_y.is_finite()
-                || factor_x == 0.0
-                || factor_y == 0.0
-                || factor_x.abs() > 100.0
-                || factor_y.abs() > 100.0
-            {
-                bail!("Scale factors or pivot are outside policy");
+            let target = alignment_value(reference, axis, edge)?;
+            let current = alignment_value(points, axis, edge)?;
+            match axis {
+                AlignmentAxis::X => (target - current, 0.0),
+                AlignmentAxis::Y => (0.0, target - current),
             }
-            (
-                factor_x as f64,
-                factor_y as f64,
-                (pivot_x as f64, pivot_y as f64, false),
-            )
         }
+        _ => (0.0, 0.0),
     };
+
     points
         .iter()
         .map(|point| {
-            if point.is_locked {
-                bail!("Selected geometry contains a locked control point");
-            }
             let expected = crate::geometry_edit::Value {
                 x: point.x,
                 y: point.y,
                 z: point.z,
                 smooth: point.smooth,
             };
-            let (x, y) = if pivot.2 {
-                (point.x as f64 + pivot.0, point.y as f64 + pivot.1)
-            } else {
-                let dx = point.x as f64 - pivot.0;
-                let dy = point.y as f64 - pivot.1;
-                match transform {
-                    Transform::Rotate { .. } => {
-                        (pivot.0 + dx * a - dy * b, pivot.1 + dx * b + dy * a)
+            let (x, y) = match transform {
+                Transform::Translate { delta_x, delta_y } => {
+                    if !delta_x.is_finite() || !delta_y.is_finite() {
+                        bail!("Translation deltas must be finite");
                     }
-                    Transform::Scale { .. } => (pivot.0 + dx * a, pivot.1 + dy * b),
-                    Transform::Translate { delta_x, delta_y } => (
-                        point.x as f64 + delta_x as f64,
-                        point.y as f64 + delta_y as f64,
-                    ),
+                    (point.x as f64 + delta_x as f64, point.y as f64 + delta_y as f64)
+                }
+                Transform::Rotate {
+                    pivot_x,
+                    pivot_y,
+                    degrees,
+                } => {
+                    if !pivot_x.is_finite()
+                        || !pivot_y.is_finite()
+                        || !degrees.is_finite()
+                        || !(-3600.0..=3600.0).contains(&degrees)
+                    {
+                        bail!("Rotation pivot or angle is outside policy");
+                    }
+                    let radians = (degrees as f64).to_radians();
+                    let dx = point.x as f64 - pivot_x as f64;
+                    let dy = point.y as f64 - pivot_y as f64;
+                    (
+                        pivot_x as f64 + dx * radians.cos() - dy * radians.sin(),
+                        pivot_y as f64 + dx * radians.sin() + dy * radians.cos(),
+                    )
+                }
+                Transform::Scale {
+                    pivot_x,
+                    pivot_y,
+                    factor_x,
+                    factor_y,
+                } => {
+                    if !pivot_x.is_finite()
+                        || !pivot_y.is_finite()
+                        || !factor_x.is_finite()
+                        || !factor_y.is_finite()
+                        || factor_x == 0.0
+                        || factor_y == 0.0
+                        || factor_x.abs() > 100.0
+                        || factor_y.abs() > 100.0
+                    {
+                        bail!("Scale factors or pivot are outside policy");
+                    }
+                    (
+                        pivot_x as f64
+                            + (point.x as f64 - pivot_x as f64) * factor_x as f64,
+                        pivot_y as f64
+                            + (point.y as f64 - pivot_y as f64) * factor_y as f64,
+                    )
+                }
+                Transform::Align { .. } => {
+                    (point.x as f64 + align_x, point.y as f64 + align_y)
                 }
             };
             let proposed = crate::geometry_edit::Value {
@@ -228,6 +290,41 @@ fn transform_points(
             Ok((expected, proposed))
         })
         .collect()
+}
+
+fn control_points(item: &GameItemEnum) -> Result<&[DragPoint]> {
+    Ok(match item {
+        GameItemEnum::Wall(value) => &value.drag_points,
+        GameItemEnum::Ramp(value) => &value.drag_points,
+        GameItemEnum::Rubber(value) => &value.drag_points,
+        _ => bail!("Group transforms currently support walls, ramps and rubbers only"),
+    })
+}
+
+fn alignment_value(
+    points: &[DragPoint],
+    axis: AlignmentAxis,
+    edge: AlignmentEdge,
+) -> Result<f64> {
+    let mut values = points.iter().map(|point| match axis {
+        AlignmentAxis::X => point.x,
+        AlignmentAxis::Y => point.y,
+    });
+    let first = values.next().context("Cannot align empty geometry")?;
+    if !first.is_finite() {
+        bail!("Alignment geometry contains a non-finite coordinate");
+    }
+    let (min, max) = values.try_fold((first, first), |(min, max), value| {
+        if !value.is_finite() {
+            bail!("Alignment geometry contains a non-finite coordinate");
+        }
+        Ok((min.min(value), max.max(value)))
+    })?;
+    Ok(match edge {
+        AlignmentEdge::Min => min as f64,
+        AlignmentEdge::Center => (min as f64 + max as f64) / 2.0,
+        AlignmentEdge::Max => max as f64,
+    })
 }
 
 fn same_value(left: crate::geometry_edit::Value, right: crate::geometry_edit::Value) -> bool {
@@ -327,6 +424,7 @@ mod tests {
                 pivot_y: 0.0,
                 degrees: 90.0,
             },
+            None,
         )?;
         assert!((rotated[0].1.x + 10.0).abs() < 0.0001);
         assert!((rotated[0].1.y - 10.0).abs() < 0.0001);
@@ -340,8 +438,72 @@ mod tests {
                 factor_x: 2.0,
                 factor_y: 0.5,
             },
+            None,
         )?;
         assert_eq!((scaled[0].1.x, scaled[0].1.y), (20.0, 5.0));
+        Ok(())
+    }
+
+    #[test]
+    fn alignment_uses_selected_reference_and_preserves_other_point_values() -> Result<()> {
+        let source_root = tempfile::tempdir()?;
+        let output_root = tempfile::tempdir()?;
+        let source_path = source_root.path().join("source.vpx");
+        vpin::vpx::new_minimal_vpx(&source_path)?;
+        let mut table = vpin::vpx::read(&source_path)?;
+        let mut first = wall("First", 0.0);
+        let mut second = wall("Second", 30.0);
+        let third = wall("Third", 60.0);
+        if let GameItemEnum::Wall(value) = &mut first {
+            value.drag_points[0].z = 17.0;
+        }
+        if let GameItemEnum::Wall(value) = &mut second {
+            value.drag_points[0].z = 23.0;
+        }
+        table.add_game_item(first);
+        table.add_game_item(second);
+        table.add_game_item(third);
+        vpin::vpx::write(&source_path, &table)?;
+        let source = crate::change_plan::fingerprint(&source_path)?;
+        let edit = Edit {
+            expected_source_sha256: source.sha256,
+            selection: vec![
+                Selection {
+                    index: 1,
+                    expected_name: "Second".into(),
+                },
+                Selection {
+                    index: 2,
+                    expected_name: "Third".into(),
+                },
+            ],
+            transform: Transform::Align {
+                reference_index: 0,
+                expected_reference_name: "First".into(),
+                axis: AlignmentAxis::X,
+                edge: AlignmentEdge::Min,
+            },
+        };
+        let plan = plan(&source_path, "source.vpx", &edit)?;
+        assert_eq!(plan.edit.steps.len(), 2);
+        crate::sequence_plan::apply(
+            source_root.path(),
+            output_root.path(),
+            None,
+            "aligned.vpx",
+            &plan,
+            |_| Ok(()),
+        )?;
+        let output_path = output_root.path().join("aligned.vpx");
+        let mut output = vpin::vpx::open(&output_path)?;
+        let items = output.read_gameitems()?;
+        let (GameItemEnum::Wall(first), GameItemEnum::Wall(second)) = (&items[0], &items[1])
+        else {
+            bail!("Expected wall items");
+        };
+        assert_eq!(first.drag_points[0].x, second.drag_points[0].x);
+        assert_eq!(first.drag_points[0].z, 17.0);
+        assert_eq!(second.drag_points[0].z, 23.0);
         Ok(())
     }
 

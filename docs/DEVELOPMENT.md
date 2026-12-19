@@ -97,7 +97,7 @@ For the dependent replay benchmark (three trials, alternating execution order, g
 cargo test --release --locked benchmark_single_stage_vs_copy_sequence -- --ignored --nocapture
 ```
 
-This compares the single-stage preview against the original copy replay and measures reviewed publication separately. JSON lines include host OS/architecture, input/output sizes, per-trial durations and exact logical-state equivalence. The benchmark does not launch VPX or claim physical disk I/O savings; report actual results only.
+This compares the single-stage preview against the original copy replay and measures reviewed publication separately. JSON lines include host OS/architecture, input/output sizes, per-trial durations and exact logical-state equivalence. A single Windows generated-workload run and sampled process working set are recorded in the [roadmap REL-03 evidence](ROADMAP.md#remaining-table-engineering-plan-items); this is not peak heap, multi-host, runtime or gameplay evidence. The benchmark does not launch VPX or claim physical disk I/O savings; report actual results only.
 
 ## Controlled runtime validation (manual, opt-in)
 

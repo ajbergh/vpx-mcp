@@ -33,7 +33,7 @@ EXPECTED = {
     'vpx_inspect_replacement_asset', 'vpx_plan_image_replacement', 'vpx_plan_sound_replacement', 'vpx_validate_asset_plan',
     'vpx_plan_table_property_edit', 'vpx_validate_table_property_plan',
     'vpx_plan_batch', 'vpx_validate_batch_plan', 'vpx_plan_group_transform',
-    'vpx_audit_performance', 'vpx_compare_screenshots',
+    'vpx_audit_performance', 'vpx_audit_assets', 'vpx_audit_timers', 'vpx_compare_screenshots',
     'vpx_audit_cabinet_dependencies',
     'vpx_changeset_create', 'vpx_changeset_inspect', 'vpx_changeset_validate',
     'vpx_changeset_reverse', 'vpx_changeset_apply',
@@ -112,7 +112,8 @@ def check_tool_profiles(server, vpxtool):
         base_env.pop('VPX_TOOL_PROFILES', None)
         cases = {
             'inspect': {'vpx_get_script'},
-            'audit': {'vpx_audit_table', 'vpx_get_dependency_graph', 'vpx_compare_screenshots'},
+            'audit': {'vpx_audit_table', 'vpx_get_dependency_graph', 'vpx_compare_screenshots',
+                      'vpx_audit_assets', 'vpx_audit_timers'},
             'author': {'vpx_plan_script_edit', 'vpx_apply_source_edit', 'vpx_changeset_create',
                        'vpx_changeset_reverse', 'vpx_changeset_apply', 'vpx_merge_analyze',
                        'vpx_merge_plan', 'vpx_merge_validate', 'vpx_merge_apply',
@@ -1425,7 +1426,7 @@ def main():
                 'vpx_inspect_replacement_asset', 'vpx_plan_image_replacement', 'vpx_plan_sound_replacement',
                 'vpx_validate_asset_plan', 'vpx_plan_table_property_edit', 'vpx_validate_table_property_plan',
                 'vpx_plan_batch', 'vpx_validate_batch_plan', 'vpx_plan_group_transform',
-                'vpx_audit_performance', 'vpx_compare_screenshots',
+                'vpx_audit_performance', 'vpx_audit_assets', 'vpx_audit_timers', 'vpx_compare_screenshots',
                 'vpx_audit_cabinet_dependencies',
                 'vpx_changeset_create',
                 'vpx_changeset_inspect', 'vpx_changeset_validate', 'vpx_changeset_reverse',
@@ -1540,6 +1541,15 @@ def main():
             })
             assert performance['schema_version'] == 1 and performance['mesh_coverage'] == 'complete', performance
             assert performance['image_count'] == 0 and performance['sound_count'] == 0, performance
+            asset_audit = client.call('vpx_audit_assets', {'path': original.name})
+            assert asset_audit['schema_version'] == 1, asset_audit
+            assert asset_audit['source']['sha256'] == fingerprint['sha256'], asset_audit
+            assert not asset_audit['duplicate_payload_groups'], asset_audit
+            assert not asset_audit['potentially_unreferenced_images'], asset_audit
+            timer_audit = client.call('vpx_audit_timers', {'path': original.name})
+            assert timer_audit['schema_version'] == 1, timer_audit
+            assert timer_audit['source']['sha256'] == fingerprint['sha256'], timer_audit
+            assert timer_audit['total_timers'] == 0, timer_audit
             client.call('vpx_audit_performance', {
                 'path': original.name,
                 'query': {'expected_source_sha256': '0' * 64},
@@ -1623,7 +1633,7 @@ def main():
             assert set(root.iterdir()) == set(hashes), 'Unexpected sidecar files'
         finally:
             client.close()
-    print('PASS: MCP handshake, 125 tools, path checks, worker failure recovery, and unchanged fixture hashes')
+    print('PASS: MCP handshake, 127 tools, path checks, worker failure recovery, and unchanged fixture hashes')
     check_local_apply(server, vpxtool)
     check_external_asset_inspection(server, vpxtool)
     check_source_write(server, vpxtool)

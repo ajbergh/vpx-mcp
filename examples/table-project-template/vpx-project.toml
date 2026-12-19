@@ -1,0 +1,26 @@
+[project]
+name = "Example Table"
+version = "0.1.0"
+schema_version = 1
+
+[source]
+directory = "src/table"
+format = "vpxtool"
+
+[build]
+directory = "build"
+filename = "Example Table.vpx"
+
+[toolchain]
+vpxtool = "0.40.6"
+vpx_target = "10.9"
+
+[validation]
+verify_structure = true
+audit_references = true
+check_missing_assets = true
+check_script_dependencies = true
+
+[safety]
+allow_source_overwrite = false
+require_backup = true

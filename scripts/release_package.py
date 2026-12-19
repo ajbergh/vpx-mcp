@@ -94,6 +94,8 @@ def package(target, version, revision, binary, notices, out, extracted):
         shutil.copytree(ROOT / "docs", stage / "docs",
                         ignore=shutil.ignore_patterns("history"))
         shutil.copytree(ROOT / "examples", stage / "examples")
+        (stage / "scripts").mkdir()
+        shutil.copy2(ROOT / "scripts" / "preview_setup.py", stage / "scripts" / "preview_setup.py")
         shutil.copy2(notices, stage / "THIRD_PARTY_LICENSES.html")
         (stage / "SBOM.cdx.json").write_text(json.dumps(sbom(meta, target, revision), indent=2) + "\n", encoding="utf-8")
         (stage / "BUILD.json").write_text(json.dumps({

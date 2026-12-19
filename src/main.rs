@@ -2,6 +2,8 @@ mod backend;
 mod native;
 mod catalog;
 mod assets;
+mod asset_audit;
+mod timer_audit;
 mod references;
 mod script_analysis;
 mod server;
