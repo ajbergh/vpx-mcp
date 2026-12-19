@@ -31,19 +31,37 @@ jobs:
       - run: cargo test --locked
       - run: cargo build --release --locked
       - name: Install pinned upstream VPXTool
-        run: cargo install --git https://github.com/francisdb/vpxtool --rev 9718210dfa1af799f3f9a1e633b13fa99775f32d --locked vpxtool
-      - name: Protocol smoke test (release binary)
         shell: pwsh
         run: |
-          $vpxtool = Join-Path $env:USERPROFILE '.cargo\bin\vpxtool.exe'
-          if (-not (Test-Path -LiteralPath $vpxtool -PathType Leaf)) {
-            throw 'The pinned VPXTool executable was not installed at the expected path.'
+          $archive = Join-Path $env:RUNNER_TEMP 'vpxtool-windows-x86_64-v0.40.6.zip'
+          Invoke-WebRequest -Uri 'https://github.com/francisdb/vpxtool/releases/download/v0.40.6/vpxtool-windows-x86_64-v0.40.6.zip' -OutFile $archive
+          $expectedSha256 = '558a7ac4148199efe7fa5bed7b0eb25e616dc6b7b7d4a578c61b6873b89395e9'
+          $actualSha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) {
+            throw "VPXTool release checksum mismatch: $actualSha256"
           }
-          & $vpxtool --version
+          $installDirectory = Join-Path $env:RUNNER_TEMP 'vpxtool-v0.40.6'
+          Expand-Archive -LiteralPath $archive -DestinationPath $installDirectory -Force
+          $vpxtool = Join-Path $installDirectory 'vpxtool.exe'
+          if (-not (Test-Path -LiteralPath $vpxtool -PathType Leaf)) {
+            throw 'The pinned VPXTool release executable was not found in the archive.'
+          }
+          $version = (& $vpxtool --version | Out-String).Trim()
           if ($LASTEXITCODE -ne 0) {
             throw 'The pinned VPXTool version probe failed.'
           }
-          python tests/smoke.py --server target/release/vpx-mcp.exe --vpxtool $vpxtool
+          if ($version -notmatch '(^|\s)git:v0\.40\.6(\s|$)') {
+            throw "Unexpected VPXTool version output: $version"
+          }
+          "VPXTOOL_PATH=$vpxtool" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Output $version
+      - name: Protocol smoke test (release binary)
+        shell: pwsh
+        run: |
+          if (-not (Test-Path -LiteralPath $env:VPXTOOL_PATH -PathType Leaf)) {
+            throw 'The pinned VPXTool executable was not found at its release path.'
+          }
+          python tests/smoke.py --server target/release/vpx-mcp.exe --vpxtool $env:VPXTOOL_PATH
       - name: Upload validated binary
         uses: actions/upload-artifact@v4
         with:
