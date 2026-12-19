@@ -34,7 +34,7 @@ class SetupPreviewTests(unittest.TestCase):
             "codex", self.server, self.tables, self.vpxtool, config)
         result = tomllib.loads(snippet)
         self.assertEqual(status, "absent")
-        self.assertEqual(result["mcp_servers"]["vpx"]["command"], str(self.server))
+        self.assertEqual(result["mcp_servers"]["vpx"]["command"], str(self.server.resolve()))
         self.assertEqual(config.read_bytes(), before)
 
     def test_existing_codex_entry_is_detected_without_printing_or_replacing_it(self):
