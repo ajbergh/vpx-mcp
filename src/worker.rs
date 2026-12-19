@@ -9,6 +9,7 @@ use crate::{
     modern_material, named_diff, native, object_properties, property_plan, reference_edit,
     references::{self, ReferenceQuery, UnifiedQuery},
     script_analysis::{self, ScanQuery},
+    script_sources::{self, PreviousScripts, Profile, ScriptRoots},
     semantic_diff, source_write,
     structured_audit::{self, AuditQuery},
     table_create, table_plan, table_reference, typed_property,
@@ -152,6 +153,11 @@ pub enum NativeOp {
         start: usize,
         limit: usize,
         query: Option<String>,
+        effective_profile: Option<Profile>,
+    },
+    ScriptSources {
+        profile: Profile,
+        previous: Option<PreviousScripts>,
     },
     FindItems(ItemQuery),
     GetItem {
@@ -170,7 +176,7 @@ pub enum NativeOp {
     Consistency(crate::consistency::Query),
     MeshOptimizationPreview(crate::mesh_inspect::Query),
     PerformanceAudit(crate::performance::Query),
-    CabinetAudit,
+    CabinetAudit(Option<Profile>),
     AssetAudit,
     LightingAnalysis,
     PhysicsAnalysis,
@@ -201,7 +207,10 @@ pub enum NativeOp {
     Missing(ReferenceQuery),
     Procedures(ScanQuery),
     Events(ScanQuery),
-    Dependencies(ScanQuery),
+    Dependencies {
+        query: ScanQuery,
+        effective_profile: Option<Profile>,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -341,6 +350,10 @@ fn execute(request: Request) -> Result<Value> {
     }
     let workspace = Workspace::new(&root)?;
     let path = workspace.resolve(&request.path)?;
+    let resolve_scripts = |profile: Profile| {
+        let table = dunce::canonicalize(&root)?.join(&request.path);
+        script_sources::resolve(&table, &request.path, profile, &ScriptRoots::from_env()?)
+    };
     let value = match request.op {
         NativeOp::Summary => serde_json::to_value(native::summary(&path)?)?,
         NativeOp::Fingerprint => serde_json::to_value(change_plan::fingerprint(&path)?)?,
@@ -593,7 +606,23 @@ fn execute(request: Request) -> Result<Value> {
             start,
             limit,
             query,
-        } => serde_json::to_value(native::script(&path, start, limit, query.as_deref())?)?,
+            effective_profile,
+        } => {
+            let page = if let Some(profile) = effective_profile {
+                let script = resolve_scripts(profile)?.selected_text()?;
+                native::page(&script, start, limit, query.as_deref())?
+            } else {
+                native::script(&path, start, limit, query.as_deref())?
+            };
+            serde_json::to_value(page)?
+        }
+        NativeOp::ScriptSources { profile, previous } => {
+            let mut report = resolve_scripts(profile)?.report;
+            if let Some(previous) = previous {
+                report.compare(previous)?;
+            }
+            serde_json::to_value(report)?
+        }
         NativeOp::FindItems(q) => serde_json::to_value(catalog::find_items(&path, &q)?)?,
         NativeOp::GetItem { index } => serde_json::to_value(catalog::get_item(&path, index)?)?,
         NativeOp::ObjectProperties { index } => {
@@ -605,7 +634,22 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::PerformanceAudit(query) => {
             serde_json::to_value(crate::performance::audit(&path, &query)?)?
         }
-        NativeOp::CabinetAudit => serde_json::to_value(crate::cabinet::audit(&path)?)?,
+        NativeOp::CabinetAudit(profile) => {
+            let report = if let Some(profile) = profile {
+                let resolution = resolve_scripts(profile)?;
+                let identity = resolution
+                    .report
+                    .selected
+                    .clone()
+                    .context("No effective script was resolved")?;
+                let fingerprint = resolution.report.table_fingerprint.clone();
+                let script = resolution.selected_text()?;
+                crate::cabinet::audit_selected(&path, Some((script, identity, fingerprint)))?
+            } else {
+                crate::cabinet::audit(&path)?
+            };
+            serde_json::to_value(report)?
+        }
         NativeOp::AssetAudit => serde_json::to_value(crate::asset_audit::audit(&path)?)?,
         NativeOp::LightingAnalysis => {
             serde_json::to_value(crate::lighting_analysis::analyze(&path)?)?
@@ -663,8 +707,17 @@ fn execute(request: Request) -> Result<Value> {
             serde_json::to_value(script_analysis::list_procedures(&path, &q)?)?
         }
         NativeOp::Events(q) => serde_json::to_value(script_analysis::analyze_events(&path, &q)?)?,
-        NativeOp::Dependencies(q) => {
-            serde_json::to_value(script_analysis::analyze_dependencies(&path, &q)?)?
+        NativeOp::Dependencies {
+            query,
+            effective_profile,
+        } => {
+            let page = if let Some(profile) = effective_profile {
+                let script = resolve_scripts(profile)?.selected_text()?;
+                script_analysis::dependencies(&script, &query)?
+            } else {
+                script_analysis::analyze_dependencies(&path, &query)?
+            };
+            serde_json::to_value(page)?
         }
     };
     Ok(value)
@@ -704,6 +757,7 @@ mod tests {
                 start: 1,
                 limit: 25,
                 query: Some("DOF".into()),
+                effective_profile: None,
             },
         };
         let decoded: Request = serde_json::from_slice(&serde_json::to_vec(&r)?)?;

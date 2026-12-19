@@ -16,6 +16,7 @@ use crate::{
     property_plan, reference_edit,
     references::{ReferencePage, ReferenceQuery, UnifiedPage, UnifiedQuery},
     script_analysis::{Dependency, Event, Page, Procedure, ScanQuery},
+    script_sources::{PreviousScripts, Profile, ScriptReport, ScriptRoots},
     semantic_diff, source_write,
     structured_audit::{AuditPage, AuditQuery},
     table_create, table_plan, table_reference,
@@ -26,11 +27,12 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use rmcp::{
-    ErrorData, Json, ServerHandler, handler::server::wrapper::Parameters, schemars::JsonSchema,
-    tool, tool_handler, tool_router,
+    ErrorData, Json, RoleServer, ServerHandler, handler::server::wrapper::Parameters,
+    schemars::JsonSchema, service::RequestContext, tool, tool_handler, tool_router,
 };
 use serde::{Deserialize, de::DeserializeOwned};
-use std::{env, path::PathBuf};
+use std::{env, path::PathBuf, sync::Arc};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -67,7 +69,20 @@ struct ProjectInitRequest {
     path: String,
     name: String,
     version: String,
+    /// Defaults to the project name followed by .vpx.
+    build_filename: Option<String>,
     confirm: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ProjectDeploymentRequest {
+    path: String,
+    profile: Profile,
+    /// Optional deployed copy relative to VPX_TABLES_ROOT. Bytes must match the build.
+    deployed_table: Option<String>,
+    /// Previously reviewed deployment identity to recheck.
+    expected_deployment_sha256: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -129,6 +144,8 @@ struct ScriptRequest {
     start_line: Option<usize>,
     /// Maximum returned lines (1–200; default 50).
     limit: Option<usize>,
+    /// Omit to inspect the embedded script.
+    effective_profile: Option<Profile>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -139,6 +156,15 @@ struct SearchRequest {
     query: String,
     start_line: Option<usize>,
     limit: Option<usize>,
+    effective_profile: Option<Profile>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ResolveScriptRequest {
+    path: String,
+    profile: Profile,
+    previous: Option<PreviousScripts>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -198,6 +224,14 @@ struct AnalysisRequest {
     path: String,
     /// Optional source-line and same-line offset pagination.
     query: Option<ScanQuery>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ScriptDependencyRequest {
+    path: String,
+    query: Option<ScanQuery>,
+    effective_profile: Option<Profile>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -593,6 +627,7 @@ struct ScreenshotCompareRequest {
 #[serde(deny_unknown_fields)]
 struct CabinetAuditRequest {
     path: String,
+    effective_profile: Option<Profile>,
 }
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -753,6 +788,7 @@ pub struct VpxServer {
     backend: Backend,
     worker: Worker,
     root: PathBuf,
+    project_slots: Arc<Semaphore>,
     tool_router: rmcp::handler::server::router::tool::ToolRouter<Self>,
 }
 
@@ -776,6 +812,7 @@ impl VpxServer {
             backend: Backend::new(&exe)?,
             worker: Worker::new()?,
             root: dunce::canonicalize(&root)?,
+            project_slots: Arc::new(Semaphore::new(2)),
             tool_router,
         })
     }
@@ -844,6 +881,14 @@ impl VpxServer {
             }
         }
         Ok(())
+    }
+
+    fn project_slot(&self) -> Result<OwnedSemaphorePermit, ErrorData> {
+        self.project_slots
+            .clone()
+            .try_acquire_owned()
+            .context("Project workspace busy; retry after an active operation finishes")
+            .map_err(internal)
     }
 }
 
@@ -950,10 +995,12 @@ impl VpxServer {
         &self,
         Parameters(req): Parameters<ProjectPathRequest>,
     ) -> Result<Json<ProjectCheckReport>, ErrorData> {
+        let slot = self.project_slot()?;
         let table_root = self.root.clone();
         let executable = self.backend.executable().to_path_buf();
         let version = self.vpxtool_version().await.ok();
         tokio::task::spawn_blocking(move || {
+            let _slot = slot;
             let toolchain =
                 version.and_then(|version| ToolIdentity::capture(&executable, version).ok());
             ProjectWorkspace::from_env(&table_root)?.check(&req.path, toolchain.as_ref())
@@ -985,7 +1032,53 @@ impl VpxServer {
         }
         let table_root = self.root.clone();
         tokio::task::spawn_blocking(move || {
-            ProjectWorkspace::from_env(&table_root)?.init(&req.path, req.name, req.version)
+            ProjectWorkspace::from_env(&table_root)?.init(
+                &req.path,
+                req.name,
+                req.version,
+                req.build_filename,
+            )
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map(Json)
+        .map_err(invalid)
+    }
+
+    #[tool(
+        description = "Record or recheck deployment evidence for a verified project build and explicit player profile. An optional deployed table must be byte-identical to the build. Sidecar drift affects deployment identity. No files are written.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn vpx_project_deployment_status(
+        &self,
+        Parameters(req): Parameters<ProjectDeploymentRequest>,
+    ) -> Result<Json<crate::project_deployment::DeploymentStatus>, ErrorData> {
+        let slot = self.project_slot()?;
+        if let Some(table) = &req.deployed_table {
+            self.workspace.resolve(table).map_err(invalid)?;
+        }
+        let table_root = self.root.clone();
+        let executable = self.backend.executable().to_path_buf();
+        let version = self.vpxtool_version().await.ok();
+        tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            let projects = ProjectWorkspace::from_env(&table_root)?;
+            let roots = ScriptRoots::from_env()?;
+            let toolchain =
+                version.and_then(|version| ToolIdentity::capture(&executable, version).ok());
+            let deployed_path = req
+                .deployed_table
+                .as_ref()
+                .map(|table| table_root.join(table));
+            crate::project_deployment::status(
+                &projects,
+                &req.path,
+                toolchain.as_ref(),
+                deployed_path.as_deref().zip(req.deployed_table.as_deref()),
+                req.profile,
+                &roots,
+                req.expected_deployment_sha256.as_deref(),
+            )
         })
         .await
         .map_err(|error| internal(error.into()))?
@@ -1009,7 +1102,18 @@ impl VpxServer {
         let version = self.project_write_tool_version().await?;
         let source = self.workspace.resolve(&req.table).map_err(invalid)?;
         let project_workspace = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
-        let layout = project_workspace.layout(&req.project).map_err(invalid)?;
+        let (layout, manifest, manifest_sha256) =
+            project_workspace.snapshot(&req.project).map_err(invalid)?;
+        if manifest.toolchain.vpxtool != version {
+            return Err(invalid(anyhow::anyhow!(
+                "Project manifest VPXTool pin differs from the configured tool"
+            )));
+        }
+        project::require_absent(
+            &layout.root.join(project::EXTRACTION_RECEIPT_FILE),
+            "Project extraction receipt",
+        )
+        .map_err(invalid)?;
         match std::fs::symlink_metadata(&layout.source_directory) {
             Ok(_) => {
                 return Err(invalid(anyhow::anyhow!(
@@ -1039,20 +1143,27 @@ impl VpxServer {
                 "Table source changed during project extraction; no output was published"
             )));
         }
-        let project_root = layout.root.clone();
-        let destination = layout.source_directory.clone();
+        let output_path =
+            project_relative_path(&layout, &layout.source_directory).map_err(internal)?;
+        let project_path = layout.relative_path.clone();
+        let receipt_version = version.clone();
         let summary = tokio::task::spawn_blocking(move || {
-            project::publish_extracted_directory(&project_root, &staged_directory, &destination)
+            let _staging = staging;
+            project_workspace.publish_extraction(
+                &layout,
+                &staged_directory,
+                &manifest_sha256,
+                source_fingerprint,
+                receipt_version,
+            )
         })
         .await
         .map_err(|error| internal(error.into()))?
         .map_err(internal)?;
-        let output_path =
-            project_relative_path(&layout, &layout.source_directory).map_err(internal)?;
         Ok(Json(ProjectArtifactReport {
             schema_version: 1,
             operation: "extract".into(),
-            project_path: layout.relative_path,
+            project_path,
             input_path: req.table.replace('\\', "/"),
             output_path,
             vpxtool_version: version,
@@ -1060,6 +1171,7 @@ impl VpxServer {
             total_bytes: summary.total_bytes,
             sha256: summary.sha256,
             verification: "VPXTool exited successfully; extracted tree contains only regular files and directories and was rechecked after no-clobber publication".into(),
+            provenance_path: project::EXTRACTION_RECEIPT_FILE.into(),
         }))
     }
 
@@ -1075,7 +1187,9 @@ impl VpxServer {
     async fn vpx_project_assemble(
         &self,
         Parameters(req): Parameters<ProjectAssembleRequest>,
+        context: RequestContext<RoleServer>,
     ) -> Result<Json<ProjectArtifactReport>, ErrorData> {
+        let slot = self.project_slot()?;
         let version = self.project_write_tool_version().await?;
         let project_workspace = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
         let (layout, manifest, manifest_sha256) =
@@ -1099,26 +1213,28 @@ impl VpxServer {
         let candidate = staging.path().join("candidate.vpx");
         let staged_source = staging.path().join("source");
         let executable = self.backend.executable().to_path_buf();
-        let (source_summary, toolchain, git_revision, staging) = tokio::task::spawn_blocking({
-            let source = layout.source_directory.clone();
-            let staged_source = staged_source.clone();
-            let executable = executable.clone();
-            let version = version.clone();
-            let root = layout.root.clone();
-            move || -> Result<_> {
-                let source_summary = project::stage_source(&source, &staged_source)?;
-                let toolchain = ToolIdentity::capture(&executable, version)?;
-                Ok((
-                    source_summary,
-                    toolchain,
-                    project_provenance::git_revision(&root),
-                    staging,
-                ))
-            }
-        })
-        .await
-        .map_err(|error| internal(error.into()))?
-        .map_err(invalid)?;
+        let (source_summary, toolchain, git_revision, staging, slot) =
+            tokio::task::spawn_blocking({
+                let source = layout.source_directory.clone();
+                let staged_source = staged_source.clone();
+                let executable = executable.clone();
+                let version = version.clone();
+                let root = layout.root.clone();
+                move || -> Result<_> {
+                    let source_summary = project::stage_source(&source, &staged_source)?;
+                    let toolchain = ToolIdentity::capture(&executable, version)?;
+                    Ok((
+                        source_summary,
+                        toolchain,
+                        project_provenance::git_revision(&root),
+                        staging,
+                        slot,
+                    ))
+                }
+            })
+            .await
+            .map_err(|error| internal(error.into()))?
+            .map_err(invalid)?;
         let command = self
             .backend
             .run(
@@ -1135,7 +1251,7 @@ impl VpxServer {
             .await
             .map_err(internal)?;
         require_project_command_success(&verification, "verify").map_err(internal)?;
-        let artifact = tokio::task::spawn_blocking({
+        let (project_path, format, output, prepared, _slot) = tokio::task::spawn_blocking({
             let candidate = candidate.clone();
             let output_path = output_path.clone();
             let version = version.clone();
@@ -1166,27 +1282,37 @@ impl VpxServer {
                     verification,
                     runtime_tested: false,
                 };
-                project_workspace.publish_build(&layout, &candidate, evidence)?;
-                Ok((project_path, format, output))
+                let prepared = project_workspace.prepare_build(&layout, &candidate, evidence)?;
+                Ok((project_path, format, output, prepared, slot))
             }
         })
         .await
         .map_err(|error| internal(error.into()))?
         .map_err(internal)?;
+        if context.ct.is_cancelled() {
+            return Err(internal(anyhow::anyhow!(
+                "Project assembly cancelled before publication"
+            )));
+        }
+        prepared.publish().map_err(internal)?;
+        let provenance_path = PathBuf::from(&output_path)
+            .with_file_name("provenance.json")
+            .to_string_lossy()
+            .replace('\\', "/");
         Ok(Json(ProjectArtifactReport {
             schema_version: 1,
             operation: "assemble".into(),
-            project_path: artifact.0,
+            project_path,
             input_path,
             output_path,
             vpxtool_version: version,
             file_count: 1,
-            total_bytes: artifact.2.bytes,
-            sha256: artifact.2.sha256,
+            total_bytes: output.bytes,
+            sha256: output.sha256,
             verification: format!(
-                "Build receipt published; VPXTool and native checks verified format {}",
-                artifact.1
+                "Build receipt published; VPXTool and native checks verified format {format}"
             ),
+            provenance_path,
         }))
     }
 
@@ -1421,7 +1547,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Read embedded VBScript by numbered page; continue with next_line. Does not execute scripts.",
+        description = "Read embedded VBScript or opt in to a fully resolved effective script by player profile. Continue with next_line. Does not execute scripts.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_read_script_page(
@@ -1434,6 +1560,7 @@ impl VpxServer {
                 start: req.start_line.unwrap_or(1),
                 limit: req.limit.unwrap_or(50),
                 query: None,
+                effective_profile: req.effective_profile,
             },
         )
         .await
@@ -1453,6 +1580,25 @@ impl VpxServer {
                 start: req.start_line.unwrap_or(1),
                 limit: req.limit.unwrap_or(50),
                 query: Some(req.query),
+                effective_profile: req.effective_profile,
+            },
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Inventory exact embedded and external script identities, resolve a pinned player search policy, and report shadowing, conflicts and coverage. Optionally compare with previous script evidence. Does not execute scripts.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn vpx_resolve_active_script(
+        &self,
+        Parameters(req): Parameters<ResolveScriptRequest>,
+    ) -> Result<Json<ScriptReport>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::ScriptSources {
+                profile: req.profile,
+                previous: req.previous,
             },
         )
         .await
@@ -1758,11 +1904,14 @@ impl VpxServer {
     )]
     async fn vpx_analyze_script_dependencies(
         &self,
-        Parameters(req): Parameters<AnalysisRequest>,
+        Parameters(req): Parameters<ScriptDependencyRequest>,
     ) -> Result<Json<Page<Dependency>>, ErrorData> {
         self.native_read(
             req.path,
-            NativeOp::Dependencies(req.query.unwrap_or_default()),
+            NativeOp::Dependencies {
+                query: req.query.unwrap_or_default(),
+                effective_profile: req.effective_profile,
+            },
         )
         .await
     }
@@ -1775,7 +1924,8 @@ impl VpxServer {
         &self,
         Parameters(req): Parameters<CabinetAuditRequest>,
     ) -> Result<Json<crate::cabinet::Report>, ErrorData> {
-        self.native_read(req.path, NativeOp::CabinetAudit).await
+        self.native_read(req.path, NativeOp::CabinetAudit(req.effective_profile))
+            .await
     }
 
     #[tool(

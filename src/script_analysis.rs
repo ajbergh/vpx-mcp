@@ -483,7 +483,7 @@ fn visit_calls(
     }
 }
 
-fn dependencies(source: &str, q: &ScanQuery) -> Result<Page<Dependency>> {
+pub(crate) fn dependencies(source: &str, q: &ScanQuery) -> Result<Page<Dependency>> {
     q.validate()?;
     let mut c = Collector::new(q);
     scan(source, |line, tokens| {

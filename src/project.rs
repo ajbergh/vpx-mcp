@@ -16,6 +16,7 @@ use tempfile::NamedTempFile;
 use walkdir::WalkDir;
 
 pub const MANIFEST_FILE: &str = "vpx-project.toml";
+pub const EXTRACTION_RECEIPT_FILE: &str = ".vpx-extraction.json";
 pub const VPXTOOL_PINNED_VERSION: &str = "0.40.6";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_ENTRIES: usize = 10_000;
@@ -33,6 +34,32 @@ pub struct ProjectLayout {
     pub root: PathBuf,
     pub source_directory: PathBuf,
     pub build_output: PathBuf,
+}
+
+#[derive(Debug)]
+pub struct PreparedBuild {
+    pending: NamedTempFile,
+    project_root: PathBuf,
+    output: PathBuf,
+    receipt: PathBuf,
+    receipt_bytes: Vec<u8>,
+}
+
+impl PreparedBuild {
+    pub fn publish(self) -> Result<()> {
+        require_absent(&self.output, "Project build destination")?;
+        publish_bytes(&self.project_root, &self.receipt, &self.receipt_bytes)?;
+        if let Err(error) = self.pending.persist_noclobber(&self.output) {
+            // The receipt reserves this build name for cooperating publishers.
+            if read_regular(&self.receipt, project_provenance::MAX_RECEIPT_BYTES)
+                .is_ok_and(|current| current == self.receipt_bytes)
+            {
+                fs::remove_file(&self.receipt).context("Cannot remove incomplete build receipt")?;
+            }
+            return Err(error.error).context("Cannot publish project build without overwrite");
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -78,6 +105,17 @@ pub struct ProjectArtifactReport {
     pub total_bytes: u64,
     pub sha256: String,
     pub verification: String,
+    pub provenance_path: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExtractionEvidence {
+    pub schema_version: u32,
+    pub source_path: String,
+    pub source: DirectorySummary,
+    pub input: crate::change_plan::Fingerprint,
+    pub vpxtool_version: String,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -195,6 +233,7 @@ pub struct ProjectFindingSummary {
 pub struct ProjectCheckReport {
     pub schema_version: u32,
     pub status: String,
+    pub build_state: BuildState,
     pub project_path: String,
     pub project_name: String,
     pub project_version: String,
@@ -202,10 +241,24 @@ pub struct ProjectCheckReport {
     pub source: Option<DirectorySummary>,
     pub build: Option<ProjectBuildSummary>,
     pub lifecycle: ProjectLifecycle,
+    pub extraction: Option<ExtractionEvidence>,
     pub provenance: ReceiptReport,
     pub runtime_tested: bool,
     pub checks: Vec<ProjectCheck>,
     pub markdown: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BuildState {
+    MissingSource,
+    InvalidSource,
+    MissingBuild,
+    InvalidBuild,
+    UnknownProvenance,
+    StaleBuild,
+    Incomplete,
+    Verified,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -272,12 +325,19 @@ impl ProjectWorkspace {
         })
     }
 
-    pub fn init(&self, input: &str, name: String, version: String) -> Result<ProjectInfo> {
+    pub fn init(
+        &self,
+        input: &str,
+        name: String,
+        version: String,
+        build_filename: Option<String>,
+    ) -> Result<ProjectInfo> {
         let relative = safe_relative_path(input, "project path")?;
         let root = self.root.join(&relative);
         let mut manifest: ProjectManifest = toml::from_str(include_str!(
             "../examples/table-project-template/vpx-project.toml"
         ))?;
+        manifest.build.filename = build_filename.unwrap_or_else(|| format!("{name}.vpx"));
         manifest.project.name = name;
         manifest.project.version = version;
         validate_manifest(&manifest)?;
@@ -287,6 +347,10 @@ impl ProjectWorkspace {
         require_absent(
             &root.join(&manifest.build.directory),
             "Project build directory",
+        )?;
+        require_absent(
+            &root.join(EXTRACTION_RECEIPT_FILE),
+            "Project extraction receipt",
         )?;
         publish_bytes(
             &root,
@@ -431,6 +495,26 @@ impl ProjectWorkspace {
                 summary: "Project manifest changed during validation.".into(),
             });
         }
+        if let Some(build) = &build {
+            let receipt_stable = provenance.receipt_sha256.as_deref().is_none_or(|digest| {
+                read_regular(
+                    &project_provenance::receipt_path(&layout),
+                    project_provenance::MAX_RECEIPT_BYTES,
+                )
+                .is_ok_and(|bytes| crate::change_plan::sha(&bytes) == digest)
+            });
+            let output_stable = fs::symlink_metadata(&layout.build_output)
+                .is_ok_and(|metadata| metadata.is_file() && !is_reparse(&metadata))
+                && crate::change_plan::fingerprint(&layout.build_output)
+                    .is_ok_and(|current| current == build.fingerprint);
+            if !receipt_stable || !output_stable {
+                checks.push(ProjectCheck {
+                    code: "build_evidence_changed_during_check".into(),
+                    status: "error".into(),
+                    summary: "Build output or provenance changed during validation.".into(),
+                });
+            }
+        }
         let status = if checks.iter().any(|check| check.status == "error") {
             "failed"
         } else if checks.iter().any(|check| check.status == "warning") {
@@ -438,6 +522,20 @@ impl ProjectWorkspace {
         } else {
             "passed"
         };
+        let extraction = read_regular(
+            &layout.root.join(EXTRACTION_RECEIPT_FILE),
+            project_provenance::MAX_RECEIPT_BYTES,
+        )
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<ExtractionEvidence>(&bytes).ok())
+        .filter(|evidence| {
+            evidence.schema_version == 1
+                && evidence.source_path == info.manifest.source.directory
+                && project_provenance::is_sha256(&evidence.source.sha256)
+        });
+        let changed_since_extraction = extraction
+            .as_ref()
+            .is_some_and(|evidence| source.as_ref() != Some(&evidence.source));
         let lifecycle = if status == "passed" {
             ProjectLifecycle::Validated
         } else if provenance
@@ -445,6 +543,7 @@ impl ProjectWorkspace {
             .iter()
             .any(|issue| *issue == "source_changed")
             || (provenance.receipt.is_some() && source.is_none())
+            || (build.is_none() && changed_since_extraction)
         {
             ProjectLifecycle::Modified
         } else if build.is_some() {
@@ -456,9 +555,30 @@ impl ProjectWorkspace {
         } else {
             ProjectLifecycle::Initialized
         };
+        let build_state = if checks.iter().any(|check| check.code == "invalid_source") {
+            BuildState::InvalidSource
+        } else if source.is_none() {
+            BuildState::MissingSource
+        } else if build.is_none() {
+            BuildState::MissingBuild
+        } else if build
+            .as_ref()
+            .is_some_and(|build| !build.mac_verified || build.vpx_format_version.is_none())
+        {
+            BuildState::InvalidBuild
+        } else if provenance.status == "stale_build" {
+            BuildState::StaleBuild
+        } else if provenance.status == "unknown_provenance" {
+            BuildState::UnknownProvenance
+        } else if status == "passed" {
+            BuildState::Verified
+        } else {
+            BuildState::Incomplete
+        };
         let mut report = ProjectCheckReport {
             schema_version: 2,
             status: status.into(),
+            build_state,
             project_path: info.path,
             project_name: info.manifest.project.name,
             project_version: info.manifest.project.version,
@@ -470,6 +590,7 @@ impl ProjectWorkspace {
             source,
             build,
             lifecycle,
+            extraction,
             provenance,
             runtime_tested: false,
             checks,
@@ -498,38 +619,74 @@ impl ProjectWorkspace {
         Ok((layout, manifest, sha256))
     }
 
-    pub fn publish_build(
+    pub fn prepare_build(
         &self,
         layout: &ProjectLayout,
         candidate: &Path,
         evidence: BuildEvidence,
-    ) -> Result<()> {
+    ) -> Result<PreparedBuild> {
+        let pending = prepare_assembled_file(
+            &layout.root,
+            candidate,
+            &layout.build_output,
+            &evidence.output,
+        )?;
         let (current, _, manifest_sha256) = self.snapshot(&layout.relative_path)?;
         if manifest_sha256 != evidence.manifest_sha256
             || directory_summary(&current.source_directory)? != evidence.source
         {
             bail!("Project source or manifest changed during assembly; no output was published");
         }
-        let receipt = project_provenance::BuildReceipt::new(evidence)?;
         let receipt_path = project_provenance::receipt_path(layout);
+        require_absent(&receipt_path, "Build receipt")?;
         require_absent(&layout.build_output, "Project build destination")?;
-        let bytes = serde_json::to_vec_pretty(&receipt)?;
-        publish_bytes(&layout.root, &receipt_path, &bytes)?;
-        if let Err(error) = publish_assembled_file(
-            &layout.root,
-            candidate,
-            &layout.build_output,
-            &receipt.evidence.output,
-        ) {
-            // The receipt reserves this build name for cooperating publishers.
-            if read_regular(&receipt_path, project_provenance::MAX_RECEIPT_BYTES)
-                .is_ok_and(|current| current == bytes)
-            {
-                fs::remove_file(&receipt_path).context("Cannot remove incomplete build receipt")?;
-            }
-            return Err(error);
+        let receipt = project_provenance::BuildReceipt::new(evidence)?;
+        Ok(PreparedBuild {
+            pending,
+            project_root: layout.root.clone(),
+            output: layout.build_output.clone(),
+            receipt: receipt_path,
+            receipt_bytes: serde_json::to_vec_pretty(&receipt)?,
+        })
+    }
+
+    pub fn publish_extraction(
+        &self,
+        layout: &ProjectLayout,
+        staged: &Path,
+        manifest_sha256: &str,
+        input: crate::change_plan::Fingerprint,
+        vpxtool_version: String,
+    ) -> Result<DirectorySummary> {
+        let summary = validated_source(staged)?;
+        let (current, manifest, current_sha256) = self.snapshot(&layout.relative_path)?;
+        if current_sha256 != manifest_sha256 || current.source_directory != layout.source_directory
+        {
+            bail!("Project manifest changed during extraction");
         }
-        Ok(())
+        require_absent(&layout.source_directory, "Project extraction destination")?;
+        let receipt = layout.root.join(EXTRACTION_RECEIPT_FILE);
+        let evidence = ExtractionEvidence {
+            schema_version: 1,
+            source_path: manifest.source.directory,
+            source: summary,
+            input,
+            vpxtool_version,
+        };
+        let bytes = serde_json::to_vec_pretty(&evidence)?;
+        publish_bytes(&layout.root, &receipt, &bytes)?;
+        match publish_extracted_directory(&layout.root, staged, &layout.source_directory) {
+            Ok(summary) => Ok(summary),
+            Err(error) => {
+                if read_regular(&receipt, project_provenance::MAX_RECEIPT_BYTES)
+                    .is_ok_and(|current| current == bytes)
+                {
+                    fs::remove_file(&receipt)
+                        .context("Cannot remove incomplete extraction receipt")?;
+                }
+                Err(error)
+            }
+        }
     }
 
     fn check_build_output(
@@ -1075,12 +1232,12 @@ pub fn publish_extracted_directory(
     Ok(published)
 }
 
-fn publish_assembled_file(
+fn prepare_assembled_file(
     project_root: &Path,
     staged_file: &Path,
     destination: &Path,
     expected: &crate::change_plan::Fingerprint,
-) -> Result<(u64, String)> {
+) -> Result<NamedTempFile> {
     ensure_project_parent(
         project_root,
         destination
@@ -1111,17 +1268,16 @@ fn publish_assembled_file(
         temporary.write_all(&buffer[..count])?;
         digest.update(&buffer[..count]);
         bytes = bytes.saturating_add(count as u64);
+        if bytes > expected.bytes {
+            bail!("Verified candidate grew before publication");
+        }
     }
     let sha256 = format!("{:x}", digest.finalize());
     if expected.bytes != bytes || expected.sha256 != sha256 {
         bail!("Verified candidate changed before publication");
     }
     temporary.as_file().sync_all()?;
-    temporary
-        .persist_noclobber(destination)
-        .map_err(|error| error.error)
-        .context("Cannot publish project build without overwrite")?;
-    Ok((bytes, sha256))
+    Ok(temporary)
 }
 
 fn publish_bytes(root: &Path, destination: &Path, bytes: &[u8]) -> Result<()> {
@@ -1376,6 +1532,16 @@ pub fn validated_source(path: &Path) -> Result<DirectorySummary> {
                             let file = safe_relative_path(value, "expanded index filename")?;
                             if file.components().count() != 1 || value.contains('/') {
                                 bail!("Expanded index filename must be a single path component");
+                            }
+                        }
+                    }
+                    // The expanded reader builds filenames using the last
+                    // dot-separated component of image and font paths.
+                    if name != "gameitems.json" {
+                        if let Some(stored_path) = row.get("path").and_then(|path| path.as_str()) {
+                            let extension = stored_path.rsplit('.').next().unwrap_or_default();
+                            if extension.contains(['/', '\\', ':']) {
+                                bail!("Expanded asset extension contains a path separator");
                             }
                         }
                     }
@@ -1773,14 +1939,18 @@ require_backup = true
         let destination = project.path().join("build").join("Example.vpx");
 
         let fingerprint = crate::change_plan::fingerprint(&candidate)?;
-        let (bytes, hash) =
-            publish_assembled_file(project.path(), &candidate, &destination, &fingerprint)?;
-        assert_eq!(bytes, 18);
-        assert_eq!(hash, crate::change_plan::sha(b"verified VPX bytes"));
+        let pending =
+            prepare_assembled_file(project.path(), &candidate, &destination, &fingerprint)?;
+        pending.persist_noclobber(&destination)?;
+        assert_eq!(fingerprint.bytes, 18);
+        assert_eq!(
+            fingerprint.sha256,
+            crate::change_plan::sha(b"verified VPX bytes")
+        );
         assert_eq!(fs::read(&destination)?, b"verified VPX bytes");
 
         assert!(
-            publish_assembled_file(project.path(), &candidate, &destination, &fingerprint).is_err()
+            prepare_assembled_file(project.path(), &candidate, &destination, &fingerprint).is_err()
         );
         assert_eq!(fs::read(destination)?, b"verified VPX bytes");
         Ok(())
@@ -1795,16 +1965,102 @@ require_backup = true
         let project = workspace.root.join("new");
         fs::create_dir(&project)?;
         fs::write(project.join("README.md"), "keep")?;
-        workspace.init("new", "Example".into(), "1.0".into())?;
+        workspace.init("new", "Example".into(), "1.0".into(), None)?;
         assert!(!project.join("src/table").exists());
         assert_eq!(fs::read_to_string(project.join("README.md"))?, "keep");
-        assert!(workspace.init("new", "Other".into(), "1.0".into()).is_err());
+        assert!(
+            workspace
+                .init("new", "Other".into(), "1.0".into(), None)
+                .is_err()
+        );
         assert_eq!(workspace.open("new")?.manifest.project.name, "Example");
         assert!(
             workspace
-                .init("../outside", "Example".into(), "1.0".into())
+                .init("../outside", "Example".into(), "1.0".into(), None)
                 .is_err()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn build_publication_rechecks_snapshot_and_preserves_existing_receipt() -> Result<()> {
+        use crate::project_provenance::{StructuralVerification, ToolIdentity};
+
+        let root = tempfile::tempdir()?;
+        let workspace = ProjectWorkspace {
+            root: dunce::canonicalize(root.path())?,
+        };
+        workspace.init("new", "Generated".into(), "1".into(), None)?;
+        let (layout, manifest, manifest_sha256) = workspace.snapshot("new")?;
+        fs::create_dir_all(&layout.source_directory)?;
+        let candidate = root.path().join("generated.vpx");
+        vpin::vpx::new_minimal_vpx(&candidate)?;
+        let table = vpin::vpx::read(&candidate)?;
+        vpin::vpx::expanded::write(&table, &layout.source_directory, &Default::default())?;
+        let staged = root.path().join("staged");
+        let source = stage_source(&layout.source_directory, &staged)?;
+        let output = crate::change_plan::fingerprint(&candidate)?;
+        let evidence = || BuildEvidence {
+            project_name: manifest.project.name.clone(),
+            project_version: manifest.project.version.clone(),
+            git_revision: None,
+            manifest_sha256: manifest_sha256.clone(),
+            source: source.clone(),
+            output_path: "build/Generated.vpx".into(),
+            output: output.clone(),
+            toolchain: ToolIdentity {
+                vpxtool_version: VPXTOOL_PINNED_VERSION.into(),
+                vpxtool: output.clone(),
+                vpx_mcp_version: env!("CARGO_PKG_VERSION").into(),
+                vpx_mcp: output.clone(),
+            },
+            verification: StructuralVerification {
+                native_vpx_format: table.version.u32(),
+                native_gamedata_parsed: true,
+                native_mac_verified: true,
+                vpxtool_verified_output_sha256: output.sha256.clone(),
+            },
+            runtime_tested: false,
+        };
+        let game = layout.source_directory.join("gamedata.json");
+        let original = fs::read(&game)?;
+        fs::write(&game, b"{bad")?;
+        let error = workspace
+            .prepare_build(&layout, &candidate, evidence())
+            .unwrap_err();
+        assert!(error.to_string().contains("changed during assembly"));
+        let receipt = project_provenance::receipt_path(&layout);
+        let build_dir = layout.build_output.parent().unwrap();
+        assert_eq!(fs::read_dir(build_dir)?.count(), 0);
+        assert!(!layout.build_output.exists() && !receipt.exists());
+        assert_eq!(fs::read(staged.join("gamedata.json"))?, original);
+        fs::write(&game, original)?;
+        fs::write(&receipt, b"existing local evidence")?;
+        assert!(
+            workspace
+                .prepare_build(&layout, &candidate, evidence())
+                .is_err()
+        );
+        assert!(!layout.build_output.exists());
+        assert_eq!(fs::read(&receipt)?, b"existing local evidence");
+        fs::remove_file(&receipt)?;
+        let pending = workspace.prepare_build(&layout, &candidate, evidence())?;
+        drop(pending);
+        assert!(!layout.build_output.exists() && !receipt.exists());
+        assert_eq!(fs::read_dir(build_dir)?.count(), 0);
+        workspace
+            .prepare_build(&layout, &candidate, evidence())?
+            .publish()?;
+        let current_tools = evidence().toolchain;
+        assert_eq!(
+            workspace.check("new", Some(&current_tools))?.status,
+            "passed"
+        );
+        let mut changed_tools = current_tools;
+        changed_tools.vpxtool.sha256 = "a".repeat(64);
+        let changed = workspace.check("new", Some(&changed_tools))?;
+        assert!(changed.provenance.issues.contains(&"toolchain_changed"));
+        assert_eq!(changed.status, "failed");
         Ok(())
     }
 

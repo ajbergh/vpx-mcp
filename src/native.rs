@@ -102,7 +102,12 @@ pub fn script(path: &Path, start: usize, limit: usize, query: Option<&str>) -> R
     page(&data.code.string, start, limit, query)
 }
 
-fn page(script: &str, start: usize, limit: usize, query: Option<&str>) -> Result<ScriptPage> {
+pub(crate) fn page(
+    script: &str,
+    start: usize,
+    limit: usize,
+    query: Option<&str>,
+) -> Result<ScriptPage> {
     validate(start, limit, query)?;
     if script.len() > 16 * 1024 * 1024 {
         bail!("Decoded script exceeds 16 MiB inspection limit");
