@@ -126,10 +126,18 @@ pub fn compare(original: &Path, modified: &Path, vpxtool: &str) -> Result<Compar
     let mut game_data = None;
     let mut stream_findings = Vec::with_capacity(native.changes.len());
     for change in &native.changes {
-        let (categories, evidence, unknown_remainder) = if change.change == "removed" {
-            (vec![Category::Loss], "native_stream_removed", false)
-        } else if change.path_truncated {
+        let (categories, evidence, unknown_remainder) = if change.path_truncated {
             (vec![Category::Unknown], "stream_path_truncated", true)
+        } else if (change.change == "removed" && right.exists(&change.path))
+            || (change.change == "added" && left.exists(&change.path))
+        {
+            (
+                vec![Category::Unknown],
+                "native_path_alias_or_type_change",
+                true,
+            )
+        } else if change.change == "removed" {
+            (vec![Category::Loss], "native_stream_removed", false)
         } else if change.path == "/GameStg/CustomInfoTags"
             && change.change == "added"
             && vpxtool == crate::project::VPXTOOL_PINNED_VERSION
@@ -252,13 +260,10 @@ fn is_table_metadata(path: &str) -> bool {
 
 fn valid_text_stream<F: Read + std::io::Seek>(file: &mut cfb::CompoundFile<F>, path: &str) -> bool {
     read_small(file, path, 64 * 1024).is_some_and(|bytes| {
-        bytes.len().is_multiple_of(2)
-            && char::decode_utf16(
-                bytes
-                    .chunks_exact(2)
-                    .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]])),
-            )
-            .all(|value| value.is_ok())
+        let (units, remainder) = bytes.as_chunks::<2>();
+        remainder.is_empty()
+            && char::decode_utf16(units.iter().copied().map(u16::from_le_bytes))
+                .all(|value| value.is_ok())
     })
 }
 
@@ -472,14 +477,14 @@ fn compare_storage<F>(
     left: &cfb::CompoundFile<F>,
     right: &cfb::CompoundFile<F>,
 ) -> Option<(Vec<StorageChange>, usize)> {
-    let left = storage_catalog(left)?;
-    let right = storage_catalog(right)?;
-    let keys: BTreeSet<_> = left.keys().chain(right.keys()).collect();
+    let left_entries = storage_catalog(left)?;
+    let right_entries = storage_catalog(right)?;
+    let keys: BTreeSet<_> = left_entries.keys().chain(right_entries.keys()).collect();
     let mut result = Vec::new();
     let mut total = 0;
     for path in keys {
-        let before = left.get(path);
-        let after = right.get(path);
+        let before = left_entries.get(path);
+        let after = right_entries.get(path);
         if before == after {
             continue;
         }
@@ -501,7 +506,7 @@ fn compare_storage<F>(
                 }
                 (created, modified, attributes)
             }
-            (Some(_), None) => {
+            (Some(_), None) if !right.exists(path) => {
                 categories.push(Category::Loss);
                 (false, false, false)
             }
@@ -586,6 +591,12 @@ mod tests {
             category(&compare(&base, &candidate, pin)?, stream),
             [Category::Unknown]
         );
+        let alias = "/GameStg/custominfotags";
+        write_stream(&base, alias, EMPTY_CUSTOM_INFO)?;
+        write_stream(&candidate, stream, EMPTY_CUSTOM_INFO)?;
+        let casing = compare(&base, &candidate, pin)?;
+        assert_eq!(category(&casing, alias), [Category::Unknown]);
+        assert_eq!(category(&casing, stream), [Category::Unknown]);
         Ok(())
     }
 

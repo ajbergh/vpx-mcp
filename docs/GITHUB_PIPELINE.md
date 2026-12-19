@@ -58,7 +58,7 @@ Assembly builds from a private snapshot and compares it against the source again
 | Semantic | A decoded embedded script or allowlisted global numeric setting changed and the corresponding unique raw GameData record changed. The remaining records and their order are checked independently. |
 | Asset | An added or changed stored image or sound stream ties to a unique parsed asset identity and an exact native slot fingerprint. |
 | Loss | A stream or storage disappeared, the count of a framed GameData tag decreased, or a project entry was absent from the re-extracted source tree. The evidence identifies stored loss and its scope. |
-| Unknown | Unexplained record or stream changes, unassessed pages, ambiguous assets, or raw container encoding beyond the logical comparison. |
+| Unknown | Unexplained record or stream changes, unassessed pages, ambiguous assets, aliased compound-file paths, or raw container encoding beyond the logical comparison. |
 
 In a Windows fixture rehearsal, VPXTool 0.40.6 added the empty tag list to a generated 1072 base. Repeated builds had equal non-integrity stream hashes and extracted trees, with different whole-file hashes and observed storage timestamp changes. A generated 1080 layout also showed timestamp differences in repeat builds with equal extracted trees and logical stream bytes. The tool reports observed storage metadata and leaves the physical container encoding unassessed when file hashes differ. No VPX player was launched during this rehearsal. Representative table layouts and gameplay remain separate validation work.
 
