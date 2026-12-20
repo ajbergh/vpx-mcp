@@ -550,6 +550,9 @@ fn ensure_safe_new_directory(dest: &Path, project_layout: &ProjectLayout) -> Res
     let leaf = dest
         .file_name()
         .context("Working copy destination must have a directory name")?;
+    if leaf.to_str().is_some_and(|name| name.starts_with('.')) {
+        bail!("Destination directory name cannot start with '.'");
+    }
     let proposed = canonical_parent.join(leaf);
     if proposed.starts_with(&project_root) || project_root.starts_with(&proposed) {
         bail!("Working copy must reside outside the tracked project root");
@@ -2845,15 +2848,7 @@ fn validate_staged_candidate(
         {
             bail!("Stage script does not match approved script change");
         }
-        // Apply script replacement on stage separately when verifying GameData bytes;
-        // verify script text matches and check all non-CODE GameData records via table_plan check.
-        for tp in operations {
-            if let ImportOperation::TableProperty(p) = tp
-                && !crate::apply_table::matches_plan(stage_vpx, p)?
-            {
-                bail!("Table property readback mismatch on {:?}", p.property);
-            }
-        }
+        apply_plan::check_only_code(&expected_data, &stage_data)?;
     } else if stage_data != expected_data {
         bail!("Stage GameData differs from expected approved table property patches");
     }
@@ -3271,18 +3266,10 @@ fn execute_import_transaction(
                 .parent()
                 .context("Output VPX missing parent")?,
         )?;
-        let stage_file = tempfile::Builder::new()
-            .prefix(".vpx-editor-import-stage-")
-            .suffix(".vpx")
-            .tempfile_in(&output_parent)?;
-        let stage_path = stage_file.path().to_owned();
-        // Remove empty placeholder so copy_file_noclobber writes cleanly, or copy directly into stage_file.
-        drop(stage_file);
         let stage_dir = tempfile::Builder::new()
             .prefix(".vpx-editor-import-stage-")
             .tempdir_in(&output_parent)?;
         let staged_vpx = stage_dir.path().join("candidate.vpx");
-        let _ = stage_path;
 
         apply_operations_to_stage(base_vpx, &staged_vpx, &changeset.operations)?;
         let output_fp = change_plan::fingerprint(&staged_vpx)?;
@@ -5419,6 +5406,96 @@ require_backup = true
                 .any(|f| f.status == "ambiguous" && f.name.eq_ignore_ascii_case("GI_03"))
         );
         assert!(!dup_plan.unsupported_selections.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn script_import_rejects_unapproved_gamedata_setting_tampering() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let base_build = dir.path().join("base.vpx");
+        build_lighting_fixture_vpx(&base_build)?;
+        let (projects, project_name) = write_test_project(dir.path(), &base_build)?;
+        let roots = ScriptRoots::default();
+        let wc_dir = dir.path().join("wc");
+        create_working_copy_from_vpx(
+            &projects,
+            &project_name,
+            &wc_dir,
+            &base_build,
+            "10.9",
+            None,
+            None,
+            &roots,
+            || Ok(()),
+        )?;
+
+        let editor_vpx = wc_dir.join(EDITOR_COPY_NAME);
+        let mut edited = vpx::read(&editor_vpx)?;
+        edited
+            .set_script("Option Explicit\r\nSub GI_01_Hit():PlaySound \"Hit\":End Sub\r\n".into());
+        edited.gamedata.friction = 0.120;
+        vpx::write(&editor_vpx, &edited)?;
+
+        let selection = select_and_export(
+            &projects,
+            &project_name,
+            &wc_dir,
+            &editor_vpx,
+            &[ImportScope::Script],
+            None,
+            &[],
+            false,
+            "Script only".into(),
+            None,
+            &roots,
+        )?;
+        assert_eq!(selection.selected_count, 1);
+        assert_eq!(selection.excluded_count, 1);
+
+        let out_root = dir.path().join("out");
+        fs::create_dir_all(&out_root)?;
+        let cand_vpx = out_root.join("cand.vpx");
+        apply_import_verified(
+            &projects,
+            &project_name,
+            &wc_dir,
+            &selection.changeset,
+            &selection.import_id,
+            true,
+            600,
+            &out_root,
+            &cand_vpx,
+            None,
+            None,
+            &roots,
+            |_| Ok(()),
+        )?;
+        verify_import(
+            &projects,
+            &project_name,
+            &wc_dir,
+            &selection.changeset,
+            &cand_vpx,
+            None,
+            &roots,
+        )?;
+
+        // Tamper cand.vpx with an unapproved friction change alongside the script edit.
+        let mut tampered = vpx::read(&cand_vpx)?;
+        tampered.gamedata.friction = 0.120;
+        vpx::write(&cand_vpx, &tampered)?;
+        assert!(
+            verify_import(
+                &projects,
+                &project_name,
+                &wc_dir,
+                &selection.changeset,
+                &cand_vpx,
+                None,
+                &roots,
+            )
+            .is_err()
+        );
         Ok(())
     }
 }

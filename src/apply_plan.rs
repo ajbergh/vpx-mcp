@@ -184,7 +184,7 @@ pub(crate) fn snapshot(path: &Path) -> Result<(Vec<u8>, Streams)> {
     Ok((data.context("Missing GameData stream")?, streams))
 }
 
-fn check_only_code(before: &[u8], after: &[u8]) -> Result<()> {
+pub(crate) fn check_only_code(before: &[u8], after: &[u8]) -> Result<()> {
     let a = code_span(before)?;
     let b = code_span(after)?;
     if before[..a.start] != after[..b.start] || before[a.end..] != after[b.end..] {
