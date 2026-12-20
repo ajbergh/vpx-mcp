@@ -1,18 +1,19 @@
 {
   "schema_version": 1,
   "generated_on": "2026-12-19",
-  "tested_source_revision": "17c87492192a4135c5b4f650e40d1eca3c8071b7",
+  "tested_source_revision": "01d7f79c2ed1f45ba49a1f0928c2161105d41d6a",
   "platform": {
     "os": "windows",
     "architecture": "x86_64"
   },
   "mcp": {
     "version": "0.1.0-beta.1",
-    "executable_role": "workspace release executable",
-    "executable_sha256": "4a3a978ee9235584959477baf031f38a5b85a66f89a37faa86f46e52465fe74d",
-    "tool_profile": "full; VPX_TOOL_PROFILES unset",
-    "tool_count": 132,
+    "executable_role": "release executable verified after package extraction",
+    "executable_sha256": "f9d7b0760606ec38e1b72be905b86290d6dd7904f0c32c070b8c6661f37eb127",
+    "tool_profile": "full",
+    "tool_count": 137,
     "tool_names": [
+      "vpx_analyze_compatibility",
       "vpx_analyze_event_handlers",
       "vpx_analyze_lighting",
       "vpx_analyze_physics",
@@ -33,11 +34,14 @@
       "vpx_changeset_validate",
       "vpx_collection_catalog",
       "vpx_compare_assets",
+      "vpx_compare_compatibility_findings",
       "vpx_compare_coverage",
       "vpx_compare_native",
       "vpx_compare_object_fields",
       "vpx_compare_objects",
+      "vpx_compare_player_versions",
       "vpx_compare_screenshots",
+      "vpx_compare_table_compatibility",
       "vpx_compare_tables",
       "vpx_create_table",
       "vpx_find_asset_references",
@@ -66,6 +70,7 @@
       "vpx_inspect_replacement_asset",
       "vpx_list_backups",
       "vpx_list_collections",
+      "vpx_list_compatibility_rules",
       "vpx_list_contents",
       "vpx_list_game_items",
       "vpx_list_images",
@@ -176,7 +181,7 @@
       "player": "Visual Pinball 10.9 Beta 2 build 7328",
       "platform": "windows",
       "profile_selection": "explicit",
-      "static_resolution": "executed on generated 1072 fixture",
+      "static_resolution": "executed on generated 1072 and 1080 fixtures",
       "player_execution": "not_run"
     }
   ],
@@ -197,7 +202,8 @@
       "checks": [
         "generated VPXTool assembly",
         "MCP native and preservation comparison",
-        "repeat assembly"
+        "repeat assembly",
+        "native delta fixtures with Windows 7328 profile"
       ]
     },
     {
@@ -245,8 +251,8 @@
     {
       "check": "cargo test --locked",
       "status": "passed",
-      "passed_tests": 208,
-      "ignored_tests": 3,
+      "passed_tests": 237,
+      "ignored_tests": 8,
       "failed_tests": 0
     },
     {
@@ -261,7 +267,7 @@
     {
       "check": "python -m unittest discover -s tests -p 'test_*.py'",
       "status": "passed",
-      "passed_tests": 12
+      "passed_tests": 13
     },
     {
       "check": "actionlint -color -shellcheck= -pyflakes=",
@@ -270,7 +276,7 @@
     {
       "check": "python tests/smoke.py",
       "status": "passed",
-      "tool_count": 132,
+      "tool_count": 137,
       "generated_layouts": [
         1072,
         1080
@@ -288,6 +294,43 @@
       "check": "Visual Pinball player execution and gameplay",
       "status": "not_run",
       "reason": "Reserved for separately authorized manual validation."
+    },
+    {
+      "check": "cargo audit --deny warnings",
+      "status": "passed"
     }
-  ]
+  ],
+  "native_analysis": {
+    "catalog_sha256": "bbd74b87053a297984c95e9b4432ed5c78368d96ec14d7d6ba34cf45d1f4d303",
+    "registered_checks": 41,
+    "generated_1080_version_delta_ids_matching_go": 19,
+    "example_revisions": {
+      "base": "06347b7324430bd9b81e288359d40afb76abcb0f",
+      "candidate": "37b20ecf81736ba455fe67ad38b0dfea15c7707c"
+    },
+    "generated_comparisons": {
+      "clean": {
+        "existing": 4,
+        "new": 0,
+        "resolved": 0,
+        "unassessed": 0
+      },
+      "overlay": {
+        "existing": 5,
+        "new": 1,
+        "resolved": 1,
+        "unassessed": 0
+      },
+      "dynamic": {
+        "existing": 4,
+        "new": 0,
+        "resolved": 1,
+        "unassessed": 1
+      }
+    },
+    "clean_incomplete_checks": [
+      "community",
+      "legacy-ball"
+    ]
+  }
 }

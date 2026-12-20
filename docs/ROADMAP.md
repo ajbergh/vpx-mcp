@@ -2,7 +2,7 @@
 
 ## Release plan through 1.0
 
-**Current milestone:** GT-01–07 and CI-01–06 are implemented. CI-07 profile comparison and CI-08 source-linked build evidence are partially implemented. CI-14 has a deterministic snapshot-diff contract and GT-15 an initial standalone stdin/stdout command; detector-produced snapshots, revision builds and full headless integration remain open. The compatibility matrix separates player build/platform from saved layout. [Compatibility matrix](COMPATIBILITY_MATRIX.md) · [Compatibility evidence](COMPATIBILITY_EVIDENCE.json) · [Pipeline scope](GITHUB_PIPELINE.md#project-integrity-and-deployment)
+**Current milestone:** GT-01–07 and CI-01–06 are implemented. CI-07 profile comparison and CI-08 source-linked build evidence are partially implemented. The native producer and two-table comparison now feed CI-14. GT-15–19 rehearse pinned builds. Independently trusted publication and general companion PR selection remain open. The compatibility matrix separates player build/platform from saved layout. [Compatibility matrix](COMPATIBILITY_MATRIX.md) · [Compatibility evidence](COMPATIBILITY_EVIDENCE.json) · [Pipeline scope](GITHUB_PIPELINE.md#project-integrity-and-deployment)
 
 Close the outstanding Table Engineering evidence and release gates below before making a 1.0 decision. R26 remains deferred until a supported OS-level isolation boundary and resource/cleanup controls are available and verified; the current local process wrapper is not sufficient to safely execute table code.
 
@@ -77,8 +77,7 @@ snapshots with stable JSON/Markdown output. It requires identical engine,
 catalog and analysis-configuration digests, explicit player profile, and
 check/version set. Coverage loss is represented as unassessed rather than
 resolved. The service does not validate snapshot provenance or execute
-detectors; generation from pinned headless inputs, GT-15–19 integration and
-policy enforcement remain open. Output contains only stable IDs, SHA-256
+detectors. The new producer generates snapshots from pinned inputs. Broader policy enforcement remains open. Output contains only stable IDs, SHA-256
 identities, severities and safe coverage reason codes, not paths or source
 text. Finding IDs should hash check, rule and normalized subject identity,
 excluding severity and changing evidence so detail changes do not masquerade

@@ -1,6 +1,6 @@
 # MCP tool reference
 
-The current working tree registers **134 tools**. The live MCP `tools/list` input schemas define exact nested fields and enum values. See [How-to](HOW_TO.md) for requests and [Capabilities](CAPABILITIES.md) for limits.
+The current working tree registers **137 tools**. The live MCP `tools/list` input schemas define exact nested fields and enum values. See [How-to](HOW_TO.md) for requests and [Capabilities](CAPABILITIES.md) for limits.
 
 Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, `author`, `optimize`, `project` and `cabinet` to filter tool discovery and reject calls to hidden tools. Unset or `full` keeps the complete inventory. The `cabinet` profile exposes static dependency evidence only; `runtime` is not currently supported.
 
@@ -105,6 +105,9 @@ A player `profile` contains `id`, `player_build`, `platform` (`windows`, `linux`
 
 | Tool | Arguments | Purpose |
 | --- | --- | --- |
+| `vpx_list_compatibility_rules` | none | Combined catalog digest, all 41 IDs, versions, prerequisites, domains, severity, transition context, sources and manual actions. |
+| `vpx_analyze_compatibility` | `schema_version, path, profiles, detectors?, domain?, severity?, offset?, limit?` | Version 1. Scan a relative table for 1–8 explicit script profiles. Returns full bounded snapshots, coverage, build assessments, script identities, markers and paginated local evidence with manual plans. [CLI and filtering](HOW_TO.md#scan-compatibility-offline). |
+| `vpx_compare_table_compatibility` | `base_path, candidate` | Candidate is an analysis request. Scans both paths using its settings. Reports per-profile deployment digests, script selection drift and all four finding statuses. |
 | `vpx_compare_player_versions` | `profiles, disabled_rule_ids?` | Compare reviewed catalog evidence for 1–8 explicit player build/platform profiles, independent of saved VPX layout. Reports the catalog SHA-256, issue-reported affected/unaffected points, source-reviewed fix/change points and unknown builds; disabled rules remain visible. Manual prompts only: no detector or player execution. |
 | `vpx_compare_compatibility_findings` | `base, candidate` | Compare normalized finding snapshots under identical player profile, catalog, engine and analysis-configuration digests and stable check/version set. Returns deterministic JSON and Markdown with new, existing, resolved and unassessed findings plus per-check coverage. Resolved requires complete candidate coverage. Output uses stable IDs/reason codes, not paths or source text. Compares caller-supplied data only; no detector execution or evidence verification. Inputs are limited to 1,024 checks and 10,000 findings per snapshot. |
 | `vpx_compare_native` | `original, modified, query?` | Compare two VPX files by exact non-MAC stream hashes, decoded script fingerprints/first differing line and selected stored table settings. Paginated changed stream slots, not stable object identity or a full semantic diff. Read-only. |

@@ -533,3 +533,28 @@ with `vpx_compare_object_fields`. Follow pagination cursors. Stream hash differe
 For restore and interruption handling see [Reviewed writes and recovery](WRITES_AND_RECOVERY.md). If you manually test a trusted table in Visual Pinball, do so separately using a disposable copy and your own permission to execute its script; the MCP server does not launch it.
 
 [Documentation index](README.md) · [Tool reference](TOOL_REFERENCE.md)
+
+## Scan compatibility offline
+
+Point the scanner at an authorized table directory, a player application directory and the resolved preferences directory. The aliases identify the real search roots for that deployment. Missing roots make effective-script checks incomplete. A standalone scan needs no VPXTool. MCP uses the same request with `vpx_analyze_compatibility`.
+
+```powershell
+$env:VPX_TABLES_ROOT = 'C:\Tables'
+$env:VPX_SCRIPT_ROOTS = @{app='C:\VisualPinball'; prefs='C:\PlayerProfile'} | ConvertTo-Json -Compress
+$exe = '.\target\release\vpx-mcp.exe'
+$profile = @{id='desktop'; player_build=7328; platform='windows'; application_root='app'; preferences_root='prefs'}
+$scan = @{schema_version=1; path='New.vpx'; profiles=@($profile); limit=10}
+& $exe --list-compatibility-rules
+$result = $scan | ConvertTo-Json -Depth 8 | & $exe --analyze-compatibility | ConvertFrom-Json
+$result.profiles[0].markdown
+$result.profiles[0].evidence.playtest
+@{base_path='Old.vpx'; candidate=$scan} | ConvertTo-Json -Depth 8 | & $exe --compare-table-compatibility
+```
+
+`--generate-compatibility-snapshot` returns the same envelope. Extract `profiles[i].snapshot` from each revision and pass the pair as `base` and `candidate` to `--compare-compatibility-findings`. Retain both envelopes privately for deployment evidence. The direct pair tool also flags possible simultaneous object renames. A selection change includes its location. Re-scan before using a plan and discard it if the deployment digest changes.
+
+Version 1 accepts 1–8 distinct lowercase profile IDs using letters, digits and hyphens. Use `detectors` for a list of check IDs or `domain` for a catalog domain. Combining them requires every requested ID to belong to the domain. Unrequested checks appear in `excluded_detectors`. The execution engine may still compute shared observations. `severity` filters the evidence page only. Use zero-based `offset` and `limit` from 1 to 40 (default 20). Continue at each profile's `next_offset` until null. The snapshot is independent of pagination. At most 1,024 findings divided evenly across requested profiles are retained. Truncation marks affected checks incomplete.
+
+New scan commands accept one JSON document on stdin (64 KiB worker envelope) and write JSON to stdout. List takes no input. Exit 0 means complete requested coverage, even with findings. Exit 3 returns partial evidence. Exit 2 indicates invalid input or an operational failure. A full scan without a configured community index usually returns 3. Check coverage for every mandatory ID. The existing supplied-snapshot command keeps its own exit codes.
+
+For optional community matching, configure `VPX_COMMUNITY_INDEX` to an absolute regular JSON file (up to 1 MiB) and `VPX_COMMUNITY_SHA256` to its independently trusted lowercase SHA-256. Use `{"schema_version":1,"entries":[{"original":"<sha256>","replacement":"<sha256>"}]}`. Place approved replacements alongside the index as `<replacement>.vbs` (up to 8 MiB). Only a unique original and verified replacement produce a match. Missing, stale, linked or ambiguous inputs leave coverage incomplete. No replacements are installed. Keep paths, names, reports and scripts private.
