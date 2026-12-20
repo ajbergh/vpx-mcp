@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ajbergh/vpx-mcp/schemas/build-receipt-v2.schema.json",
+  "title": "VPX MCP canonical build receipt",
+  "description": "Local content evidence from the Rust VPX MCP build producer. It is not a signature or authorization.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "producer", "evidence", "evidence_sha256"],
+  "properties": {
+    "schema_version": { "const": 2 },
+    "producer": { "const": "vpx-mcp" },
+    "evidence": { "$ref": "#/$defs/evidence" },
+    "evidence_sha256": { "$ref": "#/$defs/sha256" }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "fingerprint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "sha256", "bytes"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "bytes": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "directory_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file_count", "total_bytes", "sha256"],
+      "properties": {
+        "file_count": { "type": "integer", "minimum": 1 },
+        "total_bytes": { "type": "integer", "minimum": 0 },
+        "sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "tool_identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["vpxtool_version", "vpxtool", "vpx_mcp_version", "vpx_mcp"],
+      "properties": {
+        "vpxtool_version": { "type": "string", "minLength": 1 },
+        "vpxtool": { "$ref": "#/$defs/fingerprint" },
+        "vpx_mcp_version": { "type": "string", "minLength": 1 },
+        "vpx_mcp": { "$ref": "#/$defs/fingerprint" }
+      }
+    },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "native_vpx_format",
+        "native_gamedata_parsed",
+        "native_mac_verified",
+        "vpxtool_verified_output_sha256"
+      ],
+      "properties": {
+        "native_vpx_format": { "type": "integer", "minimum": 1 },
+        "native_gamedata_parsed": { "const": true },
+        "native_mac_verified": { "const": true },
+        "vpxtool_verified_output_sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_name",
+        "project_version",
+        "vpx_target",
+        "git_revision",
+        "manifest_sha256",
+        "source",
+        "embedded_script_sha256",
+        "output_path",
+        "output",
+        "toolchain",
+        "verification",
+        "runtime_tested"
+      ],
+      "properties": {
+        "project_name": { "type": "string", "minLength": 1 },
+        "project_version": { "type": "string", "minLength": 1 },
+        "vpx_target": { "type": "string", "minLength": 1 },
+        "git_revision": {
+          "oneOf": [
+            { "$ref": "#/$defs/sha256" },
+            { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+            { "type": "null" }
+          ]
+        },
+        "manifest_sha256": { "$ref": "#/$defs/sha256" },
+        "source": { "$ref": "#/$defs/directory_summary" },
+        "embedded_script_sha256": { "$ref": "#/$defs/sha256" },
+        "output_path": { "type": "string", "minLength": 1 },
+        "output": { "$ref": "#/$defs/fingerprint" },
+        "toolchain": { "$ref": "#/$defs/tool_identity" },
+        "verification": { "$ref": "#/$defs/verification" },
+        "runtime_tested": { "const": false }
+      }
+    }
+  }
+}

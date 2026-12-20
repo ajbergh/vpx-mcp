@@ -66,6 +66,7 @@ mod structured_audit;
 mod table_create;
 mod table_plan;
 mod table_reference;
+mod table_review;
 mod timer_audit;
 mod tool_profiles;
 mod transaction;
@@ -108,6 +109,13 @@ async fn main() -> Result<()> {
                 std::process::exit(2);
             }
             let exit_code = compatibility_finding_diff::cli();
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--table-review" {
+            let exit_code = table_review::cli(args.collect()).await;
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }

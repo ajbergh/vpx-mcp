@@ -13,14 +13,14 @@ use crate::{
     project::{
         self, ProjectArtifactReport, ProjectCheckReport, ProjectInfo, ProjectList, ProjectWorkspace,
     },
-    project_provenance::{self, BuildEvidence, StructuralVerification, ToolIdentity},
+    project_provenance::{StructuralVerification, ToolIdentity},
     property_plan, reference_edit,
     references::{ReferencePage, ReferenceQuery, UnifiedPage, UnifiedQuery},
     script_analysis::{Dependency, Event, Page, Procedure, ScanQuery},
     script_sources::{PreviousScripts, Profile, ScriptReport, ScriptRoots},
     semantic_diff, source_write,
     structured_audit::{AuditPage, AuditQuery},
-    table_create, table_plan, table_reference,
+    table_create, table_plan, table_reference, table_review,
     tool_profiles::ToolProfiles,
     transaction, typed_property,
     worker::{NativeOp, Worker},
@@ -1142,9 +1142,8 @@ impl VpxServer {
         let version = self.vpxtool_version().await.ok();
         tokio::task::spawn_blocking(move || {
             let _slot = slot;
-            let toolchain =
-                version.and_then(|version| ToolIdentity::capture(&executable, version).ok());
-            ProjectWorkspace::from_env(&table_root)?.check(&req.path, toolchain.as_ref())
+            let projects = ProjectWorkspace::from_env(&table_root)?;
+            table_review::check_project(&projects, &req.path, &executable, version, None)
         })
         .await
         .map_err(|e| internal(e.into()))?
@@ -1354,121 +1353,31 @@ impl VpxServer {
         Parameters(req): Parameters<ProjectAssembleRequest>,
         context: RequestContext<RoleServer>,
     ) -> Result<Json<ProjectArtifactReport>, ErrorData> {
-        let slot = self.project_slot()?;
+        let _slot = self.project_slot()?;
         let toolchain = self.project_write_tool().await?;
-        let version = toolchain.vpxtool_version.clone();
         let project_workspace = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
-        let (layout, manifest, manifest_sha256) =
-            project_workspace.snapshot(&req.project).map_err(invalid)?;
-        if manifest.toolchain.vpxtool != version {
-            return Err(invalid(anyhow::anyhow!(
-                "Project manifest VPXTool pin differs from the configured tool"
-            )));
-        }
-        project::require_absent(&layout.build_output, "Project build destination")
-            .map_err(invalid)?;
-        project::require_absent(&project_provenance::receipt_path(&layout), "Build receipt")
-            .map_err(invalid)?;
-        let input_path =
-            project_relative_path(&layout, &layout.source_directory).map_err(internal)?;
-        let output_path = project_relative_path(&layout, &layout.build_output).map_err(internal)?;
-        let staging = tempfile::Builder::new()
-            .prefix(".vpx-project-assemble-")
-            .tempdir_in(&layout.root)
-            .map_err(|error| internal(error.into()))?;
-        let candidate = staging.path().join("candidate.vpx");
-        let staged_source = staging.path().join("source");
-        let executable = self.backend.executable().to_path_buf();
-        let (source_summary, git_revision, staging, slot) = tokio::task::spawn_blocking({
-            let source = layout.source_directory.clone();
-            let staged_source = staged_source.clone();
-            let root = layout.root.clone();
-            move || -> Result<_> {
-                let git_revision = project_provenance::git_revision(&root);
-                let source_summary = project::stage_source(&source, &staged_source)?;
-                Ok((source_summary, git_revision, staging, slot))
-            }
-        })
-        .await
-        .map_err(|error| internal(error.into()))?
-        .map_err(invalid)?;
-        let (output, verification) = tokio::select! {
-            result = async {
-                let command = self.backend.run(
-                    Operation::Assemble,
-                    &[staged_source.clone(), candidate.clone()],
-                ).await?;
-                require_project_command_success(&command, "assemble")?;
-                let output = change_plan::fingerprint(&candidate)?;
-                let verification = self.backend.run(Operation::Verify, std::slice::from_ref(&candidate)).await?;
-                require_project_command_success(&verification, "verify")?;
-                Ok::<_, anyhow::Error>((output, verification))
-            } => result.map_err(internal)?,
-            _ = context.ct.cancelled() => {
-                return Err(internal(anyhow::anyhow!("Project assembly cancelled before publication")));
-            }
-        };
-        let (project_path, format, output) = tokio::task::spawn_blocking({
-            let candidate = candidate.clone();
-            let output_path = output_path.clone();
-            let version = version.clone();
-            move || -> Result<_> {
-                let _staging = staging;
-                let verification =
-                    StructuralVerification::verify(&candidate, &verification.stdout, &output)?;
-                if project::directory_summary(&staged_source)? != source_summary {
-                    bail!("Staged source changed during assembly");
-                }
-                let format = verification.native_vpx_format;
-                let project_path = layout.relative_path.clone();
-                let evidence = BuildEvidence {
-                    project_name: manifest.project.name,
-                    project_version: manifest.project.version,
-                    git_revision,
-                    manifest_sha256,
-                    source: source_summary,
-                    output_path,
-                    output: output.clone(),
-                    toolchain: toolchain.clone(),
-                    verification,
-                    runtime_tested: false,
-                };
-                let prepared = project_workspace.prepare_build(&layout, &candidate, evidence)?;
-                let _slot = slot;
-                prepared.publish(|| {
-                    if ToolIdentity::capture(&executable, version)? != toolchain {
-                        bail!("Toolchain changed during assembly");
-                    }
-                    if context.ct.is_cancelled() {
+        let (_, manifest, _) = project_workspace.snapshot(&req.project).map_err(invalid)?;
+        let target = manifest.toolchain.vpx_target;
+        let backend = self.backend.clone();
+        let cancellation = context.ct.clone();
+        tokio::select! {
+            result = table_review::assemble_project(
+                &project_workspace,
+                &req.project,
+                &backend,
+                &toolchain,
+                &target,
+                move || {
+                    if cancellation.is_cancelled() {
                         bail!("Project assembly cancelled before publication");
                     }
                     Ok(())
-                })?;
-                Ok((project_path, format, output))
+                },
+            ) => result.map(Json).map_err(internal),
+            _ = context.ct.cancelled() => {
+                Err(internal(anyhow::anyhow!("Project assembly cancelled before publication")))
             }
-        })
-        .await
-        .map_err(|error| internal(error.into()))?
-        .map_err(internal)?;
-        let provenance_path = PathBuf::from(&output_path)
-            .with_file_name("provenance.json")
-            .to_string_lossy()
-            .replace('\\', "/");
-        Ok(Json(ProjectArtifactReport {
-            schema_version: 1,
-            operation: "assemble".into(),
-            project_path,
-            input_path,
-            output_path,
-            vpxtool_version: version,
-            file_count: 1,
-            total_bytes: output.bytes,
-            sha256: output.sha256,
-            verification: format!(
-                "Build receipt published; VPXTool and native checks verified format {format}"
-            ),
-            provenance_path,
-        }))
+        }
     }
 
     #[tool(

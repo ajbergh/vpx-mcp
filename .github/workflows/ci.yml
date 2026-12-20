@@ -70,6 +70,10 @@ jobs:
           python tests/project_pipeline_smoke.py --server target/release/vpx-mcp.exe
           --vpxtool $env:VPXTOOL_PATH --template .fixtures/vpx-table-template
           --example .fixtures/vpx-example-table
+      - name: Rehearse the headless table review
+        run: >-
+          python tests/table_review_smoke.py --server target/release/vpx-mcp.exe
+          --vpxtool $env:VPXTOOL_PATH --example .fixtures/vpx-example-table
       - name: Compare independently assembled example revisions
         run: >-
           python tests/compatibility_pipeline.py --server target/release/vpx-mcp.exe

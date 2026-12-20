@@ -1,0 +1,1498 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Headless table review report",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "policy_outcome": {
+      "enum": [
+        "review_ready",
+        "review_required",
+        "scope_drift",
+        "incomplete_evidence"
+      ]
+    },
+    "exit_code": {
+      "enum": [
+        0,
+        1,
+        3
+      ]
+    },
+    "target": {
+      "type": "string",
+      "minLength": 1
+    },
+    "profile": {
+      "$ref": "#/$defs/TargetProfile"
+    },
+    "base": {
+      "$ref": "#/$defs/BuildIdentity"
+    },
+    "candidate": {
+      "$ref": "#/$defs/BuildIdentity"
+    },
+    "coverage_pages": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Report"
+      }
+    },
+    "object_fields": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ObjectFieldReview"
+      }
+    },
+    "dependencies": {
+      "$ref": "#/$defs/DependencyReview"
+    },
+    "effective_scripts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/EffectiveScriptIdentity"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "compatibility": {
+      "$ref": "#/$defs/Report2"
+    },
+    "setting_changes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SettingChange"
+      }
+    },
+    "expected_scope": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "scope_drift": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "unknowns": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "evidence_truncated": {
+      "type": "boolean"
+    },
+    "markdown": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "policy_outcome",
+    "exit_code",
+    "target",
+    "profile",
+    "base",
+    "candidate",
+    "coverage_pages",
+    "object_fields",
+    "dependencies",
+    "effective_scripts",
+    "compatibility",
+    "setting_changes",
+    "expected_scope",
+    "scope_drift",
+    "unknowns",
+    "evidence_truncated",
+    "markdown"
+  ],
+  "$defs": {
+    "TargetProfile": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "player_build": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1
+        },
+        "platform": {
+          "$ref": "#/$defs/Platform"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "player_build",
+        "platform"
+      ]
+    },
+    "Platform": {
+      "type": "string",
+      "enum": [
+        "windows",
+        "linux",
+        "macos"
+      ]
+    },
+    "BuildIdentity": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "revision": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target": {
+          "type": "string"
+        },
+        "manifest_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "source_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "embedded_script_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "vpxtool_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "engine_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "output_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "receipt_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "project",
+        "target",
+        "manifest_sha256",
+        "source_sha256",
+        "embedded_script_sha256",
+        "vpxtool_sha256",
+        "engine_sha256",
+        "output_sha256",
+        "receipt_sha256"
+      ],
+      "additionalProperties": false
+    },
+    "Report": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "original": {
+          "$ref": "#/$defs/Fingerprint"
+        },
+        "modified": {
+          "$ref": "#/$defs/Fingerprint"
+        },
+        "start_index": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "exact_file_match": {
+          "type": "boolean"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "native_streams": {
+          "$ref": "#/$defs/Comparison"
+        },
+        "named_objects": {
+          "$ref": "#/$defs/Page"
+        },
+        "named_assets": {
+          "$ref": "#/$defs/Page"
+        },
+        "selected_object_fields": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Comparison2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "covered_areas": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageArea"
+          }
+        },
+        "uncovered_areas": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "original",
+        "modified",
+        "start_index",
+        "limit",
+        "exact_file_match",
+        "outcome",
+        "native_streams",
+        "named_objects",
+        "named_assets",
+        "covered_areas",
+        "uncovered_areas"
+      ],
+      "additionalProperties": false
+    },
+    "Fingerprint": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "schema_version",
+        "sha256",
+        "bytes"
+      ],
+      "additionalProperties": false
+    },
+    "Comparison": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "comparison_mode": {
+          "type": "string"
+        },
+        "original": {
+          "$ref": "#/$defs/Fingerprint"
+        },
+        "modified": {
+          "$ref": "#/$defs/Fingerprint"
+        },
+        "exact_file_match": {
+          "type": "boolean"
+        },
+        "original_version": {
+          "type": "string"
+        },
+        "modified_version": {
+          "type": "string"
+        },
+        "script": {
+          "$ref": "#/$defs/ScriptComparison"
+        },
+        "setting_changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FieldChange"
+          }
+        },
+        "settings_may_be_truncated": {
+          "type": "boolean"
+        },
+        "total_changed_streams": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "added_streams": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "removed_streams": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "modified_streams": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "unchanged_streams": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StreamChange"
+          }
+        },
+        "next_index": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "schema_version",
+        "comparison_mode",
+        "original",
+        "modified",
+        "exact_file_match",
+        "original_version",
+        "modified_version",
+        "script",
+        "setting_changes",
+        "settings_may_be_truncated",
+        "total_changed_streams",
+        "added_streams",
+        "removed_streams",
+        "modified_streams",
+        "unchanged_streams",
+        "changes"
+      ],
+      "additionalProperties": false
+    },
+    "ScriptComparison": {
+      "type": "object",
+      "properties": {
+        "changed": {
+          "type": "boolean"
+        },
+        "original_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "modified_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "original_bytes": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "modified_bytes": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "original_lines": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "modified_lines": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "first_differing_line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "changed",
+        "original_sha256",
+        "modified_sha256",
+        "original_bytes",
+        "modified_bytes",
+        "original_lines",
+        "modified_lines"
+      ],
+      "additionalProperties": false
+    },
+    "FieldChange": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "before": true,
+        "after": true
+      },
+      "required": [
+        "field",
+        "before",
+        "after"
+      ],
+      "additionalProperties": false
+    },
+    "StreamChange": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "path": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "change": {
+          "type": "string"
+        },
+        "before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StreamFingerprint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StreamFingerprint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path_truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "index",
+        "path",
+        "kind",
+        "change",
+        "path_truncated"
+      ],
+      "additionalProperties": false
+    },
+    "StreamFingerprint": {
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "bytes",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "Page": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "comparison_mode": {
+          "type": "string"
+        },
+        "original": {
+          "$ref": "#/$defs/Fingerprint"
+        },
+        "modified": {
+          "$ref": "#/$defs/Fingerprint"
+        },
+        "counts": {
+          "$ref": "#/$defs/Counts"
+        },
+        "matching_rows": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Row"
+          }
+        },
+        "next_index": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "schema_version",
+        "comparison_mode",
+        "original",
+        "modified",
+        "counts",
+        "matching_rows",
+        "rows"
+      ],
+      "additionalProperties": false
+    },
+    "Counts": {
+      "type": "object",
+      "properties": {
+        "added": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "removed": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "modified": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "moved_only": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "unchanged": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "ambiguous": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "added",
+        "removed",
+        "modified",
+        "moved_only",
+        "unchanged",
+        "ambiguous"
+      ],
+      "additionalProperties": false
+    },
+    "Row": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        },
+        "status": {
+          "type": "string"
+        },
+        "match_name": {
+          "type": "string"
+        },
+        "match_name_truncated": {
+          "type": "boolean"
+        },
+        "before_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "after_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Slot"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Slot"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slot_changed": {
+          "type": "boolean"
+        },
+        "type_changed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "index",
+        "kind",
+        "status",
+        "match_name",
+        "match_name_truncated",
+        "before_count",
+        "after_count",
+        "slot_changed",
+        "type_changed"
+      ],
+      "additionalProperties": false
+    },
+    "Kind": {
+      "type": "string",
+      "enum": [
+        "object",
+        "image",
+        "sound"
+      ]
+    },
+    "Slot": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "item_type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stream": {
+          "$ref": "#/$defs/StreamFingerprint"
+        },
+        "name_truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "index",
+        "name",
+        "stream",
+        "name_truncated"
+      ],
+      "additionalProperties": false
+    },
+    "Comparison2": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "original": {
+          "$ref": "#/$defs/Fingerprint"
+        },
+        "modified": {
+          "$ref": "#/$defs/Fingerprint"
+        },
+        "before": {
+          "$ref": "#/$defs/Side"
+        },
+        "after": {
+          "$ref": "#/$defs/Side"
+        },
+        "raw_stream_changed": {
+          "type": "boolean"
+        },
+        "same_type": {
+          "type": "boolean"
+        },
+        "selected_fields_compared": {
+          "type": "boolean"
+        },
+        "total_changed_fields": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "domain_summaries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DomainSummary"
+          }
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Change"
+          }
+        },
+        "next_index": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "coverage": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "original",
+        "modified",
+        "before",
+        "after",
+        "raw_stream_changed",
+        "same_type",
+        "selected_fields_compared",
+        "total_changed_fields",
+        "domain_summaries",
+        "changes",
+        "coverage"
+      ],
+      "additionalProperties": false
+    },
+    "Side": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "item_type": {
+          "type": "string"
+        },
+        "stream_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "stream_bytes": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "properties_supported": {
+          "type": "boolean"
+        },
+        "properties_truncated": {
+          "type": "boolean"
+        },
+        "editor_locked": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "index",
+        "name",
+        "item_type",
+        "stream_sha256",
+        "stream_bytes",
+        "properties_supported",
+        "properties_truncated"
+      ],
+      "additionalProperties": false
+    },
+    "DomainSummary": {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "type": "string"
+        },
+        "changed_fields": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "field_paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "field_paths_truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "domain",
+        "changed_fields",
+        "field_paths",
+        "field_paths_truncated"
+      ],
+      "additionalProperties": false
+    },
+    "Change": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "field": {
+          "type": "string"
+        },
+        "before": true,
+        "after": true
+      },
+      "required": [
+        "index",
+        "field"
+      ],
+      "additionalProperties": false
+    },
+    "CoverageArea": {
+      "type": "object",
+      "properties": {
+        "area": {
+          "type": "string"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "findings": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "area",
+        "complete",
+        "findings",
+        "note"
+      ],
+      "additionalProperties": false
+    },
+    "ObjectFieldReview": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "total_changed_fields": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Change"
+          }
+        },
+        "next_index": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "coverage": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "status",
+        "total_changed_fields",
+        "changes",
+        "coverage"
+      ],
+      "additionalProperties": false
+    },
+    "DependencyReview": {
+      "type": "object",
+      "properties": {
+        "base_total": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "candidate_total": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DependencyDelta"
+          }
+        },
+        "base_truncated": {
+          "type": "boolean"
+        },
+        "candidate_truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "base_total",
+        "candidate_total",
+        "changes",
+        "base_truncated",
+        "candidate_truncated"
+      ],
+      "additionalProperties": false
+    },
+    "DependencyDelta": {
+      "type": "object",
+      "properties": {
+        "identity": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "base": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnifiedEdge"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "candidate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnifiedEdge"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "identity",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "UnifiedEdge": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "evidence": {
+          "$ref": "#/$defs/Evidence"
+        },
+        "source_kind": {
+          "type": "string"
+        },
+        "source_index": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "source_name": {
+          "type": "string"
+        },
+        "source_line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "relation": {
+          "type": "string"
+        },
+        "detail": {
+          "description": "Event suffix, member name or recognized API category, when applicable.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_kind": {
+          "$ref": "#/$defs/UnifiedKind"
+        },
+        "target_name": {
+          "type": "string"
+        },
+        "resolution": {
+          "$ref": "#/$defs/UnifiedResolution"
+        },
+        "candidate_count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "matched_owner_kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "index",
+        "evidence",
+        "source_kind",
+        "source_name",
+        "relation",
+        "target_kind",
+        "target_name",
+        "resolution",
+        "truncated"
+      ],
+      "additionalProperties": false
+    },
+    "Evidence": {
+      "type": "string",
+      "enum": [
+        "stored",
+        "lexical"
+      ]
+    },
+    "UnifiedKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "image",
+            "material",
+            "physics_material",
+            "part_group",
+            "game_item",
+            "sound",
+            "external_component",
+            "external_file",
+            "dof_event"
+          ]
+        },
+        {
+          "description": "Table, collection or game item candidate (see matched_owner_kind).",
+          "type": "string",
+          "const": "script_owner"
+        }
+      ]
+    },
+    "UnifiedResolution": {
+      "type": "string",
+      "enum": [
+        "unique",
+        "ambiguous",
+        "not_found_in_catalog",
+        "catalog_unavailable",
+        "external_not_checked"
+      ]
+    },
+    "EffectiveScriptIdentity": {
+      "type": "object",
+      "properties": {
+        "selected_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "embedded_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "origin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "search_policy_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "inventory_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "coverage_complete": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "search_policy_sha256",
+        "inventory_sha256",
+        "coverage_complete"
+      ],
+      "additionalProperties": false
+    },
+    "Report2": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "base_source_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "candidate_source_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "context": {
+          "$ref": "#/$defs/AnalysisContext"
+        },
+        "counts": {
+          "$ref": "#/$defs/FindingCounts"
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CheckComparison"
+          }
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FindingChange"
+          }
+        },
+        "comparison_only": {
+          "type": "boolean"
+        },
+        "markdown": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "base_source_sha256",
+        "candidate_source_sha256",
+        "context",
+        "counts",
+        "checks",
+        "findings",
+        "comparison_only",
+        "markdown"
+      ],
+      "additionalProperties": false
+    },
+    "AnalysisContext": {
+      "type": "object",
+      "properties": {
+        "engine_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "catalog_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "analysis_config_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "profile_id": {
+          "type": "string"
+        },
+        "player_build": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "platform": {
+          "$ref": "#/$defs/Platform"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "engine_sha256",
+        "catalog_sha256",
+        "analysis_config_sha256",
+        "profile_id",
+        "player_build",
+        "platform"
+      ]
+    },
+    "FindingCounts": {
+      "type": "object",
+      "properties": {
+        "new": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "existing": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "resolved": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "unassessed": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "new",
+        "existing",
+        "resolved",
+        "unassessed"
+      ],
+      "additionalProperties": false
+    },
+    "CheckComparison": {
+      "type": "object",
+      "properties": {
+        "check_id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "base_status": {
+          "$ref": "#/$defs/CoverageStatus"
+        },
+        "candidate_status": {
+          "$ref": "#/$defs/CoverageStatus"
+        },
+        "base_reason_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "candidate_reason_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "base_findings": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "candidate_findings": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "check_id",
+        "version",
+        "base_status",
+        "candidate_status",
+        "base_findings",
+        "candidate_findings"
+      ],
+      "additionalProperties": false
+    },
+    "CoverageStatus": {
+      "type": "string",
+      "enum": [
+        "complete",
+        "incomplete",
+        "unsupported",
+        "skipped",
+        "error"
+      ]
+    },
+    "FindingChange": {
+      "type": "object",
+      "properties": {
+        "check_id": {
+          "type": "string"
+        },
+        "rule_id": {
+          "type": "string"
+        },
+        "finding_id": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/FindingStatus"
+        },
+        "base_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "candidate_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "check_id",
+        "rule_id",
+        "finding_id",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "FindingStatus": {
+      "type": "string",
+      "enum": [
+        "new",
+        "existing",
+        "resolved",
+        "unassessed"
+      ]
+    },
+    "Severity": {
+      "type": "string",
+      "enum": [
+        "info",
+        "suggestion",
+        "warning",
+        "error",
+        "unknown"
+      ]
+    },
+    "SettingChange": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "before": true,
+        "after": true,
+        "percent_change": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "zero_baseline": {
+          "type": "boolean"
+        },
+        "classification": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "before",
+        "after",
+        "zero_baseline",
+        "classification"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$id": "https://github.com/ajbergh/vpx-mcp/schemas/table-review-v1.schema.json",
+  "description": "Canonical comparison of two receipt-verified project builds. Static evidence only; not gameplay certification.",
+  "additionalProperties": false
+}

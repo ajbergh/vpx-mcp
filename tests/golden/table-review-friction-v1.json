@@ -1,0 +1,14 @@
+{
+  "case": "generated-physics-setting",
+  "before": 0.07500000298023224,
+  "after": 0.11999999731779099,
+  "percent_change": 59.99999006589293,
+  "markdown_change": "+60%",
+  "new_compatibility_findings": 0,
+  "zero_baseline": {
+    "before": 0.0,
+    "after": 0.12,
+    "percent_change": null,
+    "classification": "zero_baseline"
+  }
+}

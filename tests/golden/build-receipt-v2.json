@@ -1,0 +1,45 @@
+{
+  "schema_version": 2,
+  "producer": "vpx-mcp",
+  "evidence": {
+    "project_name": "Generated fixture",
+    "project_version": "1",
+    "vpx_target": "10.9",
+    "git_revision": null,
+    "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "source": {
+      "file_count": 1,
+      "total_bytes": 1,
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "embedded_script_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "output_path": "build/Generated.vpx",
+    "output": {
+      "schema_version": 1,
+      "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "bytes": 1
+    },
+    "toolchain": {
+      "vpxtool_version": "0.40.6",
+      "vpxtool": {
+        "schema_version": 1,
+        "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "bytes": 1
+      },
+      "vpx_mcp_version": "0.1.0",
+      "vpx_mcp": {
+        "schema_version": 1,
+        "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "bytes": 1
+      }
+    },
+    "verification": {
+      "native_vpx_format": 1072,
+      "native_gamedata_parsed": true,
+      "native_mac_verified": true,
+      "vpxtool_verified_output_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    },
+    "runtime_tested": false
+  },
+  "evidence_sha256": "0ed7a89fec522d65368ae76d1513822b4f07378ff633825913ad71364fc0c563"
+}

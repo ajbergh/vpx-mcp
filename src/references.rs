@@ -584,7 +584,7 @@ pub struct UnifiedQuery {
     pub limit: Option<usize>,
 }
 
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct UnifiedEdge {
     pub index: usize,
     pub evidence: Evidence,

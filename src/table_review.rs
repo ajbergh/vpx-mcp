@@ -1,0 +1,1547 @@
+//! Shared project build and headless table-review orchestration.
+use crate::{
+    backend::{Backend, Operation},
+    change_plan, compatibility, compatibility_finding_diff, coverage_diff, field_diff, named_diff,
+    project::{self, ProjectArtifactReport, ProjectCheckReport, ProjectWorkspace},
+    project_provenance::{self, BuildEvidence, StructuralVerification, ToolIdentity},
+    references,
+};
+use anyhow::{Context, Result, bail};
+use rmcp::schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+};
+
+const PAGE_SIZE: usize = 100;
+const MAX_REVIEW_PAGES: usize = 100;
+
+pub async fn assemble_project(
+    projects: &ProjectWorkspace,
+    project_path: &str,
+    backend: &Backend,
+    toolchain: &ToolIdentity,
+    target: &str,
+    before_publish: impl FnOnce() -> Result<()> + Send + 'static,
+) -> Result<ProjectArtifactReport> {
+    if toolchain.vpxtool_version != project::VPXTOOL_PINNED_VERSION {
+        bail!(
+            "Project assembly requires VPXTool {}; found {}",
+            project::VPXTOOL_PINNED_VERSION,
+            toolchain.vpxtool_version
+        );
+    }
+    let (layout, manifest, manifest_sha256) = projects.snapshot(project_path)?;
+    if manifest.toolchain.vpxtool != toolchain.vpxtool_version {
+        bail!("Project manifest VPXTool pin differs from the configured tool");
+    }
+    if manifest.toolchain.vpx_target != target {
+        bail!("Project target differs from the explicitly requested target");
+    }
+    project::require_absent(&layout.build_output, "Project build destination")?;
+    project::require_absent(&project_provenance::receipt_path(&layout), "Build receipt")?;
+    let input_path = relative_path(&layout, &layout.source_directory)?;
+    let output_path = relative_path(&layout, &layout.build_output)?;
+    let staging = tempfile::Builder::new()
+        .prefix(".vpx-project-assemble-")
+        .tempdir_in(&layout.root)?;
+    let candidate = staging.path().join("candidate.vpx");
+    let staged_source = staging.path().join("source");
+    let staged_for_copy = staged_source.clone();
+    let source = layout.source_directory.clone();
+    let root = layout.root.clone();
+    let (source_summary, git_revision) = tokio::task::spawn_blocking(move || {
+        let git_revision = project_provenance::git_revision(&root);
+        let source_summary = project::stage_source(&source, &staged_for_copy)?;
+        Ok::<_, anyhow::Error>((source_summary, git_revision))
+    })
+    .await??;
+    let assembled = backend
+        .run(
+            Operation::Assemble,
+            &[staged_source.clone(), candidate.clone()],
+        )
+        .await?;
+    require_command_success(&assembled, "assemble")?;
+    let output = change_plan::fingerprint(&candidate)?;
+    let verification = backend
+        .run(Operation::Verify, std::slice::from_ref(&candidate))
+        .await?;
+    require_command_success(&verification, "verify")?;
+    let executable = backend.executable().to_owned();
+    let expected_toolchain = toolchain.clone();
+    let workspace = projects.clone();
+    let candidate_path = candidate.clone();
+    let staged_source_path = staged_source.clone();
+    let output_path_owned = output_path.clone();
+    let target_owned = target.to_owned();
+    let (format, output) = tokio::task::spawn_blocking(move || {
+        let verification =
+            StructuralVerification::verify(&candidate_path, &verification.stdout, &output)?;
+        if project::directory_summary(&staged_source_path)? != source_summary {
+            bail!("Staged source changed during assembly");
+        }
+        let script = change_plan::fingerprint(&staged_source_path.join("script.vbs"))?;
+        let format = verification.native_vpx_format;
+        let evidence = BuildEvidence {
+            project_name: manifest.project.name,
+            project_version: manifest.project.version,
+            vpx_target: target_owned,
+            git_revision,
+            manifest_sha256,
+            source: source_summary,
+            embedded_script_sha256: script.sha256,
+            output_path: output_path_owned,
+            output: output.clone(),
+            toolchain: expected_toolchain.clone(),
+            verification,
+            runtime_tested: false,
+        };
+        let prepared = workspace.prepare_build(&layout, &candidate_path, evidence)?;
+        prepared.publish(|| {
+            if ToolIdentity::capture(&executable, expected_toolchain.vpxtool_version.clone())?
+                != expected_toolchain
+            {
+                bail!("Toolchain changed during assembly");
+            }
+            before_publish()
+        })?;
+        Ok::<_, anyhow::Error>((format, output))
+    })
+    .await??;
+    let provenance_path = PathBuf::from(&output_path)
+        .with_file_name("provenance.json")
+        .to_string_lossy()
+        .replace('\\', "/");
+    Ok(ProjectArtifactReport {
+        schema_version: 1,
+        operation: "assemble".into(),
+        project_path: project_path.into(),
+        input_path,
+        output_path,
+        vpxtool_version: toolchain.vpxtool_version.clone(),
+        file_count: 1,
+        total_bytes: output.bytes,
+        sha256: output.sha256,
+        verification: format!(
+            "Canonical receipt published; VPXTool and native checks verified format {format}"
+        ),
+        provenance_path,
+    })
+}
+
+pub fn check_project(
+    projects: &ProjectWorkspace,
+    project_path: &str,
+    executable: &Path,
+    vpxtool_version: Option<String>,
+    target: Option<&str>,
+) -> Result<ProjectCheckReport> {
+    let (_, manifest, _) = projects.snapshot(project_path)?;
+    if target.is_some_and(|target| manifest.toolchain.vpx_target != target) {
+        bail!("Project target differs from the explicitly requested target");
+    }
+    let toolchain = vpxtool_version
+        .map(|version| ToolIdentity::capture(executable, version))
+        .transpose()?;
+    projects.check(project_path, toolchain.as_ref())
+}
+
+fn relative_path(layout: &project::ProjectLayout, path: &Path) -> Result<String> {
+    path.strip_prefix(&layout.root)
+        .context("Project output escaped its workspace")
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+}
+
+fn require_command_success(report: &crate::backend::CommandReport, operation: &str) -> Result<()> {
+    if !report.exit_success || report.truncated {
+        bail!(
+            "VPXTool {operation} failed or returned truncated output (exit code {:?})",
+            report.exit_code
+        );
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetProfile {
+    pub id: String,
+    pub player_build: u32,
+    pub platform: crate::script_sources::Platform,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct BuildIdentity {
+    pub project: String,
+    pub revision: Option<String>,
+    pub target: String,
+    pub manifest_sha256: String,
+    pub source_sha256: String,
+    pub embedded_script_sha256: String,
+    pub vpxtool_sha256: String,
+    pub engine_sha256: String,
+    pub output_sha256: String,
+    pub receipt_sha256: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SettingChange {
+    pub field: String,
+    pub before: Value,
+    pub after: Value,
+    pub percent_change: Option<f64>,
+    pub zero_baseline: bool,
+    pub classification: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ObjectFieldReview {
+    pub name: String,
+    pub status: String,
+    pub total_changed_fields: usize,
+    pub changes: Vec<crate::field_diff::Change>,
+    pub next_index: Option<usize>,
+    pub coverage: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DependencyDelta {
+    pub identity: String,
+    pub status: String,
+    pub base: Option<references::UnifiedEdge>,
+    pub candidate: Option<references::UnifiedEdge>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DependencyReview {
+    pub base_total: usize,
+    pub candidate_total: usize,
+    pub changes: Vec<DependencyDelta>,
+    pub base_truncated: bool,
+    pub candidate_truncated: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct EffectiveScriptIdentity {
+    pub selected_sha256: Option<String>,
+    pub embedded_sha256: Option<String>,
+    pub origin: Option<String>,
+    pub search_policy_sha256: String,
+    pub inventory_sha256: String,
+    pub coverage_complete: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct TableReviewReport {
+    pub schema_version: u32,
+    pub policy_outcome: String,
+    pub exit_code: u8,
+    pub target: String,
+    pub profile: TargetProfile,
+    pub base: BuildIdentity,
+    pub candidate: BuildIdentity,
+    pub coverage_pages: Vec<coverage_diff::Report>,
+    pub object_fields: Vec<ObjectFieldReview>,
+    pub dependencies: DependencyReview,
+    pub effective_scripts: [EffectiveScriptIdentity; 2],
+    pub compatibility: compatibility_finding_diff::Report,
+    pub setting_changes: Vec<SettingChange>,
+    pub expected_scope: Vec<String>,
+    pub scope_drift: Vec<String>,
+    pub unknowns: Vec<String>,
+    pub evidence_truncated: bool,
+    pub markdown: String,
+}
+
+pub struct CompareOptions<'a> {
+    pub target: &'a str,
+    pub profile: TargetProfile,
+    pub expected_scope: &'a [String],
+    pub object_name: Option<&'a str>,
+}
+
+pub fn compare_tables(
+    base: &Path,
+    candidate: &Path,
+    base_check: &ProjectCheckReport,
+    candidate_check: &ProjectCheckReport,
+    options: CompareOptions<'_>,
+) -> Result<TableReviewReport> {
+    let base_identity = build_identity(base_check)?;
+    let candidate_identity = build_identity(candidate_check)?;
+    if base_identity.target != options.target || candidate_identity.target != options.target {
+        bail!("Project build target does not match the requested comparison target");
+    }
+
+    let mut coverage_pages = Vec::new();
+    let mut start_index = 0;
+    let mut coverage_truncated = false;
+    for _ in 0..MAX_REVIEW_PAGES {
+        let report = coverage_diff::compare(
+            base,
+            candidate,
+            options.object_name,
+            &coverage_diff::Query {
+                start_index: Some(start_index),
+                limit: Some(PAGE_SIZE),
+            },
+        )?;
+        let next = [
+            report.native_streams.next_index,
+            report.named_objects.next_index,
+            report.named_assets.next_index,
+            report
+                .selected_object_fields
+                .as_ref()
+                .and_then(|fields| fields.next_index),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
+        coverage_pages.push(report);
+        match next {
+            Some(next) if next > start_index => start_index = next,
+            Some(_) => {
+                coverage_truncated = true;
+                break;
+            }
+            None => break,
+        }
+    }
+    if coverage_pages.last().is_some_and(|page| {
+        page.native_streams.next_index.is_some()
+            || page.named_objects.next_index.is_some()
+            || page.named_assets.next_index.is_some()
+            || page
+                .selected_object_fields
+                .as_ref()
+                .is_some_and(|fields| fields.next_index.is_some())
+    }) {
+        coverage_truncated = true;
+    }
+    if coverage_pages.len() == MAX_REVIEW_PAGES {
+        coverage_truncated = true;
+    }
+
+    let object_fields = compare_all_object_fields(base, candidate)?;
+    let (base_dependencies, base_dependency_truncated) = dependencies(base)?;
+    let (candidate_dependencies, candidate_dependency_truncated) = dependencies(candidate)?;
+    let dependencies = dependency_diff(
+        &base_dependencies,
+        &candidate_dependencies,
+        base_dependency_truncated,
+        candidate_dependency_truncated,
+    )?;
+
+    let base_analysis = compatibility_analysis(base, &options.profile)?;
+    let candidate_analysis = compatibility_analysis(candidate, &options.profile)?;
+    let base_analysis_complete = base_analysis.complete;
+    let candidate_analysis_complete = candidate_analysis.complete;
+    let base_profile = base_analysis
+        .profiles
+        .into_iter()
+        .next()
+        .context("Compatibility analysis returned no base profile")?;
+    let candidate_profile = candidate_analysis
+        .profiles
+        .into_iter()
+        .next()
+        .context("Compatibility analysis returned no candidate profile")?;
+    let compatibility = compatibility_finding_diff::compare(
+        base_profile.snapshot.clone(),
+        candidate_profile.snapshot.clone(),
+    )?;
+    let effective_scripts = [
+        effective_script(&base_profile),
+        effective_script(&candidate_profile),
+    ];
+    if effective_scripts[0].embedded_sha256.as_deref()
+        != Some(base_identity.embedded_script_sha256.as_str())
+        || effective_scripts[1].embedded_sha256.as_deref()
+            != Some(candidate_identity.embedded_script_sha256.as_str())
+    {
+        bail!("Effective-script evidence differs from the verified build receipt");
+    }
+
+    let expected: BTreeSet<_> = options.expected_scope.iter().cloned().collect();
+    let setting_changes = coverage_pages
+        .first()
+        .map(|page| page.native_streams.setting_changes.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .map(|change| {
+            let before = change.before.clone();
+            let after = change.after.clone();
+            let (percent_change, zero_baseline) = percent_change(&before, &after);
+            SettingChange {
+                field: change.field.clone(),
+                before,
+                after,
+                percent_change,
+                zero_baseline,
+                classification: if expected.contains(&format!("setting:{}", change.field)) {
+                    "in_scope".into()
+                } else {
+                    "scope_drift".into()
+                },
+            }
+        })
+        .collect::<Vec<_>>();
+    let mut scope_drift = Vec::new();
+    for setting in &setting_changes {
+        if setting.classification == "scope_drift" {
+            scope_drift.push(format!("setting:{}", setting.field));
+        }
+    }
+    for page in &coverage_pages {
+        for row in &page.named_objects.rows {
+            if row.status != "unchanged"
+                && !expected.contains(&format!("object:{}", row.match_name))
+            {
+                scope_drift.push(format!("object:{}", row.match_name));
+            }
+        }
+        for row in &page.named_assets.rows {
+            if row.status != "unchanged" {
+                let kind = match row.kind {
+                    named_diff::Kind::Image => "image",
+                    named_diff::Kind::Sound => "sound",
+                    named_diff::Kind::Object => "object",
+                };
+                let item = format!("asset:{kind}:{}", row.match_name);
+                if !expected.contains(&item) {
+                    scope_drift.push(item);
+                }
+            }
+        }
+    }
+    for dependency in &dependencies.changes {
+        if !expected.contains(&format!("dependency:{}", dependency.identity)) {
+            scope_drift.push(format!("dependency:{}", dependency.identity));
+        }
+    }
+    if effective_scripts[0].selected_sha256 != effective_scripts[1].selected_sha256
+        && !expected.contains("script:effective")
+    {
+        scope_drift.push("script:effective".into());
+    }
+    scope_drift.sort();
+    scope_drift.dedup();
+
+    let mut unknowns = vec![
+        "Dynamic script behavior and gameplay are not executed or certified.".into(),
+        "Unmodeled native records remain unknown even when stored stream coverage is complete."
+            .into(),
+    ];
+    if compatibility.counts.unassessed > 0 {
+        unknowns.push(format!(
+            "{} compatibility findings are unassessed because coverage differs or is incomplete.",
+            compatibility.counts.unassessed
+        ));
+    }
+    if !base_profile.scripts.coverage_complete || !candidate_profile.scripts.coverage_complete {
+        unknowns.push("Effective-script selection or its search inventory is incomplete.".into());
+    }
+    if object_fields.iter().any(|field| field.status != "complete") {
+        unknowns.push("One or more object field comparisons are unsupported or truncated.".into());
+    }
+    if coverage_truncated || dependencies.base_truncated || dependencies.candidate_truncated {
+        unknowns.push("One or more review detail lists remain paginated or truncated.".into());
+    }
+    if coverage_pages
+        .first()
+        .is_some_and(|page| page.native_streams.settings_may_be_truncated)
+    {
+        unknowns.push("One or more native settings may be truncated.".into());
+    }
+    if coverage_pages.first().is_some_and(|page| {
+        page.named_objects.counts.ambiguous > 0 || page.named_assets.counts.ambiguous > 0
+    }) {
+        unknowns.push(
+            "Duplicate or empty object and asset identities prevent unambiguous pairing.".into(),
+        );
+    }
+
+    let dependency_truncated = dependencies.base_truncated || dependencies.candidate_truncated;
+    let mandatory_incomplete = coverage_truncated
+        || dependencies.base_truncated
+        || dependencies.candidate_truncated
+        || !base_analysis_complete
+        || !candidate_analysis_complete
+        || compatibility.counts.unassessed > 0
+        || !base_profile.scripts.coverage_complete
+        || !candidate_profile.scripts.coverage_complete
+        || object_fields.iter().any(|field| field.status != "complete")
+        || coverage_pages.first().is_none_or(|page| {
+            page.native_streams.settings_may_be_truncated
+                || page.named_objects.counts.ambiguous > 0
+                || page.named_assets.counts.ambiguous > 0
+        });
+    let policy_outcome = if mandatory_incomplete {
+        "incomplete_evidence"
+    } else if !scope_drift.is_empty() {
+        "scope_drift"
+    } else if compatibility.counts.new > 0 {
+        "review_required"
+    } else {
+        "review_ready"
+    };
+    let exit_code = match policy_outcome {
+        "incomplete_evidence" => 3,
+        "scope_drift" | "review_required" => 1,
+        _ => 0,
+    };
+    let mut report = TableReviewReport {
+        schema_version: 1,
+        policy_outcome: policy_outcome.into(),
+        exit_code,
+        target: options.target.into(),
+        profile: options.profile,
+        base: base_identity,
+        candidate: candidate_identity,
+        coverage_pages,
+        object_fields,
+        dependencies,
+        effective_scripts,
+        compatibility,
+        setting_changes,
+        expected_scope: options.expected_scope.to_vec(),
+        scope_drift,
+        unknowns,
+        evidence_truncated: coverage_truncated || dependency_truncated,
+        markdown: String::new(),
+    };
+    report.markdown = render_markdown(&report);
+    Ok(report)
+}
+
+fn build_identity(report: &ProjectCheckReport) -> Result<BuildIdentity> {
+    let receipt = report
+        .provenance
+        .receipt
+        .as_ref()
+        .context("Verified canonical build receipt is missing")?;
+    let evidence = &receipt.evidence;
+    if receipt.schema_version != 2
+        || receipt.producer != project_provenance::RECEIPT_PRODUCER
+        || report.status != "passed"
+        || report.provenance.status != "verified"
+    {
+        bail!("Project build is not backed by a verified canonical receipt");
+    }
+    Ok(BuildIdentity {
+        project: evidence.project_name.clone(),
+        revision: evidence.git_revision.clone(),
+        target: evidence.vpx_target.clone(),
+        manifest_sha256: evidence.manifest_sha256.clone(),
+        source_sha256: evidence.source.sha256.clone(),
+        embedded_script_sha256: evidence.embedded_script_sha256.clone(),
+        vpxtool_sha256: evidence.toolchain.vpxtool.sha256.clone(),
+        engine_sha256: evidence.toolchain.vpx_mcp.sha256.clone(),
+        output_sha256: evidence.output.sha256.clone(),
+        receipt_sha256: report
+            .provenance
+            .receipt_sha256
+            .clone()
+            .context("Build receipt digest is unavailable")?,
+    })
+}
+
+fn percent_change(before: &Value, after: &Value) -> (Option<f64>, bool) {
+    let (Some(before), Some(after)) = (before.as_f64(), after.as_f64()) else {
+        return (None, false);
+    };
+    if before == 0.0 {
+        return (None, true);
+    }
+    let percent = ((after - before) / before.abs()) * 100.0;
+    (percent.is_finite().then_some(percent), false)
+}
+
+fn effective_script(analysis: &compatibility::Analysis) -> EffectiveScriptIdentity {
+    EffectiveScriptIdentity {
+        selected_sha256: analysis
+            .scripts
+            .selected
+            .as_ref()
+            .map(|selected| selected.identity.sha256.clone()),
+        embedded_sha256: analysis
+            .scripts
+            .embedded
+            .as_ref()
+            .map(|identity| identity.sha256.clone()),
+        origin: analysis
+            .scripts
+            .selected
+            .as_ref()
+            .map(|selected| format!("{:?}", selected.origin).to_ascii_lowercase()),
+        search_policy_sha256: analysis.scripts.search_policy_sha256.clone(),
+        inventory_sha256: analysis.scripts.inventory_sha256.clone(),
+        coverage_complete: analysis.scripts.coverage_complete,
+    }
+}
+
+fn compatibility_analysis(table: &Path, profile: &TargetProfile) -> Result<compatibility::Report> {
+    let name = table
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("Candidate table must have a Unicode filename")?;
+    compatibility::analyze(
+        table,
+        compatibility::Request {
+            schema_version: 1,
+            path: name.into(),
+            profiles: vec![crate::script_sources::Profile {
+                id: profile.id.clone(),
+                player_build: profile.player_build,
+                platform: profile.platform,
+                application_root: None,
+                preferences_root: None,
+            }],
+            detectors: Vec::new(),
+            domain: None,
+            severity: None,
+            offset: 0,
+            limit: Some(40),
+        },
+    )
+}
+
+fn compare_all_object_fields(base: &Path, candidate: &Path) -> Result<Vec<ObjectFieldReview>> {
+    let before = object_names(base)?;
+    let after = object_names(candidate)?;
+    let mut reviews = Vec::new();
+    for (key, (name, before_count)) in &before {
+        let after_count = after.get(key).map_or(0, |(_, count)| *count);
+        if *before_count != 1 || after_count != 1 {
+            continue;
+        }
+        let mut start = 0;
+        let mut changes = Vec::new();
+        let mut total_changed_fields = 0;
+        let mut coverage = String::new();
+        let mut truncated = false;
+        for _ in 0..MAX_REVIEW_PAGES {
+            let comparison = field_diff::compare(
+                base,
+                candidate,
+                name,
+                &field_diff::Query {
+                    start_index: Some(start),
+                    limit: Some(PAGE_SIZE),
+                },
+            )?;
+            total_changed_fields = comparison.total_changed_fields;
+            coverage = comparison.coverage.clone();
+            if !comparison.selected_fields_compared
+                || comparison.before.properties_truncated
+                || comparison.after.properties_truncated
+            {
+                truncated = true;
+            }
+            changes.extend(comparison.changes);
+            match comparison.next_index {
+                Some(next) if next > start => start = next,
+                Some(_) => {
+                    truncated = true;
+                    break;
+                }
+                None => break,
+            }
+        }
+        if start > 0 && total_changed_fields > changes.len() {
+            truncated = true;
+        }
+        reviews.push(ObjectFieldReview {
+            name: name.clone(),
+            status: if truncated { "incomplete" } else { "complete" }.into(),
+            total_changed_fields,
+            changes,
+            next_index: truncated.then_some(start),
+            coverage,
+        });
+    }
+    Ok(reviews)
+}
+
+fn object_names(path: &Path) -> Result<BTreeMap<String, (String, usize)>> {
+    let items = vpin::vpx::open(path)?.read_gameitems()?;
+    let mut result = BTreeMap::new();
+    for item in items {
+        let name = item.name().to_owned();
+        let entry = result.entry(name.to_ascii_lowercase()).or_insert((name, 0));
+        entry.1 += 1;
+    }
+    Ok(result)
+}
+
+fn dependencies(path: &Path) -> Result<(Vec<references::UnifiedEdge>, bool)> {
+    let mut start = 0;
+    let mut edges = Vec::new();
+    for _ in 0..MAX_REVIEW_PAGES {
+        let page = references::unified(
+            path,
+            &references::UnifiedQuery {
+                start_index: Some(start),
+                limit: Some(PAGE_SIZE),
+                ..Default::default()
+            },
+        )?;
+        let next = page.next_index;
+        edges.extend(page.edges);
+        match next {
+            Some(next) if next > start => start = next,
+            Some(_) => return Ok((edges, true)),
+            None => return Ok((edges, false)),
+        }
+    }
+    Ok((edges, true))
+}
+
+fn dependency_key(edge: &references::UnifiedEdge) -> Result<String> {
+    Ok(serde_json::to_string(&(
+        &edge.evidence,
+        &edge.source_kind,
+        &edge.source_name,
+        &edge.relation,
+        &edge.detail,
+        &edge.target_kind,
+        &edge.target_name,
+    ))?)
+}
+
+fn dependency_diff(
+    before: &[references::UnifiedEdge],
+    after: &[references::UnifiedEdge],
+    base_truncated: bool,
+    candidate_truncated: bool,
+) -> Result<DependencyReview> {
+    let mut old = BTreeMap::<String, Vec<&references::UnifiedEdge>>::new();
+    let mut new = BTreeMap::<String, Vec<&references::UnifiedEdge>>::new();
+    for edge in before {
+        old.entry(dependency_key(edge)?).or_default().push(edge);
+    }
+    for edge in after {
+        new.entry(dependency_key(edge)?).or_default().push(edge);
+    }
+    let keys: BTreeSet<_> = old.keys().chain(new.keys()).cloned().collect();
+    let mut changes = Vec::new();
+    for identity in keys {
+        let left = old.remove(&identity).unwrap_or_default();
+        let right = new.remove(&identity).unwrap_or_default();
+        for index in 0..left.len().max(right.len()) {
+            let base_edge = left.get(index).copied();
+            let candidate_edge = right.get(index).copied();
+            let status = match (base_edge, candidate_edge) {
+                (Some(before), Some(after))
+                    if before.resolution != after.resolution
+                        || before.candidate_count != after.candidate_count =>
+                {
+                    "modified"
+                }
+                (Some(_), Some(_)) => continue,
+                (Some(_), None) => "removed",
+                (None, Some(_)) => "added",
+                (None, None) => continue,
+            };
+            changes.push(DependencyDelta {
+                identity: identity.clone(),
+                status: status.into(),
+                base: base_edge.cloned(),
+                candidate: candidate_edge.cloned(),
+            });
+        }
+    }
+    Ok(DependencyReview {
+        base_total: before.len(),
+        candidate_total: after.len(),
+        changes,
+        base_truncated,
+        candidate_truncated,
+    })
+}
+
+fn render_markdown(report: &TableReviewReport) -> String {
+    let mut markdown = format!(
+        "# Headless table review\n\n- Outcome: **{}** (exit {})\n- Target: `{}`\n- Base source: `{}`\n- Candidate source: `{}`\n- Base output: `{}`\n- Candidate output: `{}`\n- Runtime tested: no\n",
+        report.policy_outcome,
+        report.exit_code,
+        markdown_cell(&report.target),
+        report.base.source_sha256,
+        report.candidate.source_sha256,
+        report.base.output_sha256,
+        report.candidate.output_sha256,
+    );
+    markdown.push_str("\n## Native settings\n\n| Property | Before | After | Change | Scope |\n| --- | ---: | ---: | ---: | --- |\n");
+    for change in &report.setting_changes {
+        let delta = change.percent_change.map_or_else(
+            || {
+                if change.zero_baseline {
+                    "undefined (zero baseline)".into()
+                } else {
+                    "not numeric".into()
+                }
+            },
+            |percent| format!("{percent:+.0}%"),
+        );
+        markdown.push_str(&format!(
+            "| {} | {} | {} | {} | {} |\n",
+            markdown_cell(&change.field),
+            markdown_cell(&display_value(&change.before)),
+            markdown_cell(&display_value(&change.after)),
+            delta,
+            change.classification,
+        ));
+    }
+    markdown.push_str("\n## Compatibility findings\n\n| New | Existing | Resolved | Unassessed |\n| ---: | ---: | ---: | ---: |\n");
+    markdown.push_str(&format!(
+        "| {} | {} | {} | {} |\n",
+        report.compatibility.counts.new,
+        report.compatibility.counts.existing,
+        report.compatibility.counts.resolved,
+        report.compatibility.counts.unassessed,
+    ));
+    markdown.push_str("\n## Scope drift\n\n");
+    if report.scope_drift.is_empty() {
+        markdown.push_str("None detected against the declared expected scope.\n");
+    } else {
+        for change in &report.scope_drift {
+            markdown.push_str(&format!("- `{}`\n", markdown_cell(change)));
+        }
+    }
+    markdown.push_str("\n## Unknowns and limits\n\n");
+    for unknown in &report.unknowns {
+        markdown.push_str(&format!("- {}\n", markdown_cell(unknown)));
+    }
+    markdown.push_str(
+        "\nStatic review only. Table scripts are not executed. The output is not gameplay, editor, player, or cabinet certification.\n",
+    );
+    markdown
+}
+
+fn display_value(value: &Value) -> String {
+    value
+        .as_f64()
+        .map_or_else(|| value.to_string(), |number| format!("{number:.3}"))
+}
+
+fn markdown_cell(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('|', "\\|")
+        .replace(['\r', '\n'], " ")
+}
+
+#[derive(Debug, Serialize)]
+struct ProjectCommandReport {
+    schema_version: u32,
+    policy_outcome: String,
+    exit_code: u8,
+    target: String,
+    artifact: Option<ProjectArtifactReport>,
+    check: ProjectCheckReport,
+    markdown: String,
+}
+
+enum CliError {
+    Invalid(String),
+    Execution(anyhow::Error),
+    Output(anyhow::Error),
+}
+
+pub async fn cli(args: Vec<std::ffi::OsString>) -> u8 {
+    match run_cli(args).await {
+        Ok(code) => code,
+        Err(CliError::Invalid(message)) => {
+            eprintln!("VPX_TABLE_REVIEW_INVALID_INPUT: {message}");
+            2
+        }
+        Err(CliError::Execution(error)) => {
+            eprintln!("VPX_TABLE_REVIEW_EXECUTION_ERROR: {error:#}");
+            4
+        }
+        Err(CliError::Output(error)) => {
+            eprintln!("VPX_TABLE_REVIEW_OUTPUT_ERROR: {error:#}");
+            4
+        }
+    }
+}
+
+async fn run_cli(args: Vec<std::ffi::OsString>) -> std::result::Result<u8, CliError> {
+    let (command, values) = parse_args(args)?;
+    let target = required(&values, "target")?.to_owned();
+    let json_path = required_path(&values, "json")?;
+    let markdown_path = required_path(&values, "markdown")?;
+    ensure_distinct_outputs(&json_path, &markdown_path).map_err(CliError::Invalid)?;
+    match command.as_str() {
+        "build" | "check" => {
+            required_path(&values, "project")?;
+        }
+        "compare" => {
+            required_path(&values, "base")?;
+            required_path(&values, "candidate")?;
+            parse_profile(&values)?;
+        }
+        _ => {
+            return Err(CliError::Invalid(
+                "expected one of: build, check, compare".into(),
+            ));
+        }
+    }
+    let vpxtool_path = required_path(&values, "vpxtool")?;
+    let (backend, toolchain) = trusted_backend(&vpxtool_path)
+        .await
+        .map_err(CliError::Execution)?;
+
+    match command.as_str() {
+        "build" | "check" => {
+            let root = required_path(&values, "project")?;
+            let (projects, project_path) =
+                ProjectWorkspace::from_project_root(&root).map_err(CliError::Execution)?;
+            let artifact = if command == "build" {
+                Some(
+                    assemble_project(
+                        &projects,
+                        &project_path,
+                        &backend,
+                        &toolchain,
+                        &target,
+                        || Ok(()),
+                    )
+                    .await
+                    .map_err(CliError::Execution)?,
+                )
+            } else {
+                None
+            };
+            let check = check_project(
+                &projects,
+                &project_path,
+                backend.executable(),
+                Some(toolchain.vpxtool_version.clone()),
+                Some(&target),
+            )
+            .map_err(CliError::Execution)?;
+            let (policy_outcome, exit_code) = project_policy(&check);
+            let markdown = check.markdown.clone();
+            let report = ProjectCommandReport {
+                schema_version: 1,
+                policy_outcome: policy_outcome.into(),
+                exit_code,
+                target,
+                artifact,
+                check,
+                markdown,
+            };
+            write_reports(&json_path, &markdown_path, &report, &report.markdown)
+                .map_err(CliError::Output)?;
+            Ok(exit_code)
+        }
+        "compare" => {
+            let base_root = required_path(&values, "base")?;
+            let candidate_root = required_path(&values, "candidate")?;
+            let (base_workspace, base_path) =
+                ProjectWorkspace::from_project_root(&base_root).map_err(CliError::Execution)?;
+            let (candidate_workspace, candidate_path) =
+                ProjectWorkspace::from_project_root(&candidate_root)
+                    .map_err(CliError::Execution)?;
+            if base_workspace
+                .snapshot(&base_path)
+                .map_err(CliError::Execution)?
+                .0
+                .root
+                == candidate_workspace
+                    .snapshot(&candidate_path)
+                    .map_err(CliError::Execution)?
+                    .0
+                    .root
+            {
+                return Err(CliError::Invalid(
+                    "base and candidate must be distinct project roots".into(),
+                ));
+            }
+            require_clean_build_root(&base_workspace, &base_path).map_err(CliError::Execution)?;
+            require_clean_build_root(&candidate_workspace, &candidate_path)
+                .map_err(CliError::Execution)?;
+            let profile = parse_profile(&values)?;
+            let scopes = values.get("scope").cloned().unwrap_or_default();
+            let object_name = values.get("object-name").and_then(|names| names.first());
+            let _base_artifact = assemble_project(
+                &base_workspace,
+                &base_path,
+                &backend,
+                &toolchain,
+                &target,
+                || Ok(()),
+            )
+            .await
+            .map_err(CliError::Execution)?;
+            let _candidate_artifact = assemble_project(
+                &candidate_workspace,
+                &candidate_path,
+                &backend,
+                &toolchain,
+                &target,
+                || Ok(()),
+            )
+            .await
+            .map_err(CliError::Execution)?;
+            let base_check = check_project(
+                &base_workspace,
+                &base_path,
+                backend.executable(),
+                Some(toolchain.vpxtool_version.clone()),
+                Some(&target),
+            )
+            .map_err(CliError::Execution)?;
+            let candidate_check = check_project(
+                &candidate_workspace,
+                &candidate_path,
+                backend.executable(),
+                Some(toolchain.vpxtool_version.clone()),
+                Some(&target),
+            )
+            .map_err(CliError::Execution)?;
+            if base_check.status != "passed" || candidate_check.status != "passed" {
+                return Err(CliError::Execution(anyhow::anyhow!(
+                    "Build integrity check failed for at least one root"
+                )));
+            }
+            let base_table = base_workspace
+                .snapshot(&base_path)
+                .map_err(CliError::Execution)?
+                .0
+                .build_output;
+            let candidate_table = candidate_workspace
+                .snapshot(&candidate_path)
+                .map_err(CliError::Execution)?
+                .0
+                .build_output;
+            let report = compare_tables(
+                &base_table,
+                &candidate_table,
+                &base_check,
+                &candidate_check,
+                CompareOptions {
+                    target: &target,
+                    profile,
+                    expected_scope: &scopes,
+                    object_name: object_name.map(String::as_str),
+                },
+            )
+            .map_err(CliError::Execution)?;
+            write_reports(&json_path, &markdown_path, &report, &report.markdown)
+                .map_err(CliError::Output)?;
+            Ok(report.exit_code)
+        }
+        _ => Err(CliError::Invalid(
+            "expected one of: build, check, compare".into(),
+        )),
+    }
+}
+
+fn parse_args(
+    args: Vec<std::ffi::OsString>,
+) -> std::result::Result<(String, BTreeMap<String, Vec<String>>), CliError> {
+    let mut args = args.into_iter();
+    let command = args
+        .next()
+        .and_then(|value| value.into_string().ok())
+        .ok_or_else(|| CliError::Invalid("missing table-review action".into()))?;
+    let mut values = BTreeMap::<String, Vec<String>>::new();
+    while let Some(key) = args.next() {
+        let key = key
+            .into_string()
+            .map_err(|_| CliError::Invalid("options must be Unicode".into()))?;
+        let Some(key) = key.strip_prefix("--") else {
+            return Err(CliError::Invalid(format!("unexpected argument {key}")));
+        };
+        let value = args
+            .next()
+            .and_then(|value| value.into_string().ok())
+            .ok_or_else(|| CliError::Invalid(format!("--{key} requires a value")))?;
+        if key.is_empty() || (key != "scope" && values.contains_key(key)) {
+            return Err(CliError::Invalid(format!(
+                "duplicate or invalid option --{key}"
+            )));
+        }
+        values.entry(key.into()).or_default().push(value);
+    }
+    let allowed: &[&str] = match command.as_str() {
+        "build" | "check" => &["project", "vpxtool", "target", "json", "markdown"],
+        "compare" => &[
+            "base",
+            "candidate",
+            "vpxtool",
+            "target",
+            "profile-id",
+            "player-build",
+            "platform",
+            "json",
+            "markdown",
+            "scope",
+            "object-name",
+        ],
+        _ => &[],
+    };
+    if let Some(key) = values.keys().find(|key| !allowed.contains(&key.as_str())) {
+        return Err(CliError::Invalid(format!("unknown option --{key}")));
+    }
+    Ok((command, values))
+}
+
+fn required<'a>(
+    values: &'a BTreeMap<String, Vec<String>>,
+    key: &str,
+) -> std::result::Result<&'a str, CliError> {
+    values
+        .get(key)
+        .and_then(|values| values.first())
+        .map(String::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| CliError::Invalid(format!("--{key} is required")))
+}
+
+fn required_path(
+    values: &BTreeMap<String, Vec<String>>,
+    key: &str,
+) -> std::result::Result<PathBuf, CliError> {
+    Ok(PathBuf::from(required(values, key)?))
+}
+
+fn parse_profile(
+    values: &BTreeMap<String, Vec<String>>,
+) -> std::result::Result<TargetProfile, CliError> {
+    let player_build = required(values, "player-build")?
+        .parse::<u32>()
+        .map_err(|_| CliError::Invalid("--player-build must be a positive integer".into()))?;
+    if player_build == 0 {
+        return Err(CliError::Invalid(
+            "--player-build must be a positive integer".into(),
+        ));
+    }
+    let id = required(values, "profile-id")?;
+    if id.is_empty()
+        || id.len() > 64
+        || !id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        return Err(CliError::Invalid(
+            "--profile-id must be 1–64 ASCII letters, digits, underscores, or hyphens".into(),
+        ));
+    }
+    let platform = match required(values, "platform")? {
+        "windows" => crate::script_sources::Platform::Windows,
+        "linux" => crate::script_sources::Platform::Linux,
+        "macos" => crate::script_sources::Platform::Macos,
+        _ => {
+            return Err(CliError::Invalid(
+                "--platform must be windows, linux, or macos".into(),
+            ));
+        }
+    };
+    Ok(TargetProfile {
+        id: id.into(),
+        player_build,
+        platform,
+    })
+}
+
+async fn trusted_backend(path: &Path) -> Result<(Backend, ToolIdentity)> {
+    let backend = Backend::new(path)?;
+    #[cfg(windows)]
+    {
+        let pin: Value = serde_json::from_str(include_str!("../scripts/vpxtool-pin.json"))?;
+        let expected = pin["windows_x64_executable_sha256"]
+            .as_str()
+            .context("Trusted Windows VPXTool digest is absent")?;
+        let actual = change_plan::fingerprint(backend.executable())?;
+        if actual.sha256 != expected {
+            bail!("VPXTool executable SHA-256 does not match the reviewed Windows x64 pin");
+        }
+    }
+    #[cfg(not(windows))]
+    bail!("No reviewed VPXTool executable digest is configured for this platform");
+
+    let version = backend.run(Operation::Version, &[]).await?;
+    if !version.exit_success || version.truncated {
+        bail!("VPXTool version probe failed or was truncated");
+    }
+    let version = crate::doctor::extract_version(&version.stdout)
+        .context("VPXTool returned an unrecognized version")?;
+    if version != project::VPXTOOL_PINNED_VERSION {
+        bail!(
+            "VPXTool {} is installed; this workflow requires {}",
+            version,
+            project::VPXTOOL_PINNED_VERSION
+        );
+    }
+    let executable = backend.executable().to_owned();
+    let toolchain =
+        tokio::task::spawn_blocking(move || ToolIdentity::capture(&executable, version)).await??;
+    Ok((backend, toolchain))
+}
+
+fn require_clean_build_root(projects: &ProjectWorkspace, project_path: &str) -> Result<()> {
+    let layout = projects.snapshot(project_path)?.0;
+    match fs::symlink_metadata(
+        layout
+            .build_output
+            .parent()
+            .context("Missing build directory")?,
+    ) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Ok(_) => bail!("Compare requires clean roots without an existing build directory"),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn project_policy(check: &ProjectCheckReport) -> (&'static str, u8) {
+    if check.status == "passed" && check.build_state == project::BuildState::Verified {
+        ("verified", 0)
+    } else if check.status == "failed" {
+        ("integrity_failure", 1)
+    } else {
+        ("incomplete_evidence", 3)
+    }
+}
+
+fn ensure_distinct_outputs(json: &Path, markdown: &Path) -> std::result::Result<(), String> {
+    if json == markdown {
+        return Err("--json and --markdown must name different files".into());
+    }
+    for path in [json, markdown] {
+        if path.exists() {
+            return Err(format!(
+                "report destination already exists: {}",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn write_reports<T: Serialize>(
+    json_path: &Path,
+    markdown_path: &Path,
+    value: &T,
+    markdown: &str,
+) -> Result<()> {
+    use std::io::Write;
+    let json_bytes = serde_json::to_vec_pretty(value)?;
+    let mut json_file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(json_path)
+        .with_context(|| format!("Cannot create JSON report {}", json_path.display()))?;
+    json_file.write_all(&json_bytes)?;
+    json_file.write_all(b"\n")?;
+    json_file.sync_all()?;
+    let mut markdown_file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(markdown_path)
+        .with_context(|| format!("Cannot create Markdown report {}", markdown_path.display()))?;
+    markdown_file.write_all(markdown.as_bytes())?;
+    markdown_file.sync_all()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        change_plan::Fingerprint,
+        project::{
+            BuildState, DirectorySummary, ProjectBuildSummary, ProjectLifecycle,
+            ProjectToolVersions,
+        },
+        project_provenance::{BuildReceipt, ReceiptReport},
+    };
+
+    #[test]
+    fn friction_golden_preserves_raw_values_and_zero_baselines() -> Result<()> {
+        let vector: Value = serde_json::from_slice(include_bytes!(
+            "../tests/golden/table-review-friction-v1.json"
+        ))?;
+        let before = vector["before"].as_f64().context("missing before value")?;
+        let after = vector["after"].as_f64().context("missing after value")?;
+        let (percent, zero_baseline) = percent_change(&vector["before"], &vector["after"]);
+        let percent = percent.context("nonzero friction baseline should have a percentage")?;
+        assert_eq!(percent, vector["percent_change"].as_f64().unwrap());
+        assert_eq!(
+            format!("{percent:+.0}%"),
+            vector["markdown_change"].as_str().unwrap()
+        );
+        assert_eq!(before, f64::from(0.075_f32));
+        assert_eq!(after, f64::from(0.120_f32));
+        assert!(!zero_baseline);
+
+        let (percent, zero_baseline) = percent_change(
+            &vector["zero_baseline"]["before"],
+            &vector["zero_baseline"]["after"],
+        );
+        assert!(percent.is_none());
+        assert!(zero_baseline);
+        Ok(())
+    }
+
+    #[test]
+    fn friction_review_keeps_binary_and_source_identities_separate_and_reports_sidecar_drift()
+    -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let base_dir = root.path().join("base");
+        let candidate_dir = root.path().join("candidate");
+        fs::create_dir_all(&base_dir)?;
+        fs::create_dir_all(&candidate_dir)?;
+        let base = base_dir.join("Table.vpx");
+        let candidate = candidate_dir.join("Table.vpx");
+        vpin::vpx::new_minimal_vpx(&base)?;
+        let mut table = vpin::vpx::read(&base)?;
+        table.gamedata.friction = 0.075;
+        vpin::vpx::write(&base, &table)?;
+        table.gamedata.friction = 0.120;
+        vpin::vpx::write(&candidate, &table)?;
+
+        let source = DirectorySummary {
+            file_count: 2,
+            total_bytes: 2,
+            sha256: "b".repeat(64),
+        };
+        let base_check = fixture_check("base", &base, source.clone())?;
+        let candidate_check = fixture_check("candidate", &candidate, source)?;
+        let expected_scope = vec!["setting:friction".into()];
+        let profile = TargetProfile {
+            id: "review-windows-7328".into(),
+            player_build: 7328,
+            platform: crate::script_sources::Platform::Windows,
+        };
+        let report = compare_tables(
+            &base,
+            &candidate,
+            &base_check,
+            &candidate_check,
+            CompareOptions {
+                target: "10.9",
+                profile: profile.clone(),
+                expected_scope: &expected_scope,
+                object_name: None,
+            },
+        )?;
+        assert_eq!(report.base.source_sha256, report.candidate.source_sha256);
+        assert_ne!(report.base.output_sha256, report.candidate.output_sha256);
+        assert_eq!(report.compatibility.counts.new, 0);
+        let friction = report
+            .setting_changes
+            .iter()
+            .find(|change| change.field == "friction")
+            .context("native comparison omitted friction")?;
+        assert_eq!(friction.before, serde_json::json!(f64::from(0.075_f32)));
+        assert_eq!(friction.after, serde_json::json!(f64::from(0.120_f32)));
+        assert!((friction.percent_change.unwrap() - 60.0).abs() < 0.00002);
+        assert!(
+            report
+                .markdown
+                .contains("| friction | 0.075 | 0.120 | +60% |")
+        );
+
+        fs::write(base_dir.join("Table.vbs"), "Dim firstName\r\n")?;
+        fs::write(candidate_dir.join("Table.vbs"), "Dim secondName\r\n")?;
+        let sidecar_report = compare_tables(
+            &base,
+            &candidate,
+            &base_check,
+            &candidate_check,
+            CompareOptions {
+                target: "10.9",
+                profile,
+                expected_scope: &expected_scope,
+                object_name: None,
+            },
+        )?;
+        assert_ne!(
+            sidecar_report.effective_scripts[0].selected_sha256,
+            sidecar_report.effective_scripts[1].selected_sha256
+        );
+        assert!(
+            sidecar_report
+                .scope_drift
+                .contains(&"script:effective".into())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn paginated_native_and_object_evidence_is_collected_across_pages() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let base_dir = root.path().join("base");
+        let candidate_dir = root.path().join("candidate");
+        fs::create_dir_all(&base_dir)?;
+        fs::create_dir_all(&candidate_dir)?;
+        let base = base_dir.join("Table.vpx");
+        let candidate = candidate_dir.join("Table.vpx");
+        vpin::vpx::new_minimal_vpx(&base)?;
+        let mut table = vpin::vpx::read(&base)?;
+        use vpin::vpx::gameitem::{GameItemEnum, flipper::Flipper};
+        for index in 0..=PAGE_SIZE {
+            let mut item = Flipper::default();
+            item.name = format!("Generated Flipper {index:03}");
+            table.add_game_item(GameItemEnum::Flipper(item));
+        }
+        vpin::vpx::write(&candidate, &table)?;
+        let source = DirectorySummary {
+            file_count: 2,
+            total_bytes: 2,
+            sha256: "b".repeat(64),
+        };
+        let base_check = fixture_check("base", &base, source.clone())?;
+        let candidate_check = fixture_check("candidate", &candidate, source)?;
+        let report = compare_tables(
+            &base,
+            &candidate,
+            &base_check,
+            &candidate_check,
+            CompareOptions {
+                target: "10.9",
+                profile: TargetProfile {
+                    id: "review-windows-7328".into(),
+                    player_build: 7328,
+                    platform: crate::script_sources::Platform::Windows,
+                },
+                expected_scope: &[],
+                object_name: None,
+            },
+        )?;
+        assert!(report.coverage_pages.len() > 1);
+        assert!(!report.evidence_truncated);
+        assert_eq!(
+            report
+                .coverage_pages
+                .iter()
+                .map(|page| page.named_objects.rows.len())
+                .sum::<usize>(),
+            PAGE_SIZE + 1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn cli_rejects_duplicate_and_malformed_inputs() {
+        let duplicate = parse_args(
+            ["build", "--project", "one", "--project", "two"]
+                .into_iter()
+                .map(std::ffi::OsString::from)
+                .collect(),
+        );
+        assert!(matches!(duplicate, Err(CliError::Invalid(_))));
+        let duplicate_object_name = parse_args(
+            ["compare", "--object-name", "one", "--object-name", "two"]
+                .into_iter()
+                .map(std::ffi::OsString::from)
+                .collect(),
+        );
+        assert!(matches!(duplicate_object_name, Err(CliError::Invalid(_))));
+        let values = BTreeMap::from([
+            ("profile-id".into(), vec!["valid-profile".into()]),
+            ("player-build".into(), vec!["not-a-build".into()]),
+            ("platform".into(), vec!["windows".into()]),
+        ]);
+        assert!(matches!(parse_profile(&values), Err(CliError::Invalid(_))));
+        let zero_build = BTreeMap::from([
+            ("profile-id".into(), vec!["valid-profile".into()]),
+            ("player-build".into(), vec!["0".into()]),
+            ("platform".into(), vec!["windows".into()]),
+        ]);
+        assert!(matches!(
+            parse_profile(&zero_build),
+            Err(CliError::Invalid(_))
+        ));
+        let empty_profile = BTreeMap::from([
+            ("profile-id".into(), vec![String::new()]),
+            ("player-build".into(), vec!["7328".into()]),
+            ("platform".into(), vec!["windows".into()]),
+        ]);
+        assert!(matches!(
+            parse_profile(&empty_profile),
+            Err(CliError::Invalid(_))
+        ));
+    }
+
+    fn fixture_check(
+        name: &str,
+        table: &Path,
+        source: DirectorySummary,
+    ) -> Result<ProjectCheckReport> {
+        let output = change_plan::fingerprint(table)?;
+        let tool_fingerprint = Fingerprint {
+            schema_version: 1,
+            sha256: "e".repeat(64),
+            bytes: 1,
+        };
+        let toolchain = ToolIdentity {
+            vpxtool_version: project::VPXTOOL_PINNED_VERSION.into(),
+            vpxtool: tool_fingerprint.clone(),
+            vpx_mcp_version: env!("CARGO_PKG_VERSION").into(),
+            vpx_mcp: tool_fingerprint,
+        };
+        let evidence = BuildEvidence {
+            project_name: name.into(),
+            project_version: "1".into(),
+            vpx_target: "10.9".into(),
+            git_revision: None,
+            manifest_sha256: "a".repeat(64),
+            source: source.clone(),
+            embedded_script_sha256: change_plan::sha(&crate::script_sources::embedded_code(table)?),
+            output_path: "build/Table.vpx".into(),
+            output: output.clone(),
+            toolchain: toolchain.clone(),
+            verification: StructuralVerification {
+                native_vpx_format: 1072,
+                native_gamedata_parsed: true,
+                native_mac_verified: true,
+                vpxtool_verified_output_sha256: output.sha256.clone(),
+            },
+            runtime_tested: false,
+        };
+        let receipt = BuildReceipt::new(evidence)?;
+        let receipt_sha256 = change_plan::sha(&serde_json::to_vec_pretty(&receipt)?);
+        Ok(ProjectCheckReport {
+            schema_version: 2,
+            status: "passed".into(),
+            build_state: BuildState::Verified,
+            project_path: name.into(),
+            project_name: name.into(),
+            project_version: "1".into(),
+            tool_versions: ProjectToolVersions {
+                vpx_mcp: env!("CARGO_PKG_VERSION").into(),
+                vpxtool_required: project::VPXTOOL_PINNED_VERSION.into(),
+                vpxtool_manifest: project::VPXTOOL_PINNED_VERSION.into(),
+            },
+            source: Some(source),
+            build: Some(ProjectBuildSummary {
+                path: "build/Table.vpx".into(),
+                fingerprint: output,
+                vpx_format_version: Some(1072),
+                mac_verified: true,
+                references: None,
+                script_findings: None,
+            }),
+            lifecycle: ProjectLifecycle::Validated,
+            extraction: None,
+            provenance: ReceiptReport {
+                status: "verified",
+                issues: Vec::new(),
+                receipt_sha256: Some(receipt_sha256),
+                receipt: Some(receipt),
+            },
+            runtime_tested: false,
+            checks: Vec::new(),
+            markdown: String::new(),
+        })
+    }
+}
