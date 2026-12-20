@@ -1246,7 +1246,7 @@ pub fn compare_inventories(
     })
 }
 
-fn publish_extracted_directory(
+pub(crate) fn publish_extracted_directory(
     project_root: &Path,
     staged_directory: &Path,
     destination: &Path,
@@ -1330,7 +1330,7 @@ fn prepare_assembled_file(
     Ok(temporary)
 }
 
-fn publish_bytes(root: &Path, destination: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn publish_bytes(root: &Path, destination: &Path, bytes: &[u8]) -> Result<()> {
     let parent = destination.parent().context("Missing publication parent")?;
     ensure_project_parent(root, parent)?;
     let mut file = NamedTempFile::new_in(parent)?;
@@ -1503,7 +1503,7 @@ fn canonical_directory(path: &Path, name: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn ensure_disjoint_roots(root: &Path, other_name: &str, other: &Path) -> Result<()> {
+pub(crate) fn ensure_disjoint_roots(root: &Path, other_name: &str, other: &Path) -> Result<()> {
     if root.starts_with(other) || other.starts_with(root) {
         bail!("VPX_PROJECTS_ROOT must be separate from {other_name}");
     }
@@ -1514,7 +1514,7 @@ fn read_manifest(project_path: &Path) -> Result<ProjectManifest> {
     Ok(read_manifest_snapshot(project_path)?.0)
 }
 
-fn read_manifest_snapshot(project_path: &Path) -> Result<(ProjectManifest, String)> {
+pub(crate) fn read_manifest_snapshot(project_path: &Path) -> Result<(ProjectManifest, String)> {
     let contents = read_regular(&project_path.join(MANIFEST_FILE), MAX_MANIFEST_BYTES)
         .context("Project manifest is missing or unreadable")?;
     let sha256 = crate::change_plan::sha(&contents);
@@ -1792,7 +1792,7 @@ fn normalized_components(path: &Path) -> Vec<String> {
         .collect()
 }
 
-fn relative_text(path: &Path) -> Result<String> {
+pub(crate) fn relative_text(path: &Path) -> Result<String> {
     #[cfg(not(windows))]
     if path.as_os_str().as_encoded_bytes().contains(&b'\\') {
         bail!("Backslashes in project filenames cannot be normalized unambiguously");

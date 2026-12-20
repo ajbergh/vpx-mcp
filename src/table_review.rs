@@ -156,7 +156,10 @@ fn relative_path(layout: &project::ProjectLayout, path: &Path) -> Result<String>
         .map(|path| path.to_string_lossy().replace('\\', "/"))
 }
 
-fn require_command_success(report: &crate::backend::CommandReport, operation: &str) -> Result<()> {
+pub(crate) fn require_command_success(
+    report: &crate::backend::CommandReport,
+    operation: &str,
+) -> Result<()> {
     if !report.exit_success || report.truncated {
         bail!(
             "VPXTool {operation} failed or returned truncated output (exit code {:?})",
@@ -1222,7 +1225,7 @@ fn parse_profile(
     })
 }
 
-async fn trusted_backend(path: &Path) -> Result<(Backend, ToolIdentity)> {
+pub(crate) async fn trusted_backend(path: &Path) -> Result<(Backend, ToolIdentity)> {
     let backend = Backend::new(path)?;
     #[cfg(windows)]
     {

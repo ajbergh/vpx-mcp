@@ -314,7 +314,7 @@ fn patch_payload(raw: &[u8], field: Field, old: Value, new: Value) -> Result<Vec
     Ok(out)
 }
 
-fn verify_item(item: &GameItemEnum, p: &Plan, expected: Value) -> Result<()> {
+pub(crate) fn verify_item(item: &GameItemEnum, p: &Plan, expected: Value) -> Result<()> {
     if item.name() != p.item_name
         || item.type_name() != p.item_type
         || item.is_locked() != Some(false)
