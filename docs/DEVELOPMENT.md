@@ -81,11 +81,34 @@ The companion integration smoke copies the pinned public starter and generated e
 python tests/project_pipeline_smoke.py --server target/release/vpx-mcp.exe --vpxtool $env:VPXTOOL_PATH --template ../vpx-table-template --example ../vpx-example-table
 ```
 
+### Native compatibility rehearsal
+
+Use a clean engine checkout and the full history of the generated example. On Windows, after the locked release build, run the following with a fresh report path.
+
+```powershell
+$server = "target/release/vpx-mcp.exe"
+$sha = (Get-FileHash $server -Algorithm SHA256).Hash.ToLowerInvariant()
+python tests/compatibility_pipeline.py --server $server --vpxtool $env:VPXTOOL_PATH --example ../vpx-example-table --engine-revision (git rev-parse HEAD) --engine-sha256 $sha --report target/compatibility.json
+```
+
+The local digest records which binary ran. A trusted release consumer should supply an independently reviewed digest. The [workflow rehearsal](GITHUB_PIPELINE.md#compatibility-integration) checks two detached builds, native semantic coverage, exact script selection and a generated 1080 layout. The CLI performs analysis and snapshot comparison. Assembly and structural checks use a local stdio client with project publication enabled only in a temporary workspace. No player installation is needed.
+
+For a development-only differential, confirm a clean reference checkout at `ebb5bde5a8a026a43ce97461bb618e6190c59c45`. Run `go -C ../vpxcompat test ./...` and `go -C ../vpxcompat build -o "$PWD/target/reference-vpxcompat.exe" .`. Repeat the rehearsal with a new report path and `--reference target/reference-vpxcompat.exe`. This compares effective script digests and 13 version-delta IDs across a folder fallback and same-name override on a generated 1080 table. Production and hosted scans require no Go reference binary.
+
 Run `target/release/vpx-mcp.exe --doctor` (Windows) or `target/release/vpx-mcp --doctor` to check the required startup configuration before connecting a client. It emits stable JSON codes without reporting filesystem paths; `ready_for_server` summarizes required configuration, while `source_writes_ready` separately reflects optional backup/write configuration. It probes only the fixed VPXTool version command and never opens a table or launches Visual Pinball.
 
 Project smoke exercises the release MCP server against generated VPX tables and the pinned VPXTool. It covers project discovery, absent-source initialization, first extraction, no-clobber refusal, assembly and revalidation, malformed or modified source, receipt and output drift, and player-specific deployment drift without rebuilding. Rust tests additionally drop a prepared build before publication and verify rejection of source changes between staging and publication. The Unix-only link and collision fixture uses a case-sensitive temporary filesystem. All tests use generated tables and inert script text.
 
 The same smoke builds generated 1072 and 1080 tables twice from private source snapshots. It checks the narrow empty-tag normalization, exact extracted trees, separately observed CFB metadata, and source-only entry loss. Rust fixtures cover mixed known and unknown GameData changes, opaque stream removal, named asset changes, and the unassessed count beyond the detail page.
+
+For the other six deltas, run the generated binary fixture and optional reference check with the same pinned executable.
+
+```powershell
+$env:VPXCOMPAT_REFERENCE = (Resolve-Path target/reference-vpxcompat.exe).Path
+cargo test --locked --test differential -- --include-ignored
+```
+
+This fixture uses inert sound payloads and synthetic wall, gate and kicker records. The test compares detector IDs and checks that repeated native CLI scans preserve the file and return identical results. It does not test decoding, playback or physics.
 
 ## Compatibility rules and evidence
 
@@ -96,8 +119,11 @@ registration, existing-service prerequisites, reviewed sources, build evidence
 source references, non-inverted inclusive ranges and manual playtest guidance.
 `vpx_compare_player_versions` evaluates explicit player build/platform inputs
 independently; unknown and disabled outcomes remain visible. Empty
-`detector_ids` means the rule is manual-only; do not add detector IDs before
-implementing and registering the detector in a later increment.
+`detector_ids` means the rule is manual-only. The native detector descriptions
+in `data/compatibility-detectors-v1.json` must match the Rust registry. The
+catalog digest covers the concatenation of the v2 rules followed by the v1
+detector descriptions. Keep the executable and both files together when
+rehearsing a build.
 
 The tested [compatibility matrix](COMPATIBILITY_MATRIX.md) and
 [evidence report](COMPATIBILITY_EVIDENCE.json) keep explicit player build and

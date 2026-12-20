@@ -576,6 +576,33 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "generated maximum snapshot benchmark"]
+    fn benchmark_compatibility_inventory() -> Result<()> {
+        let mut base = snapshot('a', CoverageStatus::Complete, vec![]);
+        for i in 1..MAX_CHECKS {
+            base.checks.push(CheckCoverage {
+                check_id: format!("check-{i}"),
+                ..base.checks[0].clone()
+            });
+        }
+        for i in 0..MAX_FINDINGS {
+            base.findings.push(Finding {
+                finding_id: format!("{i:064x}"),
+                ..finding_for(&base.checks[i % MAX_CHECKS].check_id, 'a')
+            });
+        }
+        let candidate = base.clone();
+        let start = std::time::Instant::now();
+        let report = compare(base, candidate)?;
+        println!(
+            "{MAX_CHECKS} checks, {MAX_FINDINGS} findings per side: {:?}",
+            start.elapsed()
+        );
+        assert_eq!(report.counts.existing, MAX_FINDINGS);
+        Ok(())
+    }
+
+    #[test]
     fn classifies_all_findings_and_never_resolves_after_coverage_loss() -> Result<()> {
         let mut base = snapshot(
             'a',

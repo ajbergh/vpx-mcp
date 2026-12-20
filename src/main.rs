@@ -20,6 +20,7 @@ mod catalog_remove;
 mod change_plan;
 mod changeset;
 mod collection_edit;
+mod compatibility;
 mod compatibility_finding_diff;
 mod compatibility_rules;
 mod consistency;
@@ -81,6 +82,26 @@ use server::VpxServer;
 async fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     if let Some(arg) = args.next() {
+        if let Some(
+            cmd @ ("--analyze-compatibility"
+            | "--generate-compatibility-snapshot"
+            | "--compare-table-compatibility"
+            | "--list-compatibility-rules"),
+        ) = arg.to_str()
+        {
+            if args.next().is_some() {
+                eprintln!("No additional arguments accepted");
+                std::process::exit(2);
+            }
+            match compatibility::cli(cmd).await {
+                Ok(true) => return Ok(()),
+                Ok(false) => std::process::exit(3),
+                Err(e) => {
+                    eprintln!("VPX_COMPATIBILITY_ERROR: {e:#}");
+                    std::process::exit(2);
+                }
+            }
+        }
         if arg == "--compare-compatibility-findings" {
             if args.next().is_some() {
                 eprintln!("VPX_COMPARE_INVALID_INPUT: option takes no arguments");

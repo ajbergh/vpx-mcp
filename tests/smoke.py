@@ -36,7 +36,7 @@ EXPECTED = {
     'vpx_plan_batch', 'vpx_validate_batch_plan', 'vpx_plan_group_transform',
     'vpx_audit_performance', 'vpx_audit_assets', 'vpx_analyze_lighting', 'vpx_analyze_physics', 'vpx_audit_timers', 'vpx_compare_screenshots',
     'vpx_compare_player_versions',
-    'vpx_compare_compatibility_findings',
+    'vpx_compare_compatibility_findings', 'vpx_analyze_compatibility', 'vpx_compare_table_compatibility', 'vpx_list_compatibility_rules',
     'vpx_audit_cabinet_dependencies',
     'vpx_changeset_create', 'vpx_changeset_inspect', 'vpx_changeset_validate',
     'vpx_changeset_reverse', 'vpx_changeset_apply',
@@ -201,7 +201,7 @@ def check_tool_profiles(server, vpxtool):
             'inspect': {'vpx_get_script', 'vpx_resolve_active_script'},
             'audit': {'vpx_audit_table', 'vpx_get_dependency_graph', 'vpx_compare_screenshots',
                       'vpx_audit_assets', 'vpx_analyze_lighting', 'vpx_analyze_physics', 'vpx_audit_timers',
-                      'vpx_compare_player_versions', 'vpx_compare_compatibility_findings'},
+                      'vpx_compare_player_versions', 'vpx_compare_compatibility_findings', 'vpx_analyze_compatibility', 'vpx_compare_table_compatibility', 'vpx_list_compatibility_rules'},
             'author': {'vpx_plan_script_edit', 'vpx_apply_source_edit', 'vpx_changeset_create',
                        'vpx_changeset_reverse', 'vpx_changeset_apply', 'vpx_merge_analyze',
                        'vpx_merge_plan', 'vpx_merge_validate', 'vpx_merge_apply',
@@ -467,6 +467,24 @@ def check_project_integrity_and_deployment(server, vpxtool):
             assert 'result' in client.request('initialize', {'protocolVersion': '2025-11-25',
                 'capabilities': {}, 'clientInfo': {'name': 'integrity-smoke', 'version': '1'}})
             client.send({'method': 'notifications/initialized'})
+            rules = client.call('vpx_list_compatibility_rules', {})
+            assert len(rules['rules']) == 41
+            scan = {'schema_version': 1, 'path': original.name, 'profiles': [{
+                'id': 'test', 'player_build': 7328, 'platform': 'windows',
+                'application_root': 'app', 'preferences_root': 'preferences'}]}
+            result = client.call('vpx_analyze_compatibility', scan)
+            assert not result['runtime_tested']
+            assert len(result['profiles'][0]['snapshot']['checks']) == 41
+            assert result['profiles'][0]['snapshot']['source_sha256'] == original_hash
+            cli = subprocess.run([server, '--analyze-compatibility'], input=json.dumps(scan).encode(),
+                                 capture_output=True, env=env, timeout=140)
+            assert cli.returncode in (0, 3) and json.loads(cli.stdout) == result, cli.stderr
+            comparison = client.call('vpx_compare_table_compatibility',
+                                     {'base_path': original.name, 'candidate': scan})
+            counts = comparison['profiles'][0]['comparison']['counts']
+            assert not counts['new'] and not counts['resolved']
+            client.call('vpx_analyze_compatibility', {**scan, 'path': '../escape.vpx'}, expect_error=True)
+            client.call('vpx_analyze_compatibility', {**scan, 'detectors': ['bogus']}, expect_error=True)
             init = {'path': 'New', 'name': 'Generated Table', 'version': '1.0', 'confirm': True}
             args = {'path': 'New'}
             assembly = {'project': 'New'}
@@ -1958,7 +1976,7 @@ def main():
                 'vpx_audit_meshes', 'vpx_audit_table_consistency', 'vpx_preview_mesh_optimization',
                 'vpx_compare_screenshots',
                 'vpx_compare_player_versions',
-                'vpx_compare_compatibility_findings',
+                'vpx_compare_compatibility_findings', 'vpx_analyze_compatibility', 'vpx_compare_table_compatibility', 'vpx_list_compatibility_rules',
                 'vpx_audit_cabinet_dependencies',
             }
             for tool in sorted(EXPECTED - structured_tools):

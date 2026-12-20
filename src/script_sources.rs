@@ -206,25 +206,27 @@ pub struct Resolution {
 }
 
 impl Resolution {
-    pub fn selected_text(self) -> Result<String> {
+    pub fn selected_text(&self) -> Result<String> {
         if !self.report.coverage_complete {
             bail!("Effective script inspection requires complete search evidence");
         }
         let selected = self
             .report
             .selected
+            .as_ref()
             .context("No effective script was resolved")?;
         let bytes = self
             .selected_bytes
+            .as_deref()
             .context("Effective script is unavailable")?;
         if bytes.contains(&0) {
             bail!("Effective script contains NUL bytes; text analysis is unsupported");
         }
         let data =
             if selected.origin != Origin::Embedded && self.report.profile.player_build == 7328 {
-                bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes)
+                bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes)
             } else {
-                &bytes
+                bytes
             };
         match std::str::from_utf8(data) {
             Ok(text) => Ok(text.to_owned()),
@@ -318,22 +320,65 @@ pub fn resolve(
     profile: Profile,
     roots: &ScriptRoots,
 ) -> Result<Resolution> {
-    if !valid_alias(&profile.id)
-        || [&profile.application_root, &profile.preferences_root]
-            .into_iter()
-            .flatten()
-            .any(|alias| !valid_alias(alias))
-        || table_name.len() > 1024
-    {
-        bail!("Invalid script profile ID, root alias or table path length");
+    let source = ScanSource::open(table)?;
+    let result = source.resolve(table_name, profile, roots)?;
+    source.verify()?;
+    Ok(result)
+}
+
+/// A single table read shared by all scan profiles. Call verify after
+/// rechecking the override inventories and before returning any evidence.
+pub(crate) struct ScanSource<'a> {
+    table: &'a Path,
+    identity: Fingerprint,
+    embedded: Option<Vec<u8>>,
+}
+impl<'a> ScanSource<'a> {
+    pub(crate) fn open(table: &'a Path) -> Result<Self> {
+        check_path(table, false)?;
+        let metadata = fs::symlink_metadata(table)?;
+        if !metadata.is_file() || metadata.len() > 16 * 1024 * 1024 * 1024 {
+            bail!("Expected a bounded regular VPX file");
+        }
+
+        Ok(Self {
+            table,
+            identity: fingerprint(table)?,
+            embedded: embedded_code(table).ok(),
+        })
     }
-    check_path(table, false)?;
-    let metadata = fs::symlink_metadata(table)?;
-    if !metadata.is_file() || metadata.len() > 16 * 1024 * 1024 * 1024 {
-        bail!("Expected a bounded regular VPX file");
+    pub(crate) fn resolve(
+        &self,
+        table_name: &str,
+        profile: Profile,
+        roots: &ScriptRoots,
+    ) -> Result<Resolution> {
+        if !valid_alias(&profile.id)
+            || [&profile.application_root, &profile.preferences_root]
+                .into_iter()
+                .flatten()
+                .any(|alias| !valid_alias(alias))
+            || table_name.len() > 1024
+        {
+            bail!("Invalid script profile ID, root alias or table path length");
+        }
+        check_path(self.table, false)?;
+        inspect_sources(
+            self.table,
+            table_name,
+            profile,
+            roots,
+            self.identity.clone(),
+            self.embedded.clone(),
+        )
     }
-    let table_fingerprint = fingerprint(table)?;
-    inspect_sources(table, table_name, profile, roots, table_fingerprint)
+    pub(crate) fn verify(&self) -> Result<()> {
+        check_path(self.table, false)?;
+        if fingerprint(self.table)? != self.identity {
+            bail!("Table changed during script inspection");
+        }
+        Ok(())
+    }
 }
 
 // Recheck after the potentially long build validation. A previously missing
@@ -349,11 +394,13 @@ pub(crate) fn deployment_stable(table: &Path, roots: &ScriptRoots, report: &Scri
             report.profile.clone(),
             roots,
             report.table_fingerprint.clone(),
+            embedded_code(table).ok(),
         )
         .is_ok_and(|current| {
             current.report.coverage_complete
                 && current.report.inventory_sha256 == report.inventory_sha256
                 && current.report.selected == report.selected
+                && fingerprint(table).is_ok_and(|f| f == report.table_fingerprint)
         })
 }
 
@@ -363,8 +410,8 @@ fn inspect_sources(
     profile: Profile,
     roots: &ScriptRoots,
     table_fingerprint: Fingerprint,
+    embedded_bytes: Option<Vec<u8>>,
 ) -> Result<Resolution> {
-    let embedded_bytes = embedded_code(table).ok();
     let embedded = embedded_bytes.as_deref().map(Identity::of);
     let parent = table.parent().context("Missing table directory")?;
     let stem = table
@@ -489,9 +536,6 @@ fn inspect_sources(
     } else {
         sha(&serde_json::to_vec(&(&embedded, &candidates))?)
     };
-    if fingerprint(table)? != table_fingerprint {
-        bail!("VPX changed during script source inspection");
-    }
     Ok(Resolution {
         report: ScriptReport {
             schema_version: 1,
@@ -751,7 +795,7 @@ fn choose_name(
     matches.pop().ok_or(ProbeStatus::Missing)
 }
 
-fn check_path(path: &Path, directory: bool) -> io::Result<()> {
+pub(crate) fn check_path(path: &Path, directory: bool) -> io::Result<()> {
     if !path.is_absolute() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,

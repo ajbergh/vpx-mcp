@@ -15,6 +15,9 @@ $vpxtool = Join-Path $installDirectory 'vpxtool.exe'
 if (-not (Test-Path -LiteralPath $vpxtool -PathType Leaf)) {
   throw 'The pinned VPXTool release executable was not found in the archive.'
 }
+if ((Get-FileHash -LiteralPath $vpxtool -Algorithm SHA256).Hash -ne $pin.windows_x64_executable_sha256) {
+  throw 'VPXTool executable checksum mismatch.'
+}
 $version = (& $vpxtool --version | Out-String).Trim()
 if ($LASTEXITCODE -ne 0) {
   throw 'The pinned VPXTool version probe failed.'

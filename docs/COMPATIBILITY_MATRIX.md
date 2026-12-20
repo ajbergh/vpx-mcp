@@ -7,7 +7,7 @@ layout. The player is selected from explicit build and platform configuration;
 the file version never selects a player. A source or format parser accepting a
 file is not evidence that a particular player opens, saves, renders or plays it.
 
-The current run's executable identities, source revision, exact MCP tool
+The tested release run's executable identities, source revision, exact MCP tool
 inventory, generated fixtures and checks are published in
 [COMPATIBILITY_EVIDENCE.json](COMPATIBILITY_EVIDENCE.json). That report contains
 only public-safe metadata and generated-fixture results.
@@ -36,13 +36,17 @@ policy is not a host integration or gameplay result.
 | 1090 and newer | No generated or authorized fixture in this increment. Current upstream source review is not fixture evidence. | Unsupported by this evidence matrix; actual MCP behavior is unassessed. |
 | Other/unknown layouts | No fixture unless specifically listed above. | Unsupported or incomplete for the operation under review; retain explicit unknowns. |
 
+## Native scanner evidence
+
+The Windows rehearsal uses generated 1072 base and candidate builds, 1080 script overrides and a separate 1080 audio and geometry fixture. All 19 delta IDs matched the [reference](VPXCOMPAT_REFACTOR.md#native-scan-evidence) across the fixtures. The exact build catalog covers two checks. A detector hit alone carries no player support claim. Binary layouts outside 1072 and 1080 have incomplete binary coverage. The full local report can contain private names. The pipeline publishes a restricted subset.
+
 ## Cross-axis interpretation
 
 The generated project and script-resolution tests do not launch Visual Pinball.
 The 1072 and 1080 VPXTool round trips therefore establish layout-specific
 structural behavior only; they do not prove compatibility for either player
 profile. The 2051 and 7328 profile cases exercise explicit resolver
-configuration on 1072 only, not player rendering or gameplay. The
+configuration on 1072. The native 7328 rehearsal adds 1080 static checks, not player rendering or gameplay. The
 `vpx_compare_player_versions` tool evaluates catalog records for explicit
 build/platform inputs; it is not an executable player comparison and does not
 inspect a table. No untested player/layout combination is inferred from either

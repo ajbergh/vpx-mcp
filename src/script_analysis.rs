@@ -117,11 +117,12 @@ impl<'a, T> Collector<'a, T> {
 }
 
 #[derive(Debug, PartialEq)]
-enum Token<'a> {
+pub(crate) enum Token<'a> {
     Word(&'a str),
     Number(&'a str),
     Quoted(String),
     Symbol(u8),
+    Unterminated,
     Other,
 }
 
@@ -152,7 +153,16 @@ fn bounded(s: &str, truncated: &mut bool) -> String {
 /// Scan statements without treating comments or quoted text as executable tokens.
 /// Colon separators and explicit whitespace-underscore continuations are supported.
 /// All emitted findings use the first physical line of their logical statement.
-fn scan<'a>(source: &'a str, mut visit: impl FnMut(usize, &[Token<'a>])) -> Result<()> {
+fn scan<'a>(source: &'a str, visit: impl FnMut(usize, &[Token<'a>])) -> Result<()> {
+    scan_statements(source, visit).map(|_| ())
+}
+
+/// Return false if EOF interrupts a continued statement. Existing lexical
+/// consumers still receive that final statement for backwards compatibility.
+pub(crate) fn scan_statements<'a>(
+    source: &'a str,
+    mut visit: impl FnMut(usize, &[Token<'a>]),
+) -> Result<bool> {
     if source.len() > MAX_SCRIPT {
         bail!("Decoded script exceeds 8 MiB analysis limit");
     }
@@ -215,7 +225,7 @@ fn scan<'a>(source: &'a str, mut visit: impl FnMut(usize, &[Token<'a>])) -> Resu
                 if closed {
                     Token::Quoted(value)
                 } else {
-                    Token::Other
+                    Token::Unterminated
                 }
             } else if b.is_ascii_alphabetic() || b == b'_' {
                 let start = i;
@@ -259,11 +269,12 @@ fn scan<'a>(source: &'a str, mut visit: impl FnMut(usize, &[Token<'a>])) -> Resu
     }
     if !tokens.is_empty() {
         visit(statement_line, &tokens);
+        return Ok(false);
     }
-    Ok(())
+    Ok(true)
 }
 
-fn declaration<'a>(tokens: &[Token<'a>]) -> Option<(&'a str, &'static str)> {
+pub(crate) fn declaration<'a>(tokens: &[Token<'a>]) -> Option<(&'a str, &'static str)> {
     let mut i = 0;
     while ["public", "private", "default", "static"]
         .iter()

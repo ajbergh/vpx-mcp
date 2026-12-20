@@ -1,6 +1,6 @@
 # VPXCompat refactor tracker
 
-**Start here for the next port.** Implement [step 1](#pull-request-sequence) with a test-only detector, then exercise the same interface with wall crossings and WAV retriggers. The current Rust tools resolve scripts, evaluate published build evidence and compare supplied snapshots. They cannot yet scan a table for the 19 upstream version changes.
+**Current milestone.** The [native scanner](../src/compatibility/mod.rs) now connects steps 1–8. Start with [scan evidence](#native-scan-evidence) and the [offline example](HOW_TO.md#scan-compatibility-offline). Next, strengthen trusted comparison and build evidence before introducing remediation.
 
 [Requirements](COMPATIBILITY.md) · [Roadmap](ROADMAP.md#compatibility-delivery-track) · [Delivery pipeline](GITHUB_PIPELINE.md#compatibility-integration) · [Architecture](TABLE_ENGINEERING.md#compatibility-architecture) · [Tested coverage](COMPATIBILITY_MATRIX.md)
 
@@ -12,15 +12,15 @@ This file tracks implementation status, dependencies, fixtures and remaining wor
 
 | Measure | Reviewed state | Evidence |
 | --- | --- | --- |
-| Requirements | 6 implemented, 3 partial, 15 open out of 24 | [Requirement ledger](#requirement-ledger). Counts describe scope, not effort. |
-| Automated version-delta detectors | 0 of 19 wired to the Rust compatibility scanner | [Go registry](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/delta.go#L52-L72) and [Rust registry](../src/compatibility_rules.rs) |
-| Build evidence | 2 manual rules, 0 registered detectors | [Catalog v2](../data/compatibility-rules-v2.json) and [schema](../schemas/compatibility-rules-v2.schema.json) |
-| Table comparison | Supplied snapshots only | [Comparator and CLI](../src/compatibility_finding_diff.rs) |
-| Tested scope | Generated 1072 and 1080 structural checks on Windows | [Evidence](COMPATIBILITY_EVIDENCE.json). 1081–1089 lack fixtures, 1090+ is outside this evidence. No player execution. |
+| Requirements | 9 implemented, 8 partial, 7 open out of 24 | [Requirement ledger](#requirement-ledger). Counts describe scope, not effort. |
+| Automated version-delta detectors | 19 of 19 wired to the Rust compatibility scanner | [Go registry](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/delta.go#L52-L72) and [Rust registry](../src/compatibility_rules.rs) |
+| Build evidence | 2 explicit build rules, 41 registered checks (19 + 22) | [Catalog v2](../data/compatibility-rules-v2.json) and [schema](../schemas/compatibility-rules-v2.schema.json) |
+| Table comparison | Supplied snapshots and paired native scans | [Comparator and CLI](../src/compatibility_finding_diff.rs) |
+| Tested scope | Generated 1072 and 1080 structural and static checks on Windows | [Evidence](COMPATIBILITY_EVIDENCE.json). 1081–1089 lack fixtures, 1090+ is outside this evidence. No player execution. |
 
 **Baseline.** Adapt selected capabilities from [rrzz/vpxcompat at ebb5bde](https://github.com/rrzz/vpxcompat/tree/ebb5bde5a8a026a43ce97461bb618e6190c59c45). Follow the [permission, attribution and data limits](COMPATIBILITY.md#origin-and-scope). The upstream checkout is an optional development reference. Production must work offline without Go or a private library.
 
-**Rust checkpoints.** [#12](https://github.com/ajbergh/vpx-mcp/pull/12) added project and deployment identity, [#13](https://github.com/ajbergh/vpx-mcp/pull/13) preservation checks, [#14](https://github.com/ajbergh/vpx-mcp/pull/14) the catalog and matrix, [#15](https://github.com/ajbergh/vpx-mcp/pull/15) profile evidence and [#16](https://github.com/ajbergh/vpx-mcp/pull/16) the snapshot diff. The dashboard covers main through [a6a291f](https://github.com/ajbergh/vpx-mcp/commit/a6a291f368255eccdc732f73c933654759b1668d). [#17](https://github.com/ajbergh/vpx-mcp/pull/17) adds scope, publication and byte checks at [d949904](https://github.com/ajbergh/vpx-mcp/commit/d9499045cb80e82feaf7dad2ac5c221b20ce400f) with a [Windows run](https://github.com/ajbergh/vpx-mcp/actions/runs/50577502896). These are separate checkpoints. Check the target branch before relying on the follow-up.
+**Rust checkpoints.** [#12](https://github.com/ajbergh/vpx-mcp/pull/12) added project and deployment identity, [#13](https://github.com/ajbergh/vpx-mcp/pull/13) preservation checks, [#14](https://github.com/ajbergh/vpx-mcp/pull/14) the catalog and matrix, [#15](https://github.com/ajbergh/vpx-mcp/pull/15) profile evidence and [#16](https://github.com/ajbergh/vpx-mcp/pull/16) the snapshot diff. The earlier dashboard covered main through [a6a291f](https://github.com/ajbergh/vpx-mcp/commit/a6a291f368255eccdc732f73c933654759b1668d). [#17](https://github.com/ajbergh/vpx-mcp/pull/17) adds scope, publication and byte checks at [d949904](https://github.com/ajbergh/vpx-mcp/commit/d9499045cb80e82feaf7dad2ac5c221b20ce400f) with a [Windows run](https://github.com/ajbergh/vpx-mcp/actions/runs/50577502896). These are separate checkpoints. Check the target branch before relying on the follow-up.
 
 ## Requirement ledger
 
@@ -34,24 +34,43 @@ This file tracks implementation status, dependencies, fixtures and remaining wor
 | CI-04 | P0 | Implemented | [Deployment](../src/project_deployment.rs) binds the receipt and selected bytes. Editing or removing a sidecar stales deployment independently of the build. | #12, #17 |
 | CI-05 | P0 | Implemented | [Catalog validation](../src/compatibility_rules.rs) rejects duplicate IDs, unknown prerequisites, unknown detectors and invalid ranges. Keep executable logic in Rust. | #14 |
 | CI-06 | P0 | Implemented | Publish player and layout axes separately. Preserve explicit unsupported and untested cells when refreshing the matrix. | #14 |
-| CI-07 | P0 | Partial | `vpx_compare_player_versions` handles 1–8 explicit targets. Add table analysis for each target and compare independently built candidates, including unknown and disabled profiles. | 1–5 |
-| CI-08 | P0 | Partial | Source-linked build outcomes exist. Bind static matches to reviewed rule revisions, confidence and test advice. Prove that an unlisted build stays unknown. | 1–4 |
-| CI-09 | P1 | Open | Match finite literal sound calls to embedded headers and routing. Separate rapid callbacks, multiple sites and unclassified audio. | 3, 6 |
-| CI-10 | P1 | Open | Analyze selected-script APIs, includes, controller, storage and input. Test identical embedded and external code, dynamic includes and missing host data. | 6 |
-| CI-11 | P1 | Open | Identify wall edges, camera properties and capture use. Preserve object identity and unsupported geometry coverage. | 2, 6 |
-| CI-12 | P1 | Open | Separate timing, opt-in physics and VPW tuning. Test modern profiles and deliberately nonstandard settings without edits. | 7 |
-| CI-13 | P1 | Open | Generate a manual plan tied to candidate, effective script, profile, setup, action, expected result and safety. Invalidate it after drift. | 8 |
-| CI-14 | P0 | Partial | `vpx_compare_compatibility_findings` and `--compare-compatibility-findings` accept supplied snapshots. Generate both from verified inputs and rehearse all four outcomes. | 4–5 |
+| CI-07 | P0 | Partial | Scans 1–8 explicit profiles. Unknown script policies block script-dependent checks. Broader player matrices and disabled-profile rehearsal remain. | 1–5 |
+| CI-08 | P0 | Partial | Wall and WAV hits link to exact build evidence. Other checks retain advisory source context and unknown build status. | 1–4 |
+| CI-09 | P1 | Implemented | Literal rapid and repeated calls join unique audio metadata. Dynamic, external, malformed and ambiguous sound inputs retain gaps. No playback. | 3, 6 |
+| CI-10 | P1 | Partial | Selected-source API, DIP, plugin, storage, input and include checks. Dynamic execution is incomplete. No host plugin verification. | 6 |
+| CI-11 | P1 | Implemented | Straight visible wall edges, camera and capture candidates. Smooth segments and ambiguous names retain gaps. No rendering claims. | 2, 6 |
+| CI-12 | P1 | Implemented | Timer, gate, kicker, tuning and VPW observations, modern suppression and optional numeric ranges. No simulation or writes. | 7 |
+| CI-13 | P1 | Partial | Each evidence row carries a deployment-bound manual plan. Operators must recheck the digest. No automatic invalidation of exported plans. | 8 |
+| CI-14 | P0 | Partial | Generate and compare v1 snapshots from both scans. Receipts are verified by the CI harness. Standalone scans do not attest project receipts. | 4–5 |
 | CI-15 | P1 | Open | Opt-in SQLite outside projects. Exercise migrations, bounded queries, interrupted rebuilds, deletion and concurrent writers. | 10 |
 | CI-16 | P1 | Open | Keep binary, semantic coverage, embedded, selected and project histories distinct. Two tables sharing a script must retain separate revisions. | 10 |
 | CI-17 | P1 | Open | Invalidate on mode, profile, selection, rules or snapshot changes. Test preserved timestamps, partial rescans, removed files and uncached verification. | 10 |
 | CI-18 | P1 | Open | Match pinned local VPS data. Test unique title/maker/year, ambiguous editions and conflicting years. Require confirmation before assigning release identity. | 11 |
-| CI-19 | P1 | Open | Match exact original and replacement hashes in a local community catalog. Reject ambiguous, stale or out-of-root replacements. | 11 |
+| CI-19 | P1 | Partial | Pinned local index and verified digest-named replacement matching. Broader library identity and community review remain. | 11 |
 | CI-20 | P2 | Open | Inspect ZIPs read-only with bounded members, bytes, ratios, nesting and time. Reject traversal, duplicate names, encryption and unsupported methods. | 12 |
 | CI-21 | P2 | Open | Export approved allowlisted JSONL. Reject private paths, raw source, unexpected fields and dangling links on import. | 13 |
-| CI-22 | P1 | Open | Establish rule ownership, review, source pins and per-rule fixtures. Prove a proposed rule cannot change the trusted baseline during its own review. | 1, 8 |
-| CI-23 | P1 | Open | Pin MCP, template and example revisions. Rehearse new, historical, resolved and unassessed findings across clean builds. | 5 |
+| CI-22 | P1 | Partial | Strict data, registered prerequisites and fixture coverage. Independent baseline enforcement and exception expiry remain. | 1, 8 |
+| CI-23 | P1 | Partial | Pinned template and two clean example builds plus synthetic sidecar drift exercise all four outcomes. Real table PR routing and independent trust remain. | 5 |
 | CI-24 | P1 | Open | Bind typed copy proposals to evidence. Refuse stale inputs, verify resulting selection and unrelated bytes, then demonstrate recovery. | 9, 11 |
+
+## Native scan evidence
+
+Source checkpoint [01d7f79](https://github.com/ajbergh/vpx-mcp/commit/01d7f79c2ed1f45ba49a1f0928c2161105d41d6a) follows the squash of #17 at 4344737. Upstream HEAD still matched ebb5bde. The scanner adapts rrzz/vpxcompat under the permission described above. No upstream data or executable ships with the implementation.
+
+| Implementation | Coverage and evidence |
+| --- | --- |
+| [Script](../src/compatibility/script.rs) | 21 checks, 12 VPW features, conversion signatures and shared call facts. See literal_and_member_cases, dip_masks, collision_guard, features, malformed_and_converted, sound_scope and selected_script_coverage. |
+| [Binary](../src/compatibility/binary.rs) | 18 checks plus PHPR suppression. Generated walls, audio headers, timer and physics limits, malformed fields and generated_1080_detector_inventory. BIFF suffixes use lowercase in check IDs. |
+| [Producer](../src/compatibility/mod.rs) and [catalog](../src/compatibility/catalog.rs) | Folder selection and pinned community matching bring the total to 41. [CLI tests](../tests/compatibility_scan.rs) cover profiles, paging, identity, dynamic coverage and community replacement checks. [Protocol smoke](../tests/smoke.py) compares CLI and MCP and checks all 137 tools. |
+| [Pinned builds](../tests/compatibility_pipeline.py) and [binary differential](../tests/differential.rs) | The generated 1080 folder and override cases matched 13 Go version-delta IDs. A separate embedded 1080 fixture matched the remaining six. This compares sets of triggered IDs. Counts, wording, negative cases and the full 22 additional checks have no blanket differential parity claim. |
+
+**Rehearsal.** Two example revisions differ only in documentation. Their independent 1072 builds yielded four existing findings. Controlled overrides yielded one new, five existing and one resolved. Dynamic COM yielded four existing, one resolved and one unassessed. Clean builds lacked a trusted community snapshot and a usable legacy-ball field. Checks for camera, saved values and COM were mandatory on the generated clean cases. CI verifies the job's binary digest against its own receipts. Independent release trust remains open.
+
+**Player review.** At [01908a0](https://github.com/vpinball/vpinball/tree/01908a0fbcfed59c40bb37f69bade2c36c857fe0), core.vbs ComposeWord starts from zero. [887e7bb](https://github.com/vpinball/vpinball/commit/887e7bb9238836ceaee47330d57519ba2bc32a3e) follows the pin. The pin descends from TypeName [1702aa5](https://github.com/vpinball/vpinball/commit/1702aa503cf67d0e71e3a321bcd8ef2f7e44b04d), ROM [f307ba2](https://github.com/vpinball/vpinball/commit/f307ba2530750dde1877c7902e0b05743bd15ffc) and audio [d87989c](https://github.com/vpinball/vpinball/commit/d87989c88cbd481d83450bf5912237a5a3ea85db) changes. Source ancestry alone cannot identify the installed controller, plugin or script pack. See [per-check sources](../data/compatibility-detectors-v1.json) for TableAudit, migration, command and changelog references. Only the wall and WAV rules have explicit build assessments.
+
+**Differences and debt.** Selection follows the profile resolver, including missing roots and folder precedence. Conversion signatures are context. Dynamic execution retains positive observations and prevents absence claims. The scanner groups repeated sites by normalized subject, limits evidence and skips unsupported binary layouts. Duplicate names and curved edges can leave gaps. A possible simultaneous rename makes the direct pair check incomplete. Supplied snapshots alone cannot recover rename history. The worker deadline cancels a whole scan. Scoped failures preserve independent observations. No cooperative resume, persistent history, live host probes or automatic fixes. Complete independent provenance review, add 108x boundary fixtures and extend source-linked build rules next.
+
+**Generated performance.** Windows x64, Ryzen 5 3600, Rust 1.100.1 debug tests under concurrent build load. Three scans of 6,488,922 script bytes took 8.05 s total. Three 5,000-timer trials took 202–248 ms each and 2,000 WAV headers took 70–88 ms. Two isolated 41-check CLI runs with 50,000 statements took 4.50 s for one profile and 10.04 s for eight profiles. A 1,024-check diff with 10,000 findings on each side took 448 ms. These timings include debug costs and do not predict player performance. Reproduce with `cargo test --locked benchmark_ -- --ignored --nocapture`.
 
 ## Go to Rust map
 
@@ -88,37 +107,37 @@ All upstream links use the same immutable commit. The Rust column names existing
 
 ## Version delta checklist
 
-Each unchecked item needs an automated Rust result and the three fixtures shown in order. **Hit** identifies a static candidate, **clear** exercises a legitimate negative and **edge** specifies the boundary or uncertainty. Compare with [delta tests](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/delta_test.go) and [issue tests](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/issues_test.go). Use upstream IDs for traceability. Keep reviewed catalog IDs stable. Record an explicit mapping when they differ.
+Checks mark wired detectors with generated tests. The cases below remain the regression specification, including boundaries yet to be exercised on every platform. **Hit** identifies a static candidate, **clear** exercises a legitimate negative and **edge** specifies the boundary or uncertainty. Compare with [delta tests](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/delta_test.go) and [issue tests](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/issues_test.go). Use upstream IDs for traceability. Keep reviewed catalog IDs stable. Record an explicit mapping when they differ.
 
 ### First two detectors
 
-- [ ] `wall-crossing` · CI-11 · [wallDelta](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/issues.go#L118-L205) → `vpx-4634-wall-self-intersection`. **Hit** visible bow-tie with crossing straight edges, return wall and one-based edge endpoints. **Clear** rectangle, adjacent edges including closure, shared vertex or hidden top. **Edge** missing coordinates, smooth segments or over 1,024 points leave affected geometry unassessed. Bound pair comparisons.
-- [ ] `wav-retrigger` · CI-09 · [soundCall](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/delta.go#L103-L169) → `vpx-4687-wav-retrigger`. **Hit** literal finite WAV call in a hit, spin, collide, slingshot or timer callback with default or false `useExisting`. **Clear** true voice reuse or infinite loop. **Edge** nested commas must preserve argument positions. Dynamic names, unknown loops and bad headers leave coverage incomplete. For 7328 report a regression test against the reviewed fix, never observed truncation.
+- [x] `wall-crossing` · CI-11 · [wallDelta](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/issues.go#L118-L205) → `vpx-4634-wall-self-intersection`. **Hit** visible bow-tie with crossing straight edges, return wall and one-based edge endpoints. **Clear** rectangle, adjacent edges including closure, shared vertex or hidden top. **Edge** missing coordinates, smooth segments or over 1,024 points leave affected geometry unassessed. Bound pair comparisons.
+- [x] `wav-retrigger` · CI-09 · [soundCall](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/delta.go#L103-L169) → `vpx-4687-wav-retrigger`. **Hit** literal finite WAV call in a hit, spin, collide, slingshot or timer callback with default or false `useExisting`. **Clear** true voice reuse or infinite loop. **Edge** nested commas must preserve argument positions. Dynamic names, unknown loops and bad headers leave coverage incomplete. For 7328 report a regression test against the reviewed fix, never observed truncation.
 
 ### Audio, script and host checks
 
-- [ ] `compressed-overlap` · CI-09. **Hit** one rapid callback or two eligible sites for the same MP3, OGG or FLAC. Retain trigger kind and both lines for multiple calls. **Clear** one ordinary call. **Edge** external audio or ambiguous name remains unassessed. A guard or `StopSound` merits review.
-- [ ] `folder-script` · CI-03/10. **Hit** folder fallback actually selected for 7328. **Clear** same-stem winner or ineligible 2051 fallback. **Edge** unreadable higher-priority file blocks inference. Reuse the existing resolver, including shared sibling scope.
-- [ ] `saved-values` · CI-10. **Hit** `LoadValue` or `SaveValue`. **Clear** quoted text or comment. **Edge** unknown user directory leaves migration location unknown. Test persistence manually across two isolated launches.
-- [ ] `nudge-include` · CI-10. **Hit** each of the five literal `GetTextFile` helpers in [deltaToken](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/delta.go#L210-L215). **Clear** unrelated helper. **Edge** computed filename or incomplete roots prevent a missing-file verdict. Distinguish a bundled omission from a local copy.
-- [ ] `pinup` · CI-10. **Hit** literal `PinUpPlayer.PinDisplay` or `PinUpPlayer.PUPlayer` creation. **Clear** unrelated class. **Edge** unavailable backend evidence permits a setup prompt only.
-- [ ] `windows-com` · CI-10. **Hit** literal shell, ADODB stream, MSXML HTTP or WinHTTP class from [the allowlist](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/delta.go#L203-L209). **Clear** another class. **Edge** concatenation and fallback branches require review. Never instantiate COM.
-- [ ] `key-conflict` · CI-10. **Hit** each of `KeyVPMVolume`, `KeyShowDips`, `KeyFrame` and `KeyDoubleSize`. **Clear** longer identifiers and comments. **Edge** missing key configuration leaves actual double actions unknown.
-- [ ] `element-typename` · CI-10. **Hit** `TypeName(x)` compared with a recognized element class. **Clear** comparison with a scalar type. **Edge** dynamic class or ambiguous receiver remains unassessed. Retain historical fix context.
-- [ ] `pinmame-roms` · CI-10. **Hit** `Games(...).Roms` access. **Clear** unrelated `.Roms`. **Edge** indirect access or unknown plugin build cannot establish support.
-- [ ] `dip-overwrite` · CI-10. **Hit** `New cvpmDips` with literal frame/check masks leaving bits uncovered. Report the uncovered 32-bit mask. **Clear** full mask union. **Edge** uncertain expressions route to `dip-review`. Keep issue 4586 advisory until reproducible build evidence exists.
-- [ ] `dip-review` · CI-10. **Hit** dynamic or malformed controls with unresolved mask coverage. **Clear** fully known controls. **Edge** test hex literals, trailing ampersands, arrays, quoted commas and missing includes. Require disposable NVRAM for manual checks.
-- [ ] `camera` · CI-11. **Hit** legacy view property on `Table1` or `ActiveTable`. **Clear** identically named member on a different receiver. **Edge** aliases or indirect access remain uncertain. Exercise all [listed properties](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/delta.go#L218-L222).
-- [ ] `videocap` · CI-11. **Hit** member access to `VideoCapUpdate`, `VideoCapHeight` or `VideoCapWidth`. **Clear** bare local variable. **Edge** dynamic receiver cannot confirm actual display routing.
+- [x] `compressed-overlap` · CI-09. **Hit** one rapid callback or two eligible sites for the same MP3, OGG or FLAC. Retain trigger kind and both lines for multiple calls. **Clear** one ordinary call. **Edge** external audio or ambiguous name remains unassessed. A guard or `StopSound` merits review.
+- [x] `folder-script` · CI-03/10. **Hit** folder fallback actually selected for 7328. **Clear** same-stem winner or ineligible 2051 fallback. **Edge** unreadable higher-priority file blocks inference. Reuse the existing resolver, including shared sibling scope.
+- [x] `saved-values` · CI-10. **Hit** `LoadValue` or `SaveValue`. **Clear** quoted text or comment. **Edge** unknown user directory leaves migration location unknown. Test persistence manually across two isolated launches.
+- [x] `nudge-include` · CI-10. **Hit** each of the five literal `GetTextFile` helpers in [deltaToken](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/delta.go#L210-L215). **Clear** unrelated helper. **Edge** computed filename or incomplete roots prevent a missing-file verdict. Distinguish a bundled omission from a local copy.
+- [x] `pinup` · CI-10. **Hit** literal `PinUpPlayer.PinDisplay` or `PinUpPlayer.PUPlayer` creation. **Clear** unrelated class. **Edge** unavailable backend evidence permits a setup prompt only.
+- [x] `windows-com` · CI-10. **Hit** literal shell, ADODB stream, MSXML HTTP or WinHTTP class from [the allowlist](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/delta.go#L203-L209). **Clear** another class. **Edge** concatenation and fallback branches require review. Never instantiate COM.
+- [x] `key-conflict` · CI-10. **Hit** each of `KeyVPMVolume`, `KeyShowDips`, `KeyFrame` and `KeyDoubleSize`. **Clear** longer identifiers and comments. **Edge** missing key configuration leaves actual double actions unknown.
+- [x] `element-typename` · CI-10. **Hit** `TypeName(x)` compared with a recognized element class. **Clear** comparison with a scalar type. **Edge** dynamic class or ambiguous receiver remains unassessed. Retain historical fix context.
+- [x] `pinmame-roms` · CI-10. **Hit** `Games(...).Roms` access. **Clear** unrelated `.Roms`. **Edge** indirect access or unknown plugin build cannot establish support.
+- [x] `dip-overwrite` · CI-10. **Hit** `New cvpmDips` with literal frame/check masks leaving bits uncovered. Report the uncovered 32-bit mask. **Clear** full mask union. **Edge** uncertain expressions route to `dip-review`. Keep issue 4586 advisory until reproducible build evidence exists.
+- [x] `dip-review` · CI-10. **Hit** dynamic or malformed controls with unresolved mask coverage. **Clear** fully known controls. **Edge** test hex literals, trailing ampersands, arrays, quoted commas and missing includes. Require disposable NVRAM for manual checks.
+- [x] `camera` · CI-11. **Hit** legacy view property on `Table1` or `ActiveTable`. **Clear** identically named member on a different receiver. **Edge** aliases or indirect access remain uncertain. Exercise all [listed properties](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/delta.go#L218-L222).
+- [x] `videocap` · CI-11. **Hit** member access to `VideoCapUpdate`, `VideoCapHeight` or `VideoCapWidth`. **Clear** bare local variable. **Edge** dynamic receiver cannot confirm actual display routing.
 
 ### Timing and opt-in physics
 
 For the last three checks, the Go reference treats `PHPR == 1` as modern. Test both profile states and preserve uncertainty for malformed fields. Never infer a required migration from an optional tuning suggestion.
 
-- [ ] `short-timer` · CI-12. **Hit** enabled 1 or 16 ms timer, gate or kicker timer. **Clear** disabled, 0 or 17 ms. **Edge** special negative intervals and unreadable records need separate handling. Measure cadence manually.
-- [ ] `gate-clearance` · CI-12. **Hit** visible legacy gate with supports, positive length L and height H where `H - 0.05L < 50` and `H + 0.088L > 0`. **Clear** hidden support or equality at either boundary. **Edge** non-finite input or unknown ball diameter prevents a clearance verdict.
-- [ ] `kicker-surface` · CI-12. **Hit** named surface on a non-legacy, non-fall-through kicker under the older physics profile. **Clear** fall-through, legacy mode or no surface. **Edge** unresolved surface or unknown elevation cannot prove capture height changed.
-- [ ] `script-tuning` · CI-12. **Hit** polarity, tricks, COR tracker, dampener or either EOS torque token on the older profile. **Clear** modern profile or comment. **Edge** dynamically loaded helpers require manual review.
+- [x] `short-timer` · CI-12. **Hit** enabled 1 or 16 ms timer, gate or kicker timer. **Clear** disabled, 0 or 17 ms. **Edge** special negative intervals and unreadable records need separate handling. Measure cadence manually.
+- [x] `gate-clearance` · CI-12. **Hit** visible legacy gate with supports, positive length L and height H where `H - 0.05L < 50` and `H + 0.088L > 0`. **Clear** hidden support or equality at either boundary. **Edge** non-finite input or unknown ball diameter prevents a clearance verdict.
+- [x] `kicker-surface` · CI-12. **Hit** named surface on a non-legacy, non-fall-through kicker under the older physics profile. **Clear** fall-through, legacy mode or no surface. **Edge** unresolved surface or unknown elevation cannot prove capture height changed.
+- [x] `script-tuning` · CI-12. **Hit** polarity, tricks, COR tracker, dampener or either EOS torque token on the older profile. **Clear** modern profile or comment. **Edge** dynamically loaded helpers require manual review.
 
 ## Other finding checklist
 
@@ -126,16 +145,16 @@ The Go `findings` array and `version_delta` overlap on `key-conflict` and `video
 
 ### Script and framework evidence
 
-- [ ] `encoding` · CI-10. NUL-containing bytes → unsupported text. Plain UTF-8 → clear. Legacy single-byte text → preserve byte hash and report the decoding policy.
-- [ ] `line-endings` · CI-10. Bare CR or LF → review. CRLF only → clear. Mixed endings or empty script → retain exact bytes and distinguish empty from absent.
-- [ ] `community` · CI-19. Unique active hash and verified replacement → candidate. Unknown hash → no match. Conflicting rows, bad digest or path escape → refuse. Go lookup and replacement validation are separate operations.
-- [ ] `no-op` · CI-10. Exercise each [legacy property](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/script.go#L111-L119) after a dot. Bare identifier → clear. Unknown receiver → report uncertainty.
-- [ ] `vpm-init` · CI-10. `LoadVPM` or `LoadVPMAlt` without visible `vpmInit` → review. Explicit initialization → clear. Helper supplied by an include → unknown until resolved.
-- [ ] `vpw-flippers` · CI-12. Neither polarity nor tricks marker → optional prompt. Either marker → clear. Hidden helpers → no claim that functionality is missing.
-- [ ] `vpw-audio` · CI-09. Missing pan or fade marker → review. Both present → clear. External helper → incomplete static evidence.
-- [ ] `vpw-ballmass` · CI-12. Literal mass 2 → tuning candidate. 1.0 → clear. Computed or duplicate constant → no automated change.
-- [ ] `vpw-ballsize` · CI-12. Literal size 45 → tuning candidate. 50.0 → clear. Intentional scale or expression → manual review.
-- [ ] `vpw-collision` · CI-12. [Recognized LF/RF wiring](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/vpw.go#L15-L109) with a missing call after `CheckLiveCatch` → candidate per side. Existing `ReProcessBalls` → clear. Duplicate bindings, conditionals or custom handlers → no insertion.
+- [x] `encoding` · CI-10. NUL-containing bytes → unsupported text. Plain UTF-8 → clear. Legacy single-byte text → preserve byte hash and report the decoding policy.
+- [x] `line-endings` · CI-10. Bare CR or LF → review. CRLF only → clear. Mixed endings or empty script → retain exact bytes and distinguish empty from absent.
+- [x] `community` · CI-19. Unique active hash and verified replacement → candidate. Unknown hash → no match. Conflicting rows, bad digest or path escape → refuse. Go lookup and replacement validation are separate operations.
+- [x] `no-op` · CI-10. Exercise each [legacy property](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/script.go#L111-L119) after a dot. Bare identifier → clear. Unknown receiver → report uncertainty.
+- [x] `vpm-init` · CI-10. `LoadVPM` or `LoadVPMAlt` without visible `vpmInit` → review. Explicit initialization → clear. Helper supplied by an include → unknown until resolved.
+- [x] `vpw-flippers` · CI-12. Neither polarity nor tricks marker → optional prompt. Either marker → clear. Hidden helpers → no claim that functionality is missing.
+- [x] `vpw-audio` · CI-09. Missing pan or fade marker → review. Both present → clear. External helper → incomplete static evidence.
+- [x] `vpw-ballmass` · CI-12. Literal mass 2 → tuning candidate. 1.0 → clear. Computed or duplicate constant → no automated change.
+- [x] `vpw-ballsize` · CI-12. Literal size 45 → tuning candidate. 50.0 → clear. Intentional scale or expression → manual review.
+- [x] `vpw-collision` · CI-12. [Recognized LF/RF wiring](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/vpw.go#L15-L109) with a missing call after `CheckLiveCatch` → candidate per side. Existing `ReProcessBalls` → clear. Duplicate bindings, conditionals or custom handlers → no insertion.
 
 Track [all 12 feature markers](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/script.go#L111-L119) as observations. Test flipper polarity, flipper tricks, COR tracker, dampeners, slingshot correction, ball shadow, rolling, pan, fade, Fleep, drop targets and standups in code, comments and strings. Count multiple aliases once per feature.
 
@@ -143,18 +162,18 @@ Track [all 12 feature markers](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8
 
 The six VPW numeric comparisons use the [Go reference ranges](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/table.go#L268-L315) with a 0.0001 tolerance. Test just inside and outside the tolerance. Missing, malformed or non-finite values cannot establish a pass. These are preferences, never universal physics requirements.
 
-- [ ] `legacy-ball` · CI-11. Nonzero `BLSM` → stereo/VR prompt. Zero → clear. Missing field → unknown.
-- [ ] `glass-height` · CI-12. Top or bottom below `100/1.0625` or bottom above top → review. Equal valid heights → clear. Missing bottom → test top fallback.
-- [ ] `vpw-GAVT` · CI-12. Editor gravity 0.8 → review. 0.97 → clear. Divide stored value by 1.81751 exactly once before comparing.
-- [ ] `vpw-FRCT` · CI-12. Friction 0.3 → review. 0.15–0.25 inclusive → clear. Test both tolerance margins.
-- [ ] `vpw-ELAS` · CI-12. Elasticity 0.4 → review. 0.25 → clear. Test non-finite values.
-- [ ] `vpw-ELFA` · CI-12. Falloff 0.1 → review. Zero → clear. Test an absent optional tag.
-- [ ] `vpw-PFSC` · CI-12. Playfield scatter 1 → review. Zero → clear. Test signed near-zero values.
-- [ ] `vpw-SCAT` · CI-12. Element scatter 0 → review. 2 → clear. Change only `PFSC` and assert this finding stays unchanged.
-- [ ] `negative-light` · CI-11. Negative light intensity `BWTH` → review. Zero → clear. Truncated item or skipped deep pass → incomplete or skipped.
-- [ ] `missing-pulse-timer` · CI-12. `vpmTimer` use with no `PulseTimer` item → review. Case-insensitive matching item → clear. Runtime-created timer → uncertain.
-- [ ] `missing-vpm-timer` · CI-12. VPM load without `PinMAMETimer` → review. Matching item → clear. Partial item inventory cannot prove absence.
-- [ ] `playfield-audio` · CI-09. Multichannel WAV with route byte zero → review. Mono or backglass route → clear. Long, truncated or oversized header/sample → unclassified count.
+- [x] `legacy-ball` · CI-11. Nonzero `BLSM` → stereo/VR prompt. Zero → clear. Missing field → unknown.
+- [x] `glass-height` · CI-12. Top or bottom below `100/1.0625` or bottom above top → review. Equal valid heights → clear. Missing bottom → test top fallback.
+- [x] `vpw-GAVT` · CI-12. Editor gravity 0.8 → review. 0.97 → clear. Divide stored value by 1.81751 exactly once before comparing.
+- [x] `vpw-FRCT` · CI-12. Friction 0.3 → review. 0.15–0.25 inclusive → clear. Test both tolerance margins.
+- [x] `vpw-ELAS` · CI-12. Elasticity 0.4 → review. 0.25 → clear. Test non-finite values.
+- [x] `vpw-ELFA` · CI-12. Falloff 0.1 → review. Zero → clear. Test an absent optional tag.
+- [x] `vpw-PFSC` · CI-12. Playfield scatter 1 → review. Zero → clear. Test signed near-zero values.
+- [x] `vpw-SCAT` · CI-12. Element scatter 0 → review. 2 → clear. Change only `PFSC` and assert this finding stays unchanged.
+- [x] `negative-light` · CI-11. Negative light intensity `BWTH` → review. Zero → clear. Truncated item or skipped deep pass → incomplete or skipped.
+- [x] `missing-pulse-timer` · CI-12. `vpmTimer` use with no `PulseTimer` item → review. Case-insensitive matching item → clear. Runtime-created timer → uncertain.
+- [x] `missing-vpm-timer` · CI-12. VPM load without `PinMAMETimer` → review. Matching item → clear. Partial item inventory cannot prove absence.
+- [x] `playfield-audio` · CI-09. Multichannel WAV with route byte zero → review. Mono or backglass route → clear. Long, truncated or oversized header/sample → unclassified count.
 
 ### Reviewed fixes
 

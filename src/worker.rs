@@ -156,6 +156,7 @@ pub enum NativeOp {
         query: Option<String>,
         effective_profile: Option<Profile>,
     },
+    Compatibility(crate::compatibility::Request),
     ScriptSources {
         profile: Profile,
         previous: Option<PreviousScripts>,
@@ -629,6 +630,13 @@ fn execute(request: Request) -> Result<Value> {
                 native::script(&path, start, limit, query.as_deref())?
             };
             serde_json::to_value(page)?
+        }
+        NativeOp::Compatibility(req) => {
+            if req.path != request.path {
+                bail!("Conflicting compatibility paths");
+            }
+            let table = dunce::canonicalize(&root)?.join(&request.path);
+            serde_json::to_value(crate::compatibility::analyze(&table, req)?)?
         }
         NativeOp::ScriptSources { profile, previous } => {
             let mut report = resolve_scripts(profile)?.report;

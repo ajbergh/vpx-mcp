@@ -31,21 +31,21 @@ P0 establishes trustworthy deployment and PR evidence. P1 expands analysis and r
 | CI-02 | P0 | Resolve against explicit player build, platform and ordered search policy. Return selection trace, scope and unresolved ambiguity. Test each precedence combination and missing environment. |
 | CI-03 | P0 | Detect shadowed edits, case collisions, stale overrides and a shared folder script affecting multiple variants. Report identical bytes and different origins separately. |
 | CI-04 | P0 | Bind the deployment profile and selected script to GT-02/03 evidence. A sidecar-only edit or removal must invalidate deployment evidence even if table bytes stay identical. |
-| CI-05 | P0 | Implemented — strict versioned JSON Schemas and Rust validation for stable IDs, reviewed sources, explicit build ranges, confidence, registered detector IDs, existing-service prerequisites and manual playtests. Duplicate IDs, unknown detectors and invalid ranges are rejected. No automated compatibility detector is shipped. |
+| CI-05 | P0 | Implemented — strict versioned JSON Schemas and Rust validation for stable IDs, reviewed sources, explicit build ranges, confidence, registered detector IDs, existing-service prerequisites and manual playtests. Duplicate IDs, unknown detectors and invalid ranges are rejected. Two reviewed build rules link to native detectors. |
 | CI-06 | P0 | Implemented — [tested coverage matrix](COMPATIBILITY_MATRIX.md) and [sanitized evidence report](COMPATIBILITY_EVIDENCE.json) distinguish explicit player build/platform from saved layout. 1072 and 1080 have generated structural evidence; 1081–1089 and 1090+ remain incomplete/unsupported by this evidence. |
 
 ### B. Version-aware analysis
 
 | ID | Priority | Acceptance test |
 | --- | --- | --- |
-| CI-07 | P0 | Partially implemented — `vpx_compare_player_versions` evaluates 1–8 explicit profiles independently, including historical 2051/7328, later/unknown profiles and disabled rules. No saved format is consulted; detector and player execution are explicitly false. Candidate-to-candidate table comparison remains open. |
-| CI-08 | P0 | Partially implemented — v2 rules link explicit affected/unaffected reports and source-reviewed fixes/changes to reviewed immutable source revisions. Unlisted build/platform pairs are `unknown`, not assumed fixed or compatible. Automated static candidates and CI-14 detector/headless integration remain open. |
-| CI-09 | P1 | Correlate WAV headers, channel routing, compressed overlap, retriggers and literal event calls. Distinguish possible overlap from observed playback. Flag dynamic names and external audio gaps. |
-| CI-10 | P1 | Check script APIs, includes, saved settings, nudge, COM/plugin assumptions and input conflicts against the selected script. Test comments, dynamic includes and missing host evidence. |
-| CI-11 | P1 | Detect candidate crossing wall edges, camera and display capture changes. Report object and points. Test valid neighboring edges and unsupported curved geometry. |
-| CI-12 | P1 | Separate gate clearance, kicker surface, short timers, ball constants and VPW tuning from required migration fixes. Preserve intentional nonstandard physics. |
-| CI-13 | P1 | Generate targeted manual tests with expected behavior, exact candidate identity and setup. Keep execution outside routine CI. |
-| CI-14 | P0 | Partially implemented — `vpx_compare_compatibility_findings` produces deterministic JSON and Markdown for caller-supplied snapshots. It requires matching profile, engine/catalog/configuration digests and check/version sets; incomplete opposite-side coverage yields `unassessed`, never `resolved`. It reports stable IDs and reason codes rather than paths or source text. Detector-produced snapshots and GT-15–19 headless integration remain open. |
+| CI-07 | P0 | Partially implemented — `vpx_compare_player_versions` evaluates 1–8 explicit profiles independently, including historical 2051/7328, later/unknown profiles and disabled rules. No saved format is consulted; detector and player execution are explicitly false. The native pair tool compares two tables under the same profiles. |
+| CI-08 | P0 | Partially implemented — v2 rules link explicit affected/unaffected reports and source-reviewed fixes/changes to reviewed immutable source revisions. Unlisted build/platform pairs are `unknown`, not assumed fixed or compatible. Scans attach build assessments to static candidates. Most checks still lack exact build evidence. |
+| CI-09 | P1 | Implemented — Literal rapid and repeated calls join unique audio metadata. Dynamic, external, malformed and ambiguous sound inputs retain gaps. No playback. |
+| CI-10 | P1 | Partial — Selected-source API, DIP, plugin, storage, input and include checks. Dynamic execution is incomplete. No host plugin verification. |
+| CI-11 | P1 | Implemented — Straight visible wall edges, camera and capture candidates. Smooth segments and ambiguous names retain gaps. No rendering claims. |
+| CI-12 | P1 | Implemented — Timer, gate, kicker, tuning and VPW observations, modern suppression and optional numeric ranges. No simulation or writes. |
+| CI-13 | P1 | Partial — Each evidence row carries a deployment-bound manual plan. Operators must recheck the digest. No automatic invalidation of exported plans. |
+| CI-14 | P0 | Partially implemented — `vpx_compare_compatibility_findings` produces deterministic JSON and Markdown for caller-supplied snapshots. It requires matching profile, engine/catalog/configuration digests and check/version sets; incomplete opposite-side coverage yields `unassessed`, never `resolved`. It reports stable IDs and reason codes rather than paths or source text. The worker now produces snapshots. CI verifies receipts separately on the pinned example. |
 
 #### CI-14 snapshot contract
 
@@ -71,7 +71,7 @@ snapshots only and does not attest their provenance or detector correctness.
 | CI-16 | P1 | Track exact binary, semantic coverage, embedded script, effective script and project revisions separately. Equal scripts must not collapse different tables. |
 | CI-17 | P1 | Incremental scans invalidate on script selection, mode, profile, rules or snapshot changes. Verify uncached integrity, editing and release paths. |
 | CI-18 | P1 | Match optional local [VPS snapshots](https://virtualpinballspreadsheet.github.io/) by title, maker and year. Record digest, ambiguity and maintainer confirmation. Never infer release identity or rights from a title. |
-| CI-19 | P1 | Use a pinned local [community script catalog](https://github.com/jsm174/vpx-standalone-scripts) for exact original/replacement hashes. Refuse stale or ambiguous matches. Never fetch or execute scripts automatically. |
+| CI-19 | P1 | Partial — Pinned local index and verified digest-named replacement matching. Broader library identity and community review remain. |
 | CI-20 | P2 | Read-only ZIP member and companion discovery. Limit member count, total expanded bytes, ratios, nesting and time. Reject unsafe paths and ambiguous duplicates. |
 
 ### D. Community workflow
@@ -79,15 +79,15 @@ snapshots only and does not attest their provenance or detector correctness.
 | ID | Priority | Acceptance test |
 | --- | --- | --- |
 | CI-21 | P2 | Export sanitized JSONL with explicit approval. Reject private paths, raw script content, unexpected fields and broken record links on import. |
-| CI-22 | P1 | Review declarative rules in this repository with source citations, maintainer ownership, versioning and positive/negative fixtures. No executable expressions. Revisit a separate rules repo only after schema stability. |
-| CI-23 | P1 | Pin all three repository revisions. Rehearse a newly introduced finding, an unchanged historical issue, a true resolution and lost coverage across clean builds. |
+| CI-22 | P1 | Partial — Strict data, registered prerequisites and fixture coverage. Independent baseline enforcement and exception expiry remain. |
+| CI-23 | P1 | Partial — Pinned template and two clean example builds plus synthetic sidecar drift exercise all four outcomes. Real table PR routing and independent trust remain. |
 | CI-24 | P1 | Offer evidence-linked remediation through existing typed previews and change sets. Revalidate the base and effective script immediately before publishing a new copy. Verify the result and recovery path. |
 
 ## Engineering contracts
 
 ### Implemented script resolution
 
-VPX MCP adapts VPXCompat's exact embedded and sidecar identity, bounded reads and distinction between observed overrides and compatibility findings. The reviewed upstream and fetched upstream tip were both `ebb5bde5a8a026a43ce97461bb618e6190c59c45`. This increment uses the concepts from `main.go`, `table.go`, `script.go` and the catalog design. The Rust implementation reuses the existing BIFF parser and follows the pinned players for search order. Converted tables remain eligible for inspection. Unsupported CODE framing and unsupported players have explicit coverage outcomes. Version-delta detectors and the issue catalog remain future work; CI-14 currently provides only a caller-supplied snapshot comparison contract. [VPXCompat baseline](https://github.com/rrzz/vpxcompat/tree/ebb5bde5a8a026a43ce97461bb618e6190c59c45)
+VPX MCP adapts VPXCompat's exact embedded and sidecar identity, bounded reads and distinction between observed overrides and compatibility findings. The reviewed upstream and fetched upstream tip were both `ebb5bde5a8a026a43ce97461bb618e6190c59c45`. This increment uses the concepts from `main.go`, `table.go`, `script.go` and the catalog design. The Rust implementation reuses the existing BIFF parser and follows the pinned players for search order. Converted tables remain eligible for inspection. Unsupported CODE framing and unsupported players have explicit coverage outcomes. Native version-delta checks now feed CI-14. Issue references outside reviewed build evidence remain advisory. [VPXCompat baseline](https://github.com/rrzz/vpxcompat/tree/ebb5bde5a8a026a43ce97461bb618e6190c59c45)
 
 | Player profile | Top-level script lookup |
 | --- | --- |
@@ -128,10 +128,7 @@ reports `reported_affected`, `reported_unaffected`,
 labels describe issue reports or source review, never a player run. Builds
 absent from a rule's explicit evidence remain unknown.
 
-The catalog's detector registry is intentionally empty. Rules therefore carry
-empty `detector_ids` and are manual regression prompts only. Adding detector
-logic or claiming automated findings remains future work beyond this profile
-comparison. The 10.9 WAV rule
+The v2 build catalog links the wall and WAV checks. The separate [detector metadata](../data/compatibility-detectors-v1.json) and [schema](../schemas/compatibility-detectors-v1.schema.json) cover all 41 observations. The scanner hashes both catalogs in that order. The profile-only service retains its v2 digest. Detector descriptions adapt rrzz/vpxcompat at ebb5bde. They describe reference behavior, not authenticated build outcomes. Only explicit v2 records can change a scan's build status from unknown. The 10.9 WAV rule
 records the reported 10.8.1-5436 and 10.9-7267 build points and the fix commit
 included in 10.9 Beta 2-7328. The wall rule is limited to the exact 7328
 profile whose source contains the reported triangulation change. Neither
@@ -161,6 +158,6 @@ Use inventory, compatibility, deep, integrity and release modes with bounded con
 ## First implementation sequence
 
 1. GT-01–03 and CI-01–04. Initialization, build receipt checks and separate deployment evidence are implemented in MCP. Generated regressions cover sidecar drift.
-2. GT-04–07 and CI-05–08. GT-07 and CI-05–06 publish the generated evidence report, strict rule catalog and separated coverage matrix. CI-07 profile evaluation and CI-08 build evidence are partially implemented; detector expansion and candidate analysis remain future work.
-3. GT-15–19 and CI-14. The caller-supplied snapshot diff and initial stdin/stdout command are implemented. Add headless base/candidate analysis using the generated example and a separate authorized 108x fixture, then generate snapshots from identical pinned profile, rules, configuration and engine inputs before enforcing results.
+2. GT-04–07 and CI-05–08. GT-07 and CI-05–06 publish the generated evidence report, strict rule catalog and separated coverage matrix. CI-07 profile evaluation and CI-08 build evidence are partially implemented; static scans now cover all 19 upstream version deltas.
+3. GT-15–19 and CI-14. The caller-supplied snapshot diff and initial stdin/stdout command are implemented. Headless rehearsals use independent example builds and a generated 1080 fixture. Require independently trusted engine provenance before enforcing policy.
 4. Expand CI-09–13 and CI-22–24 alongside editor import and collaboration. Schedule CI-15–21 independently of required builds. Keep runtime control deferred under R26.

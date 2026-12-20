@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Native compatibility detector metadata v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "rules"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "rules": {
+      "type": "array",
+      "uniqueItems": true,
+      "minItems": 41,
+      "maxItems": 41,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "version",
+          "domain",
+          "kind",
+          "prerequisite",
+          "previous",
+          "behavior",
+          "action",
+          "source",
+          "severity"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "camera",
+              "community",
+              "compressed-overlap",
+              "dip-overwrite",
+              "dip-review",
+              "element-typename",
+              "encoding",
+              "folder-script",
+              "gate-clearance",
+              "glass-height",
+              "key-conflict",
+              "kicker-surface",
+              "legacy-ball",
+              "line-endings",
+              "missing-pulse-timer",
+              "missing-vpm-timer",
+              "negative-light",
+              "no-op",
+              "nudge-include",
+              "pinmame-roms",
+              "pinup",
+              "playfield-audio",
+              "saved-values",
+              "script-tuning",
+              "short-timer",
+              "videocap",
+              "vpm-init",
+              "vpw-audio",
+              "vpw-ballmass",
+              "vpw-ballsize",
+              "vpw-collision",
+              "vpw-elas",
+              "vpw-elfa",
+              "vpw-flippers",
+              "vpw-frct",
+              "vpw-gavt",
+              "vpw-pfsc",
+              "vpw-scat",
+              "wall-crossing",
+              "wav-retrigger",
+              "windows-com"
+            ]
+          },
+          "version": {
+            "enum": [
+              "1"
+            ]
+          },
+          "domain": {
+            "enum": [
+              "audio",
+              "controller",
+              "display",
+              "input",
+              "physics",
+              "plugins",
+              "rendering",
+              "scripts",
+              "storage",
+              "timing"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "audit",
+              "candidate",
+              "framework",
+              "historical",
+              "opt_in_physics",
+              "setup",
+              "tuning"
+            ]
+          },
+          "prerequisite": {
+            "enum": [
+              "binary",
+              "both",
+              "script",
+              "snapshot"
+            ]
+          },
+          "previous": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "behavior": {
+            "type": "string",
+            "minLength": 1
+          },
+          "action": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^https://github[.]com/(vpinball/vpinball|rrzz/vpxcompat)/"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "suggestion",
+              "warning"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
