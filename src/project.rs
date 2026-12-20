@@ -46,8 +46,12 @@ pub struct PreparedBuild {
 
 impl PreparedBuild {
     pub fn publish(self, before_publish: impl FnOnce() -> Result<()>) -> Result<()> {
-        let (layout, _, manifest_sha256) = self.workspace.snapshot(&self.layout.relative_path)?;
-        if manifest_sha256 != self.evidence.manifest_sha256 || layout.root != self.layout.root {
+        let (layout, manifest, manifest_sha256) =
+            self.workspace.snapshot(&self.layout.relative_path)?;
+        if manifest_sha256 != self.evidence.manifest_sha256
+            || manifest.toolchain.vpx_target != self.evidence.vpx_target
+            || layout.root != self.layout.root
+        {
             bail!("Project or manifest changed during assembly");
         }
         require_absent(&layout.build_output, "Project build destination")?;
@@ -63,6 +67,11 @@ impl PreparedBuild {
             bail!("Project source changed during assembly");
         }
         verify_script_bytes(self.pending.path(), &layout.source_directory)?;
+        if crate::change_plan::fingerprint(&layout.source_directory.join("script.vbs"))?.sha256
+            != self.evidence.embedded_script_sha256
+        {
+            bail!("Embedded source script changed during assembly");
+        }
         if read_manifest_snapshot(&layout.root)?.1 != manifest_sha256
             || project_provenance::git_revision(&layout.root) != self.evidence.git_revision
         {
@@ -274,7 +283,7 @@ pub struct ProjectCheckReport {
     pub markdown: String,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BuildState {
     MissingSource,
@@ -327,6 +336,24 @@ pub struct ProjectList {
 }
 
 impl ProjectWorkspace {
+    pub fn from_project_root(root: &Path) -> Result<(Self, String)> {
+        let root = canonical_directory(root, "project root")?;
+        let name = root
+            .file_name()
+            .and_then(|name| name.to_str())
+            .context("Project root must have a Unicode directory name")?
+            .to_owned();
+        let parent = root
+            .parent()
+            .context("Project root must not be a filesystem root")?;
+        Ok((
+            Self {
+                root: parent.to_owned(),
+            },
+            name,
+        ))
+    }
+
     pub fn from_env(table_root: &Path) -> Result<Self> {
         let configured_root = env::var_os("VPX_PROJECTS_ROOT")
             .context("Set VPX_PROJECTS_ROOT to an existing project directory")?;
@@ -2138,12 +2165,16 @@ require_backup = true
         let staged = root.path().join("staged");
         let source = stage_source(&layout.source_directory, &staged)?;
         let output = crate::change_plan::fingerprint(&candidate)?;
+        let embedded_script_sha256 =
+            crate::change_plan::fingerprint(&layout.source_directory.join("script.vbs"))?.sha256;
         let evidence = || BuildEvidence {
             project_name: manifest.project.name.clone(),
             project_version: manifest.project.version.clone(),
+            vpx_target: manifest.toolchain.vpx_target.clone(),
             git_revision: None,
             manifest_sha256: manifest_sha256.clone(),
             source: source.clone(),
+            embedded_script_sha256: embedded_script_sha256.clone(),
             output_path: "build/Generated.vpx".into(),
             output: output.clone(),
             toolchain: ToolIdentity {

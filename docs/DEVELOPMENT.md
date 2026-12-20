@@ -69,6 +69,58 @@ snapshots only and does not establish their provenance.
 
 On Windows use `target/release/vpx-mcp.exe` and the actual VPXTool EXE. If running formatting on changed Rust files, avoid unrelated repository-wide churn. The repository pins VPin 0.42.0 (script-audit enabled) and rmcp 3.15.0; keep compatible dependencies and the lockfile.
 
+### Headless project build and table review
+
+The `--table-review` CLI and MCP project build/check routes use the same Rust
+build orchestration. It accepts project roots as data, invokes only the
+reviewed VPXTool 0.40.6 executable, and never executes table scripts. The CLI
+currently accepts Windows x64 VPXTool only because that is the only platform
+with a reviewed executable digest. Set `VPX_SCRIPT_ROOTS` only when the review
+needs operator-configured external effective-script search roots.
+
+`build` assembles one project into its manifest output and then checks its
+source, manifest, available Git revision, toolchain, candidate, and embedded
+script. `check` validates an existing build. `compare` requires two distinct
+roots without existing `build` directories, builds and checks both, and then
+compares the output tables. `--target` is required and must exactly match each
+manifest's `toolchain.vpx_target`; comparison also requires a player profile.
+Both report destinations are required and must not already exist.
+
+```powershell
+$server = "target/release/vpx-mcp.exe"
+$vpxtool = $env:VPXTOOL_PATH
+$target = "10.9"
+& $server --table-review build --project .\candidate --vpxtool $vpxtool `
+  --target $target --json .\candidate-build.json --markdown .\candidate-build.md
+& $server --table-review check --project .\candidate --vpxtool $vpxtool `
+  --target $target --json .\candidate-check.json --markdown .\candidate-check.md
+& $server --table-review compare --base .\base --candidate .\candidate `
+  --vpxtool $vpxtool --target $target --profile-id windows-7328 `
+  --player-build 7328 --platform windows --scope setting:friction `
+  --json .\review.json --markdown .\review.md
+```
+
+The explicit scope tokens are `setting:<field>`, `object:<name>`,
+`asset:<image|sound>:<name>`, `dependency:<identity>`, and
+`script:effective`. Unlisted observed changes are reported as scope drift.
+JSON retains decoded native setting values without rounding; Markdown rounds
+numeric values to three decimal places and percentages to whole percentages.
+Table values in Markdown are rendered as escaped code text so untrusted names
+cannot alter the report's table structure or markup.
+The generated friction golden vector verifies stored float values from 0.075
+to 0.120 render as **+60%**, independently of the compatibility finding count.
+Stable outcomes are `review_ready` (0), `scope_drift` or `review_required` (1),
+`incomplete_evidence` (3), invalid arguments (2), and execution/output errors
+(4). A zero exit is not player or gameplay certification.
+
+Canonical build receipts use schema version 2 and identify the `vpx-mcp`
+producer. The check rejects ambiguous, modified, and stale records, including
+the distinct Python-pipeline and prior MCP schema-v1 receipts; rebuild with the
+canonical producer rather than silently converting either format. See
+[`build-receipt-v2.schema.json`](../schemas/build-receipt-v2.schema.json) and
+[`table-review-v1.schema.json`](../schemas/table-review-v1.schema.json).
+`tests/table_review_smoke.py` is the generated Windows workflow rehearsal.
+
 For a Windows release build, run `scripts\build.bat` from the repository root, or invoke it by full path from another directory. It runs `cargo build --release --locked` and writes `target\release\vpx-mcp.exe`.
 
 The [CI workflow](../.github/workflows/ci.yml) currently runs harness unit tests, locked Rust tests, release build and release-executable protocol smoke on Windows only. It downloads the upstream VPXTool 0.40.6 Windows release, verifies its pinned SHA-256 and version output, and passes its explicit path to the smoke suite. Linux and macOS runners are temporarily disabled, so passing CI does not validate those platforms. Validated binaries are uploaded as workflow artifacts; that is not a public versioned release. Superseded PR runs may be cancelled. Verify the workflow belongs to the reviewed head.

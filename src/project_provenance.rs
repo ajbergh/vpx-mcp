@@ -15,6 +15,7 @@ use std::{
 };
 
 pub const MAX_RECEIPT_BYTES: u64 = 32 * 1024;
+pub const RECEIPT_PRODUCER: &str = "vpx-mcp";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -41,9 +42,11 @@ impl ToolIdentity {
 pub struct BuildEvidence {
     pub project_name: String,
     pub project_version: String,
+    pub vpx_target: String,
     pub git_revision: Option<String>,
     pub manifest_sha256: String,
     pub source: DirectorySummary,
+    pub embedded_script_sha256: String,
     pub output_path: String,
     pub output: Fingerprint,
     pub toolchain: ToolIdentity,
@@ -93,6 +96,7 @@ impl StructuralVerification {
 #[serde(deny_unknown_fields)]
 pub struct BuildReceipt {
     pub schema_version: u32,
+    pub producer: String,
     pub evidence: BuildEvidence,
     pub evidence_sha256: String,
 }
@@ -100,20 +104,37 @@ pub struct BuildReceipt {
 impl BuildReceipt {
     pub fn new(evidence: BuildEvidence) -> Result<Self> {
         Ok(Self {
-            schema_version: 1,
+            schema_version: 2,
+            producer: RECEIPT_PRODUCER.into(),
             evidence_sha256: sha(&serde_json::to_vec(&evidence)?),
             evidence,
         })
     }
 
     fn parse(bytes: &[u8]) -> Result<Self> {
+        let value: serde_json::Value = serde_json::from_slice(bytes)?;
+        let schema_version = value
+            .get("schema_version")
+            .and_then(serde_json::Value::as_u64);
+        let has_mcp_v1 = value.get("evidence").is_some() && value.get("evidence_sha256").is_some();
+        let has_python_v1 = value.get("inputs").is_some()
+            || value.get("git_commit").is_some()
+            || value.get("output_sha256").is_some();
+        match (schema_version, has_mcp_v1, has_python_v1) {
+            (Some(1), true, false) => bail!("LEGACY_MCP_V1"),
+            (Some(1), false, true) => bail!("LEGACY_PYTHON_V1"),
+            (_, true, true) => bail!("RECEIPT_AMBIGUOUS"),
+            _ => {}
+        }
         let receipt: Self = serde_json::from_slice(bytes)?;
         let evidence = &receipt.evidence;
-        if receipt.schema_version != 1
+        if receipt.schema_version != 2
+            || receipt.producer != RECEIPT_PRODUCER
             || receipt.evidence_sha256 != sha(&serde_json::to_vec(evidence)?)
             || evidence.runtime_tested
             || !is_sha256(&evidence.manifest_sha256)
             || !is_sha256(&evidence.source.sha256)
+            || !is_sha256(&evidence.embedded_script_sha256)
             || evidence.source.file_count == 0
             || [
                 &evidence.output,
@@ -172,7 +193,12 @@ pub fn verify(
             {
                 "provenance_missing"
             } else {
-                "provenance_invalid"
+                match error.to_string().as_str() {
+                    "LEGACY_MCP_V1" => "legacy_mcp_v1",
+                    "LEGACY_PYTHON_V1" => "legacy_python_v1",
+                    "RECEIPT_AMBIGUOUS" => "provenance_ambiguous",
+                    _ => "provenance_invalid",
+                }
             };
             issues.push(issue);
             return ReceiptReport {
@@ -195,6 +221,15 @@ pub fn verify(
     }
     if source.is_some_and(|current| current != &evidence.source) {
         issues.push("source_changed");
+    }
+    if manifest.toolchain.vpx_target != evidence.vpx_target {
+        issues.push("target_changed");
+    }
+    if source.is_some()
+        && crate::change_plan::fingerprint(&layout.source_directory.join("script.vbs"))
+            .is_ok_and(|script| script.sha256 != evidence.embedded_script_sha256)
+    {
+        issues.push("embedded_script_changed");
     }
     if build.is_some_and(|current| {
         current.fingerprint != evidence.output || current.path != evidence.output_path
@@ -234,6 +269,8 @@ pub fn verify(
             "source_changed"
                 | "git_revision_changed"
                 | "manifest_changed"
+                | "target_changed"
+                | "embedded_script_changed"
                 | "output_changed"
                 | "toolchain_changed"
         )
@@ -316,6 +353,40 @@ fn is_git_revision(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn canonical_receipt_golden_and_legacy_producers_are_unambiguous() -> Result<()> {
+        let bytes = include_bytes!("../tests/golden/build-receipt-v2.json");
+        let receipt = BuildReceipt::parse(bytes)?;
+        assert_eq!(receipt.schema_version, 2);
+        assert_eq!(receipt.producer, RECEIPT_PRODUCER);
+        assert_eq!(receipt.evidence.vpx_target, "10.9");
+
+        let python_v1 =
+            br#"{"schema_version":1,"inputs":{},"git_commit":null,"output_sha256":"abc"}"#;
+        assert_eq!(
+            BuildReceipt::parse(python_v1).unwrap_err().to_string(),
+            "LEGACY_PYTHON_V1"
+        );
+        let mcp_v1 = br#"{"schema_version":1,"evidence":{},"evidence_sha256":"abc"}"#;
+        assert_eq!(
+            BuildReceipt::parse(mcp_v1).unwrap_err().to_string(),
+            "LEGACY_MCP_V1"
+        );
+        let ambiguous =
+            br#"{"schema_version":1,"inputs":{},"evidence":{},"evidence_sha256":"abc"}"#;
+        assert_eq!(
+            BuildReceipt::parse(ambiguous).unwrap_err().to_string(),
+            "RECEIPT_AMBIGUOUS"
+        );
+
+        let mut altered: serde_json::Value = serde_json::from_slice(bytes)?;
+        altered["evidence"]["embedded_script_sha256"] = serde_json::json!("1".repeat(64));
+        assert!(BuildReceipt::parse(&serde_json::to_vec(&altered)?).is_err());
+        altered["producer"] = serde_json::json!("untrusted-producer");
+        assert!(BuildReceipt::parse(&serde_json::to_vec(&altered)?).is_err());
+        Ok(())
+    }
 
     #[test]
     fn git_identity_reads_only_in_tree_head_and_references() -> Result<()> {
