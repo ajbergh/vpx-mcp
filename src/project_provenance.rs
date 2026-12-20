@@ -16,7 +16,7 @@ use std::{
 
 pub const MAX_RECEIPT_BYTES: u64 = 32 * 1024;
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ToolIdentity {
     pub vpxtool_version: String,
@@ -190,6 +190,9 @@ pub fn verify(
     {
         issues.push("manifest_changed");
     }
+    if git_revision(&layout.root) != evidence.git_revision {
+        issues.push("git_revision_changed");
+    }
     if source.is_some_and(|current| current != &evidence.source) {
         issues.push("source_changed");
     }
@@ -228,7 +231,11 @@ pub fn verify(
     } else if issues.iter().any(|issue| {
         matches!(
             *issue,
-            "source_changed" | "manifest_changed" | "output_changed" | "toolchain_changed"
+            "source_changed"
+                | "git_revision_changed"
+                | "manifest_changed"
+                | "output_changed"
+                | "toolchain_changed"
         )
     }) {
         "stale_build"

@@ -39,22 +39,45 @@ pub struct ProjectLayout {
 #[derive(Debug)]
 pub struct PreparedBuild {
     pending: NamedTempFile,
-    project_root: PathBuf,
-    output: PathBuf,
-    receipt: PathBuf,
-    receipt_bytes: Vec<u8>,
+    workspace: ProjectWorkspace,
+    layout: ProjectLayout,
+    evidence: BuildEvidence,
 }
 
 impl PreparedBuild {
-    pub fn publish(self) -> Result<()> {
-        require_absent(&self.output, "Project build destination")?;
-        publish_bytes(&self.project_root, &self.receipt, &self.receipt_bytes)?;
-        if let Err(error) = self.pending.persist_noclobber(&self.output) {
+    pub fn publish(self, before_publish: impl FnOnce() -> Result<()>) -> Result<()> {
+        let (layout, _, manifest_sha256) = self.workspace.snapshot(&self.layout.relative_path)?;
+        if manifest_sha256 != self.evidence.manifest_sha256 || layout.root != self.layout.root {
+            bail!("Project or manifest changed during assembly");
+        }
+        require_absent(&layout.build_output, "Project build destination")?;
+        let receipt = project_provenance::receipt_path(&layout);
+        let metadata = fs::symlink_metadata(self.pending.path())?;
+        if !metadata.is_file()
+            || is_reparse(&metadata)
+            || crate::change_plan::fingerprint(self.pending.path())? != self.evidence.output
+        {
+            bail!("Prepared candidate changed before publication");
+        }
+        if directory_summary(&layout.source_directory)? != self.evidence.source {
+            bail!("Project source changed during assembly");
+        }
+        verify_script_bytes(self.pending.path(), &layout.source_directory)?;
+        if read_manifest_snapshot(&layout.root)?.1 != manifest_sha256
+            || project_provenance::git_revision(&layout.root) != self.evidence.git_revision
+        {
+            bail!("Manifest or Git revision changed before build publication");
+        }
+        let receipt_bytes =
+            serde_json::to_vec_pretty(&project_provenance::BuildReceipt::new(self.evidence)?)?;
+        before_publish()?;
+        publish_bytes(&layout.root, &receipt, &receipt_bytes)?;
+        if let Err(error) = self.pending.persist_noclobber(&layout.build_output) {
             // The receipt reserves this build name for cooperating publishers.
-            if read_regular(&self.receipt, project_provenance::MAX_RECEIPT_BYTES)
-                .is_ok_and(|current| current == self.receipt_bytes)
+            if read_regular(&receipt, project_provenance::MAX_RECEIPT_BYTES)
+                .is_ok_and(|current| current == receipt_bytes)
             {
-                fs::remove_file(&self.receipt).context("Cannot remove incomplete build receipt")?;
+                fs::remove_file(&receipt).context("Cannot remove incomplete build receipt")?;
             }
             return Err(error.error).context("Cannot publish project build without overwrite");
         }
@@ -122,7 +145,7 @@ pub struct ExtractionEvidence {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-struct TreeEntry {
+pub(crate) struct TreeEntry {
     is_directory: bool,
     bytes: u64,
     sha256: String,
@@ -452,6 +475,17 @@ impl ProjectWorkspace {
                 &mut checks,
             )?),
         };
+        if let Some(build) = &build
+            && source.is_some()
+            && build.vpx_format_version.is_some()
+            && verify_script_bytes(&layout.build_output, &layout.source_directory).is_err()
+        {
+            checks.push(ProjectCheck {
+                code: "script_bytes_unverified".into(),
+                status: "error".into(),
+                summary: "Cannot confirm exact embedded CODE against source script.vbs.".into(),
+            });
+        }
         let provenance = project_provenance::verify(
             &layout,
             &info.manifest,
@@ -631,22 +665,14 @@ impl ProjectWorkspace {
             &layout.build_output,
             &evidence.output,
         )?;
-        let (current, _, manifest_sha256) = self.snapshot(&layout.relative_path)?;
-        if manifest_sha256 != evidence.manifest_sha256
-            || directory_summary(&current.source_directory)? != evidence.source
-        {
-            bail!("Project source or manifest changed during assembly; no output was published");
-        }
         let receipt_path = project_provenance::receipt_path(layout);
         require_absent(&receipt_path, "Build receipt")?;
         require_absent(&layout.build_output, "Project build destination")?;
-        let receipt = project_provenance::BuildReceipt::new(evidence)?;
         Ok(PreparedBuild {
             pending,
-            project_root: layout.root.clone(),
-            output: layout.build_output.clone(),
-            receipt: receipt_path,
-            receipt_bytes: serde_json::to_vec_pretty(&receipt)?,
+            workspace: self.clone(),
+            layout: layout.clone(),
+            evidence,
         })
     }
 
@@ -657,6 +683,7 @@ impl ProjectWorkspace {
         manifest_sha256: &str,
         input: crate::change_plan::Fingerprint,
         vpxtool_version: String,
+        before_publish: impl FnOnce() -> Result<()>,
     ) -> Result<DirectorySummary> {
         let summary = validated_source(staged)?;
         let (current, manifest, current_sha256) = self.snapshot(&layout.relative_path)?;
@@ -674,8 +701,14 @@ impl ProjectWorkspace {
             vpxtool_version,
         };
         let bytes = serde_json::to_vec_pretty(&evidence)?;
+        before_publish()?;
         publish_bytes(&layout.root, &receipt, &bytes)?;
-        match publish_extracted_directory(&layout.root, staged, &layout.source_directory) {
+        match publish_extracted_directory(
+            &layout.root,
+            staged,
+            &layout.source_directory,
+            &evidence.source,
+        ) {
             Ok(summary) => Ok(summary),
             Err(error) => {
                 if read_regular(&receipt, project_provenance::MAX_RECEIPT_BYTES)
@@ -1115,19 +1148,17 @@ fn summarize_inventory(
     }
 }
 
-pub fn compare_directories(
-    before: &Path,
-    after: &Path,
+pub fn compare_inventories(
+    before_entries: &std::collections::BTreeMap<String, TreeEntry>,
+    after_entries: &std::collections::BTreeMap<String, TreeEntry>,
     start_index: usize,
     limit: usize,
 ) -> Result<DirectoryComparison> {
     if !(1..=100).contains(&limit) {
         bail!("limit must be 1–100");
     }
-    let before_entries = directory_inventory(before)?;
-    let after_entries = directory_inventory(after)?;
-    let before_summary = summarize_inventory(&before_entries);
-    let after_summary = summarize_inventory(&after_entries);
+    let before_summary = summarize_inventory(before_entries);
+    let after_summary = summarize_inventory(after_entries);
     let paths: std::collections::BTreeSet<_> =
         before_entries.keys().chain(after_entries.keys()).collect();
     let mut total_differences = 0usize;
@@ -1188,12 +1219,12 @@ pub fn compare_directories(
     })
 }
 
-pub fn publish_extracted_directory(
+fn publish_extracted_directory(
     project_root: &Path,
     staged_directory: &Path,
     destination: &Path,
+    expected: &DirectorySummary,
 ) -> Result<DirectorySummary> {
-    let summary = directory_summary(staged_directory)?;
     ensure_project_parent(
         project_root,
         destination
@@ -1210,7 +1241,7 @@ pub fn publish_extracted_directory(
     let result = (|| {
         copy_directory_contents(staged_directory, destination)?;
         let published = directory_summary(destination)?;
-        if published != summary {
+        if &published != expected {
             bail!("Published extraction differs from its validated staging tree");
         }
         Ok(published)
@@ -1368,7 +1399,9 @@ fn copy_directory_contents(source: &Path, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-fn directory_inventory(path: &Path) -> Result<std::collections::BTreeMap<String, TreeEntry>> {
+pub(crate) fn directory_inventory(
+    path: &Path,
+) -> Result<std::collections::BTreeMap<String, TreeEntry>> {
     let metadata = fs::symlink_metadata(path).context("Project source directory is missing")?;
     if !metadata.is_dir() || is_reparse(&metadata) {
         bail!("Expected a regular project directory without links");
@@ -1490,9 +1523,29 @@ pub fn stage_source(source: &Path, staged: &Path) -> Result<DirectorySummary> {
     Ok(expected)
 }
 
+pub fn verify_script_bytes(table: &Path, source: &Path) -> Result<()> {
+    let code = crate::script_sources::embedded_code(table)?;
+    if read_regular(&source.join("script.vbs"), code.len() as u64)? != code {
+        bail!("Embedded CODE differs from expanded script.vbs");
+    }
+    Ok(())
+}
+
 pub fn validated_source(path: &Path) -> Result<DirectorySummary> {
     let entries = directory_inventory(path)?;
+    if entries
+        .get("script.vbs")
+        .is_none_or(|entry| entry.is_directory)
+    {
+        bail!("Missing required expanded script.vbs");
+    }
     let version = read_regular(&path.join("version.txt"), 32)?;
+    if !entries
+        .get("version.txt")
+        .is_some_and(|entry| entry.sha256 == crate::change_plan::sha(&version))
+    {
+        bail!("Source version changed during validation");
+    }
     std::str::from_utf8(&version)?
         .trim()
         .parse::<u32>()
@@ -1501,6 +1554,12 @@ pub fn validated_source(path: &Path) -> Result<DirectorySummary> {
         .into_iter()
         .collect::<std::collections::BTreeSet<_>>();
     for (name, entry) in &entries {
+        if ["images.json", "sounds.json", "fonts.json", "gameitems.json"]
+            .iter()
+            .any(|&index| name != index && name.eq_ignore_ascii_case(index))
+        {
+            bail!("Expanded index filenames must use canonical lowercase spelling");
+        }
         if entry.is_directory || !name.ends_with(".json") {
             continue;
         }
@@ -1666,7 +1725,7 @@ pub(crate) fn safe_relative_path(input: &str, description: &str) -> Result<PathB
 }
 
 fn is_unsafe_windows_component(component: &str) -> bool {
-    if component.ends_with([' ', '.']) {
+    if component.eq_ignore_ascii_case(".git") || component.ends_with([' ', '.']) {
         return true;
     }
     let stem = component
@@ -1707,6 +1766,10 @@ fn normalized_components(path: &Path) -> Vec<String> {
 }
 
 fn relative_text(path: &Path) -> Result<String> {
+    #[cfg(not(windows))]
+    if path.as_os_str().as_encoded_bytes().contains(&b'\\') {
+        bail!("Backslashes in project filenames cannot be normalized unambiguously");
+    }
     path.to_str()
         .map(|path| path.replace('\\', "/"))
         .context("Project path is not valid Unicode")
@@ -1766,6 +1829,7 @@ require_backup = true
         let manifest: ProjectManifest = toml::from_str(MANIFEST)?;
         validate_manifest(&manifest)?;
 
+        assert!(safe_relative_path("nested/.GiT/objects", "project path").is_err());
         let traversal = MANIFEST.replace("src/table", "../outside");
         let manifest: ProjectManifest = toml::from_str(&traversal)?;
         assert!(validate_manifest(&manifest).is_err());
@@ -1919,7 +1983,12 @@ require_backup = true
         fs::write(staged.path().join("Images").join("playfield.png"), b"image")?;
         let destination = project.path().join("src").join("table");
 
-        let summary = publish_extracted_directory(project.path(), staged.path(), &destination)?;
+        let summary = publish_extracted_directory(
+            project.path(),
+            staged.path(),
+            &destination,
+            &directory_summary(staged.path())?,
+        )?;
         assert_eq!(summary.file_count, 1);
         assert_eq!(summary.total_bytes, 5);
         assert_eq!(
@@ -1928,7 +1997,10 @@ require_backup = true
         );
 
         fs::write(destination.join("keep.txt"), b"keep")?;
-        assert!(publish_extracted_directory(project.path(), staged.path(), &destination).is_err());
+        assert!(
+            publish_extracted_directory(project.path(), staged.path(), &destination, &summary)
+                .is_err()
+        );
         assert_eq!(fs::read(destination.join("keep.txt"))?, b"keep");
         Ok(())
     }
@@ -1998,6 +2070,57 @@ require_backup = true
     }
 
     #[test]
+    fn extraction_cancellation_and_exact_script_validation() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let workspace = ProjectWorkspace {
+            root: dunce::canonicalize(root.path())?,
+        };
+        workspace.init("new", "Generated".into(), "1".into(), None)?;
+        let (layout, _, manifest_sha256) = workspace.snapshot("new")?;
+        let base = root.path().join("original.vpx");
+        vpin::vpx::new_minimal_vpx(&base)?;
+        let mut table = vpin::vpx::read(&base)?;
+        table.gamedata.code = b"' caf\xe9\r\n".as_slice().into();
+        vpin::vpx::write(&base, &table)?;
+        let staged = tempfile::tempdir()?;
+        vpin::vpx::expanded::write(&table, &staged, &Default::default())?;
+        verify_script_bytes(&base, staged.path())?;
+        let error = workspace
+            .publish_extraction(
+                &layout,
+                staged.path(),
+                &manifest_sha256,
+                crate::change_plan::fingerprint(&base)?,
+                VPXTOOL_PINNED_VERSION.into(),
+                || bail!("cancelled"),
+            )
+            .unwrap_err();
+        assert_eq!(error.to_string(), "cancelled");
+        assert!(!layout.source_directory.exists());
+        assert!(!layout.root.join(EXTRACTION_RECEIPT_FILE).exists());
+        fs::write(staged.path().join("script.vbs"), "' café\r\n")?;
+        assert!(verify_script_bytes(&base, staged.path()).is_err());
+        let index = staged.path().join("images.json");
+        if index.exists() {
+            fs::remove_file(index)?;
+        }
+        fs::write(staged.path().join("Images.JSON"), b"[]")?;
+        assert!(validated_source(staged.path()).is_err());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn backslash_filenames_do_not_alias_nested_paths() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir(root.path().join("dir"))?;
+        fs::write(root.path().join("dir/file"), b"one")?;
+        fs::write(root.path().join(r"dir\file"), b"two")?;
+        assert!(directory_summary(root.path()).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn build_publication_rechecks_snapshot_and_preserves_existing_receipt() -> Result<()> {
         use crate::project_provenance::{StructuralVerification, ToolIdentity};
 
@@ -2039,10 +2162,9 @@ require_backup = true
         };
         let game = layout.source_directory.join("gamedata.json");
         let original = fs::read(&game)?;
+        let prepared = workspace.prepare_build(&layout, &candidate, evidence())?;
         fs::write(&game, b"{bad")?;
-        let error = workspace
-            .prepare_build(&layout, &candidate, evidence())
-            .unwrap_err();
+        let error = prepared.publish(|| Ok(())).unwrap_err();
         assert!(error.to_string().contains("changed during assembly"));
         let receipt = project_provenance::receipt_path(&layout);
         let build_dir = layout.build_output.parent().unwrap();
@@ -2063,10 +2185,16 @@ require_backup = true
         drop(pending);
         assert!(!layout.build_output.exists() && !receipt.exists());
         assert_eq!(fs::read_dir(build_dir)?.count(), 0);
+        let pending = workspace.prepare_build(&layout, &candidate, evidence())?;
+        fs::write(pending.pending.path(), b"changed after preparation")?;
+        assert!(pending.publish(|| Ok(())).is_err());
+        let pending = workspace.prepare_build(&layout, &candidate, evidence())?;
+        assert!(pending.publish(|| bail!("cancelled")).is_err());
+        assert!(!layout.build_output.exists() && !receipt.exists());
         let first = workspace.prepare_build(&layout, &candidate, evidence())?;
         let second = workspace.prepare_build(&layout, &candidate, evidence())?;
-        first.publish()?;
-        assert!(second.publish().is_err());
+        first.publish(|| Ok(()))?;
+        assert!(second.publish(|| Ok(())).is_err());
         assert_eq!(fs::read_dir(build_dir)?.count(), 2);
         let current_tools = evidence().toolchain;
         assert_eq!(
@@ -2096,7 +2224,15 @@ require_backup = true
         )?;
         let destination = project.path().join("src").join("table");
 
-        assert!(publish_extracted_directory(project.path(), staged.path(), &destination).is_err());
+        let expected = DirectorySummary {
+            file_count: 1,
+            total_bytes: 7,
+            sha256: "0".repeat(64),
+        };
+        assert!(
+            publish_extracted_directory(project.path(), staged.path(), &destination, &expected)
+                .is_err()
+        );
         assert!(!destination.exists());
         Ok(())
     }
@@ -2127,7 +2263,12 @@ require_backup = true
         fs::write(after.path().join("added.bin"), b"new")?;
         fs::create_dir(after.path().join("empty"))?;
 
-        let comparison = compare_directories(before.path(), after.path(), 0, 100)?;
+        let comparison = compare_inventories(
+            &directory_inventory(before.path())?,
+            &directory_inventory(after.path())?,
+            0,
+            100,
+        )?;
         assert!(!comparison.exact_match);
         assert_eq!(comparison.total_differences, 4);
         let empty = comparison

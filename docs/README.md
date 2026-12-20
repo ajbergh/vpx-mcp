@@ -17,6 +17,7 @@ This documentation describes the current implementation on main, including the c
 | Develop, test or contribute | [Development](DEVELOPMENT.md) |
 | Plan table repository automation | [GitHub pipeline](GITHUB_PIPELINE.md) |
 | Review the VPXCompat adaptation and rule design | [Compatibility engineering](COMPATIBILITY.md) |
+| Pick the next detector, fixture or integration task | [VPXCompat refactor tracker](VPXCOMPAT_REFACTOR.md) |
 | Review project and authoring architecture | [Table engineering](TABLE_ENGINEERING.md) |
 | See what is next | [Roadmap](ROADMAP.md) |
 

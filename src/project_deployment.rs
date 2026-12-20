@@ -87,8 +87,20 @@ pub fn status(
     if !scripts.coverage_complete || scripts.selected.is_none() {
         status.issues.push("script_search_incomplete");
     }
-    if !inputs_stable(projects, project, &layout, &check, receipt_sha256) {
+    if !inputs_stable(
+        projects,
+        project,
+        &layout,
+        &check,
+        receipt_sha256,
+        deployment.is_some(),
+    ) {
         status.issues.push("build_changed_during_deployment_check");
+    }
+    if status.issues.is_empty() && !script_sources::deployment_stable(table, roots, &scripts) {
+        status
+            .issues
+            .push("scripts_changed_during_deployment_check");
     }
     if status.issues.is_empty()
         && let (Some(embedded), Some(selected)) = (&scripts.embedded, &scripts.selected)
@@ -128,6 +140,7 @@ fn inputs_stable(
     layout: &ProjectLayout,
     check: &ProjectCheckReport,
     receipt_sha256: &str,
+    separate_copy: bool,
 ) -> bool {
     let Some(receipt) = &check.provenance.receipt else {
         return false;
@@ -137,10 +150,13 @@ fn inputs_stable(
         .is_ok_and(|(current, _, manifest)| {
             current.build_output == layout.build_output
                 && manifest == receipt.evidence.manifest_sha256
+                && crate::project_provenance::git_revision(&current.root)
+                    == receipt.evidence.git_revision
                 && directory_summary(&current.source_directory)
                     .is_ok_and(|summary| summary == receipt.evidence.source)
-                && fingerprint(&current.build_output)
-                    .is_ok_and(|output| output == receipt.evidence.output)
+                // deployment_stable fingerprints the inspected table again.
+                && (!separate_copy || fingerprint(&current.build_output)
+                    .is_ok_and(|output| output == receipt.evidence.output))
                 && read_regular(&receipt_path(&current), MAX_RECEIPT_BYTES)
                     .is_ok_and(|bytes| sha(&bytes) == receipt_sha256)
         })

@@ -1,5 +1,7 @@
 # Tested compatibility evidence matrix
 
+See the [VPXCompat refactor tracker](VPXCOMPAT_REFACTOR.md) for the implementation status and missing detector fixtures.
+
 This matrix separates the configured Visual Pinball player from the saved VPX
 layout. The player is selected from explicit build and platform configuration;
 the file version never selects a player. A source or format parser accepting a

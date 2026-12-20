@@ -135,6 +135,10 @@ pub struct ScriptReport {
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PreviousScripts {
+    /// Optional for legacy clients. Omission leaves table drift unknown.
+    pub table_sha256: Option<String>,
+    /// Includes the locator ruleset, player profile and ordered search steps.
+    pub search_policy_sha256: Option<String>,
     pub embedded_sha256: String,
     pub inventory_sha256: String,
     pub selected: SelectedScript,
@@ -142,6 +146,8 @@ pub struct PreviousScripts {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct ScriptComparison {
+    pub table_changed: Option<bool>,
+    pub search_policy_changed: Option<bool>,
     pub embedded_changed: Option<bool>,
     pub inventory_changed: bool,
     pub effective_bytes_changed: Option<bool>,
@@ -157,6 +163,8 @@ impl ScriptReport {
             &previous.selected.identity.sha256,
         ]
         .into_iter()
+        .chain(previous.table_sha256.as_ref())
+        .chain(previous.search_policy_sha256.as_ref())
         .any(|hash| !crate::project_provenance::is_sha256(hash))
         {
             bail!("Previous script identities must use lowercase SHA-256");
@@ -174,6 +182,12 @@ impl ScriptReport {
                 || selected.location != previous.selected.location
         });
         self.comparison = Some(ScriptComparison {
+            table_changed: previous
+                .table_sha256
+                .map(|hash| hash != self.table_fingerprint.sha256),
+            search_policy_changed: previous
+                .search_policy_sha256
+                .map(|hash| hash != self.search_policy_sha256),
             embedded_changed,
             inventory_changed: self.inventory_sha256 != previous.inventory_sha256,
             effective_bytes_changed,
@@ -319,6 +333,37 @@ pub fn resolve(
         bail!("Expected a bounded regular VPX file");
     }
     let table_fingerprint = fingerprint(table)?;
+    inspect_sources(table, table_name, profile, roots, table_fingerprint)
+}
+
+// Recheck after the potentially long build validation. A previously missing
+// higher-priority override is just as significant as changed selected bytes.
+pub(crate) fn deployment_stable(table: &Path, roots: &ScriptRoots, report: &ScriptReport) -> bool {
+    check_path(table, false).is_ok()
+        && fs::symlink_metadata(table).is_ok_and(|metadata| {
+            metadata.is_file() && metadata.len() == report.table_fingerprint.bytes
+        })
+        && inspect_sources(
+            table,
+            &report.table,
+            report.profile.clone(),
+            roots,
+            report.table_fingerprint.clone(),
+        )
+        .is_ok_and(|current| {
+            current.report.coverage_complete
+                && current.report.inventory_sha256 == report.inventory_sha256
+                && current.report.selected == report.selected
+        })
+}
+
+fn inspect_sources(
+    table: &Path,
+    table_name: &str,
+    profile: Profile,
+    roots: &ScriptRoots,
+    table_fingerprint: Fingerprint,
+) -> Result<Resolution> {
     let embedded_bytes = embedded_code(table).ok();
     let embedded = embedded_bytes.as_deref().map(Identity::of);
     let parent = table.parent().context("Missing table directory")?;
@@ -414,11 +459,16 @@ pub fn resolve(
         });
         selected_bytes = embedded_bytes;
     }
-    let sibling_table_count = count_tables(parent, table);
-    let shared_folder_override = sibling_table_count.is_some_and(|count| count > 0)
-        && candidates.iter().any(|row| {
-            row.origin == Origin::FolderName && row.precedence.is_some() && row.identity.is_some()
-        });
+    let siblings = sibling_tables(parent, table);
+    let sibling_table_count = siblings.as_ref().map(Vec::len);
+    let folder_override = candidates.iter().any(|row| {
+        row.origin == Origin::FolderName && row.precedence.is_some() && row.identity.is_some()
+    });
+    if siblings.is_none() {
+        issues.insert("sibling_inventory_incomplete");
+    }
+    let shared_folder_override =
+        folder_override && sibling_table_count.is_some_and(|count| count > 0);
     let external_hashes: BTreeSet<_> = candidates
         .iter()
         .filter(|row| row.precedence.is_some())
@@ -432,7 +482,13 @@ pub fn resolve(
         .as_ref()
         .zip(selected.as_ref())
         .map(|(original, selected)| original != &selected.identity);
-    let inventory_sha256 = sha(&serde_json::to_vec(&(&embedded, &candidates))?);
+    // Only a folder override can affect other tables. Bind potential recipients
+    // by name, so even a same-count replacement invalidates reviewed scope.
+    let inventory_sha256 = if folder_override {
+        sha(&serde_json::to_vec(&(&embedded, &candidates, &siblings))?)
+    } else {
+        sha(&serde_json::to_vec(&(&embedded, &candidates))?)
+    };
     if fingerprint(table)? != table_fingerprint {
         bail!("VPX changed during script source inspection");
     }
@@ -727,7 +783,7 @@ fn check_path(path: &Path, directory: bool) -> io::Result<()> {
     Ok(())
 }
 
-fn embedded_code(path: &Path) -> Result<Vec<u8>> {
+pub(crate) fn embedded_code(path: &Path) -> Result<Vec<u8>> {
     let mut compound = cfb::open(path)?;
     let stream = compound.open_stream("/GameStg/GameData")?;
     let length = stream.len();
@@ -749,26 +805,31 @@ fn embedded_code(path: &Path) -> Result<Vec<u8>> {
     Ok(bytes.to_vec())
 }
 
-fn count_tables(parent: &Path, table: &Path) -> Option<usize> {
-    let mut count = 0;
+fn sibling_tables(parent: &Path, table: &Path) -> Option<Vec<String>> {
+    let mut names = Vec::new();
+    let table = dunce::canonicalize(table).ok()?;
     for (index, entry) in fs::read_dir(parent).ok()?.enumerate() {
         if index >= MAX_ENTRIES {
             return None;
         }
         let entry = entry.ok()?;
         let path = entry.path();
-        if path != table
-            && path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("vpx"))
-            && fs::symlink_metadata(&path)
-                .is_ok_and(|metadata| metadata.is_file() && !is_reparse(&metadata))
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("vpx"))
         {
-            count += 1;
+            continue;
+        }
+        let metadata = fs::symlink_metadata(&path).ok()?;
+        if is_reparse(&metadata) {
+            return None;
+        }
+        if metadata.is_file() && path.file_name() != table.file_name() {
+            names.push(entry.file_name().into_string().ok()?);
         }
     }
-    Some(count)
+    names.sort_unstable();
+    Some(names)
 }
 
 #[cfg(test)]
@@ -875,6 +936,42 @@ mod tests {
     }
 
     #[test]
+    fn folder_scope_and_profile_drift_are_distinct_from_script_changes() -> Result<()> {
+        let fixture = Fixture::new()?;
+        let parent = fixture.table.parent().unwrap();
+        fs::write(parent.join("Variants.vbs"), b"' shared")?;
+        let first = fixture.resolve(7328, Platform::Windows)?;
+        assert!(deployment_stable(&fixture.table, &fixture.roots, &first));
+        let sibling = parent.join("Other.vpx");
+        fs::copy(&fixture.table, &sibling)?;
+        assert!(!deployment_stable(&fixture.table, &fixture.roots, &first));
+        let second = fixture.resolve(7328, Platform::Windows)?;
+        assert_ne!(first.inventory_sha256, second.inventory_sha256);
+        fs::rename(sibling, parent.join("Different.vpx"))?;
+        let mut third = fixture.resolve(7328, Platform::Linux)?;
+        assert_ne!(second.inventory_sha256, third.inventory_sha256);
+        fs::write(parent.join("Example.vbs"), b"' shared")?;
+        assert!(!deployment_stable(&fixture.table, &fixture.roots, &third));
+        let legacy = serde_json::json!({
+            "embedded_sha256": second.embedded.unwrap().sha256,
+            "selected": second.selected.unwrap(),
+            "inventory_sha256": second.inventory_sha256,
+        });
+        third.compare(serde_json::from_value(legacy.clone())?)?;
+        assert_eq!(third.comparison.as_ref().unwrap().table_changed, None);
+        let mut previous: PreviousScripts = serde_json::from_value(legacy)?;
+        previous.table_sha256 = Some(second.table_fingerprint.sha256);
+        previous.search_policy_sha256 = Some(second.search_policy_sha256);
+        third.compare(previous)?;
+        let change = third.comparison.unwrap();
+        assert_eq!(change.table_changed, Some(false));
+        assert_eq!(change.search_policy_changed, Some(true));
+        assert_eq!(change.effective_bytes_changed, Some(false));
+        assert!(change.inventory_changed);
+        Ok(())
+    }
+
+    #[test]
     fn incomplete_and_unknown_search_is_explicit() -> Result<()> {
         let fixture = Fixture::new()?;
         let unsupported = fixture.resolve(2051, Platform::Linux)?;
@@ -909,6 +1006,8 @@ mod tests {
         fs::write(&external, b"' installed script\r\n")?;
         let initial = fixture.resolve(7328, Platform::Windows)?;
         let previous = PreviousScripts {
+            table_sha256: Some(initial.table_fingerprint.sha256),
+            search_policy_sha256: Some(initial.search_policy_sha256),
             embedded_sha256: initial.embedded.unwrap().sha256,
             inventory_sha256: initial.inventory_sha256,
             selected: initial.selected.unwrap(),
@@ -923,10 +1022,28 @@ mod tests {
         assert!(current.coverage_complete);
         current.compare(previous)?;
         let comparison = current.comparison.unwrap();
+        assert_eq!(comparison.table_changed, Some(true));
+        assert_eq!(comparison.search_policy_changed, Some(false));
         assert_eq!(comparison.shadowed_embedded_edit, Some(true));
         assert_eq!(comparison.effective_bytes_changed, Some(false));
         assert_eq!(comparison.selection_changed, Some(false));
         assert!(comparison.inventory_changed);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_sibling_leaves_folder_scope_incomplete() -> Result<()> {
+        let fixture = Fixture::new()?;
+        std::os::unix::fs::symlink(&fixture.table, fixture.table.with_file_name("Alias.vpx"))?;
+        let report = fixture.resolve(7328, Platform::Linux)?;
+        assert!(!report.coverage_complete);
+        assert!(
+            report
+                .issues
+                .iter()
+                .any(|issue| issue == "sibling_inventory_incomplete")
+        );
         Ok(())
     }
 
