@@ -1,0 +1,1017 @@
+"""Trusted glue for the reusable, read-only VPX table workflow."""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict, dataclass
+import hashlib
+import html
+import json
+import math
+import os
+from pathlib import Path, PurePosixPath, PureWindowsPath
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PIN_PATH = ROOT / "scripts" / "vpx-table-ci-pins.json"
+ZERO_SHA = "0" * 40
+POLICY_OUTCOMES = {"review_ready", "review_required", "scope_drift", "incomplete_evidence"}
+EXIT_CODES = {"review_ready": 0, "review_required": 1, "scope_drift": 1, "incomplete_evidence": 3}
+SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+REPOSITORY_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+PROFILE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+TARGET_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)+$")
+FIELD_RE = re.compile(r"^[A-Za-z0-9_. -]{1,128}$")
+SCOPE_RE = re.compile(r"^(?:setting|object|asset|dependency):[^\r\n\x00]{1,512}$|^script:effective$")
+
+
+class ValidationError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Revisions:
+    event_name: str
+    base_sha: str
+    head_sha: str
+    merge_ref_sha: str | None
+    base_repository: str
+    head_repository: str
+    is_fork: bool
+    event_ref: str
+
+
+def _sha(value: object, name: str, pattern: re.Pattern[str] = SHA1_RE) -> str:
+    if not isinstance(value, str) or not pattern.fullmatch(value):
+        raise ValidationError(f"{name} must be a full lowercase hexadecimal SHA")
+    return value
+
+
+def _repository(value: object, name: str) -> str:
+    if not isinstance(value, str) or not REPOSITORY_RE.fullmatch(value):
+        raise ValidationError(f"{name} must be owner/repository")
+    return value
+
+
+def resolve_revisions(
+    event_name: str,
+    event: dict,
+    inputs: dict[str, str],
+    github_sha: str,
+    github_ref: str,
+    github_repository: str,
+    workflow_ref: str,
+    workflow_sha: str,
+) -> Revisions:
+    if not isinstance(event, dict):
+        raise ValidationError("GitHub event payload must be an object")
+    _sha(workflow_sha, "reusable workflow SHA")
+    match = re.search(r"@([0-9a-f]{40})$", workflow_ref)
+    if not match or match.group(1) != workflow_sha:
+        raise ValidationError("Reusable workflow must be called by its immutable full commit SHA")
+    github_sha = _sha(github_sha, "workflow run SHA")
+    github_repository = _repository(github_repository, "workflow repository")
+
+    supplied_base = inputs.get("base-sha", "").strip()
+    supplied_head = inputs.get("head-sha", "").strip()
+    supplied_merge = inputs.get("merge-ref-sha", "").strip()
+
+    if event_name == "pull_request":
+        pr = event.get("pull_request")
+        if not isinstance(pr, dict):
+            raise ValidationError("pull_request payload is missing")
+        base = pr.get("base")
+        head = pr.get("head")
+        if not isinstance(base, dict) or not isinstance(head, dict):
+            raise ValidationError("pull_request base/head payload is missing")
+        base_sha = _sha(base.get("sha"), "pull_request base SHA")
+        head_sha = _sha(head.get("sha"), "pull_request head SHA")
+        base_repo_data = base.get("repo")
+        head_repo_data = head.get("repo")
+        if not isinstance(base_repo_data, dict) or not isinstance(head_repo_data, dict):
+            raise ValidationError("pull_request base/head repository payload is missing")
+        base_repo = _repository(base_repo_data.get("full_name"), "base repository")
+        head_repo = _repository(head_repo_data.get("full_name"), "head repository")
+        if base_repo.casefold() != github_repository.casefold():
+            raise ValidationError("pull_request base repository does not match the workflow repository")
+        pr_number = pr.get("number")
+        if (
+            not isinstance(pr_number, int)
+            or isinstance(pr_number, bool)
+            or github_ref != f"refs/pull/{pr_number}/merge"
+        ):
+            raise ValidationError("pull_request merge ref is missing or substituted")
+        if supplied_base and supplied_base != base_sha:
+            raise ValidationError("caller substituted the pull_request base SHA")
+        if supplied_head and supplied_head != head_sha:
+            raise ValidationError("caller substituted the pull_request head SHA")
+        if supplied_merge and supplied_merge != github_sha:
+            raise ValidationError("caller substituted the pull_request merge-ref SHA")
+        return Revisions(
+            event_name,
+            base_sha,
+            head_sha,
+            github_sha,
+            base_repo,
+            head_repo,
+            base_repo.casefold() != head_repo.casefold(),
+            github_ref,
+        )
+
+    if event_name == "push":
+        base_sha = _sha(event.get("before"), "push before SHA")
+        head_sha = _sha(event.get("after"), "push after SHA")
+        if base_sha == ZERO_SHA:
+            raise ValidationError("push event has no base revision")
+        if head_sha != github_sha:
+            raise ValidationError("push after SHA does not match the workflow run SHA")
+        if supplied_base and supplied_base != base_sha:
+            raise ValidationError("caller substituted the push base SHA")
+        if supplied_head and supplied_head != head_sha:
+            raise ValidationError("caller substituted the push head SHA")
+        if supplied_merge:
+            raise ValidationError("push events do not have a merge-ref SHA")
+        return Revisions(
+            event_name, base_sha, head_sha, None,
+            github_repository, github_repository, False, github_ref,
+        )
+
+    if event_name == "workflow_dispatch":
+        base_sha = _sha(supplied_base, "dispatch base SHA")
+        head_sha = _sha(supplied_head, "dispatch head SHA")
+        if head_sha != github_sha:
+            raise ValidationError("dispatch head SHA must equal the workflow run SHA")
+        merge_ref_sha = _sha(supplied_merge, "dispatch merge-ref SHA") if supplied_merge else None
+        return Revisions(
+            event_name, base_sha, head_sha, merge_ref_sha,
+            github_repository, github_repository, False, github_ref,
+        )
+
+    raise ValidationError(f"unsupported caller event: {event_name}")
+
+
+def load_pins(path: Path = PIN_PATH) -> dict:
+    try:
+        pins = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValidationError(f"trusted pin file is unavailable or malformed: {error}") from error
+    if not isinstance(pins, dict) or pins.get("schema_version") != 1:
+        raise ValidationError("trusted pin file has an unsupported schema")
+
+    engine = pins.get("engine")
+    vpxtool = pins.get("vpxtool")
+    if not isinstance(engine, dict) or not isinstance(vpxtool, dict):
+        raise ValidationError("trusted engine or VPXTool pins are missing")
+    _repository(engine.get("repository"), "engine repository pin")
+    _sha(engine.get("revision"), "engine revision pin")
+    _sha(engine.get("cargo_lock_sha256"), "engine Cargo.lock digest pin", SHA256_RE)
+    if not isinstance(engine.get("rust_toolchain"), str) or not re.fullmatch(
+        r"[0-9]+\.[0-9]+\.[0-9]+", engine["rust_toolchain"]
+    ):
+        raise ValidationError("exact Rust toolchain pin is missing or malformed")
+    _sha(pins.get("catalog_sha256"), "compatibility catalog digest pin", SHA256_RE)
+    version = vpxtool.get("version")
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValidationError("VPXTool version pin is missing or malformed")
+    _sha(vpxtool.get("revision"), "VPXTool source revision pin")
+    _sha(vpxtool.get("windows_x64_executable_sha256"), "VPXTool executable digest pin", SHA256_RE)
+    _sha(vpxtool.get("windows_x64_archive_sha256"), "VPXTool archive digest pin", SHA256_RE)
+    return pins
+
+
+def catalog_digest(engine_root: Path) -> str:
+    files = ("compatibility-rules-v2.json", "compatibility-detectors-v1.json")
+    try:
+        payload = b"".join((engine_root / "data" / name).read_bytes() for name in files)
+    except OSError as error:
+        raise ValidationError(f"trusted compatibility catalog is unavailable: {error}") from error
+    return hashlib.sha256(payload).hexdigest()
+
+
+def verify_checkout(checkout: Path, expected_sha: str, project_path: str) -> Path:
+    expected_sha = _sha(expected_sha, "expected source SHA")
+    try:
+        actual = subprocess.check_output(
+            ["git", "-C", str(checkout), "rev-parse", "--verify", "HEAD"],
+            stdin=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=30,
+            text=True,
+        ).strip()
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValidationError(f"unable to verify checked-out source revision: {error}") from error
+    if actual != expected_sha:
+        raise ValidationError(f"stale source checkout: expected {expected_sha}, got {actual}")
+
+    if not isinstance(project_path, str) or not project_path or "\x00" in project_path:
+        raise ValidationError("project path is required")
+    windows_path = PureWindowsPath(project_path)
+    if "\\" in project_path or windows_path.is_absolute() or windows_path.drive:
+        raise ValidationError("project path must be relative and use forward slashes")
+    posix = PurePosixPath(project_path)
+    if posix.is_absolute() or any(part in {"..", ".git"} for part in posix.parts):
+        raise ValidationError("project path escapes the clean checkout or targets Git metadata")
+    root = checkout.resolve(strict=True)
+    try:
+        project = (root / Path(*posix.parts)).resolve(strict=True)
+        project.relative_to(root)
+    except (OSError, ValueError) as error:
+        raise ValidationError("project path is missing or escapes the clean checkout") from error
+    if not project.is_dir():
+        raise ValidationError("project path must identify a directory")
+    try:
+        status = subprocess.check_output(
+            ["git", "-C", str(checkout), "status", "--porcelain", "--untracked-files=all"],
+            stdin=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=30,
+            text=True,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValidationError(f"unable to verify checkout cleanliness: {error}") from error
+    if status.strip():
+        raise ValidationError("source checkout is not clean before review")
+    return project
+
+
+def verify_workflow_revision(checkout: Path, expected_sha: str) -> None:
+    expected_sha = _sha(expected_sha, "trusted workflow SHA")
+    try:
+        actual = subprocess.check_output(
+            ["git", "-C", str(checkout), "rev-parse", "--verify", "HEAD"],
+            stdin=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=30,
+            text=True,
+        ).strip()
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValidationError(f"unable to verify trusted workflow checkout: {error}") from error
+    if actual != expected_sha:
+        raise ValidationError(f"trusted workflow source is stale: expected {expected_sha}, got {actual}")
+
+
+def verify_engine_source(engine_root: Path, pins: dict) -> None:
+    engine = pins["engine"]
+    verify_workflow_revision(engine_root, engine["revision"])
+    if normalized_file_digest(engine_root / "Cargo.lock") != engine["cargo_lock_sha256"]:
+        raise ValidationError("engine dependencies differ from the trusted Cargo.lock pin")
+    if catalog_digest(engine_root) != pins["catalog_sha256"]:
+        raise ValidationError("engine compatibility rules differ from the trusted catalog pin")
+    try:
+        tool_pin = json.loads((engine_root / "scripts" / "vpxtool-pin.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValidationError(f"P1 VPXTool pin file is unavailable or malformed: {error}") from error
+    expected_tool = pins["vpxtool"]
+    if any(tool_pin.get(key) != expected_tool.get(key) for key in (
+        "version", "revision", "windows_x64_executable_sha256", "windows_x64_archive_sha256"
+    )):
+        raise ValidationError("P1 VPXTool pins differ from the trusted reusable-workflow pins")
+
+
+def verify_rust_toolchain(expected: str) -> None:
+    for executable, command in (("rustc", ["rustc", "--version"]), ("cargo", ["cargo", "--version"])):
+        try:
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                timeout=30,
+                check=False,
+                text=True,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            raise ValidationError(f"unable to inspect {executable}: {error}") from error
+        if result.returncode != 0 or not re.search(rf"\b{re.escape(expected)}\b", result.stdout):
+            raise ValidationError(f"{executable} does not match trusted Rust toolchain {expected}")
+
+
+def verify_tools(engine_root: Path, binary: Path, vpxtool: Path, pins: dict) -> str:
+    verify_engine_source(engine_root, pins)
+    vpxtool_pin = pins["vpxtool"]
+    engine_sha256 = file_digest(binary) if binary.is_file() else ""
+    if not SHA256_RE.fullmatch(engine_sha256):
+        raise ValidationError("P1 engine binary is missing or unreadable")
+    if not vpxtool.is_file() or file_digest(vpxtool) != vpxtool_pin["windows_x64_executable_sha256"]:
+        raise ValidationError("VPXTool executable does not match its trusted SHA-256 pin")
+    try:
+        result = subprocess.run(
+            [str(binary), "--list-compatibility-rules"],
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=60,
+            check=False,
+        )
+        embedded = json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as error:
+        raise ValidationError(f"unable to verify the engine's embedded rules: {error}") from error
+    if (
+        result.returncode != 0
+        or not isinstance(embedded, dict)
+        or embedded.get("catalog_sha256") != pins["catalog_sha256"]
+    ):
+        raise ValidationError("P1 engine embedded rules do not match the trusted catalog pin")
+    return engine_sha256
+
+
+def file_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def normalized_file_digest(path: Path) -> str:
+    try:
+        content = path.read_bytes()
+    except OSError as error:
+        raise ValidationError(f"unable to read trusted file {path.name}: {error}") from error
+    return hashlib.sha256(content.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def _integer(value: object, name: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ValidationError(f"{name} must be a nonnegative integer")
+    return value
+
+
+def _report_build(build: object, expected_revision: str, pins: dict, engine_sha256: str) -> dict:
+    if not isinstance(build, dict):
+        raise ValidationError("build identity is missing")
+    revision = build.get("revision")
+    if revision != expected_revision:
+        raise ValidationError("build receipt revision does not match the selected source")
+    hashes = {}
+    for key in ("manifest_sha256", "source_sha256", "output_sha256", "receipt_sha256"):
+        hashes[key] = _sha(build.get(key), key, SHA256_RE)
+    _sha(build.get("engine_sha256"), "build engine digest", SHA256_RE)
+    if build["engine_sha256"] != engine_sha256:
+        raise ValidationError("build receipt identifies a different engine binary")
+    _sha(build.get("vpxtool_sha256"), "build VPXTool digest", SHA256_RE)
+    if build["vpxtool_sha256"] != pins["vpxtool"]["windows_x64_executable_sha256"]:
+        raise ValidationError("build receipt identifies a different VPXTool binary")
+    _sha(build.get("embedded_script_sha256"), "embedded script digest", SHA256_RE)
+    return {
+        "revision": expected_revision,
+        **hashes,
+        "engine_sha256": build["engine_sha256"],
+        "vpxtool_sha256": build["vpxtool_sha256"],
+        "embedded_script_sha256": build["embedded_script_sha256"],
+        "target": build.get("target"),
+    }
+
+
+def _safe_setting(change: object) -> dict:
+    if not isinstance(change, dict):
+        raise ValidationError("setting comparison entry is malformed")
+    field = change.get("field")
+    if not isinstance(field, str) or len(field) > 512:
+        raise ValidationError("setting field identity is malformed")
+    safe_field = field if FIELD_RE.fullmatch(field) else f"field-sha256:{hashlib.sha256(field.encode()).hexdigest()}"
+
+    values = {}
+    for key in ("before", "after"):
+        value = change.get(key)
+        if isinstance(value, bool) or value is None:
+            values[key] = value
+        elif isinstance(value, (int, float)):
+            if isinstance(value, float) and not math.isfinite(value):
+                raise ValidationError("setting value is non-finite")
+            values[key] = value
+        else:
+            values[key] = {"sha256": hashlib.sha256(
+                json.dumps(value, ensure_ascii=False, sort_keys=True).encode("utf-8")
+            ).hexdigest()}
+    percent = change.get("percent_change")
+    if percent is not None and (
+        isinstance(percent, bool)
+        or not isinstance(percent, (int, float))
+        or not math.isfinite(percent)
+    ):
+        raise ValidationError("setting percentage is malformed")
+    classification = change.get("classification")
+    if classification not in {"in_scope", "scope_drift"}:
+        raise ValidationError("setting classification is malformed")
+    if not isinstance(change.get("zero_baseline"), bool):
+        raise ValidationError("setting zero-baseline flag is malformed")
+    return {
+        "field": safe_field,
+        **values,
+        "percent_change": percent,
+        "zero_baseline": change["zero_baseline"],
+        "classification": classification,
+    }
+
+
+def sanitize_report(
+    raw: object,
+    revisions: Revisions,
+    pins: dict,
+    target: str,
+    profile: dict,
+    review_policy: str,
+    engine_sha256: str,
+) -> dict:
+    if (
+        not isinstance(raw, dict)
+        or isinstance(raw.get("schema_version"), bool)
+        or raw.get("schema_version") != 1
+    ):
+        raise ValidationError("P1 table-review report has an unsupported schema")
+    if target != raw.get("target") or not TARGET_RE.fullmatch(target):
+        raise ValidationError("review target differs from the requested target")
+    if review_policy not in {"advisory", "require-ready"}:
+        raise ValidationError("review policy must be advisory or require-ready")
+    if not PROFILE_ID_RE.fullmatch(profile.get("id", "")):
+        raise ValidationError("profile ID is malformed")
+    if (
+        not isinstance(profile.get("player_build"), int)
+        or isinstance(profile["player_build"], bool)
+        or not 1 <= profile["player_build"] <= 0xFFFFFFFF
+    ):
+        raise ValidationError("player build must be a positive integer")
+    if profile.get("platform") not in {"windows", "linux", "macos"}:
+        raise ValidationError("player platform is unsupported")
+    expected_profile = {
+        "id": profile["id"],
+        "player_build": profile["player_build"],
+        "platform": profile["platform"],
+    }
+    raw_profile = raw.get("profile")
+    if (
+        not isinstance(raw_profile, dict)
+        or not isinstance(raw_profile.get("id"), str)
+        or not isinstance(raw_profile.get("player_build"), int)
+        or isinstance(raw_profile.get("player_build"), bool)
+        or not isinstance(raw_profile.get("platform"), str)
+        or raw_profile != expected_profile
+    ):
+        raise ValidationError("review profile differs from the requested profile")
+
+    outcome = raw.get("policy_outcome")
+    exit_code = raw.get("exit_code")
+    if (
+        outcome not in POLICY_OUTCOMES
+        or not isinstance(exit_code, int)
+        or isinstance(exit_code, bool)
+        or exit_code != EXIT_CODES[outcome]
+    ):
+        raise ValidationError("P1 review policy outcome and exit code are inconsistent")
+    base = _report_build(raw.get("base"), revisions.base_sha, pins, engine_sha256)
+    candidate = _report_build(raw.get("candidate"), revisions.head_sha, pins, engine_sha256)
+    if base.get("target") != target or candidate.get("target") != target:
+        raise ValidationError("build receipt target differs from the requested target")
+
+    compatibility = raw.get("compatibility")
+    counts = compatibility.get("counts") if isinstance(compatibility, dict) else None
+    if not isinstance(counts, dict):
+        raise ValidationError("compatibility counts are missing")
+    safe_counts = {
+        key: _integer(counts.get(key), f"compatibility {key}")
+        for key in ("new", "existing", "resolved", "unassessed")
+    }
+    setting_changes = raw.get("setting_changes")
+    scope_drift = raw.get("scope_drift")
+    unknowns = raw.get("unknowns")
+    object_fields = raw.get("object_fields")
+    dependencies = raw.get("dependencies")
+    effective_scripts = raw.get("effective_scripts")
+    coverage_pages = raw.get("coverage_pages")
+    if not all(isinstance(value, list) for value in (
+        setting_changes, scope_drift, unknowns, object_fields, effective_scripts, coverage_pages
+    )) or len(effective_scripts) != 2 or not isinstance(dependencies, dict):
+        raise ValidationError("table-review evidence collections are malformed")
+    safe_scripts = []
+    for script in effective_scripts:
+        if not isinstance(script, dict):
+            raise ValidationError("effective-script identity is malformed")
+        for key in ("selected_sha256", "embedded_sha256"):
+            value = script.get(key)
+            if value is not None:
+                _sha(value, f"effective script {key}", SHA256_RE)
+        if not isinstance(script.get("coverage_complete"), bool):
+            raise ValidationError("effective-script coverage flag is malformed")
+        safe_scripts.append({
+            "selected_sha256": script.get("selected_sha256"),
+            "embedded_sha256": script.get("embedded_sha256"),
+            "search_policy_sha256": _sha(
+                script.get("search_policy_sha256"), "script search policy digest", SHA256_RE
+            ),
+            "inventory_sha256": _sha(
+                script.get("inventory_sha256"), "script inventory digest", SHA256_RE
+            ),
+            "coverage_complete": script["coverage_complete"],
+        })
+
+    field_summary = []
+    for field in object_fields:
+        if not isinstance(field, dict) or field.get("status") not in {"complete", "incomplete"}:
+            raise ValidationError("object field coverage entry is malformed")
+        if not isinstance(field.get("truncated"), bool):
+            raise ValidationError("object field truncation flag is malformed")
+        field_summary.append({
+            "status": field["status"],
+            "truncated": field["truncated"],
+            "total_changed_fields": _integer(field.get("total_changed_fields"), "field change count"),
+        })
+    if not all(isinstance(page, dict) for page in coverage_pages):
+        raise ValidationError("coverage page entry is malformed")
+    native_changes = 0
+    object_changes = 0
+    asset_changes = 0
+    for page in coverage_pages:
+        native = page.get("native_streams")
+        objects = page.get("named_objects")
+        assets = page.get("named_assets")
+        if not all(isinstance(value, dict) for value in (native, objects, assets)):
+            raise ValidationError("coverage page detail is malformed")
+        for key, details in (
+            ("changes", native),
+            ("rows", objects),
+            ("rows", assets),
+        ):
+            if not isinstance(details.get(key), list):
+                raise ValidationError("coverage page detail list is malformed")
+        native_changes += len(native["changes"])
+        object_changes += len(objects["rows"])
+        asset_changes += len(assets["rows"])
+    if not isinstance(raw.get("evidence_truncated"), bool):
+        raise ValidationError("evidence truncation flag is malformed")
+
+    dependency_changes = dependencies.get("changes")
+    if not isinstance(dependency_changes, list):
+        raise ValidationError("dependency change list is malformed")
+    for key in ("base_truncated", "candidate_truncated"):
+        if not isinstance(dependencies.get(key), bool):
+            raise ValidationError("dependency truncation flag is malformed")
+    dep_summary = {
+        "base_total": _integer(dependencies.get("base_total"), "base dependency count"),
+        "candidate_total": _integer(dependencies.get("candidate_total"), "candidate dependency count"),
+        "changes": _integer(len(dependency_changes), "dependency change count"),
+        "base_truncated": dependencies["base_truncated"],
+        "candidate_truncated": dependencies["candidate_truncated"],
+    }
+
+    return {
+        "schema_version": 1,
+        "event": {
+            "name": revisions.event_name,
+            "base_sha": revisions.base_sha,
+            "head_sha": revisions.head_sha,
+            "merge_ref_sha": revisions.merge_ref_sha,
+            "is_fork": revisions.is_fork,
+        },
+        "trust": {
+            "workflow_sha": None,
+            "engine_revision": pins["engine"]["revision"],
+            "engine_sha256": engine_sha256,
+            "catalog_sha256": pins["catalog_sha256"],
+            "vpxtool_revision": pins["vpxtool"]["revision"],
+            "vpxtool_sha256": pins["vpxtool"]["windows_x64_executable_sha256"],
+        },
+        "target": target,
+        "profile": expected_profile,
+        "policy": {
+            "requested": review_policy,
+            "outcome": outcome,
+            "exit_code": raw["exit_code"],
+            "evidence_truncated": raw["evidence_truncated"],
+            "scope_drift_count": len(scope_drift),
+            "unknown_count": len(unknowns),
+        },
+        "builds": {"base": base, "candidate": candidate},
+        "compatibility": safe_counts,
+        "native_changes": {
+            "streams": native_changes,
+            "objects": object_changes,
+            "assets": asset_changes,
+            "settings": [_safe_setting(change) for change in setting_changes],
+            "object_fields": field_summary,
+            "dependencies": dep_summary,
+            "effective_scripts": safe_scripts,
+        },
+    }
+
+
+def render_summary(report: dict) -> str:
+    event = report["event"]
+    policy = report["policy"]
+    counts = report["compatibility"]
+    profile = report["profile"]
+    lines = [
+        "## Static VPX table review",
+        "",
+        "Table scripts are not executed. This report does not certify gameplay or cabinet behavior.",
+        "",
+        f"- Outcome: **{policy['outcome']}** (P1 exit {policy['exit_code']}; policy `{policy['requested']}`)",
+        f"- Event: `{event['name']}`; fork: `{'yes' if event['is_fork'] else 'no'}`",
+        f"- Base revision: `{event['base_sha']}`",
+        f"- Candidate revision: `{event['head_sha']}`",
+        f"- Merge ref SHA: `{event['merge_ref_sha'] or 'not applicable'}`",
+        f"- Profile: `{profile['id']}` / build `{profile['player_build']}` / `{profile['platform']}`",
+        f"- Target: `{report['target']}`",
+        "",
+        "| Compatibility | New | Existing | Resolved | Unassessed |",
+        "| --- | ---: | ---: | ---: | ---: |",
+        f"| Findings | {counts['new']} | {counts['existing']} | {counts['resolved']} | {counts['unassessed']} |",
+        "",
+        f"- Modeled changes: {report['native_changes']['streams']} streams, "
+        f"{report['native_changes']['objects']} objects, {report['native_changes']['assets']} assets, "
+        f"{len(report['native_changes']['settings'])} settings.",
+        f"- Scope drift entries: {policy['scope_drift_count']}; unknowns: {policy['unknown_count']}.",
+        f"- Evidence truncated: `{'yes' if policy['evidence_truncated'] else 'no'}`.",
+        f"- Trusted engine: `{report['trust']['engine_sha256']}`.",
+        f"- Trusted VPXTool: `{report['trust']['vpxtool_sha256']}`.",
+        "",
+        "Only sanitized metadata is shown; paths, raw scripts, dependency names and asset/object names are omitted.",
+    ]
+    for change in report["native_changes"]["settings"]:
+        before = change["before"]
+        after = change["after"]
+        if isinstance(before, dict):
+            before = f"sha256:{before['sha256']}"
+        if isinstance(after, dict):
+            after = f"sha256:{after['sha256']}"
+        percent = (
+            "undefined (zero baseline)"
+            if change["zero_baseline"]
+            else "not numeric"
+            if change["percent_change"] is None
+            else f"{change['percent_change']:+.0f}%"
+        )
+        lines.insert(
+            lines.index("Only sanitized metadata is shown; paths, raw scripts, dependency names and asset/object names are omitted."),
+            f"- Setting `{html.escape(change['field'])}`: `{before}` -> `{after}` ({percent}; {change['classification']}).",
+        )
+    return "\n".join(lines) + "\n"
+
+
+def validate_output_path(
+    workspace: Path, value: str, reserved: set[str], suffix: str
+) -> Path:
+    windows_path = PureWindowsPath(value)
+    if (not value or "\x00" in value or "\\" in value
+            or windows_path.is_absolute() or windows_path.drive):
+        raise ValidationError("report output paths must be relative forward-slash paths")
+    relative = PurePosixPath(value)
+    if relative.is_absolute() or any(part in {"..", ".git"} for part in relative.parts):
+        raise ValidationError("report output path escapes the workspace")
+    if relative.parts and relative.parts[0].casefold() in {item.casefold() for item in reserved}:
+        raise ValidationError("report output path overlaps a trusted checkout")
+    if (
+        len(relative.parts) != 2
+        or relative.parts[0] != "reports"
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,123}" + re.escape(suffix), relative.name)
+    ):
+        raise ValidationError(
+            f"report outputs must be a safe filename under reports/ ending in {suffix}"
+        )
+    root = workspace.resolve()
+    report_directory = root / "reports"
+    if report_directory.is_symlink():
+        raise ValidationError("reports/ cannot be a symbolic link")
+    destination = root.joinpath(*relative.parts)
+    try:
+        destination.resolve().relative_to(root)
+    except ValueError as error:
+        raise ValidationError("report output path escapes the workspace") from error
+    return destination
+
+
+def should_publish_candidate(policy: str, is_fork: bool, outcome: str) -> bool:
+    if policy not in {"deny", "allow"}:
+        raise ValidationError("candidate publication policy must be deny or allow")
+    return policy == "allow" and not is_fork and outcome == "review_ready"
+
+
+def _write_json(path: Path, value: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, ensure_ascii=True, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def create_candidate_package(
+    output_directory: Path,
+    candidate_vpx: Path,
+    report: dict,
+    markdown: str,
+) -> Path:
+    if not candidate_vpx.is_file() or candidate_vpx.is_symlink():
+        raise ValidationError("candidate VPX is missing or is not a regular file")
+    output_directory.mkdir(parents=True, exist_ok=False)
+    shutil.copyfile(candidate_vpx, output_directory / "candidate.vpx")
+    _write_json(output_directory / "review.json", report)
+    (output_directory / "review.md").write_text(markdown, encoding="utf-8")
+    _write_json(output_directory / "compatibility.json", {
+        "schema_version": 1,
+        "counts": report["compatibility"],
+    })
+    _write_json(output_directory / "deployment.json", {
+        "schema_version": 1,
+        "event": report["event"],
+        "target": report["target"],
+        "base": report["builds"]["base"],
+        "candidate": report["builds"]["candidate"],
+        "engine_sha256": report["trust"]["engine_sha256"],
+        "vpxtool_sha256": report["trust"]["vpxtool_sha256"],
+    })
+    _write_json(output_directory / "provenance.json", {
+        "schema_version": 1,
+        "base_receipt_sha256": report["builds"]["base"]["receipt_sha256"],
+        "candidate_receipt_sha256": report["builds"]["candidate"]["receipt_sha256"],
+        "engine_revision": report["trust"]["engine_revision"],
+        "engine_sha256": report["trust"]["engine_sha256"],
+        "vpxtool_sha256": report["trust"]["vpxtool_sha256"],
+        "catalog_sha256": report["trust"]["catalog_sha256"],
+    })
+    (output_directory / "PLAYTEST.md").write_text(
+        "# Manual test plan\n\nStatic CI does not run table scripts or gameplay. "
+        "Test the exact candidate on an authorized desktop/cabinet and record "
+        "the player build, observations, failures, and candidate SHA-256 separately.\n",
+        encoding="utf-8",
+    )
+    files = sorted(path for path in output_directory.iterdir() if path.is_file())
+    sums = "".join(f"{file_digest(path)}  {path.name}\n" for path in files)
+    (output_directory / "SHA256SUMS.txt").write_text(sums, encoding="ascii")
+    return output_directory
+
+
+def write_action_outputs(path: Path, values: dict[str, object]) -> None:
+    if not path:
+        return
+    with path.open("a", encoding="utf-8", newline="\n") as stream:
+        for key, value in values.items():
+            text = str(value).lower() if isinstance(value, bool) else str(value)
+            if "\n" in text or "\r" in text:
+                raise ValidationError(f"unsafe multiline action output: {key}")
+            stream.write(f"{key}={text}\n")
+
+
+def command_resolve() -> None:
+    event_path = Path(os.environ["GITHUB_EVENT_PATH"])
+    event = json.loads(event_path.read_text(encoding="utf-8"))
+    inputs = {
+        "base-sha": os.environ.get("INPUT_BASE_SHA", ""),
+        "head-sha": os.environ.get("INPUT_HEAD_SHA", ""),
+        "merge-ref-sha": os.environ.get("INPUT_MERGE_REF_SHA", ""),
+    }
+    revisions = resolve_revisions(
+        os.environ["GITHUB_EVENT_NAME"],
+        event,
+        inputs,
+        os.environ["GITHUB_SHA"],
+        os.environ["GITHUB_REF"],
+        os.environ["GITHUB_REPOSITORY"],
+        os.environ["REUSABLE_WORKFLOW_REF"],
+        os.environ["REUSABLE_WORKFLOW_SHA"],
+    )
+    revision_data = asdict(revisions)
+    revision_path = Path(os.environ["RUNNER_TEMP"]) / "vpx-table-ci-revisions.json"
+    _write_json(revision_path, revision_data)
+    write_action_outputs(Path(os.environ["GITHUB_OUTPUT"]), {
+        "base_sha": revisions.base_sha,
+        "head_sha": revisions.head_sha,
+        "merge_ref_sha": revisions.merge_ref_sha or "",
+        "base_repository": revisions.base_repository,
+        "head_repository": revisions.head_repository,
+        "is_fork": revisions.is_fork,
+        "event_name": revisions.event_name,
+        "workflow_repository": os.environ["REUSABLE_WORKFLOW_REPOSITORY"],
+        "workflow_sha": os.environ["REUSABLE_WORKFLOW_SHA"],
+        "revisions_path": revision_path,
+    })
+
+
+def command_pins() -> None:
+    pins = load_pins(Path(os.environ["TRUSTED_WORKFLOW_ROOT"]) / "scripts" / "vpx-table-ci-pins.json")
+    write_action_outputs(Path(os.environ["GITHUB_OUTPUT"]), {
+        "engine_repository": pins["engine"]["repository"],
+        "engine_revision": pins["engine"]["revision"],
+        "engine_cargo_lock_sha256": pins["engine"]["cargo_lock_sha256"],
+        "rust_toolchain": pins["engine"]["rust_toolchain"],
+        "catalog_sha256": pins["catalog_sha256"],
+        "vpxtool_sha256": pins["vpxtool"]["windows_x64_executable_sha256"],
+    })
+
+
+def command_verify_checkouts() -> None:
+    resolutions = json.loads(Path(os.environ["REVISIONS_JSON"]).read_text(encoding="utf-8"))
+    project_path = os.environ["PROJECT_PATH"]
+    base_project = verify_checkout(
+        Path(os.environ["BASE_CHECKOUT"]), resolutions["base_sha"], project_path
+    )
+    head_project = verify_checkout(
+        Path(os.environ["HEAD_CHECKOUT"]), resolutions["head_sha"], project_path
+    )
+    write_action_outputs(Path(os.environ["GITHUB_OUTPUT"]), {
+        "base_project": base_project,
+        "head_project": head_project,
+    })
+
+
+def command_verify_tools() -> None:
+    pins = load_pins(Path(os.environ["TRUSTED_WORKFLOW_ROOT"]) / "scripts" / "vpx-table-ci-pins.json")
+    engine_sha256 = verify_tools(
+        Path(os.environ["ENGINE_CHECKOUT"]),
+        Path(os.environ["ENGINE_BINARY"]),
+        Path(os.environ["VPXTOOL_PATH"]),
+        pins,
+    )
+    write_action_outputs(Path(os.environ["GITHUB_OUTPUT"]), {"engine_sha256": engine_sha256})
+
+
+def command_verify_source() -> None:
+    pins = load_pins(Path(os.environ["TRUSTED_WORKFLOW_ROOT"]) / "scripts" / "vpx-table-ci-pins.json")
+    engine_root = Path(os.environ["ENGINE_CHECKOUT"])
+    verify_engine_source(engine_root, pins)
+    write_action_outputs(Path(os.environ["GITHUB_OUTPUT"]), {
+        "engine_revision": pins["engine"]["revision"],
+        "rust_toolchain": pins["engine"]["rust_toolchain"],
+    })
+
+
+def command_verify_toolchain() -> None:
+    pins = load_pins(Path(os.environ["TRUSTED_WORKFLOW_ROOT"]) / "scripts" / "vpx-table-ci-pins.json")
+    verify_rust_toolchain(pins["engine"]["rust_toolchain"])
+
+
+def _review_scope(value: str) -> list[str]:
+    tokens = [line.strip() for line in value.splitlines() if line.strip()]
+    if len(tokens) > 512 or any(not SCOPE_RE.fullmatch(token) for token in tokens):
+        raise ValidationError("expected-scope must contain at most 512 valid scope tokens")
+    return tokens
+
+
+def _candidate_output(project: Path) -> Path:
+    build = project / "build"
+    if not build.is_dir():
+        raise ValidationError("candidate build output directory is missing")
+    candidates = [path for path in build.rglob("*.vpx") if path.is_file() and not path.is_symlink()]
+    if len(candidates) != 1:
+        raise ValidationError("candidate build must contain exactly one regular VPX file")
+    return candidates[0]
+
+
+def command_review() -> None:
+    workspace = Path(os.environ["GITHUB_WORKSPACE"])
+    reserved = {"_trusted-workflow", "_engine", "_table"}
+    json_output = validate_output_path(
+        workspace, os.environ.get("INPUT_REPORT_JSON", ""), reserved, ".json"
+    )
+    markdown_output = validate_output_path(
+        workspace, os.environ.get("INPUT_REPORT_MARKDOWN", ""), reserved, ".md"
+    )
+    if json_output == markdown_output:
+        raise ValidationError("JSON and Markdown report outputs must differ")
+    if json_output.exists() or markdown_output.exists():
+        raise ValidationError("report destination already exists")
+
+    resolutions = json.loads(Path(os.environ["REVISIONS_JSON"]).read_text(encoding="utf-8"))
+    base_root = verify_checkout(
+        Path(os.environ["BASE_CHECKOUT"]), resolutions["base_sha"], os.environ["PROJECT_PATH"]
+    )
+    head_root = verify_checkout(
+        Path(os.environ["HEAD_CHECKOUT"]), resolutions["head_sha"], os.environ["PROJECT_PATH"]
+    )
+    pins = load_pins(Path(os.environ["TRUSTED_WORKFLOW_ROOT"]) / "scripts" / "vpx-table-ci-pins.json")
+    engine_sha256 = verify_tools(
+        Path(os.environ["ENGINE_CHECKOUT"]),
+        Path(os.environ["ENGINE_BINARY"]),
+        Path(os.environ["VPXTOOL_PATH"]),
+        pins,
+    )
+
+    profile = {
+        "id": os.environ["INPUT_PROFILE_ID"],
+        "player_build": int(os.environ["INPUT_PLAYER_BUILD"]),
+        "platform": os.environ["INPUT_PLATFORM"],
+    }
+    target = os.environ["INPUT_TARGET"]
+    review_policy = os.environ["INPUT_REVIEW_POLICY"]
+    if review_policy not in {"advisory", "require-ready"}:
+        raise ValidationError("review policy must be advisory or require-ready")
+    if not TARGET_RE.fullmatch(target):
+        raise ValidationError("target must be a dotted VPX target version")
+    scopes = _review_scope(os.environ.get("INPUT_EXPECTED_SCOPE", ""))
+    revisions = Revisions(
+        event_name=resolutions["event_name"],
+        base_sha=resolutions["base_sha"],
+        head_sha=resolutions["head_sha"],
+        merge_ref_sha=resolutions["merge_ref_sha"],
+        base_repository=resolutions["base_repository"],
+        head_repository=resolutions["head_repository"],
+        is_fork=resolutions["is_fork"],
+        event_ref=resolutions["event_ref"],
+    )
+
+    with tempfile.TemporaryDirectory(prefix="vpx-table-review-") as temp:
+        raw_json = Path(temp) / "raw-review.json"
+        raw_markdown = Path(temp) / "raw-review.md"
+        binary = Path(os.environ["ENGINE_BINARY"])
+        command = [
+            str(binary), "--table-review", "compare",
+            "--base", str(base_root), "--candidate", str(head_root),
+            "--vpxtool", os.environ["VPXTOOL_PATH"],
+            "--target", target,
+            "--profile-id", profile["id"],
+            "--player-build", str(profile["player_build"]),
+            "--platform", profile["platform"],
+            "--json", str(raw_json), "--markdown", str(raw_markdown),
+        ]
+        for scope in scopes:
+            command.extend(["--scope", scope])
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=900,
+            check=False,
+        )
+        if result.returncode not in EXIT_CODES.values():
+            detail = result.stderr.decode("utf-8", errors="replace")[-2000:]
+            raise ValidationError(
+                f"P1 table review failed with exit {result.returncode}: {detail.strip()}"
+            )
+        if not raw_json.is_file() or not raw_markdown.is_file():
+            raise ValidationError("P1 table review did not produce both report files")
+        try:
+            raw = json.loads(raw_json.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise ValidationError(f"P1 review JSON is missing or malformed: {error}") from error
+        if raw.get("exit_code") != result.returncode:
+            raise ValidationError("P1 process exit code differs from its report")
+        report = sanitize_report(
+            raw, revisions, pins, target, profile, review_policy, engine_sha256
+        )
+        report["trust"]["workflow_sha"] = os.environ["REUSABLE_WORKFLOW_SHA"]
+        markdown = render_summary(report)
+        _write_json(json_output, report)
+        markdown_output.parent.mkdir(parents=True, exist_ok=True)
+        markdown_output.write_text(markdown, encoding="utf-8")
+        summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+        if summary_path:
+            with Path(summary_path).open("a", encoding="utf-8") as summary:
+                summary.write(markdown)
+
+        candidate_allowed = should_publish_candidate(
+            os.environ.get("CANDIDATE_ARTIFACT_POLICY", "deny"),
+            revisions.is_fork,
+            report["policy"]["outcome"],
+        )
+        package_path = ""
+        if candidate_allowed:
+            package_path = str(create_candidate_package(
+                Path(os.environ["RUNNER_TEMP"]) / "vpx-table-candidate",
+                _candidate_output(head_root),
+                report,
+                markdown,
+            ))
+        write_action_outputs(Path(os.environ["GITHUB_OUTPUT"]), {
+            "outcome": report["policy"]["outcome"],
+            "policy_passed": review_policy == "advisory" or report["policy"]["outcome"] == "review_ready",
+            "candidate_allowed": candidate_allowed,
+            "package_path": package_path,
+        })
+
+
+def command_enforce_policy() -> None:
+    if os.environ.get("INPUT_REVIEW_POLICY") == "require-ready" and os.environ.get("REVIEW_OUTCOME") != "review_ready":
+        raise ValidationError(
+            f"required review policy rejected outcome {os.environ.get('REVIEW_OUTCOME', 'missing')}"
+        )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "command",
+        choices=(
+            "resolve", "pins", "verify-checkouts", "verify-source",
+            "verify-toolchain", "verify-tools", "review", "enforce-policy",
+        ),
+    )
+    args = parser.parse_args()
+    try:
+        {
+            "resolve": command_resolve,
+            "pins": command_pins,
+            "verify-checkouts": command_verify_checkouts,
+            "verify-source": command_verify_source,
+            "verify-toolchain": command_verify_toolchain,
+            "verify-tools": command_verify_tools,
+            "review": command_review,
+            "enforce-policy": command_enforce_policy,
+        }[args.command]()
+    except (ValidationError, KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
+        print(f"VPX_TABLE_CI_ERROR: {error}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
