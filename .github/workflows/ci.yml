@@ -74,6 +74,10 @@ jobs:
         run: >-
           python tests/table_review_smoke.py --server target/release/vpx-mcp.exe
           --vpxtool $env:VPXTOOL_PATH --example .fixtures/vpx-example-table
+      - name: Rehearse reviewed editor import (CLI and MCP)
+        run: >-
+          python tests/editor_import_smoke.py --server target/release/vpx-mcp.exe
+          --vpxtool $env:VPXTOOL_PATH
       - name: Compare independently assembled example revisions
         run: >-
           python tests/compatibility_pipeline.py --server target/release/vpx-mcp.exe

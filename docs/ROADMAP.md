@@ -36,6 +36,24 @@ The current hosted validation for these follow-up changes is tracked on
 [PR #20](https://github.com/ajbergh/vpx-mcp/pull/20). No release or table
 content was published.
 
+### P5 reviewed editor import — implemented on feature/reviewed-editor-import
+
+`src/editor_import.rs` adds shared MCP (`vpx_project_create_working_copy`,
+`vpx_project_plan_import`, `vpx_project_select_changes`,
+`vpx_project_export_changeset`, `vpx_project_apply_import`,
+`vpx_project_verify_import`, `vpx_project_reverse_import`) and headless CLI
+(`--editor-import create-working-copy|plan-import|export-changeset|apply|verify|status|discard`)
+services covering GT-22–27, CI-03–04, and CI-24 without launching VPX or
+broadening write permissions.
+
+Key invariants implemented and verified:
+- Disposable working copies (`base.vpx`, `editor-copy.vpx`, `working-copy.json`) are created only outside tracked project roots with strict no-clobber checks and optional player-profile effective-script baselines.
+- Base source/manifest/Git revision, `base.vpx` MAC/script bytes, and effective-script/sidecar state are revalidated before planning, export, claim, and final publication. Sidecar shadowing, shared folder scripts, and conflicting overrides block stale imports even when table bytes are unchanged.
+- Scope selection supports subsystems (`lighting`, `physics`, `script`, `rendering`, `geometry`, `audio`, `timers`), named objects/fields, settings, scripts, and media; unsupported selections, duplicate identities, and rename ambiguities are explicitly rejected.
+- `project_preservation` and exact BIFF byte-accounting distinguish proven incidental changes and `vpxtool_0_40_6_1072_empty_custom_info_tags` normalizations from unresolved native differences, blocking silent exclusion unless explicitly acknowledged.
+- Approved edits apply through single-use `imp-*` transactions (`VPX_ENABLE_WRITES=1`, `confirm_apply`, TTL, cancellation checks, no-clobber destination, optional fresh VPXTool extraction) with rollback preview and independent rebuild verification.
+- Local validation on `feature/reviewed-editor-import`: `cargo fmt --all -- --check`, `cargo check --locked`, locked Rust tests (including 5 new `editor_import` unit/regression tests covering 24 GI + 8 flasher + 2 unintended physics fields, rename ambiguity, stale base, sidecar shadowing, shared folder script, unsupported fields, replay/no-clobber, cancellation, rollback, and verified normalization vs unknown streams), `cargo build --release --locked`, Python unit tests (`25` passed), `tests/smoke.py` (144 tools), `tests/editor_import_smoke.py` (CLI + MCP with pinned VPXTool 0.40.6), `tests/table_review_smoke.py`, and `actionlint` passed. P5a starter wrappers and hosted PR CI validation remain open until the PR runs.
+
 Close the outstanding Table Engineering evidence and release gates below before making a 1.0 decision. R26 remains deferred until a supported OS-level isolation boundary and resource/cleanup controls are available and verified; the current local process wrapper is not sufficient to safely execute table code.
 
 See the [table engineering plan](TABLE_ENGINEERING.md) for proposed tool contracts, profiles, project manifest, change-set example, merge rules, community workflow and acceptance tests. [Current capabilities](CAPABILITIES.md) and [tool reference](TOOL_REFERENCE.md) describe implemented behavior.
