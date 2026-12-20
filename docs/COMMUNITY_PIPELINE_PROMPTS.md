@@ -9,7 +9,7 @@ Paste one block into Codex in the named checkout. Each block is self-contained. 
 **vpx-vpx-mcp** · `feature/headless-table-review` · GT-02–03, GT-15, GT-18–19, CI-14
 
 ```text
-Work in https://github.com/ajbergh/vpx-vpx-mcp. Deliver P1 (GT-02–03, GT-15, GT-18–19, CI-14) on feature/headless-table-review.
+Work in https://github.com/ajbergh/vpx-mcp. Deliver P1 (GT-02–03, GT-15, GT-18–19, CI-14) on feature/headless-table-review.
 Read applicable AGENTS.md, CONTRIBUTING.md and the current roadmap. Fetch main and inspect existing work before editing. Preserve uncommitted user changes. Resume the matching branch or create it from current main. Read https://github.com/ajbergh/vpx-mcp/blob/main/docs/COMMUNITY_PIPELINE.md and the linked GT backlog and verify prerequisites. If a required dependency is unavailable, report it precisely rather than inventing a pin.
 
 Trace tests/compatibility_pipeline.py, tests/project_pipeline_smoke.py, src/main.rs, src/server.rs, src/project.rs, src/editor_review.rs, src/coverage_diff.rs, src/compatibility_finding_diff.rs and schemas/. Inspect the companion scripts/pipeline.py receipt.
@@ -28,7 +28,7 @@ Use generated or authorized inputs only. Never execute table scripts, commit per
 **vpx-vpx-mcp** · `feature/reusable-table-ci` · GT-16–20, CI-14
 
 ```text
-Work in https://github.com/ajbergh/vpx-vpx-mcp. Deliver P2 (GT-16–20, CI-14) on feature/reusable-table-ci.
+Work in https://github.com/ajbergh/vpx-mcp. Deliver P2 (GT-16–20, CI-14) on feature/reusable-table-ci.
 Read applicable AGENTS.md, CONTRIBUTING.md and the current roadmap. Fetch main and inspect existing work before editing. Preserve uncommitted user changes. Resume the matching branch or create it from current main. Read https://github.com/ajbergh/vpx-mcp/blob/main/docs/COMMUNITY_PIPELINE.md and the linked GT backlog and verify prerequisites. If a required dependency is unavailable, report it precisely rather than inventing a pin.
 
 Prerequisite: P1 is merged and a verifiable engine build exists. Inspect .github/workflows/ci.yml, scripts/vpxtool-pin.json, scripts/install-vpxtool.ps1 and tests/compatibility_pipeline.py. Add .github/workflows/vpx-table-ci.yml using workflow_call. Preserve engine CI and the fixed-pair rehearsal.
@@ -45,7 +45,7 @@ Use generated or authorized inputs only. Never execute table scripts, commit per
 **vpx-vpx-table-template** · `feature/community-starter` · GT-08–13
 
 ```text
-Work in https://github.com/ajbergh/vpx-vpx-table-template. Deliver P3 (GT-08–13) on feature/community-starter.
+Work in https://github.com/ajbergh/vpx-table-template. Deliver P3 (GT-08–13) on feature/community-starter.
 Read applicable AGENTS.md, CONTRIBUTING.md and the current roadmap. Fetch main and inspect existing work before editing. Preserve uncommitted user changes. Resume the matching branch or create it from current main. Read https://github.com/ajbergh/vpx-mcp/blob/main/docs/COMMUNITY_PIPELINE.md and the linked GT backlog and verify prerequisites. If a required dependency is unavailable, report it precisely rather than inventing a pin.
 
 Prerequisite: P2 is merged. Read the pinned workflow contract and inspect .github/workflows/validate.yml, scripts/pipeline.py, vpx-project.toml, .gitattributes and .gitignore. Adopt the reusable workflow by verified full commit SHA. Do not copy engine logic or trust project-provided binaries.
@@ -62,7 +62,7 @@ Use generated or authorized inputs only. Never execute table scripts, commit per
 **vpx-vpx-example-table** · `feature/reference-pipeline` · GT-14, GT-17–20, CI-23
 
 ```text
-Work in https://github.com/ajbergh/vpx-vpx-example-table. Deliver P4 (GT-14, GT-17–20, CI-23) on feature/reference-pipeline.
+Work in https://github.com/ajbergh/vpx-example-table. Deliver P4 (GT-14, GT-17–20, CI-23) on feature/reference-pipeline.
 Read applicable AGENTS.md, CONTRIBUTING.md and the current roadmap. Fetch main and inspect existing work before editing. Preserve uncommitted user changes. Resume the matching branch or create it from current main. Read https://github.com/ajbergh/vpx-mcp/blob/main/docs/COMMUNITY_PIPELINE.md and the linked GT backlog and verify prerequisites. If a required dependency is unavailable, report it precisely rather than inventing a pin.
 
 Prerequisites: P2 and P3 merged. Inspect the existing 1072 source, vpx-project.toml, scripts/pipeline.py and .github/workflows/validate.yml. Adopt reviewed starter changes and the pinned reusable workflow. Retain the blank 1072 baseline and the 0.075 friction control. Add a separate generated 1080 fixture with reproducible creation instructions, no commercial content and explicit target profile.
@@ -77,7 +77,7 @@ Use generated or authorized inputs only. Never execute table scripts, commit per
 **vpx-vpx-example-table** · `demo/friction-review` · GT-17–20, CI-23
 
 ```text
-Work in https://github.com/ajbergh/vpx-vpx-example-table. Deliver P4a (GT-17–20, CI-23) on demo/friction-review.
+Work in https://github.com/ajbergh/vpx-example-table. Deliver P4a (GT-17–20, CI-23) on demo/friction-review.
 Read applicable AGENTS.md, CONTRIBUTING.md and the current roadmap. Fetch main and inspect existing work before editing. Preserve uncommitted user changes. Resume the matching branch or create it from current main. Read https://github.com/ajbergh/vpx-mcp/blob/main/docs/COMMUNITY_PIPELINE.md and the linked GT backlog and verify prerequisites. If a required dependency is unavailable, report it precisely rather than inventing a pin.
 
 Start only after P4 is merged. Confirm the tracked 1072 fixture still has friction 0.075. Change only that numeric value to 0.120 in src/table/gamedata.json. Preserve formatting, line endings and all other bytes. Do not edit workflows, scripts, reports or roadmap files. Put the test narrative in the PR body.
@@ -92,7 +92,7 @@ Use generated or authorized inputs only. Never execute table scripts, commit per
 **vpx-vpx-mcp** · `feature/reviewed-editor-import` · GT-22–27, CI-03–04, CI-24
 
 ```text
-Work in https://github.com/ajbergh/vpx-vpx-mcp. Deliver P5 (GT-22–27, CI-03–04, CI-24) on feature/reviewed-editor-import.
+Work in https://github.com/ajbergh/vpx-mcp. Deliver P5 (GT-22–27, CI-03–04, CI-24) on feature/reviewed-editor-import.
 Read applicable AGENTS.md, CONTRIBUTING.md and the current roadmap. Fetch main and inspect existing work before editing. Preserve uncommitted user changes. Resume the matching branch or create it from current main. Read https://github.com/ajbergh/vpx-mcp/blob/main/docs/COMMUNITY_PIPELINE.md and the linked GT backlog and verify prerequisites. If a required dependency is unavailable, report it precisely rather than inventing a pin.
 
 Prerequisite: P1. Inspect src/editor_review.rs, src/changeset.rs, src/merge_analysis.rs, project staging, typed edit plans and transaction recovery. Preserve existing review APIs. Implement a fingerprinted disposable editor working copy, separate saved input, scope classification, selective approval, portable export for supported operations and independent candidate verification. Expose shared services through the client and headless interfaces required by the starter.
@@ -109,7 +109,7 @@ Use generated or authorized inputs only. Never execute table scripts, commit per
 **vpx-vpx-table-template** · `feature/editor-workflow` · GT-09–12, GT-22–27
 
 ```text
-Work in https://github.com/ajbergh/vpx-vpx-table-template. Deliver P5a (GT-09–12, GT-22–27) on feature/editor-workflow.
+Work in https://github.com/ajbergh/vpx-table-template. Deliver P5a (GT-09–12, GT-22–27) on feature/editor-workflow.
 Read applicable AGENTS.md, CONTRIBUTING.md and the current roadmap. Fetch main and inspect existing work before editing. Preserve uncommitted user changes. Resume the matching branch or create it from current main. Read https://github.com/ajbergh/vpx-mcp/blob/main/docs/COMMUNITY_PIPELINE.md and the linked GT backlog and verify prerequisites. If a required dependency is unavailable, report it precisely rather than inventing a pin.
 
 Prerequisite: P5 merged with a verified engine build. Pin it and add thin PowerShell commands for setup, edit, import-changes and validate, matching the actual CLI. Prepare the working copy outside tracked source. Tell the user where to open it manually. Never launch VPX automatically or replace existing work.
@@ -124,7 +124,7 @@ Use generated or authorized inputs only. Never execute table scripts, commit per
 **vpx-vpx-mcp** · `feature/table-release-workflow` · GT-20–21, GT-33
 
 ```text
-Work in https://github.com/ajbergh/vpx-vpx-mcp. Deliver P6 (GT-20–21, GT-33) on feature/table-release-workflow.
+Work in https://github.com/ajbergh/vpx-mcp. Deliver P6 (GT-20–21, GT-33) on feature/table-release-workflow.
 Read applicable AGENTS.md, CONTRIBUTING.md and the current roadmap. Fetch main and inspect existing work before editing. Preserve uncommitted user changes. Resume the matching branch or create it from current main. Read https://github.com/ajbergh/vpx-mcp/blob/main/docs/COMMUNITY_PIPELINE.md and the linked GT backlog and verify prerequisites. If a required dependency is unavailable, report it precisely rather than inventing a pin.
 
 Prerequisites: P2 and P4a evidence. Inspect the existing engine release workflow and keep it separate. Add reusable table release automation with a dry-run default and versioned release manifest. Build from a verified approved merged revision in a clean environment. Bind version, commit, input and output hashes, toolchain, rules, effective script, credits, rights, dependencies, compatibility, manual evidence and known limitations. Package only allowlisted authorized files. Generate checksums and verify the extracted package.
@@ -139,7 +139,7 @@ Use generated or authorized inputs only. Never execute table scripts, commit per
 **vpx-vpx-table-template** · `feature/table-release-policy` · GT-20–21, GT-33–34
 
 ```text
-Work in https://github.com/ajbergh/vpx-vpx-table-template. Deliver P6a (GT-20–21, GT-33–34) on feature/table-release-policy.
+Work in https://github.com/ajbergh/vpx-table-template. Deliver P6a (GT-20–21, GT-33–34) on feature/table-release-policy.
 Read applicable AGENTS.md, CONTRIBUTING.md and the current roadmap. Fetch main and inspect existing work before editing. Preserve uncommitted user changes. Resume the matching branch or create it from current main. Read https://github.com/ajbergh/vpx-mcp/blob/main/docs/COMMUNITY_PIPELINE.md and the linked GT backlog and verify prerequisites. If a required dependency is unavailable, report it precisely rather than inventing a pin.
 
 Prerequisite: P6 merged. Add a pinned opt-in caller for the table release workflow, example rights and dependency declarations, credit and release note templates, digest-bound tester sign-off and rollback instructions. Keep distribution disabled by default. A fork or PR-controlled setting cannot grant publication access.
@@ -154,7 +154,7 @@ Use generated or authorized inputs only. Never execute table scripts, commit per
 **vpx-vpx-example-table** · `feature/engineering-lab` · GT-14, GT-28–34, CI-23
 
 ```text
-Work in https://github.com/ajbergh/vpx-vpx-example-table. Deliver P7 (GT-14, GT-28–34, CI-23) on feature/engineering-lab.
+Work in https://github.com/ajbergh/vpx-example-table. Deliver P7 (GT-14, GT-28–34, CI-23) on feature/engineering-lab.
 Read applicable AGENTS.md, CONTRIBUTING.md and the current roadmap. Fetch main and inspect existing work before editing. Preserve uncommitted user changes. Resume the matching branch or create it from current main. Read https://github.com/ajbergh/vpx-mcp/blob/main/docs/COMMUNITY_PIPELINE.md and the linked GT backlog and verify prerequisites. If a required dependency is unavailable, report it precisely rather than inventing a pin.
 
 Prerequisite: P4. Integrate P5a and P6a only after their reviewed versions are available. Preserve the minimal 1072 baseline and isolated 1080 fixture. Establish a separate original Engineering Lab fixture with a clear source and rights inventory. Use original geometry, basic scoring and simple generated sounds. No commercial game, copied assets or ROM dependencies.
