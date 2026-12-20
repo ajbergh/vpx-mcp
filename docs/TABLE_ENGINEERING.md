@@ -6,7 +6,7 @@
 
 ## Compatibility architecture
 
-Follow the [compatibility engineering plan](COMPATIBILITY.md) and [pipeline acceptance matrix](GITHUB_PIPELINE.md). Port selected upstream behavior into small typed Rust services. The following boundaries are proposed.
+The [VPXCompat refactor tracker](VPXCOMPAT_REFACTOR.md) maps upstream Go files to Rust services and proposed interfaces. Follow the [compatibility engineering plan](COMPATIBILITY.md) and [pipeline acceptance matrix](GITHUB_PIPELINE.md). Port selected upstream behavior into small typed Rust services. The following boundaries are proposed.
 
 | Layer | Integration and invariant |
 | --- | --- |

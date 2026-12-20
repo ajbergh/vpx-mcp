@@ -24,7 +24,9 @@ See the [table engineering plan](TABLE_ENGINEERING.md) for proposed tool contrac
 
 ## Compatibility delivery track
 
-The [VPXCompat adaptation plan](COMPATIBILITY.md) owns the CI-01–24 acceptance criteria. CI-01–06 are implemented with generated evidence; CI-07–08 have an initial explicit-profile evidence evaluator, and CI-14/GT-15 have caller-supplied snapshot comparison plus a standalone stdin/stdout entry point. Detector expansion, snapshot generation and GT-16–19 remain open. CI-09–24 remain future engineering tasks. The [GitHub pipeline](GITHUB_PIPELINE.md) owns their integration. Prior R-series completion statuses apply only to their original scope.
+Use the [VPXCompat refactor tracker](VPXCOMPAT_REFACTOR.md) for status by requirement, the upstream detector inventory and the next implementation PR.
+
+The [VPXCompat adaptation plan](COMPATIBILITY.md) owns the CI-01–24 acceptance criteria. CI-01–06 are implemented with generated evidence; CI-07–08 have an initial explicit-profile evidence evaluator, and CI-14/GT-15 have caller-supplied snapshot comparison plus a standalone stdin/stdout entry point. Detector expansion, snapshot generation and GT-16–19 remain open. CI-09–13 and CI-15–24 remain open. The [GitHub pipeline](GITHUB_PIPELINE.md) owns their integration. Prior R-series completion statuses apply only to their original scope.
 
 | Target window | Work | Exit evidence |
 | --- | --- | --- |

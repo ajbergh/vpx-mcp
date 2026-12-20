@@ -1,6 +1,6 @@
 # VPX compatibility engineering plan
 
-[Engineering roadmap](ROADMAP.md) · [GitHub pipeline](GITHUB_PIPELINE.md) · [Table engineering](TABLE_ENGINEERING.md)
+[VPXCompat refactor tracker](VPXCOMPAT_REFACTOR.md) · [Engineering roadmap](ROADMAP.md) · [GitHub pipeline](GITHUB_PIPELINE.md) · [Table engineering](TABLE_ENGINEERING.md)
 
 **Decision, 19 December 2026.** Build compatibility analysis into the Rust server and preserve the GT-01–34 delivery sequence and R09–26 safety requirements. CI-01–04 cover script identity and deployment. CI-05–24 track subsequent compatibility work.
 

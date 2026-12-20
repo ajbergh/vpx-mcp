@@ -66,6 +66,8 @@ In a Windows fixture rehearsal, VPXTool 0.40.6 added the empty tag list to a gen
 
 ## Compatibility integration
 
+The [VPXCompat refactor tracker](VPXCOMPAT_REFACTOR.md) breaks GT-15–19 into [proposed pull requests](VPXCOMPAT_REFACTOR.md#pull-request-sequence) and lists the fixture evidence for each detector.
+
 Use the [compatibility plan](COMPATIBILITY.md) for the authorized VPXCompat refactor. The GT backlog remains authoritative for the contributor workflow. The compatibility IDs define testable analysis behavior. GT-07 and CI-05–06 publish [sanitized executable evidence](COMPATIBILITY_EVIDENCE.json), a tested [player/build/platform and saved-layout matrix](COMPATIBILITY_MATRIX.md), and a strict data-only rule catalog. CI-07–08 add explicit profile evaluation and source-linked build outcomes through `vpx_compare_player_versions`; unlisted targets remain unknown, and the empty detector registry means rules do not execute detection code. The initial CI-14 `vpx_compare_compatibility_findings` tool compares caller-supplied snapshots under identical profile, engine/catalog/configuration digests and check versions, and conservatively marks missing coverage unassessed. Wiring trusted snapshots from a pinned headless base/candidate analysis remains GT-15–19 work.
 
 | Pipeline step | Inputs | Evidence |
