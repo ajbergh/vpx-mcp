@@ -227,7 +227,10 @@ class TableCiTests(unittest.TestCase):
             revision = subprocess.check_output(
                 ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
             ).strip()
-            self.assertEqual(table_ci.verify_checkout(root, revision, "project"), root / "project")
+            self.assertEqual(
+                table_ci.verify_checkout(root, revision, "project"),
+                (root / "project").resolve(),
+            )
             with self.assertRaisesRegex(table_ci.ValidationError, "stale source"):
                 table_ci.verify_checkout(root, SHA_A, "project")
             with self.assertRaisesRegex(table_ci.ValidationError, "escapes"):
@@ -238,7 +241,7 @@ class TableCiTests(unittest.TestCase):
             workspace = pathlib.Path(temp)
             self.assertEqual(
                 table_ci.validate_output_path(workspace, "reports/review.json", set(), ".json"),
-                workspace / "reports" / "review.json",
+                workspace.resolve() / "reports" / "review.json",
             )
             for value, suffix in (
                 ("../review.json", ".json"),
