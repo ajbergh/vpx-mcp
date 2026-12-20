@@ -162,5 +162,5 @@ Use inventory, compatibility, deep, integrity and release modes with bounded con
 
 1. GT-01–03 and CI-01–04. Initialization, build receipt checks and separate deployment evidence are implemented in MCP. Generated regressions cover sidecar drift.
 2. GT-04–07 and CI-05–08. GT-07 and CI-05–06 publish the generated evidence report, strict rule catalog and separated coverage matrix. CI-07 profile evaluation and CI-08 build evidence are partially implemented; detector expansion and candidate analysis remain future work.
-3. GT-15–19 and CI-14. The initial caller-supplied snapshot diff contract is implemented. Add headless base/candidate analysis using the generated example and a separate authorized 108x fixture, then generate snapshots from identical pinned profile, rules, configuration and engine inputs before enforcing results.
+3. GT-15–19 and CI-14. The caller-supplied snapshot diff and initial stdin/stdout command are implemented. Add headless base/candidate analysis using the generated example and a separate authorized 108x fixture, then generate snapshots from identical pinned profile, rules, configuration and engine inputs before enforcing results.
 4. Expand CI-09–13 and CI-22–24 alongside editor import and collaboration. Schedule CI-15–21 independently of required builds. Keep runtime control deferred under R26.

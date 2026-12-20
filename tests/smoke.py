@@ -107,6 +107,90 @@ class Client:
         self.process.stdout.close()
 
 
+def check_finding_diff_cli(server):
+    """Run the snapshot diff CLI without MCP initialization or VPXTool."""
+    env = {
+        key: value for key, value in os.environ.items()
+        if key not in {'VPX_TABLES_ROOT', 'VPXTOOL_PATH', 'VPX_TOOL_PROFILES'}
+    }
+    context = {
+        'engine_sha256': 'e' * 64,
+        'catalog_sha256': 'c' * 64,
+        'analysis_config_sha256': 'd' * 64,
+        'profile_id': 'historical-7328',
+        'player_build': 7328,
+        'platform': 'windows',
+    }
+    request = {
+        'base': {
+            'schema_version': 1,
+            'source_sha256': 'a' * 64,
+            'context': context,
+            'checks': [{
+                'check_id': 'script-apis',
+                'version': '1',
+                'status': 'complete',
+                'reason_code': None,
+            }],
+            'findings': [{
+                'check_id': 'script-apis',
+                'rule_id': 'script-api-version',
+                'finding_id': 'f' * 64,
+                'severity': 'warning',
+            }],
+        },
+        'candidate': {
+            'schema_version': 1,
+            'source_sha256': 'b' * 64,
+            'context': context,
+            'checks': [{
+                'check_id': 'script-apis',
+                'version': '1',
+                'status': 'skipped',
+                'reason_code': 'not-executed',
+            }],
+            'findings': [],
+        },
+    }
+    command = [server, '--compare-compatibility-findings']
+    result = subprocess.run(
+        command, input=json.dumps(request).encode(), capture_output=True,
+        env=env, timeout=10)
+    assert result.returncode == 0 and not result.stderr, result
+    report = json.loads(result.stdout)
+    assert report['schema_version'] == 1
+    assert report['counts']['unassessed'] == 1
+    assert report['counts']['resolved'] == 0
+    assert report['findings'][0]['status'] == 'unassessed'
+    assert 'does not execute detectors' in report['markdown']
+
+    invalid_context = json.loads(json.dumps(request))
+    invalid_context['candidate']['context']['analysis_config_sha256'] = 'f' * 64
+    invalid = subprocess.run(
+        command, input=json.dumps(invalid_context).encode(), capture_output=True,
+        env=env, timeout=10)
+    assert invalid.returncode == 2 and not invalid.stdout, invalid
+    assert invalid.stderr.startswith(b'VPX_COMPARE_INVALID_INPUT:'), invalid.stderr
+
+    malformed = subprocess.run(
+        command, input=b'{', capture_output=True, env=env, timeout=10)
+    assert malformed.returncode == 2 and not malformed.stdout, malformed
+    assert malformed.stderr.startswith(b'VPX_COMPARE_INVALID_INPUT:'), malformed.stderr
+
+    extra_argument = subprocess.run(
+        [*command, 'snapshot.json'], input=b'{}', capture_output=True,
+        env=env, timeout=10)
+    assert extra_argument.returncode == 2 and not extra_argument.stdout, extra_argument
+    assert extra_argument.stderr.startswith(b'VPX_COMPARE_INVALID_INPUT:'), extra_argument.stderr
+
+    oversized = subprocess.run(
+        command, input=b' ' * (16 * 1024 * 1024 + 1), capture_output=True,
+        env=env, timeout=10)
+    assert oversized.returncode == 2 and not oversized.stdout, oversized
+    assert oversized.stderr.startswith(b'VPX_COMPARE_INVALID_INPUT:'), oversized.stderr
+    print('PASS: headless compatibility diff CLI, stable JSON and exit codes, no VPXTool/config required')
+
+
 def check_tool_profiles(server, vpxtool):
     """Verify profile discovery and that hidden tools cannot be called."""
     with tempfile.TemporaryDirectory(prefix='vpx-profiles-smoke-') as directory:
@@ -1760,6 +1844,7 @@ def main():
     server = str(pathlib.Path(args.server).resolve(strict=True))
     vpxtool = str(pathlib.Path(args.vpxtool).resolve(strict=True))
     check_environment_diagnostics(server)
+    check_finding_diff_cli(server)
     check_tool_profiles(server, vpxtool)
     check_project_tools(server, vpxtool)
     check_project_integrity_and_deployment(server, vpxtool)

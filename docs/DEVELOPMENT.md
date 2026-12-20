@@ -53,6 +53,20 @@ actionlint -color -shellcheck= -pyflakes=
 python tests/smoke.py --server target/release/vpx-mcp --vpxtool /absolute/path/to/vpxtool
 ```
 
+The initial headless compatibility-diff command reads one schema-v1 JSON
+request from stdin and writes one JSON report to stdout; the report includes
+deterministic Markdown. It does not start MCP, read tables, or require VPXTool:
+
+```powershell
+Get-Content -Raw .\snapshot-request.json | .\target\release\vpx-mcp.exe --compare-compatibility-findings
+```
+
+Exit codes are stable: `0` success, `2` invalid request/snapshot, `3` stdin
+read failure, and `4` report serialization/stdout failure. Invalid-input
+diagnostics use `VPX_COMPARE_INVALID_INPUT:` on stderr. The CLI accepts no file
+arguments; all input is through stdin, capped at 16 MiB. It compares supplied
+snapshots only and does not establish their provenance.
+
 On Windows use `target/release/vpx-mcp.exe` and the actual VPXTool EXE. If running formatting on changed Rust files, avoid unrelated repository-wide churn. The repository pins VPin 0.42.0 (script-audit enabled) and rmcp 3.15.0; keep compatible dependencies and the lockfile.
 
 For a Windows release build, run `scripts\build.bat` from the repository root, or invoke it by full path from another directory. It runs `cargo build --release --locked` and writes `target\release\vpx-mcp.exe`.

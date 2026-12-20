@@ -111,7 +111,7 @@ Exit when a new contributor can clone and assemble the reference project without
 
 | ID | Priority | Acceptance |
 | --- | --- | --- |
-| GT-15 | P0 | Headless CLI or stdio client returns stable exit codes, versioned JSON and Markdown without an AI chat. |
+| GT-15 | P0 | Partially implemented — `--compare-compatibility-findings` reads a bounded schema-v1 request from stdin, returns versioned JSON with Markdown and stable exit codes without an AI client. Full headless orchestration and snapshot generation remain open. |
 | GT-16 | P0 | Pin tools and verify release digests before use on clean runners. |
 | GT-17 | P0 | Build exact base and candidate revisions independently. Verify structure, compare receipts and reject stale outputs. |
 | GT-18 | P0 | Compare objects, fields, scripts, assets and dependencies. Compare effective scripts and classify new, existing, resolved and unassessed findings. Surface off-scope changes, unknowns and pagination. |
@@ -160,8 +160,8 @@ Exit when physics, lighting and script contributions produce one tested release 
 ## Suggested MCP increments
 
 1. Initialization, build provenance, stale detection and deployment evidence exist in MCP (GT-01–03, CI-01–04). Generated negative fixtures and broad test discovery cover the local GT-05–06 increment.
-2. Preservation classification and compatibility evidence (GT-04, GT-07, CI-05–06). CI-07–08 now evaluate explicit profile and source-linked build evidence; rules remain manual-only until detectors are implemented and registered. CI-14 base/candidate finding comparison remains open.
-3. Headless build verification, diff and reporting contracts (GT-15–19).
+2. Preservation classification and compatibility evidence (GT-04, GT-07, CI-05–06). CI-07–08 now evaluate explicit profile and source-linked build evidence; rules remain manual-only until detectors are implemented and registered. CI-14 caller-supplied base/candidate comparison is implemented; trusted snapshot generation and full GT-15–19 headless integration remain open.
+3. Headless build verification, diff and reporting contracts (GT-15–19). The initial stdin/stdout snapshot-diff command exists; it does not yet build revisions or generate detector snapshots.
 4. Fingerprinted editor copies, selective import and portable export (GT-22–27).
 5. End-to-end collaboration tests against pinned template and example revisions (GT-28–34).
 

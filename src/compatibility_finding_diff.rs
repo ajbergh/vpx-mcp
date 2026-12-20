@@ -3,10 +3,14 @@ use anyhow::Context;
 use anyhow::{Result, bail};
 use rmcp::schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::{Read, Write},
+};
 
 const MAX_CHECKS: usize = 1024;
 const MAX_FINDINGS: usize = 10_000;
+const MAX_CLI_INPUT_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -473,6 +477,55 @@ pub fn compare(base: Snapshot, candidate: Snapshot) -> Result<Report> {
         comparison_only: true,
         markdown,
     })
+}
+
+enum CliFailure {
+    InvalidInput(String),
+    InputIo,
+    OutputIo,
+}
+
+fn run_cli() -> std::result::Result<(), CliFailure> {
+    let mut input = Vec::new();
+    std::io::stdin()
+        .take((MAX_CLI_INPUT_BYTES + 1) as u64)
+        .read_to_end(&mut input)
+        .map_err(|_| CliFailure::InputIo)?;
+    if input.len() > MAX_CLI_INPUT_BYTES {
+        return Err(CliFailure::InvalidInput(format!(
+            "input exceeds the {MAX_CLI_INPUT_BYTES}-byte limit"
+        )));
+    }
+
+    let request: Request = serde_json::from_slice(&input)
+        .map_err(|error| CliFailure::InvalidInput(format!("invalid request JSON: {error}")))?;
+    let report = compare(request.base, request.candidate)
+        .map_err(|error| CliFailure::InvalidInput(error.to_string()))?;
+    let output = serde_json::to_vec(&report).map_err(|_| CliFailure::OutputIo)?;
+    let mut stdout = std::io::stdout().lock();
+    stdout
+        .write_all(&output)
+        .and_then(|()| stdout.write_all(b"\n"))
+        .and_then(|()| stdout.flush())
+        .map_err(|_| CliFailure::OutputIo)
+}
+
+pub fn cli() -> u8 {
+    match run_cli() {
+        Ok(()) => 0,
+        Err(CliFailure::InvalidInput(message)) => {
+            eprintln!("VPX_COMPARE_INVALID_INPUT: {message}");
+            2
+        }
+        Err(CliFailure::InputIo) => {
+            eprintln!("VPX_COMPARE_INPUT_IO: unable to read stdin");
+            3
+        }
+        Err(CliFailure::OutputIo) => {
+            eprintln!("VPX_COMPARE_OUTPUT_IO: unable to write report to stdout");
+            4
+        }
+    }
 }
 
 #[cfg(test)]

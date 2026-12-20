@@ -7,6 +7,7 @@
 - CI-01–04 add exact script inventory, pinned player lookup, override conflict reporting and separate deployment evidence.
 - CI-07–08 add explicit player-profile comparison and source-linked affected/unaffected/fix evidence; unlisted targets remain unknown and no detector or player execution is claimed.
 - CI-14 adds deterministic JSON/Markdown diffs for caller-supplied compatibility finding snapshots. It requires identical analysis context and reports coverage loss as unassessed; detector and headless-pipeline integration remain open.
+- GT-15 adds an initial standalone stdin/stdout command for the snapshot diff with stable exit codes; automated snapshot generation and base/candidate builds remain open.
 - GT-05–06 add generated failure and drift regressions and full Python unit-test discovery in CI.
 - GT-04 extends the project round-trip report with stored change classification, source loss evidence and optional repeated assembly.
 - Native inspection, static dependency/script diagnostics, table consistency audit and semantic comparisons.

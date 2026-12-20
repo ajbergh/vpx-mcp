@@ -2,7 +2,7 @@
 
 ## Release plan through 1.0
 
-**Current milestone:** GT-01–07 and CI-01–06 are implemented. CI-07 profile comparison and CI-08 source-linked build evidence are partially implemented. CI-14 has an initial deterministic snapshot-diff contract; detector-produced snapshots and headless pipeline integration remain open. The compatibility matrix separates player build/platform from saved layout. [Compatibility matrix](COMPATIBILITY_MATRIX.md) · [Compatibility evidence](COMPATIBILITY_EVIDENCE.json) · [Pipeline scope](GITHUB_PIPELINE.md#project-integrity-and-deployment)
+**Current milestone:** GT-01–07 and CI-01–06 are implemented. CI-07 profile comparison and CI-08 source-linked build evidence are partially implemented. CI-14 has a deterministic snapshot-diff contract and GT-15 an initial standalone stdin/stdout command; detector-produced snapshots, revision builds and full headless integration remain open. The compatibility matrix separates player build/platform from saved layout. [Compatibility matrix](COMPATIBILITY_MATRIX.md) · [Compatibility evidence](COMPATIBILITY_EVIDENCE.json) · [Pipeline scope](GITHUB_PIPELINE.md#project-integrity-and-deployment)
 
 Close the outstanding Table Engineering evidence and release gates below before making a 1.0 decision. R26 remains deferred until a supported OS-level isolation boundary and resource/cleanup controls are available and verified; the current local process wrapper is not sufficient to safely execute table code.
 
@@ -24,7 +24,7 @@ See the [table engineering plan](TABLE_ENGINEERING.md) for proposed tool contrac
 
 ## Compatibility delivery track
 
-The [VPXCompat adaptation plan](COMPATIBILITY.md) owns the CI-01–24 acceptance criteria. CI-01–06 are implemented with generated evidence; CI-07–08 have an initial explicit-profile evidence evaluator, and CI-14 has a caller-supplied snapshot diff contract. Detector expansion and GT-15–19 headless integration remain open. CI-09–24 remain future engineering tasks. The [GitHub pipeline](GITHUB_PIPELINE.md) owns their integration. Prior R-series completion statuses apply only to their original scope.
+The [VPXCompat adaptation plan](COMPATIBILITY.md) owns the CI-01–24 acceptance criteria. CI-01–06 are implemented with generated evidence; CI-07–08 have an initial explicit-profile evidence evaluator, and CI-14/GT-15 have caller-supplied snapshot comparison plus a standalone stdin/stdout entry point. Detector expansion, snapshot generation and GT-16–19 remain open. CI-09–24 remain future engineering tasks. The [GitHub pipeline](GITHUB_PIPELINE.md) owns their integration. Prior R-series completion statuses apply only to their original scope.
 
 | Target window | Work | Exit evidence |
 | --- | --- | --- |
@@ -76,13 +76,17 @@ policy enforcement remain open. Output contains only stable IDs, SHA-256
 identities, severities and safe coverage reason codes, not paths or source
 text. Finding IDs should hash check, rule and normalized subject identity,
 excluding severity and changing evidence so detail changes do not masquerade
-as new or resolved findings.
+as new or resolved findings. The release executable's
+`--compare-compatibility-findings` command accepts the same request over stdin
+and emits the versioned report without starting MCP or requiring VPXTool.
 
-Initial validation on this increment: locked Rust tests passed (212 passed,
-3 ignored), Python discovery passed (12 tests), actionlint passed, the
-VPXTool-backed release MCP smoke passed with 133 tools, and the pinned
-companion smoke passed. Clippy passed with existing warnings; no warnings
-originated in the compatibility evaluator. Player execution was not run.
+Initial validation on this increment: `cargo check --locked`, formatting,
+locked Rust tests (218 passed, 3 ignored), Python discovery (12 tests),
+actionlint, release build and Clippy passed. Clippy reports existing warnings;
+none originated in the compatibility diff module. The VPXTool-backed release
+smoke passed with 134 tools, including CLI checks for valid output, mismatched
+context, malformed JSON, extra arguments and the input-size limit. The pinned
+companion smoke passed. Player execution was not run.
 
 ## Implementation queue
 
