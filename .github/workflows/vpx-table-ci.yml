@@ -1,0 +1,234 @@
+name: Reusable VPX table review
+
+on:
+  workflow_call:
+    inputs:
+      project-path:
+        description: Relative path to the VPX project directory in both source revisions.
+        required: true
+        type: string
+      target:
+        description: VPX target from the project manifest, such as 10.9.
+        required: true
+        type: string
+      profile-id:
+        description: Stable lowercase player-profile identifier.
+        required: true
+        type: string
+      player-build:
+        description: Numeric player build used for static compatibility checks.
+        required: true
+        type: number
+      platform:
+        description: Player platform.
+        required: true
+        type: string
+      review-policy:
+        description: advisory reports all outcomes; require-ready fails unless review_ready.
+        required: false
+        default: advisory
+        type: string
+      expected-scope:
+        description: Newline-delimited P1 scope tokens.
+        required: false
+        default: ""
+        type: string
+      report-json:
+        description: Relative reports/ path for sanitized JSON.
+        required: false
+        default: reports/table-review.json
+        type: string
+      report-markdown:
+        description: Relative reports/ path for the sanitized Markdown summary.
+        required: false
+        default: reports/table-review.md
+        type: string
+      base-sha:
+        description: Required only for workflow_dispatch; otherwise must match the event.
+        required: false
+        default: ""
+        type: string
+      head-sha:
+        description: Required only for workflow_dispatch; otherwise must match the event.
+        required: false
+        default: ""
+        type: string
+      merge-ref-sha:
+        description: Optional pull_request assertion; merge refs are event-derived and dispatch has none.
+        required: false
+        default: ""
+        type: string
+    outputs:
+      policy_outcome:
+        description: Sanitized static-review outcome.
+        value: ${{ jobs.review.outputs.policy_outcome }}
+      candidate_package_authorized:
+        description: Whether external policy authorized preparation of a candidate package.
+        value: ${{ jobs.review.outputs.candidate_package_authorized }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vpx-table-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  review:
+    name: table-review
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    outputs:
+      policy_outcome: ${{ steps.run-review.outputs.outcome }}
+      candidate_package_authorized: ${{ steps.run-review.outputs.candidate_allowed }}
+    steps:
+      - name: Check out the immutable reusable-workflow source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: _trusted-workflow
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+
+      - name: Resolve event revisions
+        id: revisions
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          REUSABLE_WORKFLOW_REF: ${{ job.workflow_ref }}
+          REUSABLE_WORKFLOW_SHA: ${{ job.workflow_sha }}
+          REUSABLE_WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          INPUT_BASE_SHA: ${{ inputs['base-sha'] }}
+          INPUT_HEAD_SHA: ${{ inputs['head-sha'] }}
+          INPUT_MERGE_REF_SHA: ${{ inputs['merge-ref-sha'] }}
+        run: python _trusted-workflow/scripts/vpx_table_ci.py resolve
+
+      - name: Load trusted P1 and VPXTool pins
+        id: pins
+        env:
+          TRUSTED_WORKFLOW_ROOT: ${{ github.workspace }}\_trusted-workflow
+        run: python _trusted-workflow/scripts/vpx_table_ci.py pins
+
+      - name: Check out trusted P1 engine source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: ${{ steps.pins.outputs.engine_repository }}
+          ref: ${{ steps.pins.outputs.engine_revision }}
+          path: _engine
+          persist-credentials: false
+
+      - name: Verify the P1 source, lockfile, catalog, and tool pins
+        env:
+          TRUSTED_WORKFLOW_ROOT: ${{ github.workspace }}\_trusted-workflow
+          ENGINE_CHECKOUT: ${{ github.workspace }}\_engine
+        run: python _trusted-workflow/scripts/vpx_table_ci.py verify-source
+
+      - name: Check out the exact base revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: ${{ steps.revisions.outputs.base_repository }}
+          ref: ${{ steps.revisions.outputs.base_sha }}
+          path: _table/base
+          persist-credentials: false
+
+      - name: Check out the exact candidate revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: ${{ steps.revisions.outputs.head_repository }}
+          ref: ${{ steps.revisions.outputs.head_sha }}
+          path: _table/candidate
+          persist-credentials: false
+
+      - name: Verify source revisions and clean project roots
+        id: checkouts
+        env:
+          PROJECT_PATH: ${{ inputs['project-path'] }}
+          BASE_CHECKOUT: ${{ github.workspace }}\_table\base
+          HEAD_CHECKOUT: ${{ github.workspace }}\_table\candidate
+          REVISIONS_JSON: ${{ runner.temp }}\vpx-table-ci-revisions.json
+        run: python _trusted-workflow/scripts/vpx_table_ci.py verify-checkouts
+
+      - name: Set up the trusted Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: ${{ steps.pins.outputs.rust_toolchain }}
+
+      - name: Verify Rust and Cargo versions
+        env:
+          TRUSTED_WORKFLOW_ROOT: ${{ github.workspace }}\_trusted-workflow
+        run: python _trusted-workflow/scripts/vpx_table_ci.py verify-toolchain
+
+      - name: Build the pinned P1 engine once
+        working-directory: _engine
+        run: cargo build --release --locked
+
+      - name: Install VPXTool from its trusted P1 pin
+        shell: pwsh
+        run: .\_engine\scripts\install-vpxtool.ps1
+
+      - name: Verify the engine binary, embedded rules, and VPXTool
+        id: tools
+        env:
+          TRUSTED_WORKFLOW_ROOT: ${{ github.workspace }}\_trusted-workflow
+          ENGINE_CHECKOUT: ${{ github.workspace }}\_engine
+          ENGINE_BINARY: ${{ github.workspace }}\_engine\target\release\vpx-mcp.exe
+        run: python _trusted-workflow/scripts/vpx_table_ci.py verify-tools
+
+      - name: Compare both exact source revisions and write sanitized reports
+        id: run-review
+        env:
+          TRUSTED_WORKFLOW_ROOT: ${{ github.workspace }}\_trusted-workflow
+          REUSABLE_WORKFLOW_SHA: ${{ job.workflow_sha }}
+          REVISIONS_JSON: ${{ runner.temp }}\vpx-table-ci-revisions.json
+          BASE_CHECKOUT: ${{ github.workspace }}\_table\base
+          HEAD_CHECKOUT: ${{ github.workspace }}\_table\candidate
+          ENGINE_CHECKOUT: ${{ github.workspace }}\_engine
+          ENGINE_BINARY: ${{ github.workspace }}\_engine\target\release\vpx-mcp.exe
+          PROJECT_PATH: ${{ inputs['project-path'] }}
+          INPUT_TARGET: ${{ inputs.target }}
+          INPUT_PROFILE_ID: ${{ inputs['profile-id'] }}
+          INPUT_PLAYER_BUILD: ${{ inputs['player-build'] }}
+          INPUT_PLATFORM: ${{ inputs.platform }}
+          INPUT_REVIEW_POLICY: ${{ inputs['review-policy'] }}
+          INPUT_EXPECTED_SCOPE: ${{ inputs['expected-scope'] }}
+          INPUT_REPORT_JSON: ${{ inputs['report-json'] }}
+          INPUT_REPORT_MARKDOWN: ${{ inputs['report-markdown'] }}
+          CANDIDATE_ARTIFACT_POLICY: ${{ vars.VPX_TABLE_CANDIDATE_ARTIFACT_POLICY || 'deny' }}
+        run: python _trusted-workflow/scripts/vpx_table_ci.py review
+
+      - name: Upload sanitized review evidence
+        if: steps.run-review.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vpx-table-review-${{ steps.revisions.outputs.head_sha }}
+          path: |
+            ${{ inputs['report-json'] }}
+            ${{ inputs['report-markdown'] }}
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload authorized short-lived candidate package
+        if: steps.run-review.outputs.candidate_allowed == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vpx-table-candidate-${{ steps.revisions.outputs.head_sha }}
+          path: ${{ steps.run-review.outputs.package_path }}
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Enforce requested review policy
+        if: inputs['review-policy'] == 'require-ready' && steps.run-review.outputs.policy_passed != 'true'
+        env:
+          TRUSTED_WORKFLOW_ROOT: ${{ github.workspace }}\_trusted-workflow
+          INPUT_REVIEW_POLICY: ${{ inputs['review-policy'] }}
+          REVIEW_OUTCOME: ${{ steps.run-review.outputs.outcome }}
+        run: python _trusted-workflow/scripts/vpx_table_ci.py enforce-policy

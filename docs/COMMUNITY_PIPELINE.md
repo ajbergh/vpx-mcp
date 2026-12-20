@@ -32,13 +32,13 @@ A zero regression count can coexist with a significant intentional physics chang
 
 | Gap | Current limit | Evidence needed to close |
 | --- | --- | --- |
-| Revision selection | Fixed, reviewed example pair | Use exact event base and head, identify any tested merge revision separately, refuse substituted or missing revisions and repeat after integration. |
-| Companion adoption | Both table workflows use their own Python build instead of the new MCP analysis. | Both consume one pinned workflow and report the verified engine, VPXTool, rules and target identities. |
+| Revision selection | The P2 branch implementation resolves exact `pull_request` base/head SHAs including forks, records the merge-ref SHA separately, resolves push `before`/`after`, and requires explicit dispatch revisions. | Hosted caller evidence must prove these identities remain exact and repeat after integration. |
+| Companion adoption | The P2 branch implementation adds a reusable `workflow_call` and requires the caller to pin its complete workflow commit SHA. | Adopt it independently in the starter and example, and report the verified engine, VPXTool, rules and target identities. |
 | Review detail | The current summary omits decoded changes. Selected fields, dependency comparisons, pagination and off-scope review remain incomplete. | One report separates change inventory, compatibility deltas, unknowns, partial coverage and review policy. |
-| Test distribution | MCP CI uploads engine and compatibility evidence. A table tester has no approved candidate package. | Short-lived, checksum-bound candidate with explicit distribution permission and manual test instructions. |
+| Test distribution | Sanitized report upload is enabled; candidate upload defaults to deny and is blocked for forks or non-ready outcomes. | Exercise explicit repository authorization, checksum verification and manual testing on an approved generated or authorized project. |
 | Reference project | Minimal blank 1072 fixture supports structural checks only. | Retain it, add generated 1080 coverage and grow a separate original playable fixture with meaningful contributions. |
 | Editor workflow | Save review is a preview. Selective import and independent replay remain open. | A traditional editor author can retain lighting edits, exclude physics drift and verify a rebuilt copy without hand-editing JSON. |
-| Receipt interoperability | The Python companion pipelines and earlier Rust builds have distinct schema-v1 receipts. | P1 adds canonical schema-v2 `vpx-mcp` build receipts and producer-aware rejection of both legacy records, ambiguous records and altered evidence. The review schema and golden vectors are local; hosted consumer adoption and external trust pins remain for P2. |
+| Receipt interoperability | The Python companion pipelines and earlier Rust builds have distinct schema-v1 receipts. | P1 adds canonical schema-v2 `vpx-mcp` build receipts and producer-aware rejection of both legacy records, ambiguous records and altered evidence. P2 adds a sanitized CI projection of the local review report; hosted consumer adoption and external trust pins still need hosted evidence. |
 | Release governance | Existing release automation packages the engine. | Rebuild an approved merged table revision, bind permissions and playtests to the digest, verify package and rehearse rollback. |
 
 ## Delivery order and pull request paths
@@ -67,6 +67,29 @@ P5 and P6 can proceed independently once their prerequisites land. The first use
 - **Trust.** Pin workflow and actions to reviewed full SHAs. Source engine and tool digests from trusted configuration independent of PR content. Verify before use. Treat both trees as data. Never execute contributor scripts, actions, hooks or table code. Use isolated ephemeral runners, read-only permissions, no persisted credentials or secrets and bounded output. Protect required checks from caller edits. Sanitize Markdown, paths and untrusted names.
 - **Review.** Compare exact table settings, named objects, assets, script origins and dependencies. Show intended scope, incidental changes, unsupported records, truncation and runtime unknowns. Report new, existing, resolved and unassessed findings under matching rules. Lost coverage cannot resolve a finding. Begin advisory for heuristics. Fail required integrity checks on invalid or stale evidence.
 - **Distribution.** Default to sanitized reports. For authorized material include a candidate VPX, review.md, review.json, compatibility.json, provenance.json, deployment.json, PLAYTEST.md and SHA256SUMS.txt. Limit retention. No raw private scripts, personal paths, ROMs or unauthorized assets. Approval must originate outside PR-controlled files. Recheck the exact merged artifact before release. If its digest changes, require fresh testing or explicit reviewed equivalence.
+
+## P2 reusable workflow contract
+
+The `feature/reusable-table-ci` implementation adds `.github/workflows/vpx-table-ci.yml` as a Windows `workflow_call` workflow. Its typed inputs identify the project path, VPX target, player profile, policy, expected scope, report destinations and optional dispatch revisions; workflow outputs expose the sanitized policy outcome and whether candidate packaging was authorized. Pull requests use the event's actual base/head repositories and SHAs (including fork heads); the tested merge-ref SHA is recorded separately. Pushes require a non-zero `before` SHA and a matching `after`/run SHA. Dispatch requires explicit base/head inputs, with head equal to the run SHA; dispatch has no verified merge ref and reports none. Other event kinds and substituted revisions fail closed.
+
+The called workflow is checked out from `job.workflow_repository` at `job.workflow_sha`; its own resolver requires `job.workflow_ref` to end in that same full SHA. Callers must therefore use an immutable P2 commit, never a branch or mutable tag. P3 should use:
+
+```yaml
+uses: ajbergh/vpx-mcp/.github/workflows/vpx-table-ci.yml@<reviewed-40-character-commit-sha>
+with:
+  project-path: path/to/project
+  target: "10.9"
+  profile-id: windows-7328
+  player-build: 7328
+  platform: windows
+  review-policy: advisory
+```
+
+The external pin file fixes the P1 engine repository/revision, Cargo.lock digest, Rust/Cargo toolchain, compatibility catalog, and VPXTool version/revision/archive/executable digests. The public Actions artifact endpoint requires authentication, so this workflow builds the exact trusted P1 source once rather than fetching the prior CI binary. Both clean project checkouts are processed by that same binary and pinned VPXTool. It records the actual engine binary digest for the run; the source-build pin is not a claim that independent release binaries are byte-for-byte reproducible.
+
+Every action uses a full commit SHA. Checkouts disable persisted credentials; the ephemeral runner has `contents: read`, uses no caller-provided secrets, and exposes no write permission. The GitHub-provided token is read-only and used only by checkout actions. Only the pinned workflow/engine code is executed; candidate checkouts are treated as data and their scripts, hooks, actions and dependency installers are never run. Sanitized report JSON and Markdown are constrained to exact filenames under `reports/` and uploaded for seven days. Candidate packages contain the candidate VPX, sanitized reports, provenance/deployment summaries, a manual test plan and SHA256SUMS; upload is opt-in via the caller repository variable `VPX_TABLE_CANDIDATE_ARTIFACT_POLICY=allow`, only for non-fork `review_ready` results, and retained for three days. Forks, other outcomes and the default `deny` setting block candidate upload.
+
+These YAML controls are not a substitute for repository governance. Maintainers must protect the default branch, require review of caller workflow and policy changes, bind the required `table-review` check to GitHub Actions, and restrict who can change `VPX_TABLE_CANDIDATE_ARTIFACT_POLICY`. Where available, require the workflow from the protected base branch as a ruleset-required workflow. Do not let a PR weaken or remove its own required check. The workflow output remains advisory unless `review-policy: require-ready` is selected; keep that choice aligned with the repository's protected-check policy.
 
 ## Preview sign-off
 
