@@ -155,6 +155,13 @@ class TableCiTests(unittest.TestCase):
             SHA_B, "refs/heads/test", "table-owner/table", self.workflow_ref, SHA_D,
         )
         self.assertEqual(dispatched.base_sha, SHA_A)
+        self.assertIsNone(dispatched.merge_ref_sha)
+        with self.assertRaisesRegex(table_ci.ValidationError, "no verified merge ref"):
+            table_ci.resolve_revisions(
+                "workflow_dispatch", {},
+                {"base-sha": SHA_A, "head-sha": SHA_B, "merge-ref-sha": SHA_C},
+                SHA_B, "refs/heads/test", "table-owner/table", self.workflow_ref, SHA_D,
+            )
         with self.assertRaisesRegex(table_ci.ValidationError, "must equal"):
             table_ci.resolve_revisions(
                 "workflow_dispatch", {}, {"base-sha": SHA_A, "head-sha": SHA_C},
@@ -167,6 +174,12 @@ class TableCiTests(unittest.TestCase):
                 "push", {"before": SHA_A, "after": SHA_B}, {}, SHA_B,
                 "refs/heads/main", "table-owner/table",
                 "ajbergh/vpx-mcp/.github/workflows/vpx-table-ci.yml@main", SHA_D,
+            )
+        with self.assertRaisesRegex(table_ci.ValidationError, "canonical repository"):
+            table_ci.resolve_revisions(
+                "push", {"before": SHA_A, "after": SHA_B}, {}, SHA_B,
+                "refs/heads/main", "table-owner/table",
+                f"contributor/vpx-mcp/.github/workflows/vpx-table-ci.yml@{SHA_D}", SHA_D,
             )
 
     def test_missing_and_malformed_trusted_pins_fail_closed(self):
@@ -254,6 +267,29 @@ class TableCiTests(unittest.TestCase):
                 with self.subTest(value=value, suffix=suffix):
                     with self.assertRaises(table_ci.ValidationError):
                         table_ci.validate_output_path(workspace, value, {"_table"}, suffix)
+
+    def test_candidate_package_uses_manifest_output_and_matches_receipt_hash(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project = pathlib.Path(temp) / "project"
+            output = project / "dist" / "win64"
+            decoy = project / "build" / "unrelated.vpx"
+            output.mkdir(parents=True)
+            decoy.parent.mkdir()
+            candidate_bytes = b"generated candidate VPX"
+            candidate = output / "Reviewed Table.vpx"
+            candidate.write_bytes(candidate_bytes)
+            decoy.write_bytes(b"not the manifest output")
+            (project / "vpx-project.toml").write_text(
+                '[build]\ndirectory = "dist/win64"\nfilename = "Reviewed Table.vpx"\n',
+                encoding="utf-8",
+            )
+            expected_sha256 = hashlib.sha256(candidate_bytes).hexdigest()
+            self.assertEqual(
+                table_ci._candidate_output(project, expected_sha256),
+                candidate.resolve(),
+            )
+            with self.assertRaisesRegex(table_ci.ValidationError, "do not match"):
+                table_ci._candidate_output(project, HASH_A)
 
     def test_sanitized_report_excludes_untrusted_paths_names_and_raw_script_text(self):
         revisions = table_ci.Revisions(

@@ -15,11 +15,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 
 ROOT = Path(__file__).resolve().parents[1]
 PIN_PATH = ROOT / "scripts" / "vpx-table-ci-pins.json"
 ZERO_SHA = "0" * 40
+WORKFLOW_REF_PREFIX = "ajbergh/vpx-mcp/.github/workflows/vpx-table-ci.yml"
 POLICY_OUTCOMES = {"review_ready", "review_required", "scope_drift", "incomplete_evidence"}
 EXIT_CODES = {"review_ready": 0, "review_required": 1, "scope_drift": 1, "incomplete_evidence": 3}
 SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -72,9 +74,16 @@ def resolve_revisions(
     if not isinstance(event, dict):
         raise ValidationError("GitHub event payload must be an object")
     _sha(workflow_sha, "reusable workflow SHA")
-    match = re.search(r"@([0-9a-f]{40})$", workflow_ref)
+    if not isinstance(workflow_ref, str):
+        raise ValidationError("Reusable workflow reference is missing")
+    match = re.fullmatch(
+        re.escape(WORKFLOW_REF_PREFIX) + r"@([0-9a-f]{40})",
+        workflow_ref,
+    )
     if not match or match.group(1) != workflow_sha:
-        raise ValidationError("Reusable workflow must be called by its immutable full commit SHA")
+        raise ValidationError(
+            "Reusable workflow must use the canonical repository and an immutable full commit SHA"
+        )
     github_sha = _sha(github_sha, "workflow run SHA")
     github_repository = _repository(github_repository, "workflow repository")
 
@@ -143,13 +152,14 @@ def resolve_revisions(
         )
 
     if event_name == "workflow_dispatch":
+        if supplied_merge:
+            raise ValidationError("workflow_dispatch has no verified merge ref; omit merge-ref-sha")
         base_sha = _sha(supplied_base, "dispatch base SHA")
         head_sha = _sha(supplied_head, "dispatch head SHA")
         if head_sha != github_sha:
             raise ValidationError("dispatch head SHA must equal the workflow run SHA")
-        merge_ref_sha = _sha(supplied_merge, "dispatch merge-ref SHA") if supplied_merge else None
         return Revisions(
-            event_name, base_sha, head_sha, merge_ref_sha,
+            event_name, base_sha, head_sha, None,
             github_repository, github_repository, False, github_ref,
         )
 
@@ -847,14 +857,57 @@ def _review_scope(value: str) -> list[str]:
     return tokens
 
 
-def _candidate_output(project: Path) -> Path:
-    build = project / "build"
-    if not build.is_dir():
-        raise ValidationError("candidate build output directory is missing")
-    candidates = [path for path in build.rglob("*.vpx") if path.is_file() and not path.is_symlink()]
-    if len(candidates) != 1:
-        raise ValidationError("candidate build must contain exactly one regular VPX file")
-    return candidates[0]
+def _candidate_output(project: Path, expected_sha256: str) -> Path:
+    manifest_path = project / "vpx-project.toml"
+    try:
+        if manifest_path.is_symlink() or not manifest_path.is_file():
+            raise ValidationError("candidate project manifest is not a regular file")
+        if manifest_path.stat().st_size > 1024 * 1024:
+            raise ValidationError("candidate project manifest exceeds the supported size")
+        manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        raise ValidationError(f"candidate project manifest is unavailable or malformed: {error}") from error
+    build = manifest.get("build") if isinstance(manifest, dict) else None
+    directory = build.get("directory") if isinstance(build, dict) else None
+    filename = build.get("filename") if isinstance(build, dict) else None
+    if not isinstance(directory, str) or not isinstance(filename, str):
+        raise ValidationError("candidate build output is missing from the project manifest")
+
+    relative_directory = PurePosixPath(directory)
+    relative_filename = PurePosixPath(filename)
+    if (
+        not directory
+        or "\\" in directory
+        or PureWindowsPath(directory).is_absolute()
+        or PureWindowsPath(directory).drive
+        or relative_directory.is_absolute()
+        or not relative_directory.parts
+        or any(part in {"", ".", "..", ".git"} for part in relative_directory.parts)
+        or "\\" in filename
+        or PureWindowsPath(filename).is_absolute()
+        or PureWindowsPath(filename).drive
+        or len(relative_filename.parts) != 1
+        or relative_filename.suffix.casefold() != ".vpx"
+        or any(part in {"", ".", "..", ".git"} for part in relative_filename.parts)
+    ):
+        raise ValidationError("candidate build output path is not a safe relative VPX path")
+
+    root = project.resolve(strict=True)
+    output = root
+    for part in (*relative_directory.parts, relative_filename.name):
+        output = output / part
+        if output.is_symlink() or output.is_junction():
+            raise ValidationError("candidate VPX output cannot traverse a link")
+    try:
+        resolved = output.resolve(strict=True)
+        resolved.relative_to(root)
+    except (OSError, ValueError) as error:
+        raise ValidationError("candidate VPX output is missing or escapes the project") from error
+    if not resolved.is_file():
+        raise ValidationError("candidate VPX output is not a regular file")
+    if file_digest(resolved) != _sha(expected_sha256, "candidate output digest", SHA256_RE):
+        raise ValidationError("candidate VPX bytes do not match the verified build receipt")
+    return resolved
 
 
 def command_review() -> None:
@@ -943,7 +996,7 @@ def command_review() -> None:
             raw = json.loads(raw_json.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
             raise ValidationError(f"P1 review JSON is missing or malformed: {error}") from error
-        if raw.get("exit_code") != result.returncode:
+        if not isinstance(raw, dict) or raw.get("exit_code") != result.returncode:
             raise ValidationError("P1 process exit code differs from its report")
         report = sanitize_report(
             raw, revisions, pins, target, profile, review_policy, engine_sha256
@@ -967,7 +1020,9 @@ def command_review() -> None:
         if candidate_allowed:
             package_path = str(create_candidate_package(
                 Path(os.environ["RUNNER_TEMP"]) / "vpx-table-candidate",
-                _candidate_output(head_root),
+                _candidate_output(
+                    head_root, report["builds"]["candidate"]["output_sha256"]
+                ),
                 report,
                 markdown,
             ))

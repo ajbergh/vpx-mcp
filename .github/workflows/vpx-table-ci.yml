@@ -54,7 +54,7 @@ on:
         default: ""
         type: string
       merge-ref-sha:
-        description: Optional dispatch merge-ref identity; pull_request uses the actual GitHub merge ref.
+        description: Optional pull_request assertion; merge refs are event-derived and dispatch has none.
         required: false
         default: ""
         type: string
