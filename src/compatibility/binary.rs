@@ -649,8 +649,15 @@ pub(super) fn analyze(
     let mut bytes = vec![0; stream.len() as usize];
     stream.read_exact(&mut bytes)?;
     let fields = Fields::parse(&bytes, true)?;
-    if matches!(fields.get(b"PHPR"), Ok(1)) {
-        out.suppress("script-tuning");
+    if fields.data.contains_key(b"PHPR".as_slice()) {
+        match fields.get(b"PHPR") {
+            Ok(0) => (),
+            Ok(1) => out.suppress("script-tuning"),
+            _ => {
+                out.suppress("script-tuning");
+                out.incomplete("script-tuning", "unknown-physics-profile");
+            }
+        }
     }
     let mut obs = Observations::default();
     obs.settings(&fields);

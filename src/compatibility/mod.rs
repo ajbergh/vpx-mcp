@@ -48,7 +48,9 @@ pub struct Pair {
 #[derive(Serialize, Deserialize, JsonSchema)]
 pub struct Report {
     pub schema_version: u32,
+    /// All requested checks have complete coverage. Unrequested checks are listed separately.
     pub complete: bool,
+    pub excluded_detectors: Vec<String>,
     pub profiles: Vec<Analysis>,
     pub runtime_tested: bool,
 }
@@ -162,6 +164,7 @@ impl ContextData<'_> {
             .any(|r| self.selected(r) && matches!(r.prerequisite.as_str(), "binary" | "both"))
             && binary::analyze(path, facts.as_ref(), &mut out).is_err()
         {
+            out.suppress("script-tuning");
             for id in binary::IDS.iter().copied().chain(["script-tuning"]) {
                 out.incomplete(id, "binary-unavailable");
             }
@@ -225,7 +228,7 @@ impl ContextData<'_> {
                 gaps.insert(id.clone(), "snapshot-budget".into());
                 continue;
             }
-            let finding_id = sha(&serde_json::to_vec(&(id, subject))?);
+            let finding_id = sha(&serde_json::to_vec(&(id, rule.rule_id(), subject))?);
             snapshot.findings.push(Finding {
                 check_id: id.clone(),
                 rule_id: rule.rule_id().into(),
@@ -314,6 +317,16 @@ pub fn analyze(path: &Path, req: Request) -> Result<Report> {
                 .all(|id| registered(id) && seen.insert(id)),
         "invalid schema, profile count, detector selection or page size"
     );
+    if let Some(domain) = &req.domain {
+        ensure!(
+            data.rules.iter().any(|r| r.domain == *domain)
+                && req.detectors.iter().all(|id| data
+                    .rules
+                    .iter()
+                    .any(|r| r.id == *id && r.domain == *domain)),
+            "unknown domain or conflicting detector selection"
+        );
+    }
     let roots = ScriptRoots::from_env()?;
     let ctx = ContextData {
         req: &req,
@@ -374,6 +387,12 @@ pub fn analyze(path: &Path, req: Request) -> Result<Report> {
         schema_version: 1,
         complete,
         profiles,
+        excluded_detectors: data
+            .rules
+            .iter()
+            .filter(|r| !ctx.selected(r))
+            .map(|r| r.id.clone())
+            .collect(),
         runtime_tested: false,
     })
 }

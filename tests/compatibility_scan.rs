@@ -58,7 +58,7 @@ fn setup() -> (tempfile::TempDir, Value) {
     let root = dir.path();
     fs::create_dir_all(root.join("app/scripts")).unwrap();
     fs::create_dir(root.join("prefs")).unwrap();
-    vpin::vpx::new_minimal_vpx(&root.join("Test.vpx")).unwrap();
+    vpin::vpx::new_minimal_vpx(root.join("Test.vpx")).unwrap();
     let req = json!({"schema_version":1,"path":"Test.vpx","profiles":[{"id":"modern","platform":"windows","player_build":7328,"application_root":"app","preferences_root":"prefs"}]});
     (dir, req)
 }
@@ -106,6 +106,9 @@ fn sidecars_pages_profiles_and_partial_results() {
         partial["profiles"][1]["scripts"]["coverage_complete"],
         false
     );
+    req["domain"] = json!("rendering");
+    scan(root, SCAN, &req, 2);
+    req["domain"] = Value::Null;
     req["detectors"] = json!(["camera", "camera"]);
     scan(root, SCAN, &req, 2);
     req["path"] = json!("../bad.vpx");
