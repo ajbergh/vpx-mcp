@@ -110,6 +110,9 @@ fn is_audit_tool(name: &str) -> bool {
             name,
             "vpx_find_asset_references"
                 | "vpx_compare_compatibility_findings"
+                | "vpx_list_compatibility_rules"
+                | "vpx_compare_table_compatibility"
+                | "vpx_analyze_compatibility"
                 | "vpx_compare_player_versions"
                 | "vpx_compare_screenshots"
                 | "vpx_find_missing_references"

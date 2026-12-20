@@ -1,11 +1,11 @@
 {
   "schema_version": 2,
-  "detector_ids": [],
+  "detector_ids": ["wall-crossing", "wav-retrigger"],
   "rules": [
     {
       "id": "vpx-4634-wall-self-intersection",
       "title": "Wall top triangulation on self-intersecting outlines",
-      "summary": "Upstream reports that the corrected polygon-intersection guard can leave a partially triangulated wall when an outline crosses itself. The issue is advisory; no automated detector or gameplay result is claimed.",
+      "summary": "Upstream reports that the corrected polygon-intersection guard can leave a partially triangulated wall when an outline crosses itself. The issue is advisory; no gameplay result is claimed.",
       "applicability": [
         {
           "min_build": 7328,
@@ -14,7 +14,7 @@
         }
       ],
       "confidence": "medium",
-      "detector_ids": [],
+      "detector_ids": ["wall-crossing"],
       "prerequisites": [
         "vpx_get_control_points"
       ],
@@ -74,7 +74,7 @@
         }
       ],
       "confidence": "high",
-      "detector_ids": [],
+      "detector_ids": ["wav-retrigger"],
       "prerequisites": [
         "vpx_search_script",
         "vpx_sound_catalog"

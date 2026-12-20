@@ -12,7 +12,6 @@ const KNOWN_PREREQUISITES: &[&str] = &[
     "vpx_search_script",
     "vpx_sound_catalog",
 ];
-const REGISTERED_DETECTOR_IDS: &[&str] = &[];
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -170,7 +169,7 @@ impl RuleCatalog {
             if !is_stable_id(id) || !detector_ids.insert(id) {
                 bail!("invalid or duplicate detector ID '{id}'");
             }
-            if !REGISTERED_DETECTOR_IDS.contains(&id.as_str()) {
+            if !crate::compatibility::registered(id) {
                 bail!("detector ID '{id}' is not registered in this build");
             }
         }
@@ -446,6 +445,7 @@ fn require_text(value: &str, field: &str, rule_id: &str) -> Result<()> {
 }
 
 pub fn validate_bundled() -> Result<()> {
+    crate::compatibility::catalog()?;
     RuleCatalog::parse(BUNDLED_RULES).context("bundled compatibility rules failed validation")?;
     Ok(())
 }

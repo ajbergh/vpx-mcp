@@ -1008,6 +1008,46 @@ impl VpxServer {
     }
 
     #[tool(
+        description = "Scan a rooted VPX for static compatibility findings. Returns per-profile v1 snapshots, coverage, build evidence, paged observations and playtest plans. No execution or writes.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn vpx_analyze_compatibility(
+        &self,
+        Parameters(req): Parameters<crate::compatibility::Request>,
+    ) -> Result<Json<crate::compatibility::Report>, ErrorData> {
+        self.native_read(req.path.clone(), NativeOp::Compatibility(req))
+            .await
+    }
+
+    #[tool(
+        description = "Scan two rooted tables under the same profiles and rules and compare static findings, coverage and selected script identities.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn vpx_compare_table_compatibility(
+        &self,
+        Parameters(req): Parameters<crate::compatibility::Pair>,
+    ) -> Result<Json<crate::compatibility::Comparison>, ErrorData> {
+        self.workspace.resolve(&req.base_path).map_err(invalid)?;
+        self.workspace
+            .resolve(&req.candidate.path)
+            .map_err(invalid)?;
+        crate::compatibility::compare(&self.worker, req)
+            .await
+            .map(Json)
+            .map_err(internal)
+    }
+
+    #[tool(
+        description = "List registered native checks, prerequisites, evidence sources and manual actions.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn vpx_list_compatibility_rules(
+        &self,
+    ) -> Result<Json<crate::compatibility::Catalog>, ErrorData> {
+        crate::compatibility::catalog().map(Json).map_err(internal)
+    }
+
+    #[tool(
         description = "Compare reviewed compatibility evidence across one to eight explicit player build/platform profiles. Reports issue-reported and source-reviewed build boundaries, manual playtest guidance, and unknown targets separately. Disabled rules remain visible. Does not inspect a saved table, run detectors, launch Visual Pinball, or establish runtime compatibility.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
