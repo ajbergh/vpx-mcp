@@ -21,12 +21,14 @@ setting values and displays the generated 0.075 → 0.120 friction change as
 +60%; it also keeps build/source hashes separate, compares paginated modeled
 objects/assets/fields/dependencies, reports effective-script identities and
 distinguishes scope drift, unknowns and incomplete evidence. Coverage loss is
-still `unassessed`, never resolved. Golden vectors and a generated Windows CI
-smoke are in place. Local validation: full locked Rust tests, format check,
-locked compiler check, Clippy, Python discovery/syntax checks, and actionlint
-pass. The pinned VPXTool executable is not installed/configured in this
-environment, so VPXTool-backed smoke and hosted CI evidence are pending. No
-release or table content was published.
+still `unassessed`, never resolved. Golden vectors and a generated Windows CI smoke are in place. Local validation:
+full locked Rust tests, format check, locked compiler check, Clippy, Python
+discovery/syntax checks, and actionlint pass. The local VPXTool-backed smoke
+was skipped because the pinned executable was unavailable; Windows CI installed
+the pin and passed all checks, including the headless review smoke, on
+PR #20 head `85cc4d0709660e581802667be8e679c016520103`
+([run 50658953493](https://github.com/ajbergh/vpx-mcp/actions/runs/50658953493)).
+No release or table content was published.
 
 Close the outstanding Table Engineering evidence and release gates below before making a 1.0 decision. R26 remains deferred until a supported OS-level isolation boundary and resource/cleanup controls are available and verified; the current local process wrapper is not sufficient to safely execute table code.
 
