@@ -68,7 +68,21 @@ In a Windows fixture rehearsal, VPXTool 0.40.6 added the empty tag list to a gen
 
 The [VPXCompat refactor tracker](VPXCOMPAT_REFACTOR.md) breaks GT-15–19 into [proposed pull requests](VPXCOMPAT_REFACTOR.md#pull-request-sequence) and lists the fixture evidence for each detector.
 
-Use the [compatibility plan](COMPATIBILITY.md) for the authorized VPXCompat refactor. The GT backlog remains authoritative for the contributor workflow. The compatibility IDs define testable analysis behavior. GT-07 and CI-05–06 publish [sanitized executable evidence](COMPATIBILITY_EVIDENCE.json), a tested [player/build/platform and saved-layout matrix](COMPATIBILITY_MATRIX.md), and a strict data-only rule catalog. CI-07–08 add explicit profile evaluation and source-linked build outcomes through `vpx_compare_player_versions`; unlisted targets remain unknown, and the empty detector registry means rules do not execute detection code. The initial CI-14 `vpx_compare_compatibility_findings` tool compares caller-supplied snapshots under identical profile, engine/catalog/configuration digests and check versions, and conservatively marks missing coverage unassessed. Wiring trusted snapshots from a pinned headless base/candidate analysis remains GT-15–19 work.
+The [compatibility plan](COMPATIBILITY.md) defines CI-01–24. Keep the [tested matrix](COMPATIBILITY_MATRIX.md) separate from static findings. The supplied-snapshot comparator accepts unverified inputs. The Windows rehearsal now generates its own inputs from two checked builds before comparing them.
+
+[Run the rehearsal locally](DEVELOPMENT.md#native-compatibility-rehearsal). The [harness](../tests/compatibility_pipeline.py) clones the generated example twice into disposable directories and checks out [06347b7](https://github.com/ajbergh/vpx-example-table/tree/06347b7324430bd9b81e288359d40afb76abcb0f) and [37b20ec](https://github.com/ajbergh/vpx-example-table/tree/37b20ecf81736ba455fe67ad38b0dfea15c7707c) by full commit ID. Their extracted table inputs are identical. The comparison has three distinct scenarios.
+
+| Scenario | Expected evidence |
+| --- | --- |
+| Clean | Both revisions pass assembly, receipt and structural checks. No finding is introduced or resolved. Physical VPX bytes may differ. |
+| Overlay | Synthetic same-name sidecars introduce a camera setting, retain a saved-value call on a different line and remove a literal COM reference. |
+| Dynamic | A computed COM class makes the earlier literal reference unassessed. |
+
+The CI job checks the VPXTool archive and executable, captures the locked engine build digest before smoke tests, compares it against both receipts and scan contexts, and checks the embedded catalog digest against the repository data. It records the checked-out engine revision, which can be a synthetic merge commit on pull requests. The engine under test is built in the same job. Its digest detects drift within the job. A production table repository still needs an independently trusted engine release and protected rule pins.
+
+Structural checks, receipt drift, incorrect classifications and missing mandatory coverage fail the rehearsal. The mandatory static fixture checks are `camera`, `saved-values` and `windows-com`. The dynamic case explicitly requires incomplete COM coverage. Other coverage gaps remain visible in the job summary and `compatibility-evidence` JSON artifact. The artifact includes sanitized snapshot comparisons, build and deployment digests, semantic coverage and separate generated 1080 evidence. It excludes raw script text, project paths and binaries. No table script or candidate generator runs. The separate starter smoke runs only reviewed, pinned companion pipelines.
+
+This validates generated inputs under one Windows player profile. Adopting this in the starter and example requires selecting actual table PR revisions under trusted workflow control, using reviewed engine and rule releases, defining mandatory coverage and reviewing publication rights. Keep the existing independent project validation gates.
 
 | Pipeline step | Inputs | Evidence |
 | --- | --- | --- |
@@ -115,11 +129,11 @@ Exit when a new contributor can clone and assemble the reference project without
 
 | ID | Priority | Acceptance |
 | --- | --- | --- |
-| GT-15 | P0 | Partially implemented — `--compare-compatibility-findings` reads a bounded schema-v1 request from stdin, returns versioned JSON with Markdown and stable exit codes without an AI client. Full headless orchestration and snapshot generation remain open. |
-| GT-16 | P0 | Pin tools and verify release digests before use on clean runners. |
-| GT-17 | P0 | Build exact base and candidate revisions independently. Verify structure, compare receipts and reject stale outputs. |
-| GT-18 | P0 | Compare objects, fields, scripts, assets and dependencies. Compare effective scripts and classify new, existing, resolved and unassessed findings. Surface off-scope changes, unknowns and pagination. |
-| GT-19 | P0 | Publish a job summary and machine-readable evidence with commit IDs, coverage, build identity, severity and manual checks. |
+| GT-15 | P0 | Partial. Native analysis and comparison run headlessly. Assembly and project checks still use a local MCP client in the rehearsal. |
+| GT-16 | P0 | Partial. VPXTool release hashes are pinned. The engine and catalog are checked within the run. External engine release verification remains open. |
+| GT-17 | P0 | Implemented for the pinned generated revision pair. Independently assemble and recheck both outputs. Companion PR selection remains open. |
+| GT-18 | P0 | Partial. Compare native stream, object and asset coverage, script selection and all four finding outcomes. Full field and dependency comparisons, pagination and off-scope review remain open. |
+| GT-19 | P0 | Implemented for the generated rehearsal. Publish a job summary and sanitized JSON with commit IDs, coverage, build identity, severity and targeted manual plans. Downstream publication policy remains open. |
 | GT-20 | P0 | Provide short-lived, authorized candidate artifacts with checksums. Keep restricted builds private. |
 | GT-21 | P1 | On approved tags rebuild the merged revision, verify checksums and package notes, credits, dependencies, known issues and rollback instructions. |
 
@@ -164,8 +178,8 @@ Exit when physics, lighting and script contributions produce one tested release 
 ## Suggested MCP increments
 
 1. Initialization, build provenance, stale detection and deployment evidence exist in MCP (GT-01–03, CI-01–04). Generated negative fixtures and broad test discovery cover the local GT-05–06 increment.
-2. Preservation classification and compatibility evidence (GT-04, GT-07, CI-05–06). CI-07–08 now evaluate explicit profile and source-linked build evidence; rules remain manual-only until detectors are implemented and registered. CI-14 caller-supplied base/candidate comparison is implemented; trusted snapshot generation and full GT-15–19 headless integration remain open.
-3. Headless build verification, diff and reporting contracts (GT-15–19). The initial stdin/stdout snapshot-diff command exists; it does not yet build revisions or generate detector snapshots.
+2. Preservation classification and compatibility evidence (GT-04, GT-07 and CI-05–08). Keep player evidence separate from detector coverage.
+3. Extend the generated headless comparison rehearsal (GT-15–19) to reviewed table pull requests with independent engine trust.
 4. Fingerprinted editor copies, selective import and portable export (GT-22–27).
 5. End-to-end collaboration tests against pinned template and example revisions (GT-28–34).
 
