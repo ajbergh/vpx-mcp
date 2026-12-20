@@ -543,6 +543,10 @@ def check_project_integrity_and_deployment(server, vpxtool):
                 script.write_bytes(embedded_before)
                 dropped.unlink()
             valid_json = game.read_bytes()
+            script_bytes = script.read_bytes()
+            script.unlink()
+            check('invalid_source', 'failed')
+            script.write_bytes(script_bytes)
             game.write_bytes(b'{invalid')
             check('invalid_source', 'failed')
             client.call('vpx_project_assemble', assembly, expect_error=True)
@@ -554,6 +558,13 @@ def check_project_integrity_and_deployment(server, vpxtool):
             check('verified', 'passed')
             build_bytes, receipt_bytes = candidate.read_bytes(), receipt.read_bytes()
             original_manifest = manifest.read_bytes()
+            git_dir = project / '.git'
+            git_dir.mkdir()
+            head = git_dir / 'HEAD'
+            head.write_text('a' * 40, encoding='ascii')
+            assert 'git_revision_changed' in check('stale_build', 'failed')['provenance']['issues']
+            head.unlink()
+            git_dir.rmdir()
 
             game.write_bytes(b'{invalid')
             check('invalid_source', 'failed')
@@ -600,12 +611,33 @@ def check_project_integrity_and_deployment(server, vpxtool):
             folder.write_bytes(b"' folder\r\n")
             folder_result = deployment(**expect)
             assert folder_result['status'] == 'stale' and folder_result['record']['selected']['origin'] == 'folder_name'
+            reviewed_folder = {'expected_deployment_sha256': folder_result['deployment_sha256']}
+            sibling = deployed.with_name('Other.vpx')
+            sibling.write_bytes(build_bytes)
+            shared = deployment(**reviewed_folder)
+            assert shared['status'] == 'stale' and shared['scripts']['shared_folder_override'], shared
+            assert shared['build_status'] == 'passed'
+            sibling.unlink()
+            assert deployment(**reviewed_folder)['status'] == 'verified'
             external = deployed.with_suffix('.vbs')
             external.write_bytes(b'PlaySound "example"\r\n')
             selected = deployment()
             assert selected['status'] == 'recorded' and selected['record']['selected']['origin'] == 'table_name'
             assert selected['scripts']['conflicting_overrides'] and selected['scripts']['embedded_shadowed']
             script_args = {'path': request['deployed_table']}
+            prior = selected['scripts']
+            previous = {'embedded_sha256': prior['embedded']['sha256'],
+                        'inventory_sha256': prior['inventory_sha256'], 'selected': prior['selected']}
+            legacy = client.call('vpx_resolve_active_script', {
+                **script_args, 'profile': profile, 'previous': previous})['comparison']
+            assert legacy['search_policy_changed'] is None and legacy['table_changed'] is None, legacy
+            assert not legacy['inventory_changed'] and not legacy['effective_bytes_changed'], legacy
+            previous.update(table_sha256=prior['table_fingerprint']['sha256'],
+                            search_policy_sha256=prior['search_policy_sha256'])
+            compared = client.call('vpx_resolve_active_script', {
+                **script_args, 'profile': {**profile, 'id': 'alternate'}, 'previous': previous})['comparison']
+            assert compared['search_policy_changed'] and not compared['table_changed'], compared
+            assert not compared['effective_bytes_changed'], compared
             read = client.call('vpx_read_script_page', {**script_args, 'effective_profile': profile})
             assert read['lines'][0]['text'] == 'PlaySound "example"'
             assert client.call('vpx_read_script_page', script_args)['total_lines'] == 0

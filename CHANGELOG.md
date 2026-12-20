@@ -3,6 +3,7 @@
 ## 0.1.0-beta.1 — first public beta (unreleased until GitHub publication)
 
 - 134 MCP tools (126 read-only and eight independently gated write-capable tools).
+- Project checks reject Git revision drift and unverified script bytes. Deployment evidence tracks the scope of eligible folder overrides. Re-record those deployments after upgrading.
 - GT-01–03 add no-clobber project initialization, extraction baselines, verified build receipts and stale/invalid build checks.
 - CI-01–04 add exact script inventory, pinned player lookup, override conflict reporting and separate deployment evidence.
 - CI-07–08 add explicit player-profile comparison and source-linked affected/unaffected/fix evidence; unlisted targets remain unknown and no detector or player execution is claimed.

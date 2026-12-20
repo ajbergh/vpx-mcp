@@ -24,6 +24,12 @@ def sha(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def vpxtool_pin():
+    pin = json.loads((ROOT / "scripts" / "vpxtool-pin.json").read_text(encoding="utf-8"))
+    return {"vpxtool_revision": pin["revision"], "vpxtool_version": pin["version"],
+            "vpxtool_bundled": False}
+
+
 def metadata(target):
     return json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--format-version", "1",
@@ -93,16 +99,17 @@ def package(target, version, revision, binary, notices, out, extracted):
             shutil.copy2(ROOT / doc, stage / doc)
         shutil.copytree(ROOT / "docs", stage / "docs",
                         ignore=shutil.ignore_patterns("history"))
-        shutil.copytree(ROOT / "examples", stage / "examples")
+        shutil.copytree(ROOT / "examples", stage / "examples",
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         (stage / "scripts").mkdir()
         shutil.copy2(ROOT / "scripts" / "preview_setup.py", stage / "scripts" / "preview_setup.py")
+        shutil.copy2(ROOT / "scripts" / "vpxtool-pin.json", stage / "scripts" / "vpxtool-pin.json")
         shutil.copy2(notices, stage / "THIRD_PARTY_LICENSES.html")
         (stage / "SBOM.cdx.json").write_text(json.dumps(sbom(meta, target, revision), indent=2) + "\n", encoding="utf-8")
         (stage / "BUILD.json").write_text(json.dumps({
             "version": version, "revision": revision, "target": target,
             "binary_sha256": sha(stage / exe),
-            "vpxtool_revision": "baf64e0c63affb31b5bba51554026efc4e7095a6",
-            "vpxtool_bundled": False}, indent=2) + "\n", encoding="utf-8")
+            **vpxtool_pin()}, indent=2) + "\n", encoding="utf-8")
         expected = {p.relative_to(stage).as_posix(): sha(p)
                     for p in stage.rglob("*") if p.is_file()}
         if ext == ".zip":

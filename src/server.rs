@@ -890,9 +890,17 @@ impl VpxServer {
         Ok(version)
     }
 
-    async fn project_write_tool_version(&self) -> Result<String, ErrorData> {
+    async fn project_write_tool(&self) -> Result<ToolIdentity, ErrorData> {
         Self::require_project_writes()?;
-        self.project_tool_version().await
+        let executable = self.backend.executable().to_owned();
+        let identity = tokio::task::spawn_blocking(move || {
+            ToolIdentity::capture(&executable, project::VPXTOOL_PINNED_VERSION.into())
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map_err(internal)?;
+        self.project_tool_version().await?;
+        Ok(identity)
     }
 
     fn require_project_writes() -> Result<(), ErrorData> {
@@ -1203,8 +1211,11 @@ impl VpxServer {
     async fn vpx_project_extract(
         &self,
         Parameters(req): Parameters<ProjectExtractRequest>,
+        context: RequestContext<RoleServer>,
     ) -> Result<Json<ProjectArtifactReport>, ErrorData> {
-        let version = self.project_write_tool_version().await?;
+        let slot = self.project_slot()?;
+        let toolchain = self.project_write_tool().await?;
+        let version = toolchain.vpxtool_version.clone();
         let source = self.workspace.resolve(&req.table).map_err(invalid)?;
         let project_workspace = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
         let (layout, manifest, manifest_sha256) =
@@ -1234,32 +1245,41 @@ impl VpxServer {
             .tempdir_in(&layout.root)
             .map_err(|error| internal(error.into()))?;
         let staged_directory = staging.path().join("source");
-        let command = self
-            .backend
-            .run(
-                Operation::Extract,
-                &[staged_directory.clone(), source.clone()],
-            )
-            .await
-            .map_err(internal)?;
+        let paths = [staged_directory.clone(), source.clone()];
+        let command = tokio::select! {
+            result = self.backend.run(Operation::Extract, &paths) => result.map_err(internal)?,
+            _ = context.ct.cancelled() => {
+                return Err(internal(anyhow::anyhow!("Project extraction cancelled before publication")));
+            }
+        };
         require_project_command_success(&command, "extract").map_err(internal)?;
-        if change_plan::fingerprint(&source).map_err(internal)? != source_fingerprint {
-            return Err(internal(anyhow::anyhow!(
-                "Table source changed during project extraction; no output was published"
-            )));
-        }
         let output_path =
             project_relative_path(&layout, &layout.source_directory).map_err(internal)?;
         let project_path = layout.relative_path.clone();
         let receipt_version = version.clone();
+        let executable = self.backend.executable().to_owned();
         let summary = tokio::task::spawn_blocking(move || {
             let _staging = staging;
+            let _slot = slot;
+            project::verify_script_bytes(&source, &staged_directory)?;
             project_workspace.publish_extraction(
                 &layout,
                 &staged_directory,
                 &manifest_sha256,
-                source_fingerprint,
+                source_fingerprint.clone(),
                 receipt_version,
+                || {
+                    if change_plan::fingerprint(&executable)? != toolchain.vpxtool {
+                        bail!("VPXTool changed during extraction");
+                    }
+                    if change_plan::fingerprint(&source)? != source_fingerprint {
+                        bail!("Table source changed during project extraction");
+                    }
+                    if context.ct.is_cancelled() {
+                        bail!("Project extraction cancelled before publication");
+                    }
+                    Ok(())
+                },
             )
         })
         .await
@@ -1295,7 +1315,8 @@ impl VpxServer {
         context: RequestContext<RoleServer>,
     ) -> Result<Json<ProjectArtifactReport>, ErrorData> {
         let slot = self.project_slot()?;
-        let version = self.project_write_tool_version().await?;
+        let toolchain = self.project_write_tool().await?;
+        let version = toolchain.vpxtool_version.clone();
         let project_workspace = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
         let (layout, manifest, manifest_sha256) =
             project_workspace.snapshot(&req.project).map_err(invalid)?;
@@ -1318,28 +1339,19 @@ impl VpxServer {
         let candidate = staging.path().join("candidate.vpx");
         let staged_source = staging.path().join("source");
         let executable = self.backend.executable().to_path_buf();
-        let (source_summary, toolchain, git_revision, staging, slot) =
-            tokio::task::spawn_blocking({
-                let source = layout.source_directory.clone();
-                let staged_source = staged_source.clone();
-                let executable = executable.clone();
-                let version = version.clone();
-                let root = layout.root.clone();
-                move || -> Result<_> {
-                    let source_summary = project::stage_source(&source, &staged_source)?;
-                    let toolchain = ToolIdentity::capture(&executable, version)?;
-                    Ok((
-                        source_summary,
-                        toolchain,
-                        project_provenance::git_revision(&root),
-                        staging,
-                        slot,
-                    ))
-                }
-            })
-            .await
-            .map_err(|error| internal(error.into()))?
-            .map_err(invalid)?;
+        let (source_summary, git_revision, staging, slot) = tokio::task::spawn_blocking({
+            let source = layout.source_directory.clone();
+            let staged_source = staged_source.clone();
+            let root = layout.root.clone();
+            move || -> Result<_> {
+                let git_revision = project_provenance::git_revision(&root);
+                let source_summary = project::stage_source(&source, &staged_source)?;
+                Ok((source_summary, git_revision, staging, slot))
+            }
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map_err(invalid)?;
         let (output, verification) = tokio::select! {
             result = async {
                 let command = self.backend.run(
@@ -1356,7 +1368,7 @@ impl VpxServer {
                 return Err(internal(anyhow::anyhow!("Project assembly cancelled before publication")));
             }
         };
-        let (project_path, format, output, prepared, _slot) = tokio::task::spawn_blocking({
+        let (project_path, format, output) = tokio::task::spawn_blocking({
             let candidate = candidate.clone();
             let output_path = output_path.clone();
             let version = version.clone();
@@ -1364,12 +1376,6 @@ impl VpxServer {
                 let _staging = staging;
                 let verification =
                     StructuralVerification::verify(&candidate, &verification.stdout, &output)?;
-                if ToolIdentity::capture(&executable, version)? != toolchain {
-                    bail!("Toolchain changed during assembly");
-                }
-                if project_provenance::git_revision(&layout.root) != git_revision {
-                    bail!("Git revision changed during assembly");
-                }
                 if project::directory_summary(&staged_source)? != source_summary {
                     bail!("Staged source changed during assembly");
                 }
@@ -1383,23 +1389,27 @@ impl VpxServer {
                     source: source_summary,
                     output_path,
                     output: output.clone(),
-                    toolchain,
+                    toolchain: toolchain.clone(),
                     verification,
                     runtime_tested: false,
                 };
                 let prepared = project_workspace.prepare_build(&layout, &candidate, evidence)?;
-                Ok((project_path, format, output, prepared, slot))
+                let _slot = slot;
+                prepared.publish(|| {
+                    if ToolIdentity::capture(&executable, version)? != toolchain {
+                        bail!("Toolchain changed during assembly");
+                    }
+                    if context.ct.is_cancelled() {
+                        bail!("Project assembly cancelled before publication");
+                    }
+                    Ok(())
+                })?;
+                Ok((project_path, format, output))
             }
         })
         .await
         .map_err(|error| internal(error.into()))?
         .map_err(internal)?;
-        if context.ct.is_cancelled() {
-            return Err(internal(anyhow::anyhow!(
-                "Project assembly cancelled before publication"
-            )));
-        }
-        prepared.publish().map_err(internal)?;
         let provenance_path = PathBuf::from(&output_path)
             .with_file_name("provenance.json")
             .to_string_lossy()
@@ -1501,17 +1511,28 @@ impl VpxServer {
             let repeat_tree = repeat.as_ref().map(|(_, tree, _)| tree.clone());
             let expected = source_tree_before.clone();
             move || -> Result<_> {
+                // Use the same immutable observation of each tree in every pair.
+                let initial_extraction = project::directory_inventory(&initial_extraction)?;
+                let snapshot = project::directory_inventory(&snapshot)?;
+                let reextraction = project::directory_inventory(&reextraction)?;
                 let source_matches =
-                    project::compare_directories(&initial_extraction, &snapshot, 0, 100)?;
+                    project::compare_inventories(&initial_extraction, &snapshot, 0, 100)?;
                 let base_to_candidate =
-                    project::compare_directories(&initial_extraction, &reextraction, 0, 100)?;
+                    project::compare_inventories(&initial_extraction, &reextraction, 0, 100)?;
                 let source_to_candidate =
-                    project::compare_directories(&snapshot, &reextraction, 0, 100)?;
+                    project::compare_inventories(&snapshot, &reextraction, 0, 100)?;
                 if source_matches.after != expected || source_to_candidate.before != expected {
                     bail!("Private source snapshot changed during round-trip");
                 }
                 let repeat = repeat_tree
-                    .map(|tree| project::compare_directories(&reextraction, &tree, 0, 100))
+                    .map(|tree| {
+                        project::compare_inventories(
+                            &reextraction,
+                            &project::directory_inventory(&tree)?,
+                            0,
+                            100,
+                        )
+                    })
                     .transpose()?;
                 Ok((
                     source_matches,
@@ -1595,11 +1616,19 @@ impl VpxServer {
                 )));
             }
         };
-        let semantic_drift =
-            native_comparison.script.changed || !native_comparison.setting_changes.is_empty();
+        let has_semantic_drift = |comparison: &semantic_diff::Comparison| {
+            comparison.script.changed || !comparison.setting_changes.is_empty()
+        };
+        let semantic_drift = has_semantic_drift(&native_comparison)
+            || repeated_assembly
+                .as_ref()
+                .is_some_and(|repeat| has_semantic_drift(&repeat.comparison.native));
         let exact = source_matches_fresh_extraction.exact_match
             && reextraction_matches_initial_extraction.exact_match
-            && native_comparison.exact_file_match;
+            && native_comparison.exact_file_match
+            && repeated_assembly.as_ref().is_none_or(|repeat| {
+                repeat.comparison.native.exact_file_match && repeat.reextracted_trees.exact_match
+            });
         let status = if exact {
             "exact_match"
         } else if semantic_drift {

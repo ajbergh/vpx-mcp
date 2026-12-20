@@ -28,6 +28,13 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(doc["components"][0]["purl"], "pkg:cargo/lib@1.0.0")
         self.assertEqual({d["ref"] for d in doc["dependencies"]}, {"root", "lib"})
 
+    def test_smoke_dependency_matches_project_pin(self):
+        pin = release.vpxtool_pin()
+        self.assertFalse(pin["vpxtool_bundled"])
+        self.assertRegex(pin["vpxtool_revision"], r"^[0-9a-f]{40}$")
+        rust = (release.ROOT / "src" / "project.rs").read_text(encoding="utf-8")
+        self.assertIn(f'VPXTOOL_PINNED_VERSION: &str = "{pin["vpxtool_version"]}"', rust)
+
     def test_sha(self):
         with tempfile.TemporaryDirectory() as d:
             p = pathlib.Path(d) / "test"

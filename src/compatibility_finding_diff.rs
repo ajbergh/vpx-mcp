@@ -397,11 +397,18 @@ pub fn compare(base: Snapshot, candidate: Snapshot) -> Result<Report> {
         .chain(candidate_findings.keys())
         .cloned()
         .collect();
+    let mut per_check = BTreeMap::<&str, (usize, usize)>::new();
     let mut counts = FindingCounts::default();
     let mut findings = Vec::with_capacity(all_keys.len());
     for key in all_keys {
         let base_finding = base_findings.get(&key).copied();
         let candidate_finding = candidate_findings.get(&key).copied();
+        if let Some(finding) = base_finding {
+            per_check.entry(&finding.check_id).or_default().0 += 1;
+        }
+        if let Some(finding) = candidate_finding {
+            per_check.entry(&finding.check_id).or_default().1 += 1;
+        }
         let status = match (base_finding, candidate_finding) {
             (Some(_), Some(_)) => FindingStatus::Existing,
             (None, Some(_)) => {
@@ -439,6 +446,10 @@ pub fn compare(base: Snapshot, candidate: Snapshot) -> Result<Report> {
     let mut checks = Vec::with_capacity(base_checks.len());
     for (check_id, base_check) in base_checks {
         let candidate_check = &candidate_checks[&check_id];
+        let (base_findings, candidate_findings) = per_check
+            .get(check_id.as_str())
+            .copied()
+            .unwrap_or_default();
         checks.push(CheckComparison {
             check_id: check_id.clone(),
             version: base_check.version.clone(),
@@ -446,16 +457,8 @@ pub fn compare(base: Snapshot, candidate: Snapshot) -> Result<Report> {
             candidate_status: candidate_check.status,
             base_reason_code: base_check.reason_code.clone(),
             candidate_reason_code: candidate_check.reason_code.clone(),
-            base_findings: base
-                .findings
-                .iter()
-                .filter(|finding| finding.check_id == check_id)
-                .count(),
-            candidate_findings: candidate
-                .findings
-                .iter()
-                .filter(|finding| finding.check_id == check_id)
-                .count(),
+            base_findings,
+            candidate_findings,
         });
     }
     let markdown = build_markdown(
@@ -598,6 +601,14 @@ mod tests {
         });
         candidate.findings.push(finding_for("asset-audio", '5'));
         let report = compare(base, candidate)?;
+        assert_eq!(
+            report
+                .checks
+                .iter()
+                .map(|row| (row.base_findings, row.candidate_findings))
+                .collect::<Vec<_>>(),
+            [(0, 1), (3, 2)]
+        );
         assert_eq!(
             report.counts,
             FindingCounts {
