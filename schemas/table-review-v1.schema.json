@@ -950,6 +950,9 @@
         "status": {
           "type": "string"
         },
+        "truncated": {
+          "type": "boolean"
+        },
         "total_changed_fields": {
           "type": "integer",
           "format": "uint",
@@ -976,6 +979,7 @@
       "required": [
         "name",
         "status",
+        "truncated",
         "total_changed_fields",
         "changes",
         "coverage"

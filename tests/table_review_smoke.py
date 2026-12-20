@@ -83,8 +83,9 @@ def verify(server, vpxtool, example):
         assert friction["before"] == float(__import__("struct").unpack("f", __import__("struct").pack("f", 0.075))[0])
         assert friction["after"] == float(__import__("struct").unpack("f", __import__("struct").pack("f", 0.120))[0])
         assert abs(friction["percent_change"] - 60.0) < 0.00002
-        assert "| friction | 0.075 | 0.120 | +60% | in_scope |" in markdown_path.read_text(
-            encoding="utf-8"
+        assert (
+            "| <code>friction</code> | <code>0.075</code> | <code>0.120</code> | +60% | in_scope |"
+            in markdown_path.read_text(encoding="utf-8")
         )
         for project in (base, candidate):
             receipt = json.loads((project / "build" / "provenance.json").read_bytes())

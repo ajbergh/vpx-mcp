@@ -105,6 +105,8 @@ The explicit scope tokens are `setting:<field>`, `object:<name>`,
 `script:effective`. Unlisted observed changes are reported as scope drift.
 JSON retains decoded native setting values without rounding; Markdown rounds
 numeric values to three decimal places and percentages to whole percentages.
+Table values in Markdown are rendered as escaped code text so untrusted names
+cannot alter the report's table structure or markup.
 The generated friction golden vector verifies stored float values from 0.075
 to 0.120 render as **+60%**, independently of the compatibility finding count.
 Stable outcomes are `review_ready` (0), `scope_drift` or `review_required` (1),

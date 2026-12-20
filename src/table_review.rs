@@ -202,6 +202,7 @@ pub struct SettingChange {
 pub struct ObjectFieldReview {
     pub name: String,
     pub status: String,
+    pub truncated: bool,
     pub total_changed_fields: usize,
     pub changes: Vec<crate::field_diff::Change>,
     pub next_index: Option<usize>,
@@ -323,10 +324,6 @@ pub fn compare_tables(
     }) {
         coverage_truncated = true;
     }
-    if coverage_pages.len() == MAX_REVIEW_PAGES {
-        coverage_truncated = true;
-    }
-
     let object_fields = compare_all_object_fields(base, candidate)?;
     let (base_dependencies, base_dependency_truncated) = dependencies(base)?;
     let (candidate_dependencies, candidate_dependency_truncated) = dependencies(candidate)?;
@@ -432,6 +429,20 @@ pub fn compare_tables(
     scope_drift.sort();
     scope_drift.dedup();
 
+    let setting_truncated = coverage_pages
+        .first()
+        .is_some_and(|page| page.native_streams.settings_may_be_truncated);
+    let stream_path_truncated = coverage_pages.iter().any(|page| {
+        page.native_streams
+            .changes
+            .iter()
+            .any(|change| change.path_truncated)
+    });
+    let named_identity_truncated = coverage_pages.iter().any(|page| {
+        page.named_objects.rows.iter().any(named_row_truncated)
+            || page.named_assets.rows.iter().any(named_row_truncated)
+    });
+
     let mut unknowns = vec![
         "Dynamic script behavior and gameplay are not executed or certified.".into(),
         "Unmodeled native records remain unknown even when stored stream coverage is complete."
@@ -449,13 +460,19 @@ pub fn compare_tables(
     if object_fields.iter().any(|field| field.status != "complete") {
         unknowns.push("One or more object field comparisons are unsupported or truncated.".into());
     }
+    if named_identity_truncated {
+        unknowns.push(
+            "One or more object or asset names were truncated, so scope matching is incomplete."
+                .into(),
+        );
+    }
+    if stream_path_truncated {
+        unknowns.push("One or more native stream paths were truncated.".into());
+    }
     if coverage_truncated || dependencies.base_truncated || dependencies.candidate_truncated {
         unknowns.push("One or more review detail lists remain paginated or truncated.".into());
     }
-    if coverage_pages
-        .first()
-        .is_some_and(|page| page.native_streams.settings_may_be_truncated)
-    {
+    if setting_truncated {
         unknowns.push("One or more native settings may be truncated.".into());
     }
     if coverage_pages.first().is_some_and(|page| {
@@ -467,6 +484,13 @@ pub fn compare_tables(
     }
 
     let dependency_truncated = dependencies.base_truncated || dependencies.candidate_truncated;
+    let object_fields_truncated = object_fields.iter().any(|field| field.truncated);
+    let evidence_truncated = coverage_truncated
+        || dependency_truncated
+        || setting_truncated
+        || stream_path_truncated
+        || named_identity_truncated
+        || object_fields_truncated;
     let mandatory_incomplete = coverage_truncated
         || dependencies.base_truncated
         || dependencies.candidate_truncated
@@ -476,8 +500,10 @@ pub fn compare_tables(
         || !base_profile.scripts.coverage_complete
         || !candidate_profile.scripts.coverage_complete
         || object_fields.iter().any(|field| field.status != "complete")
+        || named_identity_truncated
+        || stream_path_truncated
         || coverage_pages.first().is_none_or(|page| {
-            page.native_streams.settings_may_be_truncated
+            setting_truncated
                 || page.named_objects.counts.ambiguous > 0
                 || page.named_assets.counts.ambiguous > 0
         });
@@ -512,11 +538,17 @@ pub fn compare_tables(
         expected_scope: options.expected_scope.to_vec(),
         scope_drift,
         unknowns,
-        evidence_truncated: coverage_truncated || dependency_truncated,
+        evidence_truncated,
         markdown: String::new(),
     };
     report.markdown = render_markdown(&report);
     Ok(report)
+}
+
+fn named_row_truncated(row: &named_diff::Row) -> bool {
+    row.match_name_truncated
+        || row.before.as_ref().is_some_and(|slot| slot.name_truncated)
+        || row.after.as_ref().is_some_and(|slot| slot.name_truncated)
 }
 
 fn build_identity(report: &ProjectCheckReport) -> Result<BuildIdentity> {
@@ -624,8 +656,10 @@ fn compare_all_object_fields(base: &Path, candidate: &Path) -> Result<Vec<Object
         let mut changes = Vec::new();
         let mut total_changed_fields = 0;
         let mut coverage = String::new();
+        let mut incomplete = false;
         let mut truncated = false;
-        for _ in 0..MAX_REVIEW_PAGES {
+        let mut next_index = None;
+        for page_index in 0..MAX_REVIEW_PAGES {
             let comparison = field_diff::compare(
                 base,
                 candidate,
@@ -637,31 +671,44 @@ fn compare_all_object_fields(base: &Path, candidate: &Path) -> Result<Vec<Object
             )?;
             total_changed_fields = comparison.total_changed_fields;
             coverage = comparison.coverage.clone();
-            if !comparison.selected_fields_compared
-                || comparison.before.properties_truncated
-                || comparison.after.properties_truncated
-            {
+            if !comparison.selected_fields_compared {
+                incomplete = true;
+            }
+            if comparison.before.properties_truncated || comparison.after.properties_truncated {
+                incomplete = true;
                 truncated = true;
             }
             changes.extend(comparison.changes);
             match comparison.next_index {
-                Some(next) if next > start => start = next,
-                Some(_) => {
+                Some(next) if next > start => {
+                    start = next;
+                    if page_index + 1 == MAX_REVIEW_PAGES {
+                        incomplete = true;
+                        truncated = true;
+                        next_index = Some(next);
+                    }
+                }
+                Some(next) => {
+                    incomplete = true;
                     truncated = true;
+                    next_index = Some(next);
                     break;
                 }
                 None => break,
             }
         }
-        if start > 0 && total_changed_fields > changes.len() {
-            truncated = true;
-        }
         reviews.push(ObjectFieldReview {
             name: name.clone(),
-            status: if truncated { "incomplete" } else { "complete" }.into(),
+            status: if incomplete || truncated {
+                "incomplete"
+            } else {
+                "complete"
+            }
+            .into(),
+            truncated,
             total_changed_fields,
             changes,
-            next_index: truncated.then_some(start),
+            next_index,
             coverage,
         });
     }
@@ -717,9 +764,12 @@ fn dependency_key(edge: &references::UnifiedEdge) -> Result<String> {
 fn dependency_diff(
     before: &[references::UnifiedEdge],
     after: &[references::UnifiedEdge],
-    base_truncated: bool,
-    candidate_truncated: bool,
+    base_pagination_truncated: bool,
+    candidate_pagination_truncated: bool,
 ) -> Result<DependencyReview> {
+    let base_truncated = base_pagination_truncated || before.iter().any(|edge| edge.truncated);
+    let candidate_truncated =
+        candidate_pagination_truncated || after.iter().any(|edge| edge.truncated);
     let mut old = BTreeMap::<String, Vec<&references::UnifiedEdge>>::new();
     let mut new = BTreeMap::<String, Vec<&references::UnifiedEdge>>::new();
     for edge in before {
@@ -767,10 +817,10 @@ fn dependency_diff(
 
 fn render_markdown(report: &TableReviewReport) -> String {
     let mut markdown = format!(
-        "# Headless table review\n\n- Outcome: **{}** (exit {})\n- Target: `{}`\n- Base source: `{}`\n- Candidate source: `{}`\n- Base output: `{}`\n- Candidate output: `{}`\n- Runtime tested: no\n",
+        "# Headless table review\n\n- Outcome: **{}** (exit {})\n- Target: {}\n- Base source: `{}`\n- Candidate source: `{}`\n- Base output: `{}`\n- Candidate output: `{}`\n- Runtime tested: no\n",
         report.policy_outcome,
         report.exit_code,
-        markdown_cell(&report.target),
+        markdown_code(&report.target),
         report.base.source_sha256,
         report.candidate.source_sha256,
         report.base.output_sha256,
@@ -790,9 +840,9 @@ fn render_markdown(report: &TableReviewReport) -> String {
         );
         markdown.push_str(&format!(
             "| {} | {} | {} | {} | {} |\n",
-            markdown_cell(&change.field),
-            markdown_cell(&display_value(&change.before)),
-            markdown_cell(&display_value(&change.after)),
+            markdown_table_code(&change.field),
+            markdown_table_code(&display_value(&change.before)),
+            markdown_table_code(&display_value(&change.after)),
             delta,
             change.classification,
         ));
@@ -810,12 +860,12 @@ fn render_markdown(report: &TableReviewReport) -> String {
         markdown.push_str("None detected against the declared expected scope.\n");
     } else {
         for change in &report.scope_drift {
-            markdown.push_str(&format!("- `{}`\n", markdown_cell(change)));
+            markdown.push_str(&format!("- {}\n", markdown_code(change)));
         }
     }
     markdown.push_str("\n## Unknowns and limits\n\n");
     for unknown in &report.unknowns {
-        markdown.push_str(&format!("- {}\n", markdown_cell(unknown)));
+        markdown.push_str(&format!("- {}\n", markdown_code(unknown)));
     }
     markdown.push_str(
         "\nStatic review only. Table scripts are not executed. The output is not gameplay, editor, player, or cabinet certification.\n",
@@ -829,11 +879,30 @@ fn display_value(value: &Value) -> String {
         .map_or_else(|| value.to_string(), |number| format!("{number:.3}"))
 }
 
-fn markdown_cell(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace('|', "\\|")
+fn markdown_code(value: &str) -> String {
+    let value = value.replace(['\r', '\n'], " ");
+    let longest_backtick_run = value
+        .split(|character| character != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or_default();
+    let delimiter = "`".repeat(longest_backtick_run + 1);
+    let padded = value.starts_with(' ')
+        || value.ends_with(' ')
+        || value.starts_with('`')
+        || value.ends_with('`');
+    let content = if padded { format!(" {value} ") } else { value };
+    format!("{delimiter}{content}{delimiter}")
+}
+
+fn markdown_table_code(value: &str) -> String {
+    let value = value
         .replace(['\r', '\n'], " ")
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('|', "&#124;");
+    format!("<code>{value}</code>")
 }
 
 #[derive(Debug, Serialize)]
@@ -1129,10 +1198,11 @@ fn parse_profile(
         || id.len() > 64
         || !id
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        || id.starts_with('-')
     {
         return Err(CliError::Invalid(
-            "--profile-id must be 1–64 ASCII letters, digits, underscores, or hyphens".into(),
+            "--profile-id must be 1–64 lowercase letters, digits, or hyphens and cannot start with a hyphen".into(),
         ));
     }
     let platform = match required(values, "platform")? {
@@ -1344,11 +1414,9 @@ mod tests {
         assert_eq!(friction.before, serde_json::json!(f64::from(0.075_f32)));
         assert_eq!(friction.after, serde_json::json!(f64::from(0.120_f32)));
         assert!((friction.percent_change.unwrap() - 60.0).abs() < 0.00002);
-        assert!(
-            report
-                .markdown
-                .contains("| friction | 0.075 | 0.120 | +60% |")
-        );
+        assert!(report.markdown.contains(
+            "| <code>friction</code> | <code>0.075</code> | <code>0.120</code> | +60% |"
+        ));
 
         fs::write(base_dir.join("Table.vbs"), "Dim firstName\r\n")?;
         fs::write(candidate_dir.join("Table.vbs"), "Dim secondName\r\n")?;
@@ -1470,6 +1538,33 @@ mod tests {
             parse_profile(&empty_profile),
             Err(CliError::Invalid(_))
         ));
+        for id in ["BadProfile", "contains_underscore", "-leading-hyphen"] {
+            let invalid_id = BTreeMap::from([
+                ("profile-id".into(), vec![id.into()]),
+                ("player-build".into(), vec!["7328".into()]),
+                ("platform".into(), vec!["windows".into()]),
+            ]);
+            assert!(matches!(
+                parse_profile(&invalid_id),
+                Err(CliError::Invalid(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn markdown_code_spans_cannot_be_terminated_by_input() {
+        let rendered = markdown_code("`<img src=x>|unsafe\n");
+        assert!(rendered.starts_with("`` "));
+        assert!(rendered.ends_with(" ``"));
+        assert!(!rendered.contains('\n'));
+    }
+
+    #[test]
+    fn markdown_table_cells_escape_markup_and_table_delimiters() {
+        assert_eq!(
+            markdown_table_code("|<script>&"),
+            "<code>&#124;&lt;script&gt;&amp;</code>"
+        );
     }
 
     fn fixture_check(

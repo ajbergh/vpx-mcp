@@ -12,7 +12,7 @@ Start with [P1 — unified headless table review](COMMUNITY_PIPELINE_PROMPTS.md#
 
 **Current milestone:** GT-01–07 and CI-01–06 are implemented. CI-07 profile comparison and CI-08 source-linked build evidence are partially implemented. P1 adds shared MCP/CLI build orchestration, canonical receipt-v2, and local two-root review; the pinned generated compatibility rehearsal remains a separate control. Hosted caller-revision selection, independent external engine trust and reusable companion workflows remain open. The compatibility matrix separates player build/platform from saved layout. [Compatibility matrix](COMPATIBILITY_MATRIX.md) · [Compatibility evidence](COMPATIBILITY_EVIDENCE.json) · [Pipeline scope](GITHUB_PIPELINE.md#project-integrity-and-deployment)
 
-### P1 headless table review — implemented locally; hosted CI pending
+### P1 headless table review — implemented; hosted validation tracked on PR
 
 The `feature/headless-table-review` work adds schema-v2 Rust receipts with a
 distinct `vpx-mcp` producer, shared MCP/CLI assembly and project checks, and
@@ -28,7 +28,13 @@ was skipped because the pinned executable was unavailable; Windows CI installed
 the pin and passed all checks, including the headless review smoke, on
 PR #20 head `85cc4d0709660e581802667be8e679c016520103`
 ([run 50658953493](https://github.com/ajbergh/vpx-mcp/actions/runs/50658953493)).
-No release or table content was published.
+A follow-up correctness review fixed exact-page-limit truncation, separated
+unsupported field comparisons from truncated evidence, and ensures clipped
+identities and incomplete data cannot satisfy scope or completeness checks.
+It also hardens Markdown table output against untrusted markup and delimiters.
+The current hosted validation for these follow-up changes is tracked on
+[PR #20](https://github.com/ajbergh/vpx-mcp/pull/20). No release or table
+content was published.
 
 Close the outstanding Table Engineering evidence and release gates below before making a 1.0 decision. R26 remains deferred until a supported OS-level isolation boundary and resource/cleanup controls are available and verified; the current local process wrapper is not sufficient to safely execute table code.
 
