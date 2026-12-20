@@ -20,6 +20,7 @@ mod catalog_remove;
 mod change_plan;
 mod changeset;
 mod collection_edit;
+mod compatibility_finding_diff;
 mod compatibility_rules;
 mod consistency;
 mod coverage_diff;
@@ -80,6 +81,17 @@ use server::VpxServer;
 async fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     if let Some(arg) = args.next() {
+        if arg == "--compare-compatibility-findings" {
+            if args.next().is_some() {
+                eprintln!("VPX_COMPARE_INVALID_INPUT: option takes no arguments");
+                std::process::exit(2);
+            }
+            let exit_code = compatibility_finding_diff::cli();
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
         if arg == "--doctor" {
             if args.next().is_some() {
                 anyhow::bail!("--doctor takes no arguments");

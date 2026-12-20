@@ -109,6 +109,7 @@ fn is_audit_tool(name: &str) -> bool {
         || matches!(
             name,
             "vpx_find_asset_references"
+                | "vpx_compare_compatibility_findings"
                 | "vpx_compare_player_versions"
                 | "vpx_compare_screenshots"
                 | "vpx_find_missing_references"
@@ -200,6 +201,7 @@ mod tests {
 
         let combined = ToolProfiles::parse("audit, author")?;
         assert!(combined.allows("vpx_audit_table"));
+        assert!(combined.allows("vpx_compare_compatibility_findings"));
         assert!(combined.allows("vpx_compare_player_versions"));
         assert!(combined.allows("vpx_plan_script_edit"));
         assert!(combined.allows("vpx_plan_group_transform"));
