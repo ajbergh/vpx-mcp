@@ -1,5 +1,13 @@
 # Engineering roadmap
 
+## Next milestone — Community Pipeline Public Preview
+
+Start with [P1 — unified headless table review](COMMUNITY_PIPELINE_PROMPTS.md#p1). The first proof is a real example PR showing a 60% friction increase alongside compatibility findings and a verified candidate. Keep the existing pinned comparison as a control.
+
+- [Post-PR 18 gap assessment, evidence, branch dependencies and sign-off](COMMUNITY_PIPELINE.md)
+- [Copy-ready Codex prompts for each repository and PR](COMMUNITY_PIPELINE_PROMPTS.md)
+- [GT requirements and release policy](GITHUB_PIPELINE.md)
+
 ## Release plan through 1.0
 
 **Current milestone:** GT-01–07 and CI-01–06 are implemented. CI-07 profile comparison and CI-08 source-linked build evidence are partially implemented. The native producer and two-table comparison now feed CI-14. GT-15–19 rehearse pinned builds. Independently trusted publication and general companion PR selection remain open. The compatibility matrix separates player build/platform from saved layout. [Compatibility matrix](COMPATIBILITY_MATRIX.md) · [Compatibility evidence](COMPATIBILITY_EVIDENCE.json) · [Pipeline scope](GITHUB_PIPELINE.md#project-integrity-and-deployment)

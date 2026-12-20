@@ -175,6 +175,10 @@ Exit when physics, lighting and script contributions produce one tested release 
 - **Proposed operations:** vpx_project_init, vpx_project_status, vpx_project_create_working_copy, vpx_project_plan_import, vpx_project_select_changes, vpx_project_apply_import, vpx_project_verify_import and vpx_project_export_changeset. Reuse existing project, comparison, batch and merge services. Names are provisional.
 - **Review policy:** short-lived branches, protected main, specialist approval for affected domains, scoped PRs and squash merges. Rebuild the integrated revision. Keep local settings, ROMs, restricted assets and secrets outside version control. Do not run unknown table scripts in CI.
 
+## Community preview execution order
+
+Use the [post-PR 18 gap assessment and PR paths](COMMUNITY_PIPELINE.md) and [individual Codex prompts](COMMUNITY_PIPELINE_PROMPTS.md) for the next implementation cycle. Start with the P1 headless service, then P2 reusable workflow, P3 template adoption and P4/P4a live example comparison. P5/P5a deliver editor import. P6/P6a separate release preparation from approval. P7 extends the fixture and rehearses collaboration. Keep GT IDs as the acceptance contract across all three repositories.
+
 ## Suggested MCP increments
 
 1. Initialization, build provenance, stale detection and deployment evidence exist in MCP (GT-01–03, CI-01–04). Generated negative fixtures and broad test discovery cover the local GT-05–06 increment.
