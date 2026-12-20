@@ -15,6 +15,8 @@ This documentation describes the current implementation on main, including the c
 | Check exact field and format support | [Capabilities](CAPABILITIES.md) |
 | Find an MCP tool by name | [Tool reference](TOOL_REFERENCE.md) |
 | Develop, test or contribute | [Development](DEVELOPMENT.md) |
+| Review the post-PR 18 gaps and preview sequence | [Community pipeline](COMMUNITY_PIPELINE.md) |
+| Start a scoped implementation PR in Codex | [Per-PR prompts](COMMUNITY_PIPELINE_PROMPTS.md) |
 | Plan table repository automation | [GitHub pipeline](GITHUB_PIPELINE.md) |
 | Review the VPXCompat adaptation and rule design | [Compatibility engineering](COMPATIBILITY.md) |
 | Pick the next detector, fixture or integration task | [VPXCompat refactor tracker](VPXCOMPAT_REFACTOR.md) |
