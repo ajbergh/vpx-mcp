@@ -1,0 +1,81 @@
+# Community Pipeline Public Preview
+
+[Engineering roadmap](ROADMAP.md) · [GT acceptance criteria](GITHUB_PIPELINE.md) · [Codex prompts](COMMUNITY_PIPELINE_PROMPTS.md) · [Compatibility tracker](VPXCOMPAT_REFACTOR.md)
+
+**Decision, 20 December 2026.** Prioritize a real table contribution from checkout to reviewed release. Start with a one-field physics PR. A reviewer should see the exact change, inspect the evidence and download a permitted candidate built from the reviewed revision. Keep the pinned MCP rehearsal as a regression suite. Expand the scanner when this workflow exposes a concrete coverage gap.
+
+## Evidence after PR 18
+
+| Reviewed revision | Hosted evidence | Scope |
+| --- | --- | --- |
+| [MCP cbfbea1](https://github.com/ajbergh/vpx-mcp/commit/cbfbea1664b0f5d4613bc3ec517e5d96ae2786a2) | [PR 18](https://github.com/ajbergh/vpx-mcp/actions/runs/50629964228) and [main](https://github.com/ajbergh/vpx-mcp/actions/runs/50652178749) passed | Windows build, Rust tests, protocol smoke, pinned companion builds, compatibility evidence and engine artifact |
+| [Template bf646a0](https://github.com/ajbergh/vpx-table-template/tree/bf646a045bde545161563a32981365df4e122e52) | [Main passed](https://github.com/ajbergh/vpx-table-template/actions/runs/50514727760) | Python starter, generated input, VPXTool verification and local receipt |
+| [Example 37b20ec](https://github.com/ajbergh/vpx-example-table/tree/37b20ecf81736ba455fe67ad38b0dfea15c7707c) | [Main passed](https://github.com/ajbergh/vpx-example-table/actions/runs/50514729231) | Clean build of minimal extracted 1072 source and local receipt |
+
+PRs 12–18 delivered project and script identity, preservation classification, compatibility rules, player-build evidence, finding diffs, publication hardening and native analysis. The reviewed server registers 137 tools. The scanner tracks 19 version deltas plus 22 other checks, with only two explicit player-build rules. The [tracker](VPXCOMPAT_REFACTOR.md) recorded 9 implemented, 8 partial and 7 open requirements. The [matrix](COMPATIBILITY_MATRIX.md) documents generated Windows 1072 and 1080 coverage. Neither the counts nor the older packaged evidence certify this revision on a cabinet.
+
+The local review used the existing release executable and pinned VPXTool 0.40.6. Thirteen Python tests, the project smoke test and the compatibility rehearsal passed. No independent Rust rebuild or player execution was part of the review. The two pinned revisions in [the rehearsal](../tests/compatibility_pipeline.py) differ only in ROADMAP.md. The overlay and dynamic scenarios inject synthetic sidecars.
+
+| Local scenario | New | Existing | Resolved | Unassessed | Checks with coverage gaps |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Clean | 0 | 4 | 0 | 0 | 2/41 |
+| Overlay | 1 | 5 | 1 | 0 | 2/41 |
+| Dynamic | 0 | 4 | 1 | 1 | 4/41 |
+
+### First acceptance test
+
+In an isolated clone of the example at 37b20ec, change only `src/table/gamedata.json` friction from **0.075 to 0.120 (+60%)**. Build both revisions independently with the same trusted tools. The local review supplied this temporary revision pair to the rehearsal in memory. Both receipts verified. Coverage showed one changed native stream and the clean compatibility comparison still had zero new findings. A separate `vpx_compare_native` call returned the actual friction values.
+
+A zero regression count can coexist with a significant intentional physics change. Surface both. Require a Markdown property row, raw values and units where known in JSON, a physics scope classification and targeted manual checks for ball travel, stalls and flipper response. Round for display only. Handle a zero baseline without division. A docs-only control must never invent a physics change based on differing binary hashes.
+
+## Gap assessment
+
+| Gap | Current limit | Evidence needed to close |
+| --- | --- | --- |
+| Revision selection | Fixed, reviewed example pair | Use exact event base and head, identify any tested merge revision separately, refuse substituted or missing revisions and repeat after integration. |
+| Companion adoption | Both table workflows use their own Python build instead of the new MCP analysis. | Both consume one pinned workflow and report the verified engine, VPXTool, rules and target identities. |
+| Review detail | The current summary omits decoded changes. Selected fields, dependency comparisons, pagination and off-scope review remain incomplete. | One report separates change inventory, compatibility deltas, unknowns, partial coverage and review policy. |
+| Test distribution | MCP CI uploads engine and compatibility evidence. A table tester has no approved candidate package. | Short-lived, checksum-bound candidate with explicit distribution permission and manual test instructions. |
+| Reference project | Minimal blank 1072 fixture supports structural checks only. | Retain it, add generated 1080 coverage and grow a separate original playable fixture with meaningful contributions. |
+| Editor workflow | Save review is a preview. Selective import and independent replay remain open. | A traditional editor author can retain lighting edits, exclude physics drift and verify a rebuilt copy without hand-editing JSON. |
+| Receipt interoperability | Python and Rust both label different contracts v1. | Distinguish legacy producers. Define a canonical schema, migration policy and shared vectors. Reject wrong-producer and unrecognized evidence. |
+| Release governance | Existing release automation packages the engine. | Rebuild an approved merged table revision, bind permissions and playtests to the digest, verify package and rehearse rollback. |
+
+## Delivery order and pull request paths
+
+Use these stable IDs in PR titles. GitHub assigns numbers independently in each repository. The original proposed MCP #19–22 map to P1, P2, P5 and P6. This documentation PR may occupy the next number. Use separate PRs for each repository.
+
+| Order | Repository and suggested branch | Scope and exit condition | Depends on |
+| --- | --- | --- | --- |
+| [P1](COMMUNITY_PIPELINE_PROMPTS.md#p1) | vpx-mcp · `feature/headless-table-review` | GT-02–03, GT-15, GT-18–19, CI-14. One Rust service and headless command produce verified builds, canonical evidence and the friction report. | Current main |
+| [P2](COMMUNITY_PIPELINE_PROMPTS.md#p2) | vpx-mcp · `feature/reusable-table-ci` | GT-16–20. Reusable read-only workflow, trusted tool pins, event revisions, guarded candidate upload. | P1 and verified engine build |
+| [P3](COMMUNITY_PIPELINE_PROMPTS.md#p3) | vpx-table-template · `feature/community-starter` | GT-08–13. Thin wrappers, GitHub Desktop and agent guidance, LFS and permissions policy, pinned workflow. | P2 immutable revision |
+| [P4](COMMUNITY_PIPELINE_PROMPTS.md#p4) | vpx-example-table · `feature/reference-pipeline` | GT-14, GT-17–20, CI-23. Adopt the template, keep 1072 and add an isolated 1080 fixture. | P3 |
+| [P4a](COMMUNITY_PIPELINE_PROMPTS.md#p4a) | vpx-example-table · `demo/friction-review` | First real one-field PR. Capture the hosted comparison and authorized test package. | P4 merged |
+| [P5](COMMUNITY_PIPELINE_PROMPTS.md#p5) | vpx-mcp · `feature/reviewed-editor-import` | GT-22–27. Fingerprinted working copy, staged selection and verified replay. | P1, exercise against P4 |
+| [P5a](COMMUNITY_PIPELINE_PROMPTS.md#p5a) | vpx-table-template · `feature/editor-workflow` | GT-09–12, GT-22–27. Expose setup, edit, import and validate commands with human review. | P5 verified engine |
+| [P6](COMMUNITY_PIPELINE_PROMPTS.md#p6) | vpx-mcp · `feature/table-release-workflow` | GT-20–21, GT-33. Separate reviewed release workflow with dry-run defaults and digest-bound approval. | P2, P4a |
+| [P6a](COMMUNITY_PIPELINE_PROMPTS.md#p6a) | vpx-table-template · `feature/table-release-policy` | Opt-in release caller and maintainer guidance. | P6 immutable revision |
+| [P7](COMMUNITY_PIPELINE_PROMPTS.md#p7) | vpx-example-table · `feature/engineering-lab` | GT-14, GT-28–34, CI-23. Original playable fixture, specialist PRs and release rehearsal. | P4, P5a and P6a for full rehearsal |
+
+P5 and P6 can proceed independently once their prerequisites land. The first useful checkpoint is P4a. Avoid expanding library indexing, VPS matching, archive scanning or automatic remediation ahead of a working review loop. R26 remains deferred. A manual launch on an authorized tester’s machine is separate from CI.
+
+## Shared contracts
+
+- **One engine.** Reuse Rust services from MCP and CLI. Keep repository wrappers small. Proposed `vpx-mcp table-review` accepts clean base and candidate roots, explicit profile and output paths. Support standalone build/check. Record stable exit behavior for success, policy failure, incomplete mandatory evidence and execution errors.
+- **Evidence.** Reuse current contracts where compatible. Proposed schema files under `schemas/` cover project-manifest-v1, build-receipt-v2, deployment-receipt-v1, table-review-v1, compatibility-report-v1 and release-manifest-v1. Specify path ordering, file bytes, empty directories, tool identities and test vectors. Never silently reinterpret legacy receipts. A sidecar change can invalidate deployment evidence independently of the binary.
+- **Trust.** Pin workflow and actions to reviewed full SHAs. Source engine and tool digests from trusted configuration independent of PR content. Verify before use. Treat both trees as data. Never execute contributor scripts, actions, hooks or table code. Use isolated ephemeral runners, read-only permissions, no persisted credentials or secrets and bounded output. Protect required checks from caller edits. Sanitize Markdown, paths and untrusted names.
+- **Review.** Compare exact table settings, named objects, assets, script origins and dependencies. Show intended scope, incidental changes, unsupported records, truncation and runtime unknowns. Report new, existing, resolved and unassessed findings under matching rules. Lost coverage cannot resolve a finding. Begin advisory for heuristics. Fail required integrity checks on invalid or stale evidence.
+- **Distribution.** Default to sanitized reports. For authorized material include a candidate VPX, review.md, review.json, compatibility.json, provenance.json, deployment.json, PLAYTEST.md and SHA256SUMS.txt. Limit retention. No raw private scripts, personal paths, ROMs or unauthorized assets. Approval must originate outside PR-controlled files. Recheck the exact merged artifact before release. If its digest changes, require fresh testing or explicit reviewed equivalence.
+
+## Preview sign-off
+
+- [ ] Create a table repo from the starter and run one setup command in a clean Windows checkout.
+- [ ] Build a working copy, edit it in VPX Editor and import only reviewed changes.
+- [ ] Open a real table PR. Record its URL, base, head, tested merge revision if any, trusted workflow and tool digests.
+- [ ] Show independently verified builds, exact friction delta, compatibility changes, coverage gaps and negative controls.
+- [ ] Download the allowed candidate as a second tester, verify checksums and record build, deployment profile, player version, observations and unresolved limitations.
+- [ ] Rehearse independent physics, lighting and scripting contributions, a conflicting edit, a broken reference and an asset optimization. Revalidate the combined revision.
+- [ ] Rehearse approved release packaging, manifest validation and rollback without publishing. Require separate authorization for production publication.
+
+Update this checklist with links to reviewed evidence. Keep [the existing 1.0 gates](TABLE_ENGINEERING.md) independent of preview sign-off.
