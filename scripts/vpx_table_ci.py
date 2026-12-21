@@ -228,6 +228,17 @@ def verify_checkout(checkout: Path, expected_sha: str, project_path: str) -> Pat
     if posix.is_absolute() or any(part in {"..", ".git"} for part in posix.parts):
         raise ValidationError("project path escapes the clean checkout or targets Git metadata")
     root = checkout.resolve(strict=True)
+    lexical = root
+    for part in posix.parts:
+        lexical = lexical / part
+        try:
+            lexical.lstat()
+        except OSError as error:
+            raise ValidationError("project path is missing or escapes the clean checkout") from error
+        if lexical.is_symlink() or (
+            hasattr(lexical, "is_junction") and lexical.is_junction()
+        ):
+            raise ValidationError("project path cannot traverse a link")
     try:
         project = (root / Path(*posix.parts)).resolve(strict=True)
         project.relative_to(root)
@@ -235,6 +246,21 @@ def verify_checkout(checkout: Path, expected_sha: str, project_path: str) -> Pat
         raise ValidationError("project path is missing or escapes the clean checkout") from error
     if not project.is_dir():
         raise ValidationError("project path must identify a directory")
+    if (project / ".git").exists():
+        raise ValidationError("nested or unrelated Git metadata is not allowed")
+    current = project
+    while current != root:
+        if (current / ".git").exists():
+            raise ValidationError("nested or unrelated Git metadata is not allowed")
+        if current.is_symlink() or (hasattr(current, "is_junction") and current.is_junction()):
+            raise ValidationError("project path cannot traverse a link")
+        current = current.parent
+    try:
+        relative_project = project.relative_to(root)
+    except ValueError as error:
+        raise ValidationError("project path escapes the clean checkout") from error
+    if any(part in {"", "..", ".git"} for part in relative_project.parts):
+        raise ValidationError("project path must be normalized and relative")
     try:
         status = subprocess.check_output(
             ["git", "-C", str(checkout), "status", "--porcelain", "--untracked-files=all"],
@@ -248,6 +274,134 @@ def verify_checkout(checkout: Path, expected_sha: str, project_path: str) -> Pat
     if status.strip():
         raise ValidationError("source checkout is not clean before review")
     return project
+
+
+def discover_projects(checkout: Path, max_depth: int = 8, limit: int = 1000) -> dict[str, Path]:
+    """Discover project roots without following links, with a bounded workspace contract."""
+    if not 1 <= max_depth <= 8 or not 1 <= limit <= 1000:
+        raise ValidationError("workspace discovery bounds must be depth 1-8 and limit 1-1000")
+    root = checkout.resolve(strict=True)
+    projects: dict[str, Path] = {}
+    entries = 0
+    for current, directories, files in os.walk(root, topdown=True, followlinks=False):
+        current_path = Path(current)
+        depth = len(current_path.relative_to(root).parts)
+        directories[:] = [
+            name for name in directories
+            if name != ".git"
+            and not (current_path / name).is_symlink()
+            and not (hasattr(current_path / name, "is_junction") and (current_path / name).is_junction())
+        ]
+        if depth >= max_depth and directories:
+            raise ValidationError("workspace discovery exceeded the configured depth bound")
+        if depth >= max_depth:
+            directories[:] = []
+        entries += 1
+        if entries > 10000:
+            raise ValidationError("workspace discovery exceeded the bounded entry limit")
+        manifest = current_path / "vpx-project.toml"
+        if "vpx-project.toml" in files:
+            try:
+                if manifest.is_symlink() or not manifest.is_file():
+                    continue
+                manifest.resolve(strict=True).relative_to(root)
+            except (OSError, ValueError):
+                continue
+            relative = current_path.relative_to(root).as_posix()
+            relative = "." if relative == "" or relative == "." else relative
+            projects[relative] = current_path
+            if len(projects) > limit:
+                raise ValidationError("workspace discovery exceeded the configured project limit")
+    return dict(sorted(projects.items()))
+
+
+def _tree_paths(checkout: Path) -> dict[str, str]:
+    root = checkout.resolve(strict=True)
+    paths: dict[str, str] = {}
+    for current, directories, files in os.walk(root, topdown=True, followlinks=False):
+        current_path = Path(current)
+        directories[:] = [
+            name for name in directories
+            if name != ".git"
+            and not (current_path / name).is_symlink()
+            and not (hasattr(current_path / name, "is_junction") and (current_path / name).is_junction())
+        ]
+        for name in files:
+            path = current_path / name
+            if path.is_symlink():
+                continue
+            relative = path.relative_to(root).as_posix()
+            if path.is_file():
+                paths[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+            else:
+                paths[relative] = "non-file"
+    return paths
+
+
+def select_affected_projects(
+    base_checkout: Path,
+    head_checkout: Path,
+    base_sha: str,
+    head_sha: str,
+    explicit_project: str | None = None,
+) -> list[str]:
+    """Select projects by both trees; unknown/shared locations select every project."""
+    base_sha = _sha(base_sha, "base SHA")
+    head_sha = _sha(head_sha, "head SHA")
+    for checkout, expected in ((base_checkout, base_sha), (head_checkout, head_sha)):
+        try:
+            actual = subprocess.check_output(
+                ["git", "-C", str(checkout), "rev-parse", "--verify", "HEAD"],
+                stdin=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                timeout=30,
+                text=True,
+            ).strip()
+        except (OSError, subprocess.SubprocessError) as error:
+            raise ValidationError(f"unable to verify workspace revision: {error}") from error
+        if actual != expected:
+            raise ValidationError("workspace revision does not match the trusted base/head SHA")
+    base_projects = discover_projects(base_checkout)
+    head_projects = discover_projects(head_checkout)
+    union = dict(base_projects)
+    union.update(head_projects)
+    if explicit_project is not None:
+        normalized = PurePosixPath(explicit_project)
+        explicit = "." if explicit_project in {"", "."} else normalized.as_posix()
+        if explicit not in union:
+            raise ValidationError("affected project is missing from one or both workspace trees")
+        if explicit not in base_projects or explicit not in head_projects:
+            raise ValidationError("project was added or deleted; missing project is a conservative failure")
+        return [explicit]
+
+    base_paths = _tree_paths(base_checkout)
+    head_paths = _tree_paths(head_checkout)
+    changed = sorted(set(base_paths) | set(head_paths))
+    changed = [path for path in changed if base_paths.get(path) != head_paths.get(path)]
+    if not changed:
+        return sorted(union)
+
+    selected: set[str] = set()
+    project_roots = sorted(
+        (root for root in union if root != "."),
+        key=lambda root: (len(PurePosixPath(root).parts), root),
+        reverse=True,
+    )
+    for path in changed:
+        owners = [
+            root for root in project_roots
+            if path == root or path.startswith(root + "/")
+        ]
+        if owners:
+            if len(owners) > 1:
+                raise ValidationError(
+                    f"ambiguous project ownership for changed path: {path}"
+                )
+            selected.add(owners[0])
+        else:
+            # Root/shared/docs/assets and unknown paths affect every existing project.
+            selected.update(union)
+    return sorted(selected)
 
 
 def verify_workflow_revision(checkout: Path, expected_sha: str) -> None:
@@ -357,6 +511,17 @@ def _report_build(build: object, expected_revision: str, pins: dict, engine_sha2
     revision = build.get("revision")
     if revision != expected_revision:
         raise ValidationError("build receipt revision does not match the selected source")
+    repository_sha = build.get("repository_sha")
+    if repository_sha is not None and repository_sha != expected_revision:
+        raise ValidationError("build receipt repository SHA does not match the selected source")
+    project_path = build.get("project_path")
+    if project_path is None:
+        project_path = ""
+    if not isinstance(project_path, str) or "\\" in project_path:
+        raise ValidationError("build receipt project path is not normalized")
+    normalized = PurePosixPath(project_path)
+    if normalized.is_absolute() or any(part in {"", ".", "..", ".git"} for part in normalized.parts):
+        raise ValidationError("build receipt project path escapes or targets Git metadata")
     hashes = {}
     for key in ("manifest_sha256", "source_sha256", "output_sha256", "receipt_sha256"):
         hashes[key] = _sha(build.get(key), key, SHA256_RE)
@@ -369,6 +534,8 @@ def _report_build(build: object, expected_revision: str, pins: dict, engine_sha2
     _sha(build.get("embedded_script_sha256"), "embedded script digest", SHA256_RE)
     return {
         "revision": expected_revision,
+        "repository_sha": repository_sha,
+        "project_path": project_path,
         **hashes,
         "engine_sha256": build["engine_sha256"],
         "vpxtool_sha256": build["vpxtool_sha256"],
@@ -857,6 +1024,34 @@ def _review_scope(value: str) -> list[str]:
     return tokens
 
 
+def aggregate_project_reports(
+    raw_reports: list[dict],
+    revisions: Revisions,
+    pins: dict,
+    target: str,
+    profile: dict,
+    review_policy: str,
+    engine_sha256: str,
+) -> dict:
+    if not raw_reports:
+        raise ValidationError("at least one affected project is required")
+    sanitized = [
+        sanitize_report(raw, revisions, pins, target, profile, review_policy, engine_sha256)
+        for raw in raw_reports
+    ]
+    rank = {"review_ready": 0, "review_required": 1, "scope_drift": 2, "incomplete_evidence": 3}
+    outcome = max(
+        (report["policy"]["outcome"] for report in sanitized),
+        key=lambda value: rank[value],
+    )
+    report = dict(sanitized[0])
+    report["policy"]["outcome"] = outcome
+    report["policy"]["exit_code"] = EXIT_CODES[outcome]
+    report["projects"] = sanitized
+    report["project_count"] = len(sanitized)
+    return report
+
+
 def _candidate_output(project: Path, expected_sha256: str) -> Path:
     manifest_path = project / "vpx-project.toml"
     try:
@@ -925,11 +1120,19 @@ def command_review() -> None:
         raise ValidationError("report destination already exists")
 
     resolutions = json.loads(Path(os.environ["REVISIONS_JSON"]).read_text(encoding="utf-8"))
+    base_checkout = Path(os.environ["BASE_CHECKOUT"])
+    head_checkout = Path(os.environ["HEAD_CHECKOUT"])
     base_root = verify_checkout(
-        Path(os.environ["BASE_CHECKOUT"]), resolutions["base_sha"], os.environ["PROJECT_PATH"]
+        base_checkout, resolutions["base_sha"], os.environ["PROJECT_PATH"]
     )
     head_root = verify_checkout(
-        Path(os.environ["HEAD_CHECKOUT"]), resolutions["head_sha"], os.environ["PROJECT_PATH"]
+        head_checkout, resolutions["head_sha"], os.environ["PROJECT_PATH"]
+    )
+    affected = select_affected_projects(
+        base_checkout,
+        head_checkout,
+        resolutions["base_sha"],
+        resolutions["head_sha"],
     )
     pins = load_pins(Path(os.environ["TRUSTED_WORKFLOW_ROOT"]) / "scripts" / "vpx-table-ci-pins.json")
     engine_sha256 = verify_tools(
@@ -963,46 +1166,74 @@ def command_review() -> None:
     )
 
     with tempfile.TemporaryDirectory(prefix="vpx-table-review-") as temp:
-        raw_json = Path(temp) / "raw-review.json"
-        raw_markdown = Path(temp) / "raw-review.md"
         binary = Path(os.environ["ENGINE_BINARY"])
-        command = [
-            str(binary), "--table-review", "compare",
-            "--base", str(base_root), "--candidate", str(head_root),
-            "--vpxtool", os.environ["VPXTOOL_PATH"],
-            "--target", target,
-            "--profile-id", profile["id"],
-            "--player-build", str(profile["player_build"]),
-            "--platform", profile["platform"],
-            "--json", str(raw_json), "--markdown", str(raw_markdown),
-        ]
-        for scope in scopes:
-            command.extend(["--scope", scope])
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            stdin=subprocess.DEVNULL,
-            timeout=900,
-            check=False,
-        )
-        if result.returncode not in EXIT_CODES.values():
-            detail = result.stderr.decode("utf-8", errors="replace")[-2000:]
-            raise ValidationError(
-                f"P1 table review failed with exit {result.returncode}: {detail.strip()}"
+        raw_reports = []
+        project_markdowns = []
+        for index, project_path in enumerate(affected):
+            base_project = base_checkout if project_path == "." else verify_checkout(
+                base_checkout, resolutions["base_sha"], project_path
             )
-        if not raw_json.is_file() or not raw_markdown.is_file():
-            raise ValidationError("P1 table review did not produce both report files")
-        try:
-            raw = json.loads(raw_json.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as error:
-            raise ValidationError(f"P1 review JSON is missing or malformed: {error}") from error
-        if not isinstance(raw, dict) or raw.get("exit_code") != result.returncode:
-            raise ValidationError("P1 process exit code differs from its report")
-        report = sanitize_report(
-            raw, revisions, pins, target, profile, review_policy, engine_sha256
+            head_project = head_checkout if project_path == "." else verify_checkout(
+                head_checkout, resolutions["head_sha"], project_path
+            )
+            project_dir = Path(temp) / f"project-{index}"
+            project_dir.mkdir()
+            raw_json = project_dir / "raw-review.json"
+            raw_markdown = project_dir / "raw-review.md"
+            command = [
+                str(binary), "--table-review", "compare",
+                "--base", str(base_project), "--candidate", str(head_project),
+                "--base-checkout", str(base_checkout),
+                "--base-revision", resolutions["base_sha"],
+                "--candidate-checkout", str(head_checkout),
+                "--candidate-revision", resolutions["head_sha"],
+                "--vpxtool", os.environ["VPXTOOL_PATH"],
+                "--target", target,
+                "--profile-id", profile["id"],
+                "--player-build", str(profile["player_build"]),
+                "--platform", profile["platform"],
+                "--json", str(raw_json), "--markdown", str(raw_markdown),
+            ]
+            for scope in scopes:
+                command.extend(["--scope", scope])
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                timeout=900,
+                check=False,
+            )
+            if result.returncode not in EXIT_CODES.values():
+                detail = result.stderr.decode("utf-8", errors="replace")[-2000:]
+                raise ValidationError(
+                    f"P1 table review failed for {project_path} with exit {result.returncode}: {detail.strip()}"
+                )
+            if not raw_json.is_file() or not raw_markdown.is_file():
+                raise ValidationError(
+                    f"P1 table review did not produce both report files for {project_path}"
+                )
+            try:
+                raw = json.loads(raw_json.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as error:
+                raise ValidationError(
+                    f"P1 review JSON is missing or malformed for {project_path}: {error}"
+                ) from error
+            if not isinstance(raw, dict) or raw.get("exit_code") != result.returncode:
+                raise ValidationError(
+                    f"P1 process exit code differs from its report for {project_path}"
+                )
+            raw_reports.append(raw)
+            project_markdowns.append(
+                f"## Project `{project_path}`\n\n"
+                + raw_markdown.read_text(encoding="utf-8")
+            )
+
+        report = aggregate_project_reports(
+            raw_reports, revisions, pins, target, profile, review_policy, engine_sha256
         )
         report["trust"]["workflow_sha"] = os.environ["REUSABLE_WORKFLOW_SHA"]
         markdown = render_summary(report)
+        markdown += "\n\n" + "\n\n".join(project_markdowns)
         _write_json(json_output, report)
         markdown_output.parent.mkdir(parents=True, exist_ok=True)
         markdown_output.write_text(markdown, encoding="utf-8")

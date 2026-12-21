@@ -53,12 +53,17 @@ pub async fn assemble_project(
     let staged_for_copy = staged_source.clone();
     let source = layout.source_directory.clone();
     let root = layout.root.clone();
-    let (source_summary, git_revision) = tokio::task::spawn_blocking(move || {
-        let git_revision = project_provenance::git_revision(&root);
-        let source_summary = project::stage_source(&source, &staged_for_copy)?;
-        Ok::<_, anyhow::Error>((source_summary, git_revision))
-    })
-    .await??;
+    let (source_summary, git_revision, repository_sha, project_path) =
+        tokio::task::spawn_blocking(move || {
+            let (repository_sha, project_path) = match project_provenance::project_identity(&root) {
+                Ok((revision, path)) => (Some(revision), path),
+                Err(_) => (None, String::new()),
+            };
+            let git_revision = repository_sha.clone();
+            let source_summary = project::stage_source(&source, &staged_for_copy)?;
+            Ok::<_, anyhow::Error>((source_summary, git_revision, repository_sha, project_path))
+        })
+        .await??;
     let assembled = backend
         .run(
             Operation::Assemble,
@@ -78,6 +83,7 @@ pub async fn assemble_project(
     let staged_source_path = staged_source.clone();
     let output_path_owned = output_path.clone();
     let target_owned = target.to_owned();
+    let project_path_for_evidence = project_path.clone();
     let (format, output) = tokio::task::spawn_blocking(move || {
         let verification =
             StructuralVerification::verify(&candidate_path, &verification.stdout, &output)?;
@@ -91,6 +97,8 @@ pub async fn assemble_project(
             project_version: manifest.project.version,
             vpx_target: target_owned,
             git_revision,
+            repository_sha,
+            project_path: project_path_for_evidence,
             manifest_sha256,
             source: source_summary,
             embedded_script_sha256: script.sha256,
@@ -181,6 +189,8 @@ pub struct TargetProfile {
 pub struct BuildIdentity {
     pub project: String,
     pub revision: Option<String>,
+    pub repository_sha: Option<String>,
+    pub project_path: String,
     pub target: String,
     pub manifest_sha256: String,
     pub source_sha256: String,
@@ -571,6 +581,8 @@ fn build_identity(report: &ProjectCheckReport) -> Result<BuildIdentity> {
     Ok(BuildIdentity {
         project: evidence.project_name.clone(),
         revision: evidence.git_revision.clone(),
+        repository_sha: evidence.repository_sha.clone(),
+        project_path: evidence.project_path.clone(),
         target: evidence.vpx_target.clone(),
         manifest_sha256: evidence.manifest_sha256.clone(),
         source_sha256: evidence.source.sha256.clone(),
@@ -972,8 +984,34 @@ async fn run_cli(args: Vec<std::ffi::OsString>) -> std::result::Result<u8, CliEr
     match command.as_str() {
         "build" | "check" => {
             let root = required_path(&values, "project")?;
+            if values.contains_key("checkout") != values.contains_key("revision") {
+                return Err(CliError::Invalid(
+                    "--checkout and --revision must be supplied together".into(),
+                ));
+            }
+            if let (Some(checkout), Some(revision)) =
+                (values.get("checkout"), values.get("revision"))
+            {
+                let checkout = PathBuf::from(&checkout[0]);
+                project_provenance::git_revision_for_checkout(&checkout, &root, &revision[0])
+                    .map_err(CliError::Execution)?;
+            }
             let (projects, project_path) =
                 ProjectWorkspace::from_project_root(&root).map_err(CliError::Execution)?;
+            if !values.contains_key("checkout") {
+                let layout = projects
+                    .layout(&project_path)
+                    .map_err(CliError::Execution)?;
+                if let Ok((_revision, relative_path)) =
+                    project_provenance::project_identity(&layout.root)
+                {
+                    if !relative_path.is_empty() {
+                        return Err(CliError::Invalid(
+                            "nested projects require --checkout and --revision".into(),
+                        ));
+                    }
+                }
+            }
             let artifact = if command == "build" {
                 Some(
                     assemble_project(
@@ -1016,6 +1054,37 @@ async fn run_cli(args: Vec<std::ffi::OsString>) -> std::result::Result<u8, CliEr
         "compare" => {
             let base_root = required_path(&values, "base")?;
             let candidate_root = required_path(&values, "candidate")?;
+            for (checkout_key, revision_key, project_root) in [
+                ("base-checkout", "base-revision", &base_root),
+                ("candidate-checkout", "candidate-revision", &candidate_root),
+            ] {
+                if values.contains_key(checkout_key) != values.contains_key(revision_key) {
+                    return Err(CliError::Invalid(format!(
+                        "--{checkout_key} and --{revision_key} must be supplied together"
+                    )));
+                }
+                if let (Some(checkout), Some(revision)) =
+                    (values.get(checkout_key), values.get(revision_key))
+                {
+                    project_provenance::git_revision_for_checkout(
+                        &PathBuf::from(&checkout[0]),
+                        project_root,
+                        &revision[0],
+                    )
+                    .map_err(CliError::Execution)?;
+                }
+                if !values.contains_key(checkout_key) {
+                    if let Ok((_, relative_path)) =
+                        project_provenance::project_identity(project_root)
+                    {
+                        if !relative_path.is_empty() {
+                            return Err(CliError::Invalid(format!(
+                                "nested projects require --{checkout_key} and --{revision_key}"
+                            )));
+                        }
+                    }
+                }
+            }
             let (base_workspace, base_path) =
                 ProjectWorkspace::from_project_root(&base_root).map_err(CliError::Execution)?;
             let (candidate_workspace, candidate_path) =
@@ -1144,10 +1213,16 @@ fn parse_args(
         values.entry(key.into()).or_default().push(value);
     }
     let allowed: &[&str] = match command.as_str() {
-        "build" | "check" => &["project", "vpxtool", "target", "json", "markdown"],
+        "build" | "check" => &[
+            "project", "checkout", "revision", "vpxtool", "target", "json", "markdown",
+        ],
         "compare" => &[
             "base",
             "candidate",
+            "base-checkout",
+            "base-revision",
+            "candidate-checkout",
+            "candidate-revision",
             "vpxtool",
             "target",
             "profile-id",
@@ -1592,6 +1667,8 @@ mod tests {
             project_version: "1".into(),
             vpx_target: "10.9".into(),
             git_revision: None,
+            repository_sha: None,
+            project_path: name.into(),
             manifest_sha256: "a".repeat(64),
             source: source.clone(),
             embedded_script_sha256: change_plan::sha(&crate::script_sources::embedded_code(table)?),

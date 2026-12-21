@@ -832,6 +832,8 @@ def command_build_and_package() -> None:
             [
                 str(engine_binary), "--table-review", "build",
                 "--project", str(project_root),
+                "--checkout", str(checkout),
+                "--revision", ctx["commit_sha"],
                 "--vpxtool", str(vpxtool),
                 "--target", target,
                 "--json", str(build_json),
