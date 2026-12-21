@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "bundle_id": "rc-phase3-engineering",
+  "bundle_version": "1",
+  "engine": {
+    "repository": "ajbergh/vpx-mcp",
+    "revision": "a1e36d9a12bc4d2f1444ef88740daeef891dc1e4",
+    "cargo_lock_sha256": "125a9052ec1409ad02848ca555fe9235618ab9ee3a476e84811a14d3137b4b79",
+    "rust_toolchain": "1.100.1"
+  },
+  "validation_workflow": {
+    "repository": "ajbergh/vpx-mcp",
+    "revision": "a1e36d9a12bc4d2f1444ef88740daeef891dc1e4",
+    "path": ".github/workflows/vpx-table-ci.yml"
+  },
+  "release_workflow": {
+    "repository": "ajbergh/vpx-mcp",
+    "revision": "a1e36d9a12bc4d2f1444ef88740daeef891dc1e4",
+    "path": ".github/workflows/vpx-table-release.yml"
+  },
+  "catalog_sha256": "bbd74b87053a297984c95e9b4432ed5c78368d96ec14d7d6ba34cf45d1f4d303",
+  "schemas": {
+    "build_receipt": "schemas/build-receipt-v2.schema.json",
+    "table_review": "schemas/table-review-v1.schema.json",
+    "table_release": "schemas/table-release-v1.schema.json"
+  },
+  "vpxtool": {
+    "version": "0.40.6",
+    "revision": "9718210dfa1af799f3f9a1e633b13fa99775f32d",
+    "windows_x64_executable_sha256": "3ea7abe28f0e67063387ff19efe4fe6ad7fce20b0fd437ee4fdb9e3b9642e6d2",
+    "windows_x64_archive_sha256": "558a7ac4148199efe7fa5bed7b0eb25e616dc6b7b7d4a578c61b6873b89395e9"
+  },
+  "previous": {
+    "bundle_id": "pre-phase3-p1-p6",
+    "engine_revision": "e0ff076e54c899fc4c819fd2a02f6cd3fdf1a3f3",
+    "validation_workflow_revision": "0a12ab0352c8eb27b233997a117214da40af8977",
+    "release_workflow_revision": "46f58f8008ff0e11357298bd49fc5c140fe26cfe"
+  }
+}
