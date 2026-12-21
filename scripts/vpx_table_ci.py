@@ -644,6 +644,22 @@ def sanitize_report(
     candidate = _report_build(raw.get("candidate"), revisions.head_sha, pins, engine_sha256)
     if base.get("target") != target or candidate.get("target") != target:
         raise ValidationError("build receipt target differs from the requested target")
+    context = raw.get("context")
+    if context is None:
+        context = {
+            "id": "source",
+            "package_profile_complete": False,
+            "candidate_authorized": False,
+        }
+    if not isinstance(context, dict):
+        raise ValidationError("review context is malformed")
+    context_id = context.get("id")
+    if context_id not in {"source", "build", "deployment", "release"}:
+        raise ValidationError("review context is unsupported")
+    if not isinstance(context.get("package_profile_complete"), bool):
+        raise ValidationError("package profile completeness is malformed")
+    if not isinstance(context.get("candidate_authorized"), bool):
+        raise ValidationError("candidate authorization flag is malformed")
 
     compatibility = raw.get("compatibility")
     counts = compatibility.get("counts") if isinstance(compatibility, dict) else None
@@ -754,6 +770,11 @@ def sanitize_report(
         },
         "target": target,
         "profile": expected_profile,
+        "context": {
+            "id": context_id,
+            "package_profile_complete": context["package_profile_complete"],
+            "candidate_authorized": context["candidate_authorized"],
+        },
         "policy": {
             "requested": review_policy,
             "outcome": outcome,
@@ -861,10 +882,22 @@ def validate_output_path(
     return destination
 
 
-def should_publish_candidate(policy: str, is_fork: bool, outcome: str) -> bool:
+def should_publish_candidate(
+    policy: str,
+    is_fork: bool,
+    outcome: str,
+    context: str = "source",
+    package_profile_complete: bool = False,
+) -> bool:
     if policy not in {"deny", "allow"}:
         raise ValidationError("candidate publication policy must be deny or allow")
-    return policy == "allow" and not is_fork and outcome == "review_ready"
+    return (
+        policy == "allow"
+        and not is_fork
+        and outcome == "review_ready"
+        and context in {"deployment", "release"}
+        and package_profile_complete
+    )
 
 
 def _write_json(path: Path, value: object) -> None:
@@ -1196,6 +1229,18 @@ def command_review() -> None:
             ]
             for scope in scopes:
                 command.extend(["--scope", scope])
+            command.extend([
+                "--context",
+                os.environ.get("INPUT_REVIEW_CONTEXT", "source"),
+            ])
+            if os.environ.get("INPUT_APPLICATION_ROOT_DECLARED", "false").lower() == "true":
+                command.extend(["--application-root", "declared"])
+            if os.environ.get("INPUT_PREFERENCES_ROOT_DECLARED", "false").lower() == "true":
+                command.extend(["--preferences-root", "declared"])
+            if os.environ.get("INPUT_RELEASE_MANIFEST_DECLARED", "false").lower() == "true":
+                command.extend(["--release-manifest", "declared"])
+            if os.environ.get("INPUT_MAINTAINER_APPROVAL_DECLARED", "false").lower() == "true":
+                command.extend(["--release-approved", "declared"])
             result = subprocess.run(
                 command,
                 capture_output=True,
@@ -1246,6 +1291,8 @@ def command_review() -> None:
             os.environ.get("CANDIDATE_ARTIFACT_POLICY", "deny"),
             revisions.is_fork,
             report["policy"]["outcome"],
+            report["context"]["id"],
+            report["context"]["package_profile_complete"],
         )
         package_path = ""
         if candidate_allowed:

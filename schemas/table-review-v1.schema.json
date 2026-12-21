@@ -87,6 +87,9 @@
     "evidence_truncated": {
       "type": "boolean"
     },
+    "context": {
+      "$ref": "#/$defs/ReviewContext"
+    },
     "markdown": {
       "type": "string"
     }
@@ -109,6 +112,7 @@
     "scope_drift",
     "unknowns",
     "evidence_truncated",
+    "context",
     "markdown"
   ],
   "$defs": {
@@ -143,6 +147,31 @@
         "linux",
         "macos"
       ]
+    },
+    "ReviewContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "id", "mandatory_evidence", "external_inputs", "package_profile_complete", "candidate_authorized"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "id": { "enum": ["source", "build", "deployment", "release"] },
+        "mandatory_evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "status", "detail"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "status": { "enum": ["observed", "missing"] },
+              "detail": { "type": "string" }
+            }
+          }
+        },
+        "external_inputs": { "type": "array", "items": { "type": "string" } },
+        "package_profile_complete": { "type": "boolean" },
+        "candidate_authorized": { "type": "boolean" }
+      }
     },
     "BuildIdentity": {
       "type": "object",

@@ -249,6 +249,25 @@ pub struct EffectiveScriptIdentity {
     pub coverage_complete: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ContextEvidence {
+    pub id: String,
+    pub status: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewContext {
+    pub schema_version: u32,
+    pub id: String,
+    pub mandatory_evidence: Vec<ContextEvidence>,
+    pub external_inputs: Vec<String>,
+    pub package_profile_complete: bool,
+    pub candidate_authorized: bool,
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct TableReviewReport {
     pub schema_version: u32,
@@ -268,6 +287,7 @@ pub struct TableReviewReport {
     pub scope_drift: Vec<String>,
     pub unknowns: Vec<String>,
     pub evidence_truncated: bool,
+    pub context: ReviewContext,
     pub markdown: String,
 }
 
@@ -276,6 +296,11 @@ pub struct CompareOptions<'a> {
     pub profile: TargetProfile,
     pub expected_scope: &'a [String],
     pub object_name: Option<&'a str>,
+    pub context: &'a str,
+    pub application_root_declared: bool,
+    pub preferences_root_declared: bool,
+    pub release_metadata_declared: bool,
+    pub maintainer_approval_declared: bool,
 }
 
 pub fn compare_tables(
@@ -520,6 +545,90 @@ pub fn compare_tables(
                 || page.named_objects.counts.ambiguous > 0
                 || page.named_assets.counts.ambiguous > 0
         });
+    let context_id = match options.context {
+        "source" | "build" | "deployment" | "release" => options.context,
+        _ => return Err(anyhow::anyhow!("Unsupported review context")),
+    };
+    let source_complete = base_identity.source_sha256.len() == 64
+        && candidate_identity.source_sha256.len() == 64
+        && base_identity.manifest_sha256.len() == 64
+        && candidate_identity.manifest_sha256.len() == 64;
+    let build_complete = base_identity.receipt_sha256.len() == 64
+        && candidate_identity.receipt_sha256.len() == 64
+        && !mandatory_incomplete;
+    let deployment_complete = base_profile.scripts.coverage_complete
+        && candidate_profile.scripts.coverage_complete
+        && options.application_root_declared
+        && options.preferences_root_declared
+        && !mandatory_incomplete;
+    let release_complete = deployment_complete
+        && options.release_metadata_declared
+        && options.maintainer_approval_declared;
+    let package_profile_complete = match context_id {
+        "source" => source_complete,
+        "build" => build_complete,
+        "deployment" => deployment_complete,
+        "release" => release_complete,
+        _ => false,
+    };
+    let evidence_status = |id: &str, complete: bool| ContextEvidence {
+        id: id.into(),
+        status: if complete { "observed" } else { "missing" }.into(),
+        detail: if complete {
+            "Declared evidence is available for this context."
+        } else {
+            "Required evidence is absent or incomplete."
+        }
+        .into(),
+    };
+    let mandatory_evidence = match context_id {
+        "source" => vec![
+            evidence_status("source-tree", source_complete),
+            evidence_status("manifest", source_complete),
+        ],
+        "build" => vec![
+            evidence_status("source-tree", source_complete),
+            evidence_status("clean-build", build_complete),
+            evidence_status("build-receipt", build_complete),
+        ],
+        "deployment" => vec![
+            evidence_status("source-tree", source_complete),
+            evidence_status("clean-build", build_complete),
+            evidence_status("effective-script-search", deployment_complete),
+            evidence_status("application-root", options.application_root_declared),
+            evidence_status("preferences-root", options.preferences_root_declared),
+        ],
+        "release" => vec![
+            evidence_status("deployment", deployment_complete),
+            evidence_status("release-metadata", options.release_metadata_declared),
+            evidence_status("maintainer-approval", options.maintainer_approval_declared),
+        ],
+        _ => Vec::new(),
+    };
+    let external_inputs = match context_id {
+        "source" => vec!["vpxtool".into()],
+        "build" => vec!["vpxtool".into(), "rust-toolchain".into()],
+        "deployment" => vec![
+            "vpxtool".into(),
+            "application-root".into(),
+            "preferences-root".into(),
+        ],
+        "release" => vec![
+            "vpxtool".into(),
+            "application-root".into(),
+            "preferences-root".into(),
+            "release-rights".into(),
+            "maintainer-approval".into(),
+        ],
+        _ => Vec::new(),
+    };
+    let context_mandatory_incomplete = match context_id {
+        "source" | "build" => !package_profile_complete,
+        "deployment" => !deployment_complete,
+        "release" => !release_complete,
+        _ => true,
+    };
+    let mandatory_incomplete = mandatory_incomplete || context_mandatory_incomplete;
     let policy_outcome = if mandatory_incomplete {
         "incomplete_evidence"
     } else if !scope_drift.is_empty() {
@@ -552,6 +661,16 @@ pub fn compare_tables(
         scope_drift,
         unknowns,
         evidence_truncated,
+        context: ReviewContext {
+            schema_version: 1,
+            id: context_id.into(),
+            mandatory_evidence,
+            external_inputs,
+            package_profile_complete,
+            candidate_authorized: policy_outcome == "review_ready"
+                && package_profile_complete
+                && matches!(context_id, "deployment" | "release"),
+        },
         markdown: String::new(),
     };
     report.markdown = render_markdown(&report);
@@ -832,9 +951,12 @@ fn dependency_diff(
 
 fn render_markdown(report: &TableReviewReport) -> String {
     let mut markdown = format!(
-        "# Headless table review\n\n- Outcome: **{}** (exit {})\n- Target: {}\n- Base source: `{}`\n- Candidate source: `{}`\n- Base output: `{}`\n- Candidate output: `{}`\n- Runtime tested: no\n",
+        "# Headless table review\n\n- Outcome: **{}** (exit {})\n- Context: {} (package profile complete: {}, candidate authorized: {})\n- Target: {}\n- Base source: `{}`\n- Candidate source: `{}`\n- Base output: `{}`\n- Candidate output: `{}`\n- Runtime tested: no\n",
         report.policy_outcome,
         report.exit_code,
+        report.context.id,
+        report.context.package_profile_complete,
+        report.context.candidate_authorized,
         markdown_code(&report.target),
         report.base.source_sha256,
         report.candidate.source_sha256,
@@ -928,6 +1050,7 @@ struct ProjectCommandReport {
     target: String,
     artifact: Option<ProjectArtifactReport>,
     check: ProjectCheckReport,
+    context: ReviewContext,
     markdown: String,
 }
 
@@ -1038,6 +1161,92 @@ async fn run_cli(args: Vec<std::ffi::OsString>) -> std::result::Result<u8, CliEr
             .map_err(CliError::Execution)?;
             let (policy_outcome, exit_code) = project_policy(&check);
             let markdown = check.markdown.clone();
+            let context_id = values
+                .get("context")
+                .and_then(|values| values.first())
+                .map(String::as_str)
+                .unwrap_or("source");
+            if !matches!(context_id, "source" | "build" | "deployment" | "release") {
+                return Err(CliError::Invalid(
+                    "--context must be source, build, deployment, or release".into(),
+                ));
+            }
+            let app_declared = values.contains_key("application-root");
+            let prefs_declared = values.contains_key("preferences-root");
+            let release_declared = values.contains_key("release-manifest");
+            let approval_declared = values.contains_key("release-approved");
+            let source_complete = check.status == "passed";
+            let build_complete = check.status == "passed"
+                && check.build_state == crate::project::BuildState::Verified;
+            let deployment_complete = build_complete && app_declared && prefs_declared;
+            let release_complete = deployment_complete && release_declared && approval_declared;
+            let package_profile_complete = match context_id {
+                "source" => source_complete,
+                "build" => build_complete,
+                "deployment" => deployment_complete,
+                "release" => release_complete,
+                _ => false,
+            };
+            let mandatory_evidence = match context_id {
+                "source" => vec![],
+                "build" => vec![ContextEvidence {
+                    id: "clean-build".into(),
+                    status: if build_complete {
+                        "observed"
+                    } else {
+                        "missing"
+                    }
+                    .into(),
+                    detail: "Clean build and structural verification evidence.".into(),
+                }],
+                "deployment" => vec![ContextEvidence {
+                    id: "effective-script-search".into(),
+                    status: if deployment_complete {
+                        "observed"
+                    } else {
+                        "missing"
+                    }
+                    .into(),
+                    detail: "Application, preferences and effective-script evidence.".into(),
+                }],
+                "release" => vec![
+                    ContextEvidence {
+                        id: "release-metadata".into(),
+                        status: if release_declared {
+                            "observed"
+                        } else {
+                            "missing"
+                        }
+                        .into(),
+                        detail: "Release rights and package metadata.".into(),
+                    },
+                    ContextEvidence {
+                        id: "maintainer-approval".into(),
+                        status: if approval_declared {
+                            "observed"
+                        } else {
+                            "missing"
+                        }
+                        .into(),
+                        detail: "Independent maintainer approval.".into(),
+                    },
+                ],
+                _ => vec![],
+            };
+            let context = ReviewContext {
+                schema_version: 1,
+                id: context_id.into(),
+                mandatory_evidence,
+                external_inputs: match context_id {
+                    "deployment" => vec!["application-root".into(), "preferences-root".into()],
+                    "release" => vec!["release-rights".into(), "maintainer-approval".into()],
+                    _ => vec![],
+                },
+                package_profile_complete,
+                candidate_authorized: matches!(context_id, "deployment" | "release")
+                    && package_profile_complete
+                    && policy_outcome == "passed",
+            };
             let report = ProjectCommandReport {
                 schema_version: 1,
                 policy_outcome: policy_outcome.into(),
@@ -1045,6 +1254,7 @@ async fn run_cli(args: Vec<std::ffi::OsString>) -> std::result::Result<u8, CliEr
                 target,
                 artifact,
                 check,
+                context,
                 markdown,
             };
             write_reports(&json_path, &markdown_path, &report, &report.markdown)
@@ -1111,6 +1321,20 @@ async fn run_cli(args: Vec<std::ffi::OsString>) -> std::result::Result<u8, CliEr
             let profile = parse_profile(&values)?;
             let scopes = values.get("scope").cloned().unwrap_or_default();
             let object_name = values.get("object-name").and_then(|names| names.first());
+            let context = values
+                .get("context")
+                .and_then(|values| values.first())
+                .map(String::as_str)
+                .unwrap_or("source");
+            if !matches!(context, "source" | "build" | "deployment" | "release") {
+                return Err(CliError::Invalid(
+                    "--context must be source, build, deployment, or release".into(),
+                ));
+            }
+            let application_root_declared = values.contains_key("application-root");
+            let preferences_root_declared = values.contains_key("preferences-root");
+            let release_metadata_declared = values.contains_key("release-manifest");
+            let maintainer_approval_declared = values.contains_key("release-approved");
             let _base_artifact = assemble_project(
                 &base_workspace,
                 &base_path,
@@ -1172,6 +1396,11 @@ async fn run_cli(args: Vec<std::ffi::OsString>) -> std::result::Result<u8, CliEr
                     profile,
                     expected_scope: &scopes,
                     object_name: object_name.map(String::as_str),
+                    context,
+                    application_root_declared,
+                    preferences_root_declared,
+                    release_metadata_declared,
+                    maintainer_approval_declared,
                 },
             )
             .map_err(CliError::Execution)?;
@@ -1214,7 +1443,18 @@ fn parse_args(
     }
     let allowed: &[&str] = match command.as_str() {
         "build" | "check" => &[
-            "project", "checkout", "revision", "vpxtool", "target", "json", "markdown",
+            "project",
+            "checkout",
+            "revision",
+            "vpxtool",
+            "target",
+            "json",
+            "markdown",
+            "context",
+            "application-root",
+            "preferences-root",
+            "release-manifest",
+            "release-approved",
         ],
         "compare" => &[
             "base",
@@ -1232,6 +1472,11 @@ fn parse_args(
             "markdown",
             "scope",
             "object-name",
+            "context",
+            "application-root",
+            "preferences-root",
+            "release-manifest",
+            "release-approved",
         ],
         _ => &[],
     };
@@ -1479,6 +1724,11 @@ mod tests {
                 profile: profile.clone(),
                 expected_scope: &expected_scope,
                 object_name: None,
+                context: "source",
+                application_root_declared: false,
+                preferences_root_declared: false,
+                release_metadata_declared: false,
+                maintainer_approval_declared: false,
             },
         )?;
         assert_eq!(report.base.source_sha256, report.candidate.source_sha256);
@@ -1508,6 +1758,11 @@ mod tests {
                 profile,
                 expected_scope: &expected_scope,
                 object_name: None,
+                context: "source",
+                application_root_declared: false,
+                preferences_root_declared: false,
+                release_metadata_declared: false,
+                maintainer_approval_declared: false,
             },
         )?;
         assert_ne!(
@@ -1561,6 +1816,11 @@ mod tests {
                 },
                 expected_scope: &[],
                 object_name: None,
+                context: "source",
+                application_root_declared: false,
+                preferences_root_declared: false,
+                release_metadata_declared: false,
+                maintainer_approval_declared: false,
             },
         )?;
         assert!(report.coverage_pages.len() > 1);

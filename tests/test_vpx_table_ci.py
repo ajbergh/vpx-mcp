@@ -113,6 +113,20 @@ def sample_report():
 
 
 class TableCiTests(unittest.TestCase):
+    def test_candidate_publication_requires_deployment_context_and_complete_profile(self):
+        self.assertFalse(table_ci.should_publish_candidate("allow", False, "review_ready"))
+        self.assertFalse(table_ci.should_publish_candidate(
+            "allow", False, "review_ready", "source", False
+        ))
+        self.assertFalse(table_ci.should_publish_candidate(
+            "allow", False, "review_ready", "deployment", False
+        ))
+        self.assertTrue(table_ci.should_publish_candidate(
+            "allow", False, "review_ready", "deployment", True
+        ))
+        self.assertFalse(table_ci.should_publish_candidate(
+            "allow", True, "review_ready", "release", True
+        ))
     def setUp(self):
         self.workflow_ref = f"ajbergh/vpx-mcp/.github/workflows/vpx-table-ci.yml@{SHA_D}"
 
@@ -370,7 +384,9 @@ class TableCiTests(unittest.TestCase):
         self.assertFalse(table_ci.should_publish_candidate("deny", False, "review_ready"))
         self.assertFalse(table_ci.should_publish_candidate("allow", True, "review_ready"))
         self.assertFalse(table_ci.should_publish_candidate("allow", False, "scope_drift"))
-        self.assertTrue(table_ci.should_publish_candidate("allow", False, "review_ready"))
+        self.assertTrue(table_ci.should_publish_candidate(
+            "allow", False, "review_ready", "deployment", True
+        ))
         with self.assertRaisesRegex(table_ci.ValidationError, "must be deny or allow"):
             table_ci.should_publish_candidate("yes", False, "review_ready")
 
