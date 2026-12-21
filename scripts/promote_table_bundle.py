@@ -26,6 +26,10 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def normalized_lock_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
 def require_sha(value: object, pattern: re.Pattern[str], name: str) -> str:
     if not isinstance(value, str) or not pattern.fullmatch(value):
         raise BundleError(f"{name} is missing or malformed")
@@ -44,6 +48,42 @@ def git_head(checkout: Path) -> str:
     if result.returncode != 0:
         raise BundleError("unable to resolve bundle checkout HEAD")
     return require_sha(result.stdout.strip(), SHA40, "checkout HEAD")
+
+
+def git_clean(checkout: Path) -> None:
+    status = subprocess.run(
+        ["git", "-C", str(checkout), "status", "--porcelain", "--untracked-files=all"],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        timeout=30,
+        check=False,
+    )
+    if status.returncode != 0:
+        raise BundleError("unable to verify bundle checkout cleanliness")
+    if status.stdout.strip():
+        raise BundleError("bundle checkout is dirty")
+
+
+def git_file_matches(checkout: Path, relative: str) -> bool:
+    posix = Path(relative)
+    if posix.is_absolute() or any(part in {"", ".", ".."} for part in posix.parts):
+        raise BundleError("bundle checkout path is not normalized")
+    result = subprocess.run(
+        ["git", "-C", str(checkout), "show", f"HEAD:{relative.replace('\\', '/')}"],
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
+        timeout=30,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise BundleError(f"bundle file is absent from the pinned commit: {relative}")
+    path = checkout / posix
+    if path.is_symlink() or not path.is_file():
+        raise BundleError(f"bundle file is missing or is a link: {relative}")
+    working = path.read_bytes().replace(b"\r\n", b"\n")
+    pinned = result.stdout.replace(b"\r\n", b"\n")
+    return hashlib.sha256(working).hexdigest() == hashlib.sha256(pinned).hexdigest()
 
 
 def validate_bundle(bundle: dict) -> dict:
@@ -92,10 +132,11 @@ def load_bundle(path: Path = BUNDLE_PATH) -> dict:
 def verify_bundle(checkout: Path, bundle: dict) -> dict:
     checkout = checkout.resolve(strict=True)
     engine = bundle["engine"]
+    git_clean(checkout)
     head = git_head(checkout)
     if head != engine["revision"]:
         raise BundleError("checkout HEAD differs from the immutable bundle engine revision")
-    actual_lock = sha256(checkout / "Cargo.lock")
+    actual_lock = normalized_lock_sha256(checkout / "Cargo.lock")
     if actual_lock != engine["cargo_lock_sha256"]:
         raise BundleError("Cargo.lock digest differs from the bundle")
 
@@ -114,11 +155,40 @@ def verify_bundle(checkout: Path, bundle: dict) -> dict:
             raise BundleError(f"{section_name} is missing or is a link")
         if section["revision"] != head:
             raise BundleError(f"{section_name} is mixed with checkout revision")
+        if not git_file_matches(checkout, section["path"]):
+            raise BundleError(f"{section_name} working-tree content differs from pinned commit")
 
     for name in ("build_receipt", "table_review", "table_release"):
         schema = checkout / bundle["schemas"][name]
         if not schema.is_file() or schema.is_symlink():
             raise BundleError(f"required schema {name} is missing or is a link")
+        if not git_file_matches(checkout, bundle["schemas"][name]):
+            raise BundleError(f"required schema {name} differs from pinned commit")
+
+    trusted_ci = json.loads((checkout / "scripts" / "vpx-table-ci-pins.json").read_text(encoding="utf-8"))
+    trusted_vpxtool = json.loads((checkout / "scripts" / "vpxtool-pin.json").read_text(encoding="utf-8"))
+    if trusted_ci["engine"]["repository"] != engine["repository"]:
+        raise BundleError("trusted engine repository differs from bundle")
+    if trusted_ci["engine"]["revision"] != engine["revision"]:
+        raise BundleError("trusted engine revision differs from bundle")
+    if trusted_ci["engine"]["cargo_lock_sha256"] != engine["cargo_lock_sha256"]:
+        raise BundleError("trusted lockfile pin differs from bundle")
+    if trusted_ci["engine"]["rust_toolchain"] != engine["rust_toolchain"]:
+        raise BundleError("trusted Rust toolchain differs from bundle")
+    if trusted_ci["catalog_sha256"] != bundle["catalog_sha256"]:
+        raise BundleError("trusted catalog pin differs from bundle")
+    vpxtool = bundle["vpxtool"]
+    trusted_vpx = trusted_ci["vpxtool"]
+    if (
+        trusted_vpx["version"] != vpxtool["version"]
+        or trusted_vpx["revision"] != vpxtool["revision"]
+        or trusted_vpx["windows_x64_executable_sha256"] != vpxtool["windows_x64_executable_sha256"]
+        or trusted_vpx["windows_x64_archive_sha256"] != vpxtool["windows_x64_archive_sha256"]
+        or trusted_vpxtool["version"] != vpxtool["version"]
+        or trusted_vpxtool["revision"] != vpxtool["revision"]
+        or trusted_vpxtool["windows_x64_executable_sha256"] != vpxtool["windows_x64_executable_sha256"]
+    ):
+        raise BundleError("VPXTool identity differs from trusted pin files")
 
     return {
         "bundle_id": bundle["bundle_id"],
