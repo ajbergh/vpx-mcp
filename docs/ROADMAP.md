@@ -54,6 +54,29 @@ Key invariants implemented and verified:
 - Approved edits apply through single-use `imp-*` transactions (`VPX_ENABLE_WRITES=1`, `confirm_apply`, TTL, cancellation checks, no-clobber destination, optional fresh VPXTool extraction) with rollback preview and independent rebuild verification.
 - Local validation on `feature/reviewed-editor-import`: `cargo fmt --all -- --check`, `cargo check --locked`, locked Rust tests (including 6 new `editor_import` unit/regression tests covering 24 GI + 8 flasher + 2 unintended physics fields, script + unapproved GameData tampering, rename ambiguity, stale base, sidecar shadowing, shared folder script, unsupported fields, replay/no-clobber, cancellation, rollback, and verified normalization vs unknown streams), `cargo build --release --locked`, Python unit tests (`25` passed), `tests/smoke.py` (144 tools), `tests/editor_import_smoke.py` (CLI + MCP with pinned VPXTool 0.40.6), `tests/table_review_smoke.py`, and `actionlint` passed. P5a starter wrappers and hosted PR CI validation remain open until the PR runs.
 
+### P6 reusable table release workflow — implemented on feature/table-release-workflow
+
+`feature/table-release-workflow` adds `.github/workflows/vpx-table-release.yml`,
+`scripts/vpx_table_release.py`, `schemas/table-release-v1.schema.json`,
+`tests/test_table_release.py`, and `tests/table_release_smoke.py`, keeping the
+engine release workflow (`.github/workflows/release.yml`) completely separate.
+The reusable `workflow_call` workflow defaults to `publish: false` (dry-run,
+`permissions: contents: read`), verifies merged-commit ancestry on the default
+branch and tag uniqueness, enforces `rights`, `credits`, `dependencies`,
+`manual_evidence` (refusing stale commit/artifact sign-offs), and
+`known_limitations`, builds cleanly with the pinned P1 tools
+(`scripts/vpx-table-ci-pins.json`), packages only allowlisted authorized files
+with `SHA256SUMS.txt`, and extracts & verifies the package archive. Publication
+requires `publish: true`, external `VPX_TABLE_RELEASE_POLICY=allow`, and
+`VPX_TABLE_RELEASE_APPROVAL` scoped to exact commit/source/manifest/script and
+output digest (or explicitly authorized `approved_extracted_tree_sha256`
+equivalence when rebuild binary hashes differ). Note that P4a hosted evidence
+(`ajbergh/vpx-example-table#2`) remains `incomplete_evidence` due to upstream P1
+script-root configuration, so real table release publication also depends on
+fixing effective-script root configuration or supplying manual sign-off and
+external maintainer approval. No tags were created and no releases were
+published.
+
 Close the outstanding Table Engineering evidence and release gates below before making a 1.0 decision. R26 remains deferred until a supported OS-level isolation boundary and resource/cleanup controls are available and verified; the current local process wrapper is not sufficient to safely execute table code.
 
 See the [table engineering plan](TABLE_ENGINEERING.md) for proposed tool contracts, profiles, project manifest, change-set example, merge rules, community workflow and acceptance tests. [Current capabilities](CAPABILITIES.md) and [tool reference](TOOL_REFERENCE.md) describe implemented behavior.

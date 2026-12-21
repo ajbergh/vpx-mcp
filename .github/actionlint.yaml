@@ -3,3 +3,7 @@ paths:
     ignore:
       # actionlint does not yet model these GitHub-documented reusable-workflow job properties.
       - 'property "workflow_(repository|sha|ref)" is not defined'
+  .github/workflows/vpx-table-release.yml:
+    ignore:
+      # actionlint does not yet model these GitHub-documented reusable-workflow job properties.
+      - 'property "workflow_(repository|sha|ref)" is not defined'
