@@ -150,13 +150,18 @@ fn inputs_stable(
         .is_ok_and(|(current, _, manifest)| {
             current.build_output == layout.build_output
                 && manifest == receipt.evidence.manifest_sha256
-                && crate::project_provenance::project_identity(&current.root)
-                    .is_ok_and(|(repository_sha, project_path)| {
+                && match crate::project_provenance::project_identity(&current.root) {
+                    Ok((repository_sha, project_path)) => {
                         receipt.evidence.repository_sha.as_deref()
                             == Some(repository_sha.as_str())
                             && (receipt.evidence.project_path.is_empty()
                                 || receipt.evidence.project_path == project_path)
-                    })
+                    }
+                    Err(_) => {
+                        receipt.evidence.repository_sha.is_none()
+                            && receipt.evidence.project_path.is_empty()
+                    }
+                }
                 && directory_summary(&current.source_directory)
                     .is_ok_and(|summary| summary == receipt.evidence.source)
                 // deployment_stable fingerprints the inspected table again.
