@@ -11,7 +11,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 pub const MAX_RECEIPT_BYTES: u64 = 32 * 1024;
@@ -370,8 +370,41 @@ pub fn git_revision_for_checkout(
     if !is_git_revision(expected_revision) || expected_revision.len() != 40 {
         bail!("Trusted checkout revision must be a full 40-character Git SHA");
     }
+    if project
+        .components()
+        .any(|component| matches!(component, Component::ParentDir | Component::CurDir))
+    {
+        bail!("Project path must be normalized and relative");
+    }
     let checkout = dunce::canonicalize(checkout).context("Trusted checkout is missing")?;
-    let project = dunce::canonicalize(project).context("Project is missing")?;
+    let project_input = if project.is_absolute() {
+        project.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(project)
+    };
+    let mut current = project_input.as_path();
+    while current.starts_with(&checkout) {
+        match fs::symlink_metadata(current) {
+            Ok(metadata) if crate::project::is_reparse(&metadata) => {
+                bail!("Project path cannot traverse a link")
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                bail!("Project path is missing")
+            }
+            Err(error) => return Err(error.into()),
+        }
+        if current == checkout {
+            break;
+        }
+        current = current
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("Project has no trusted checkout parent"))?;
+    }
+    if !project_input.starts_with(&checkout) {
+        bail!("Project escapes the trusted checkout");
+    }
+    let project = dunce::canonicalize(project_input).context("Project is missing")?;
     let checkout_metadata = fs::symlink_metadata(&checkout)?;
     if !checkout_metadata.is_dir() || crate::project::is_reparse(&checkout_metadata) {
         bail!("Trusted checkout is not a regular directory");
@@ -417,6 +450,23 @@ pub fn git_revision_for_checkout(
 
 /// Resolve the nearest trusted checkout boundary for a standalone or nested project.
 pub fn project_identity(project: &Path) -> Result<(String, String)> {
+    let mut original = project;
+    loop {
+        match fs::symlink_metadata(original) {
+            Ok(metadata) if crate::project::is_reparse(&metadata) => {
+                bail!("Project path cannot traverse a link")
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                bail!("Project path is missing")
+            }
+            Err(error) => return Err(error.into()),
+        }
+        match original.parent() {
+            Some(parent) => original = parent,
+            None => break,
+        }
+    }
     let project = dunce::canonicalize(project).context("Project is missing")?;
     let mut current = project.as_path();
     let checkout = loop {

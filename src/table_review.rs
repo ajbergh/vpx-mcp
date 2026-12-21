@@ -998,6 +998,20 @@ async fn run_cli(args: Vec<std::ffi::OsString>) -> std::result::Result<u8, CliEr
             }
             let (projects, project_path) =
                 ProjectWorkspace::from_project_root(&root).map_err(CliError::Execution)?;
+            if !values.contains_key("checkout") {
+                let layout = projects
+                    .layout(&project_path)
+                    .map_err(CliError::Execution)?;
+                if let Ok((_revision, relative_path)) =
+                    project_provenance::project_identity(&layout.root)
+                {
+                    if !relative_path.is_empty() {
+                        return Err(CliError::Invalid(
+                            "nested projects require --checkout and --revision".into(),
+                        ));
+                    }
+                }
+            }
             let artifact = if command == "build" {
                 Some(
                     assemble_project(
@@ -1058,6 +1072,17 @@ async fn run_cli(args: Vec<std::ffi::OsString>) -> std::result::Result<u8, CliEr
                         &revision[0],
                     )
                     .map_err(CliError::Execution)?;
+                }
+                if !values.contains_key(checkout_key) {
+                    if let Ok((_, relative_path)) =
+                        project_provenance::project_identity(project_root)
+                    {
+                        if !relative_path.is_empty() {
+                            return Err(CliError::Invalid(format!(
+                                "nested projects require --{checkout_key} and --{revision_key}"
+                            )));
+                        }
+                    }
                 }
             }
             let (base_workspace, base_path) =

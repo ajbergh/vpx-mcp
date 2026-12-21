@@ -268,12 +268,36 @@ class TableCiTests(unittest.TestCase):
             head_sha = subprocess.check_output(["git", "-C", str(head), "rev-parse", "HEAD"], text=True).strip()
 
             (head / "fixtures" / "engineering-lab" / "lab-only.txt").write_text("lab\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(head), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(head), "commit", "-q", "-m", "lab-only"], check=True)
+            lab_head_sha = subprocess.check_output(["git", "-C", str(head), "rev-parse", "HEAD"], text=True).strip()
+            selected = table_ci.select_affected_projects(base, head, base_sha, lab_head_sha)
+            self.assertEqual(set(selected), {"fixtures/engineering-lab"})
+
             (head / "shared.txt").write_text("shared\n", encoding="utf-8")
-            selected = table_ci.select_affected_projects(base, head, base_sha, head_sha)
+            subprocess.run(["git", "-C", str(head), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(head), "commit", "-q", "-m", "shared"], check=True)
+            shared_head_sha = subprocess.check_output(["git", "-C", str(head), "rev-parse", "HEAD"], text=True).strip()
+            selected = table_ci.select_affected_projects(base, head, base_sha, shared_head_sha)
             self.assertEqual(
                 set(selected),
                 {".", "fixtures/engineering-lab", "fixtures/generated-1080"},
             )
+            with self.assertRaisesRegex(table_ci.ValidationError, "missing"):
+                table_ci.select_affected_projects(
+                    base, head, base_sha, shared_head_sha,
+                    explicit_project="fixtures/missing",
+                )
+
+            try:
+                (base / "lab-link").symlink_to(
+                    base / "fixtures" / "engineering-lab",
+                    target_is_directory=True,
+                )
+                with self.assertRaisesRegex(table_ci.ValidationError, "link"):
+                    table_ci.verify_checkout(base, base_sha, "lab-link")
+            except (OSError, NotImplementedError):
+                pass
 
             (base / "fixtures" / "engineering-lab" / ".git").mkdir()
             with self.assertRaisesRegex(table_ci.ValidationError, "nested"):
