@@ -1,0 +1,251 @@
+name: Reusable VPX table release
+
+on:
+  workflow_call:
+    inputs:
+      project-path:
+        description: Relative path to the VPX project directory.
+        required: true
+        type: string
+      release-version:
+        description: Semantic version to validate or release (tag is v<release-version>).
+        required: true
+        type: string
+      target:
+        description: VPX target from the project manifest, such as 10.9.
+        required: true
+        type: string
+      profile-id:
+        description: Stable lowercase player-profile identifier.
+        required: true
+        type: string
+      player-build:
+        description: Numeric player build used for compatibility and effective-script binding.
+        required: true
+        type: number
+      platform:
+        description: Player platform (windows, linux, macos).
+        required: true
+        type: string
+      release-manifest:
+        description: Relative path inside the project to the release metadata JSON (credits, rights, dependencies, manual evidence, known limitations).
+        required: false
+        default: release/table-release.json
+        type: string
+      default-branch:
+        description: Protected default branch name used to verify merged commit ancestry.
+        required: false
+        default: main
+        type: string
+      approved-revision:
+        description: Optional 40-character commit SHA assertion; must match the checked-out commit.
+        required: false
+        default: ""
+        type: string
+      publish:
+        description: Dry-run default (false). Publication requires true plus external VPX_TABLE_RELEASE_POLICY=allow and exact VPX_TABLE_RELEASE_APPROVAL.
+        required: false
+        default: false
+        type: boolean
+    outputs:
+      release_tag:
+        description: Validated release tag (v<release-version>).
+        value: ${{ jobs.validate.outputs.release_tag }}
+      output_sha256:
+        description: Verified built VPX SHA-256.
+        value: ${{ jobs.validate.outputs.output_sha256 }}
+      extracted_tree_sha256:
+        description: Verified extracted VPX tree SHA-256.
+        value: ${{ jobs.validate.outputs.extracted_tree_sha256 }}
+      archive_sha256:
+        description: Verified release archive SHA-256.
+        value: ${{ jobs.validate.outputs.archive_sha256 }}
+      publish_authorized:
+        description: Whether external approval authorized publication.
+        value: ${{ jobs.validate.outputs.publish_authorized }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vpx-table-release-${{ github.workflow }}-${{ inputs['release-version'] }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: prepare-and-validate
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    outputs:
+      commit_sha: ${{ steps.resolve.outputs.commit_sha }}
+      release_tag: ${{ steps.resolve.outputs.tag }}
+      archive_name: ${{ steps.package.outputs.archive_name }}
+      archive_sha256: ${{ steps.package.outputs.archive_sha256 }}
+      output_sha256: ${{ steps.package.outputs.output_sha256 }}
+      extracted_tree_sha256: ${{ steps.package.outputs.extracted_tree_sha256 }}
+      publish_authorized: ${{ steps.package.outputs.publish_authorized }}
+    steps:
+      - name: Check out immutable reusable-workflow source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: _trusted-workflow
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+
+      - name: Resolve release context and refuse unmerged PR events
+        id: resolve
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          REUSABLE_WORKFLOW_REF: ${{ job.workflow_ref }}
+          REUSABLE_WORKFLOW_SHA: ${{ job.workflow_sha }}
+          INPUT_RELEASE_VERSION: ${{ inputs['release-version'] }}
+          DEFAULT_BRANCH: ${{ inputs['default-branch'] }}
+          INPUT_APPROVED_REVISION: ${{ inputs['approved-revision'] }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+        run: python _trusted-workflow/scripts/vpx_table_release.py resolve
+
+      - name: Load trusted P1 and VPXTool pins
+        id: pins
+        env:
+          TRUSTED_WORKFLOW_ROOT: ${{ github.workspace }}\_trusted-workflow
+        run: python _trusted-workflow/scripts/vpx_table_ci.py pins
+
+      - name: Check out trusted P1 engine source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: ${{ steps.pins.outputs.engine_repository }}
+          ref: ${{ steps.pins.outputs.engine_revision }}
+          path: _engine
+          persist-credentials: false
+
+      - name: Verify P1 source, Cargo.lock, catalog, and tool pins
+        env:
+          TRUSTED_WORKFLOW_ROOT: ${{ github.workspace }}\_trusted-workflow
+          ENGINE_CHECKOUT: ${{ github.workspace }}\_engine
+        run: python _trusted-workflow/scripts/vpx_table_ci.py verify-source
+
+      - name: Check out clean table source with full merge history
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ steps.resolve.outputs.commit_sha }}
+          fetch-depth: 0
+          path: _table/source
+          persist-credentials: false
+
+      - name: Fetch protected default branch for merge ancestry check
+        shell: pwsh
+        run: |
+          git -C _table/source fetch origin ${{ inputs['default-branch'] }}
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to fetch default branch for merge verification.' }
+
+      - name: Set up trusted Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: ${{ steps.pins.outputs.rust_toolchain }}
+
+      - name: Verify Rust and Cargo versions
+        env:
+          TRUSTED_WORKFLOW_ROOT: ${{ github.workspace }}\_trusted-workflow
+        run: python _trusted-workflow/scripts/vpx_table_ci.py verify-toolchain
+
+      - name: Build pinned P1 engine once
+        working-directory: _engine
+        run: cargo build --release --locked
+
+      - name: Install VPXTool from trusted pin
+        shell: pwsh
+        run: .\_engine\scripts\install-vpxtool.ps1
+
+      - name: Verify merged revision, build cleanly, package allowlisted release, and verify extraction
+        id: package
+        env:
+          TRUSTED_WORKFLOW_ROOT: ${{ github.workspace }}\_trusted-workflow
+          ENGINE_CHECKOUT: ${{ github.workspace }}\_engine
+          ENGINE_BINARY: ${{ github.workspace }}\_engine\target\release\vpx-mcp.exe
+          TABLE_CHECKOUT: ${{ github.workspace }}\_table\source
+          RELEASE_CONTEXT_JSON: ${{ steps.resolve.outputs.context_path }}
+          PROJECT_PATH: ${{ inputs['project-path'] }}
+          INPUT_TARGET: ${{ inputs.target }}
+          INPUT_PROFILE_ID: ${{ inputs['profile-id'] }}
+          INPUT_PLAYER_BUILD: ${{ inputs['player-build'] }}
+          INPUT_PLATFORM: ${{ inputs.platform }}
+          INPUT_RELEASE_MANIFEST: ${{ inputs['release-manifest'] }}
+          RELEASE_POLICY_VAR: ${{ vars.VPX_TABLE_RELEASE_POLICY || 'deny' }}
+          RELEASE_APPROVAL_JSON: ${{ vars.VPX_TABLE_RELEASE_APPROVAL || '' }}
+        run: python _trusted-workflow/scripts/vpx_table_release.py build-and-package
+
+      - name: Upload verified release package and notes artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vpx-table-release-${{ steps.resolve.outputs.tag }}
+          path: |
+            ${{ steps.package.outputs.archive_path }}
+            ${{ steps.package.outputs.checksum_path }}
+            ${{ steps.package.outputs.notes_path }}
+            ${{ steps.package.outputs.manifest_path }}
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    name: publish-release
+    needs: validate
+    if: ${{ inputs.publish == true && needs.validate.outputs.publish_authorized == 'true' }}
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified release package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: vpx-table-release-${{ needs.validate.outputs.release_tag }}
+          path: dist
+
+      - name: Verify downloaded archive checksum and refuse reused tag or release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.validate.outputs.release_tag }}
+          COMMIT_SHA: ${{ needs.validate.outputs.commit_sha }}
+          ARCHIVE_NAME: ${{ needs.validate.outputs.archive_name }}
+          EXPECTED_ARCHIVE_SHA256: ${{ needs.validate.outputs.archive_sha256 }}
+        shell: pwsh
+        run: |
+          $archive = Join-Path 'dist' $env:ARCHIVE_NAME
+          $checksum = "$archive.sha256"
+          $notes = Join-Path 'dist' 'vpx-table-release-notes.md'
+          if (-not (Test-Path -LiteralPath $archive) -or -not (Test-Path -LiteralPath $checksum) -or -not (Test-Path -LiteralPath $notes)) {
+            throw 'Verified release archive, checksum, or notes file is missing.'
+          }
+          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $env:EXPECTED_ARCHIVE_SHA256) {
+            throw 'Downloaded archive SHA-256 differs from validated build.'
+          }
+          $recorded = ((Get-Content -LiteralPath $checksum -Raw).Trim() -split '\s+')[0]
+          if ($recorded -ne $actual) {
+            throw 'Checksum file does not match archive digest.'
+          }
+          gh release view $env:TAG --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            throw "Release $env:TAG already exists; refusing overwrite."
+          }
+          $remoteTag = git ls-remote --tags origin "refs/tags/$($env:TAG)"
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to query remote tags.' }
+          if ($remoteTag) {
+            $tagSha = ($remoteTag -split '\s+')[0]
+            if ($tagSha -ne $env:COMMIT_SHA) {
+              throw "Tag $($env:TAG) already exists on a different commit; refusing reuse."
+            }
+          }
+          gh release create $env:TAG --repo $env:GITHUB_REPOSITORY --target $env:COMMIT_SHA --title "$($env:TAG)" --notes-file $notes $archive $checksum
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub release creation failed.' }
