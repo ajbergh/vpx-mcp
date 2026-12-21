@@ -401,9 +401,6 @@ pub fn git_revision_for_checkout(
             .parent()
             .ok_or_else(|| anyhow::anyhow!("Project has no trusted checkout parent"))?;
     }
-    if !project_input.starts_with(&checkout) {
-        bail!("Project escapes the trusted checkout");
-    }
     let project = dunce::canonicalize(project_input).context("Project is missing")?;
     let checkout_metadata = fs::symlink_metadata(&checkout)?;
     if !checkout_metadata.is_dir() || crate::project::is_reparse(&checkout_metadata) {
