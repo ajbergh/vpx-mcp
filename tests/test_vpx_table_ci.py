@@ -249,6 +249,36 @@ class TableCiTests(unittest.TestCase):
             with self.assertRaisesRegex(table_ci.ValidationError, "escapes"):
                 table_ci.verify_checkout(root, revision, "../project")
 
+    def test_nested_metadata_and_affected_project_selection_are_conservative(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = pathlib.Path(temp) / "base"
+            head = pathlib.Path(temp) / "head"
+            for checkout in (base, head):
+                (checkout / "fixtures" / "engineering-lab").mkdir(parents=True)
+                (checkout / "fixtures" / "generated-1080").mkdir(parents=True)
+                (checkout / "vpx-project.toml").write_text("[project]\n", encoding="utf-8")
+                (checkout / "fixtures" / "engineering-lab" / "vpx-project.toml").write_text("[project]\n", encoding="utf-8")
+                (checkout / "fixtures" / "generated-1080" / "vpx-project.toml").write_text("[project]\n", encoding="utf-8")
+                subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+                subprocess.run(["git", "-C", str(checkout), "config", "user.email", "ci@example.invalid"], check=True)
+                subprocess.run(["git", "-C", str(checkout), "config", "user.name", "CI fixture"], check=True)
+                subprocess.run(["git", "-C", str(checkout), "add", "."], check=True)
+                subprocess.run(["git", "-C", str(checkout), "commit", "-q", "-m", "generated fixture"], check=True)
+            base_sha = subprocess.check_output(["git", "-C", str(base), "rev-parse", "HEAD"], text=True).strip()
+            head_sha = subprocess.check_output(["git", "-C", str(head), "rev-parse", "HEAD"], text=True).strip()
+
+            (head / "fixtures" / "engineering-lab" / "lab-only.txt").write_text("lab\n", encoding="utf-8")
+            (head / "shared.txt").write_text("shared\n", encoding="utf-8")
+            selected = table_ci.select_affected_projects(base, head, base_sha, head_sha)
+            self.assertEqual(
+                set(selected),
+                {".", "fixtures/engineering-lab", "fixtures/generated-1080"},
+            )
+
+            (base / "fixtures" / "engineering-lab" / ".git").mkdir()
+            with self.assertRaisesRegex(table_ci.ValidationError, "nested"):
+                table_ci.verify_checkout(base, base_sha, "fixtures/engineering-lab")
+
     def test_report_outputs_are_exact_files_inside_reports_directory(self):
         with tempfile.TemporaryDirectory() as temp:
             workspace = pathlib.Path(temp)

@@ -89,6 +89,13 @@
             { "type": "null" }
           ]
         },
+        "repository_sha": {
+          "oneOf": [
+            { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+            { "type": "null" }
+          ]
+        },
+        "project_path": { "type": "string" },
         "manifest_sha256": { "$ref": "#/$defs/sha256" },
         "source": { "$ref": "#/$defs/directory_summary" },
         "embedded_script_sha256": { "$ref": "#/$defs/sha256" },

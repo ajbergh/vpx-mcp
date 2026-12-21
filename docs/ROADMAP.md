@@ -35,6 +35,8 @@ RC IDs are stable. GitHub assigns PR numbers. Each phase links to executable pro
 - [ ] **RC-02 P0** Discover the root 1072, isolated 1080 and Engineering Lab projects through a bounded, versioned workspace contract. Preserve single-project behavior.
 - [ ] **RC-03 P0** Select affected projects using both revisions. Handle shared files, additions, deletions, moves and ambiguous mappings. Verify all affected projects independently and consolidate the results.
 
+**Phase 1 implementation evidence (pending merge):** the `feature/rc-nested-project-review` branch adds exact checkout-bound project identity, normalized project paths, nested and linked metadata rejection, and bounded base/head workspace project selection. Synthetic nested-provenance and conservative-selection tests are added; hosted adoption and merged RC status remain unverified until PR/CI evidence exists.
+
 Exit when a Lab-only change reports the exact base and head, the root control remains unchanged, and a shared change exercises every affected project. Prove locally now and confirm hosted adoption in Phase 3.
 
 ### Phase 2

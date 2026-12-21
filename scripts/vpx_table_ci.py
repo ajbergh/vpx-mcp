@@ -235,6 +235,21 @@ def verify_checkout(checkout: Path, expected_sha: str, project_path: str) -> Pat
         raise ValidationError("project path is missing or escapes the clean checkout") from error
     if not project.is_dir():
         raise ValidationError("project path must identify a directory")
+    if (project / ".git").exists():
+        raise ValidationError("nested or unrelated Git metadata is not allowed")
+    current = project
+    while current != root:
+        if (current / ".git").exists():
+            raise ValidationError("nested or unrelated Git metadata is not allowed")
+        if current.is_symlink() or (hasattr(current, "is_junction") and current.is_junction()):
+            raise ValidationError("project path cannot traverse a link")
+        current = current.parent
+    try:
+        relative_project = project.relative_to(root)
+    except ValueError as error:
+        raise ValidationError("project path escapes the clean checkout") from error
+    if any(part in {"", "..", ".git"} for part in relative_project.parts):
+        raise ValidationError("project path must be normalized and relative")
     try:
         status = subprocess.check_output(
             ["git", "-C", str(checkout), "status", "--porcelain", "--untracked-files=all"],
@@ -248,6 +263,126 @@ def verify_checkout(checkout: Path, expected_sha: str, project_path: str) -> Pat
     if status.strip():
         raise ValidationError("source checkout is not clean before review")
     return project
+
+
+def discover_projects(checkout: Path, max_depth: int = 8, limit: int = 1000) -> dict[str, Path]:
+    """Discover project roots without following links, with a bounded workspace contract."""
+    if not 1 <= max_depth <= 8 or not 1 <= limit <= 1000:
+        raise ValidationError("workspace discovery bounds must be depth 1-8 and limit 1-1000")
+    root = checkout.resolve(strict=True)
+    projects: dict[str, Path] = {}
+    entries = 0
+    for current, directories, files in os.walk(root, topdown=True, followlinks=False):
+        current_path = Path(current)
+        depth = len(current_path.relative_to(root).parts)
+        if depth >= max_depth:
+            directories[:] = []
+        directories[:] = [
+            name for name in directories
+            if not (current_path / name).is_symlink()
+            and not (hasattr(current_path / name, "is_junction") and (current_path / name).is_junction())
+        ]
+        entries += 1
+        if entries > 10000:
+            raise ValidationError("workspace discovery exceeded the bounded entry limit")
+        manifest = current_path / "vpx-project.toml"
+        if "vpx-project.toml" in files:
+            try:
+                if manifest.is_symlink() or not manifest.is_file():
+                    continue
+                manifest.resolve(strict=True).relative_to(root)
+            except (OSError, ValueError):
+                continue
+            relative = current_path.relative_to(root).as_posix()
+            relative = "." if relative == "" or relative == "." else relative
+            projects[relative] = current_path
+            if len(projects) >= limit:
+                break
+    return dict(sorted(projects.items()))
+
+
+def _tree_paths(checkout: Path) -> dict[str, str]:
+    root = checkout.resolve(strict=True)
+    paths: dict[str, str] = {}
+    for current, directories, files in os.walk(root, topdown=True, followlinks=False):
+        current_path = Path(current)
+        directories[:] = [
+            name for name in directories
+            if not (current_path / name).is_symlink()
+            and not (hasattr(current_path / name, "is_junction") and (current_path / name).is_junction())
+        ]
+        for name in files:
+            path = current_path / name
+            if path.is_symlink():
+                continue
+            relative = path.relative_to(root).as_posix()
+            if path.is_file():
+                paths[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+            else:
+                paths[relative] = "non-file"
+    return paths
+
+
+def select_affected_projects(
+    base_checkout: Path,
+    head_checkout: Path,
+    base_sha: str,
+    head_sha: str,
+    explicit_project: str | None = None,
+) -> list[str]:
+    """Select projects by both trees; unknown/shared locations select every project."""
+    base_sha = _sha(base_sha, "base SHA")
+    head_sha = _sha(head_sha, "head SHA")
+    for checkout, expected in ((base_checkout, base_sha), (head_checkout, head_sha)):
+        try:
+            actual = subprocess.check_output(
+                ["git", "-C", str(checkout), "rev-parse", "--verify", "HEAD"],
+                stdin=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                timeout=30,
+                text=True,
+            ).strip()
+        except (OSError, subprocess.SubprocessError) as error:
+            raise ValidationError(f"unable to verify workspace revision: {error}") from error
+        if actual != expected:
+            raise ValidationError("workspace revision does not match the trusted base/head SHA")
+    base_projects = discover_projects(base_checkout)
+    head_projects = discover_projects(head_checkout)
+    union = dict(base_projects)
+    union.update(head_projects)
+    if explicit_project is not None:
+        normalized = PurePosixPath(explicit_project)
+        explicit = "." if explicit_project in {"", "."} else normalized.as_posix()
+        if explicit not in union:
+            raise ValidationError("affected project is missing from one or both workspace trees")
+        if explicit not in base_projects or explicit not in head_projects:
+            raise ValidationError("project was added or deleted; missing project is a conservative failure")
+        return [explicit]
+
+    base_paths = _tree_paths(base_checkout)
+    head_paths = _tree_paths(head_checkout)
+    changed = sorted(set(base_paths) | set(head_paths))
+    changed = [path for path in changed if base_paths.get(path) != head_paths.get(path)]
+    if not changed:
+        return sorted(union)
+
+    selected: set[str] = set()
+    project_roots = sorted(
+        (root for root in union if root != "."),
+        key=lambda root: (len(PurePosixPath(root).parts), root),
+        reverse=True,
+    )
+    for path in changed:
+        owners = [
+            root for root in project_roots
+            if path == root or path.startswith(root + "/")
+        ]
+        if owners:
+            selected.add(owners[0])
+        else:
+            # Root/shared/docs/assets and unknown paths affect every existing project.
+            selected.update(union)
+    return sorted(selected)
 
 
 def verify_workflow_revision(checkout: Path, expected_sha: str) -> None:
@@ -357,6 +492,17 @@ def _report_build(build: object, expected_revision: str, pins: dict, engine_sha2
     revision = build.get("revision")
     if revision != expected_revision:
         raise ValidationError("build receipt revision does not match the selected source")
+    repository_sha = build.get("repository_sha")
+    if repository_sha is not None and repository_sha != expected_revision:
+        raise ValidationError("build receipt repository SHA does not match the selected source")
+    project_path = build.get("project_path")
+    if project_path is None:
+        project_path = ""
+    if not isinstance(project_path, str) or "\\" in project_path:
+        raise ValidationError("build receipt project path is not normalized")
+    normalized = PurePosixPath(project_path)
+    if normalized.is_absolute() or any(part in {"", ".", "..", ".git"} for part in normalized.parts):
+        raise ValidationError("build receipt project path escapes or targets Git metadata")
     hashes = {}
     for key in ("manifest_sha256", "source_sha256", "output_sha256", "receipt_sha256"):
         hashes[key] = _sha(build.get(key), key, SHA256_RE)
@@ -369,6 +515,8 @@ def _report_build(build: object, expected_revision: str, pins: dict, engine_sha2
     _sha(build.get("embedded_script_sha256"), "embedded script digest", SHA256_RE)
     return {
         "revision": expected_revision,
+        "repository_sha": repository_sha,
+        "project_path": project_path,
         **hashes,
         "engine_sha256": build["engine_sha256"],
         "vpxtool_sha256": build["vpxtool_sha256"],
@@ -969,6 +1117,10 @@ def command_review() -> None:
         command = [
             str(binary), "--table-review", "compare",
             "--base", str(base_root), "--candidate", str(head_root),
+            "--base-checkout", str(Path(os.environ["BASE_CHECKOUT"])),
+            "--base-revision", resolutions["base_sha"],
+            "--candidate-checkout", str(Path(os.environ["HEAD_CHECKOUT"])),
+            "--candidate-revision", resolutions["head_sha"],
             "--vpxtool", os.environ["VPXTOOL_PATH"],
             "--target", target,
             "--profile-id", profile["id"],

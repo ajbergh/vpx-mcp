@@ -44,6 +44,10 @@ pub struct BuildEvidence {
     pub project_version: String,
     pub vpx_target: String,
     pub git_revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_sha: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub project_path: String,
     pub manifest_sha256: String,
     pub source: DirectorySummary,
     pub embedded_script_sha256: String,
@@ -147,6 +151,16 @@ impl BuildReceipt {
                 .git_revision
                 .as_deref()
                 .is_some_and(|revision| !is_git_revision(revision))
+            || evidence
+                .repository_sha
+                .as_deref()
+                .is_some_and(|revision| revision.len() != 40 || !is_git_revision(revision))
+            || (!evidence.project_path.is_empty()
+                && crate::project::safe_relative_path(
+                    &evidence.project_path,
+                    "Build receipt project path",
+                )
+                .is_err())
         {
             bail!("Invalid build provenance evidence");
         }
@@ -216,8 +230,19 @@ pub fn verify(
     {
         issues.push("manifest_changed");
     }
-    if git_revision(&layout.root) != evidence.git_revision {
-        issues.push("git_revision_changed");
+    match project_identity(&layout.root) {
+        Ok((repository_sha, project_path)) => {
+            if evidence.repository_sha.as_deref() != Some(repository_sha.as_str())
+                || evidence.git_revision.as_deref() != Some(repository_sha.as_str())
+                || (!evidence.project_path.is_empty() && evidence.project_path != project_path)
+            {
+                issues.push("git_revision_changed");
+            }
+        }
+        Err(_) if evidence.git_revision.is_some() || evidence.repository_sha.is_some() => {
+            issues.push("git_revision_changed");
+        }
+        Err(_) => {}
     }
     if source.is_some_and(|current| current != &evidence.source) {
         issues.push("source_changed");
@@ -335,6 +360,79 @@ pub fn git_revision(root: &Path) -> Option<String> {
     is_git_revision(&revision).then_some(revision)
 }
 
+/// Resolve a project revision only inside an explicitly trusted repository checkout.
+/// This never guesses a revision: the caller supplies the exact checkout SHA.
+pub fn git_revision_for_checkout(
+    checkout: &Path,
+    project: &Path,
+    expected_revision: &str,
+) -> Result<(String, String)> {
+    if !is_git_revision(expected_revision) || expected_revision.len() != 40 {
+        bail!("Trusted checkout revision must be a full 40-character Git SHA");
+    }
+    let checkout = dunce::canonicalize(checkout).context("Trusted checkout is missing")?;
+    let project = dunce::canonicalize(project).context("Project is missing")?;
+    let checkout_metadata = fs::symlink_metadata(&checkout)?;
+    if !checkout_metadata.is_dir() || crate::project::is_reparse(&checkout_metadata) {
+        bail!("Trusted checkout is not a regular directory");
+    }
+    if !project.starts_with(&checkout) {
+        bail!("Project escapes the trusted checkout");
+    }
+    let git = checkout.join(".git");
+    let git_metadata = fs::symlink_metadata(&git)
+        .context("Trusted checkout has no regular repository metadata")?;
+    if !git_metadata.is_dir() || crate::project::is_reparse(&git_metadata) {
+        bail!("Trusted checkout Git metadata is missing or linked");
+    }
+
+    let mut current = project.as_path();
+    while current.starts_with(&checkout) {
+        if current != checkout {
+            let nested_git = current.join(".git");
+            if fs::symlink_metadata(&nested_git).is_ok() {
+                bail!("Nested or unrelated Git metadata is not allowed");
+            }
+        }
+        if current == checkout {
+            break;
+        }
+        current = current
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("Project has no trusted checkout parent"))?;
+    }
+
+    let relative = project
+        .strip_prefix(&checkout)
+        .context("Project is outside the trusted checkout")?;
+    let relative_text = crate::project::relative_text(relative)
+        .context("Project path is not normalized and relative")?;
+    let resolved = git_revision(&checkout)
+        .ok_or_else(|| anyhow::anyhow!("Unable to resolve trusted checkout HEAD"))?;
+    if resolved != expected_revision {
+        bail!("Project checkout revision does not match the trusted revision");
+    }
+    Ok((resolved, relative_text))
+}
+
+/// Resolve the nearest trusted checkout boundary for a standalone or nested project.
+pub fn project_identity(project: &Path) -> Result<(String, String)> {
+    let project = dunce::canonicalize(project).context("Project is missing")?;
+    let mut current = project.as_path();
+    let checkout = loop {
+        let git = current.join(".git");
+        if fs::symlink_metadata(&git).is_ok() {
+            break current.to_path_buf();
+        }
+        current = current
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("Project is not inside a Git checkout"))?;
+    };
+    let revision = git_revision(&checkout)
+        .ok_or_else(|| anyhow::anyhow!("Unable to resolve checkout HEAD"))?;
+    git_revision_for_checkout(&checkout, &project, &revision)
+}
+
 pub(crate) fn is_sha256(value: &str) -> bool {
     value.len() == 64
         && value
@@ -419,6 +517,29 @@ mod tests {
         );
         fs::write(git.join("HEAD"), "ref: refs/../../outside\n")?;
         assert_eq!(git_revision(project.path()), None);
+        Ok(())
+    }
+
+    #[test]
+    fn trusted_nested_identity_is_exact_and_bounded() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir_all(root.path().join(".git/refs/heads"))?;
+        fs::write(root.path().join(".git/HEAD"), "ref: refs/heads/main\n")?;
+        let revision = "c".repeat(40);
+        fs::write(
+            root.path().join(".git/refs/heads/main"),
+            format!("{revision}\n"),
+        )?;
+        let project = root.path().join("fixtures/engineering-lab");
+        fs::create_dir_all(&project)?;
+
+        let (resolved, relative) = git_revision_for_checkout(root.path(), &project, &revision)?;
+        assert_eq!(resolved, revision);
+        assert_eq!(relative, "fixtures/engineering-lab");
+
+        assert!(git_revision_for_checkout(root.path(), &project, &"d".repeat(40)).is_err());
+        fs::create_dir_all(project.join(".git"))?;
+        assert!(git_revision_for_checkout(root.path(), &project, &revision).is_err());
         Ok(())
     }
 }

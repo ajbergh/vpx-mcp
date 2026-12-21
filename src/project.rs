@@ -72,10 +72,18 @@ impl PreparedBuild {
         {
             bail!("Embedded source script changed during assembly");
         }
-        if read_manifest_snapshot(&layout.root)?.1 != manifest_sha256
-            || project_provenance::git_revision(&layout.root) != self.evidence.git_revision
-        {
+        if read_manifest_snapshot(&layout.root)?.1 != manifest_sha256 {
             bail!("Manifest or Git revision changed before build publication");
+        }
+        if let (Some(expected_repository), Some(expected_project)) = (
+            self.evidence.repository_sha.as_ref(),
+            (!self.evidence.project_path.is_empty()).then_some(&self.evidence.project_path),
+        ) {
+            let (repository_sha, project_path) =
+                project_provenance::project_identity(&layout.root)?;
+            if repository_sha != *expected_repository || project_path != **expected_project {
+                bail!("Repository or project path changed before build publication");
+            }
         }
         let receipt_bytes =
             serde_json::to_vec_pretty(&project_provenance::BuildReceipt::new(self.evidence)?)?;
@@ -2172,6 +2180,8 @@ require_backup = true
             project_version: manifest.project.version.clone(),
             vpx_target: manifest.toolchain.vpx_target.clone(),
             git_revision: None,
+            repository_sha: None,
+            project_path: "Generated".into(),
             manifest_sha256: manifest_sha256.clone(),
             source: source.clone(),
             embedded_script_sha256: embedded_script_sha256.clone(),
