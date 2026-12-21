@@ -58,6 +58,15 @@ def sample_report():
         "exit_code": 0,
         "target": "10.9",
         "profile": {"id": "windows-7328", "player_build": 7328, "platform": "windows"},
+        "context": {
+            "id": "deployment",
+            "mandatory_evidence": [
+                {"id": "application-root", "status": "observed", "detail": "Declared alias observed."}
+            ],
+            "external_inputs": ["application-root", "preferences-root"],
+            "package_profile_complete": True,
+            "candidate_authorized": True,
+        },
         "base": build(SHA_A),
         "candidate": build(SHA_B),
         "compatibility": {
@@ -379,6 +388,11 @@ class TableCiTests(unittest.TestCase):
         self.assertEqual(result["native_changes"]["settings"][0]["percent_change"], 60.0)
         self.assertEqual(result["compatibility"]["new"], 0)
         self.assertEqual(result["event"]["merge_ref_sha"], SHA_C)
+        self.assertEqual(result["context"]["id"], "deployment")
+        self.assertEqual(
+            result["context"]["mandatory_evidence"][0]["status"],
+            "observed",
+        )
 
     def test_fork_and_default_policy_block_candidate_upload(self):
         self.assertFalse(table_ci.should_publish_candidate("deny", False, "review_ready"))

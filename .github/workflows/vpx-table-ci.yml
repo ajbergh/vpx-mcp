@@ -13,15 +13,15 @@ on:
         default: source
         type: string
       application-root-declared:
-        description: Whether the declared cabinet application root was observed.
+        description: "Optional application-root alias for the declared cabinet profile."
         required: false
-        default: false
-        type: boolean
+        default: ""
+        type: string
       preferences-root-declared:
-        description: Whether the declared cabinet preferences root was observed.
+        description: "Optional preferences-root alias for the declared cabinet profile."
         required: false
-        default: false
-        type: boolean
+        default: ""
+        type: string
       release-manifest-declared:
         description: Whether bounded release metadata and rights evidence are declared.
         required: false

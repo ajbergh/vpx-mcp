@@ -297,8 +297,8 @@ pub struct CompareOptions<'a> {
     pub expected_scope: &'a [String],
     pub object_name: Option<&'a str>,
     pub context: &'a str,
-    pub application_root_declared: bool,
-    pub preferences_root_declared: bool,
+    pub application_root: Option<&'a str>,
+    pub preferences_root: Option<&'a str>,
     pub release_metadata_declared: bool,
     pub maintainer_approval_declared: bool,
 }
@@ -372,8 +372,18 @@ pub fn compare_tables(
         candidate_dependency_truncated,
     )?;
 
-    let base_analysis = compatibility_analysis(base, &options.profile)?;
-    let candidate_analysis = compatibility_analysis(candidate, &options.profile)?;
+    let base_analysis = compatibility_analysis(
+        base,
+        &options.profile,
+        options.application_root,
+        options.preferences_root,
+    )?;
+    let candidate_analysis = compatibility_analysis(
+        candidate,
+        &options.profile,
+        options.application_root,
+        options.preferences_root,
+    )?;
     let base_analysis_complete = base_analysis.complete;
     let candidate_analysis_complete = candidate_analysis.complete;
     let base_profile = base_analysis
@@ -558,8 +568,8 @@ pub fn compare_tables(
         && !mandatory_incomplete;
     let deployment_complete = base_profile.scripts.coverage_complete
         && candidate_profile.scripts.coverage_complete
-        && options.application_root_declared
-        && options.preferences_root_declared
+        && options.application_root.is_some()
+        && options.preferences_root.is_some()
         && !mandatory_incomplete;
     let release_complete = deployment_complete
         && options.release_metadata_declared
@@ -595,8 +605,8 @@ pub fn compare_tables(
             evidence_status("source-tree", source_complete),
             evidence_status("clean-build", build_complete),
             evidence_status("effective-script-search", deployment_complete),
-            evidence_status("application-root", options.application_root_declared),
-            evidence_status("preferences-root", options.preferences_root_declared),
+            evidence_status("application-root", options.application_root.is_some()),
+            evidence_status("preferences-root", options.preferences_root.is_some()),
         ],
         "release" => vec![
             evidence_status("deployment", deployment_complete),
@@ -751,7 +761,12 @@ fn effective_script(analysis: &compatibility::Analysis) -> EffectiveScriptIdenti
     }
 }
 
-fn compatibility_analysis(table: &Path, profile: &TargetProfile) -> Result<compatibility::Report> {
+fn compatibility_analysis(
+    table: &Path,
+    profile: &TargetProfile,
+    application_root: Option<&str>,
+    preferences_root: Option<&str>,
+) -> Result<compatibility::Report> {
     let name = table
         .file_name()
         .and_then(|name| name.to_str())
@@ -765,8 +780,8 @@ fn compatibility_analysis(table: &Path, profile: &TargetProfile) -> Result<compa
                 id: profile.id.clone(),
                 player_build: profile.player_build,
                 platform: profile.platform,
-                application_root: None,
-                preferences_root: None,
+                application_root: application_root.map(str::to_owned),
+                preferences_root: preferences_root.map(str::to_owned),
             }],
             detectors: Vec::new(),
             domain: None,
@@ -1171,8 +1186,14 @@ async fn run_cli(args: Vec<std::ffi::OsString>) -> std::result::Result<u8, CliEr
                     "--context must be source, build, deployment, or release".into(),
                 ));
             }
-            let app_declared = values.contains_key("application-root");
-            let prefs_declared = values.contains_key("preferences-root");
+            let app_declared = values
+                .get("application-root")
+                .and_then(|values| values.first())
+                .is_some();
+            let prefs_declared = values
+                .get("preferences-root")
+                .and_then(|values| values.first())
+                .is_some();
             let release_declared = values.contains_key("release-manifest");
             let approval_declared = values.contains_key("release-approved");
             let source_complete = check.status == "passed";
@@ -1331,8 +1352,14 @@ async fn run_cli(args: Vec<std::ffi::OsString>) -> std::result::Result<u8, CliEr
                     "--context must be source, build, deployment, or release".into(),
                 ));
             }
-            let application_root_declared = values.contains_key("application-root");
-            let preferences_root_declared = values.contains_key("preferences-root");
+            let application_root = values
+                .get("application-root")
+                .and_then(|values| values.first())
+                .map(String::as_str);
+            let preferences_root = values
+                .get("preferences-root")
+                .and_then(|values| values.first())
+                .map(String::as_str);
             let release_metadata_declared = values.contains_key("release-manifest");
             let maintainer_approval_declared = values.contains_key("release-approved");
             let _base_artifact = assemble_project(
@@ -1397,8 +1424,8 @@ async fn run_cli(args: Vec<std::ffi::OsString>) -> std::result::Result<u8, CliEr
                     expected_scope: &scopes,
                     object_name: object_name.map(String::as_str),
                     context,
-                    application_root_declared,
-                    preferences_root_declared,
+                    application_root,
+                    preferences_root,
                     release_metadata_declared,
                     maintainer_approval_declared,
                 },
@@ -1725,8 +1752,8 @@ mod tests {
                 expected_scope: &expected_scope,
                 object_name: None,
                 context: "source",
-                application_root_declared: false,
-                preferences_root_declared: false,
+                application_root: None,
+                preferences_root: None,
                 release_metadata_declared: false,
                 maintainer_approval_declared: false,
             },
@@ -1759,8 +1786,8 @@ mod tests {
                 expected_scope: &expected_scope,
                 object_name: None,
                 context: "source",
-                application_root_declared: false,
-                preferences_root_declared: false,
+                application_root: None,
+                preferences_root: None,
                 release_metadata_declared: false,
                 maintainer_approval_declared: false,
             },
@@ -1817,8 +1844,8 @@ mod tests {
                 expected_scope: &[],
                 object_name: None,
                 context: "source",
-                application_root_declared: false,
-                preferences_root_declared: false,
+                application_root: None,
+                preferences_root: None,
                 release_metadata_declared: false,
                 maintainer_approval_declared: false,
             },
