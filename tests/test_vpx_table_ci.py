@@ -250,6 +250,21 @@ class TableCiTests(unittest.TestCase):
                         HASH_A,
                     )
 
+    def test_project_target_is_read_per_project_and_validated(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project = pathlib.Path(temp)
+            (project / "vpx-project.toml").write_text(
+                '[toolchain]\nvpx_target = "10.8"\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(table_ci.project_target(project), "10.8")
+            (project / "vpx-project.toml").write_text(
+                '[toolchain]\nvpx_target = "../bad"\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(table_ci.ValidationError, "target"):
+                table_ci.project_target(project)
+
     def test_checkout_revision_and_project_path_are_verified(self):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp) / "checkout"
