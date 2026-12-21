@@ -644,6 +644,49 @@ def sanitize_report(
     candidate = _report_build(raw.get("candidate"), revisions.head_sha, pins, engine_sha256)
     if base.get("target") != target or candidate.get("target") != target:
         raise ValidationError("build receipt target differs from the requested target")
+    context = raw.get("context")
+    if context is None:
+        context = {
+            "id": "source",
+            "package_profile_complete": False,
+            "candidate_authorized": False,
+        }
+    if not isinstance(context, dict):
+        raise ValidationError("review context is malformed")
+    context_id = context.get("id")
+    if context_id not in {"source", "build", "deployment", "release"}:
+        raise ValidationError("review context is unsupported")
+    if not isinstance(context.get("package_profile_complete"), bool):
+        raise ValidationError("package profile completeness is malformed")
+    if not isinstance(context.get("candidate_authorized"), bool):
+        raise ValidationError("candidate authorization flag is malformed")
+    mandatory_evidence = context.get("mandatory_evidence", [])
+    external_inputs = context.get("external_inputs", [])
+    if not isinstance(mandatory_evidence, list) or not isinstance(external_inputs, list):
+        raise ValidationError("context evidence lists are malformed")
+    safe_mandatory = []
+    for evidence in mandatory_evidence:
+        if not isinstance(evidence, dict):
+            raise ValidationError("mandatory evidence entry is malformed")
+        evidence_id = evidence.get("id")
+        status = evidence.get("status")
+        detail = evidence.get("detail")
+        if not isinstance(evidence_id, str) or len(evidence_id) > 128:
+            raise ValidationError("mandatory evidence identity is malformed")
+        if status not in {"observed", "missing"}:
+            raise ValidationError("mandatory evidence status is malformed")
+        if not isinstance(detail, str) or len(detail) > 1024:
+            raise ValidationError("mandatory evidence detail is malformed")
+        safe_mandatory.append({
+            "id": evidence_id,
+            "status": status,
+            "detail": detail,
+        })
+    safe_external = []
+    for external in external_inputs:
+        if not isinstance(external, str) or len(external) > 128:
+            raise ValidationError("external input identity is malformed")
+        safe_external.append(external)
 
     compatibility = raw.get("compatibility")
     counts = compatibility.get("counts") if isinstance(compatibility, dict) else None
@@ -754,6 +797,13 @@ def sanitize_report(
         },
         "target": target,
         "profile": expected_profile,
+        "context": {
+            "id": context_id,
+            "mandatory_evidence": safe_mandatory,
+            "external_inputs": safe_external,
+            "package_profile_complete": context["package_profile_complete"],
+            "candidate_authorized": context["candidate_authorized"],
+        },
         "policy": {
             "requested": review_policy,
             "outcome": outcome,
@@ -861,10 +911,22 @@ def validate_output_path(
     return destination
 
 
-def should_publish_candidate(policy: str, is_fork: bool, outcome: str) -> bool:
+def should_publish_candidate(
+    policy: str,
+    is_fork: bool,
+    outcome: str,
+    context: str = "source",
+    package_profile_complete: bool = False,
+) -> bool:
     if policy not in {"deny", "allow"}:
         raise ValidationError("candidate publication policy must be deny or allow")
-    return policy == "allow" and not is_fork and outcome == "review_ready"
+    return (
+        policy == "allow"
+        and not is_fork
+        and outcome == "review_ready"
+        and context in {"deployment", "release"}
+        and package_profile_complete
+    )
 
 
 def _write_json(path: Path, value: object) -> None:
@@ -1196,6 +1258,20 @@ def command_review() -> None:
             ]
             for scope in scopes:
                 command.extend(["--scope", scope])
+            command.extend([
+                "--context",
+                os.environ.get("INPUT_REVIEW_CONTEXT", "source"),
+            ])
+            application_root = os.environ.get("INPUT_APPLICATION_ROOT_DECLARED", "").strip()
+            preferences_root = os.environ.get("INPUT_PREFERENCES_ROOT_DECLARED", "").strip()
+            if application_root:
+                command.extend(["--application-root", application_root])
+            if preferences_root:
+                command.extend(["--preferences-root", preferences_root])
+            if os.environ.get("INPUT_RELEASE_MANIFEST_DECLARED", "false").lower() == "true":
+                command.extend(["--release-manifest", "declared"])
+            if os.environ.get("INPUT_MAINTAINER_APPROVAL_DECLARED", "false").lower() == "true":
+                command.extend(["--release-approved", "declared"])
             result = subprocess.run(
                 command,
                 capture_output=True,
@@ -1246,6 +1322,8 @@ def command_review() -> None:
             os.environ.get("CANDIDATE_ARTIFACT_POLICY", "deny"),
             revisions.is_fork,
             report["policy"]["outcome"],
+            report["context"]["id"],
+            report["context"]["package_profile_complete"],
         )
         package_path = ""
         if candidate_allowed:

@@ -7,6 +7,31 @@ on:
         description: Relative path to the VPX project directory in both source revisions.
         required: true
         type: string
+      review-context:
+        description: "Evidence context: source, build, deployment, or release."
+        required: false
+        default: source
+        type: string
+      application-root-declared:
+        description: "Optional application-root alias for the declared cabinet profile."
+        required: false
+        default: ""
+        type: string
+      preferences-root-declared:
+        description: "Optional preferences-root alias for the declared cabinet profile."
+        required: false
+        default: ""
+        type: string
+      release-manifest-declared:
+        description: Whether bounded release metadata and rights evidence are declared.
+        required: false
+        default: false
+        type: boolean
+      maintainer-approval-declared:
+        description: Whether independent maintainer approval is externally bound.
+        required: false
+        default: false
+        type: boolean
       target:
         description: VPX target from the project manifest, such as 10.9.
         required: true
@@ -199,6 +224,11 @@ jobs:
           INPUT_PLAYER_BUILD: ${{ inputs['player-build'] }}
           INPUT_PLATFORM: ${{ inputs.platform }}
           INPUT_REVIEW_POLICY: ${{ inputs['review-policy'] }}
+          INPUT_REVIEW_CONTEXT: ${{ inputs['review-context'] }}
+          INPUT_APPLICATION_ROOT_DECLARED: ${{ inputs['application-root-declared'] }}
+          INPUT_PREFERENCES_ROOT_DECLARED: ${{ inputs['preferences-root-declared'] }}
+          INPUT_RELEASE_MANIFEST_DECLARED: ${{ inputs['release-manifest-declared'] }}
+          INPUT_MAINTAINER_APPROVAL_DECLARED: ${{ inputs['maintainer-approval-declared'] }}
           INPUT_EXPECTED_SCOPE: ${{ inputs['expected-scope'] }}
           INPUT_REPORT_JSON: ${{ inputs['report-json'] }}
           INPUT_REPORT_MARKDOWN: ${{ inputs['report-markdown'] }}
