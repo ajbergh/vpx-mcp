@@ -60,6 +60,8 @@ Exit when the same build can pass its source check and fail an incomplete deploy
 - [ ] **RC-09 P0** Route Lab validation and release to the same project. Demonstrate authorized short-lived candidate packaging. Reject forks, absent permission, private content, incomplete reviews and digest mismatches.
 - [ ] **RC-10 P0** Have an independent tester download, extract and verify the permitted candidate and evidence. Record run, project, revision, digest and tester result.
 
+**Phase 3 MCP implementation evidence (pending merge):** the `feature/rc-engineering-bundle` branch adds a versioned `rc-phase3-engineering` bundle, reviewed promotion/rollback verifier, and updated trusted pin identities for merged MCP `a1e36d9`. It verifies normalized Cargo.lock and catalog digests, clean checkout/workflow/schema blobs, validation/release workflow revisions, supported schemas and trusted VPXTool identities. Promotion is review-only and has no automatic approval or publication. Local validation passed: 35 Python tests, bundle verification, locked Rust tests, formatting/check and release build. Final hosted rerun and downstream PRs remain pending.
+
 The package includes the VPX, permitted companions, Markdown and JSON reviews, compatibility, provenance and deployment records, PLAYTEST.md and SHA256SUMS.txt. Keep integrity, permission to distribute and gameplay sign-off separate.
 
 ### Phase 4
