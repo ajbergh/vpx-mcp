@@ -450,23 +450,6 @@ pub fn git_revision_for_checkout(
 
 /// Resolve the nearest trusted checkout boundary for a standalone or nested project.
 pub fn project_identity(project: &Path) -> Result<(String, String)> {
-    let mut original = project;
-    loop {
-        match fs::symlink_metadata(original) {
-            Ok(metadata) if crate::project::is_reparse(&metadata) => {
-                bail!("Project path cannot traverse a link")
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                bail!("Project path is missing")
-            }
-            Err(error) => return Err(error.into()),
-        }
-        match original.parent() {
-            Some(parent) => original = parent,
-            None => break,
-        }
-    }
     let project = dunce::canonicalize(project).context("Project is missing")?;
     let mut current = project.as_path();
     let checkout = loop {
