@@ -119,6 +119,15 @@ def validate_bundle(bundle: dict) -> dict:
         raise BundleError("bundle validation workflow is not promoted beyond the rollback revision")
     if release["revision"] == previous.get("release_workflow_revision"):
         raise BundleError("bundle release workflow is not promoted beyond the rollback revision")
+    require_sha(previous.get("bundle_revision"), SHA40, "previous bundle revision")
+    previous_engine = previous.get("engine")
+    if not isinstance(previous_engine, dict):
+        raise BundleError("previous engine identity is missing")
+    require_sha(previous_engine.get("revision"), SHA40, "previous engine revision")
+    require_sha(previous_engine.get("cargo_lock_sha256"), SHA256, "previous lockfile digest")
+    require_sha(previous.get("catalog_sha256"), SHA256, "previous catalog digest")
+    if not isinstance(previous.get("schemas"), dict) or not isinstance(previous.get("vpxtool"), dict):
+        raise BundleError("previous schemas or VPXTool identity is missing")
     return bundle
 
 
@@ -194,7 +203,8 @@ def verify_bundle(checkout: Path, bundle: dict) -> dict:
     return {
         "bundle_id": bundle["bundle_id"],
         "bundle_version": bundle["bundle_version"],
-        "engine_revision": head,
+        "bundle_revision": bundle["bundle_revision"],
+        "engine_revision": bundle["engine"]["revision"],
         "catalog_sha256": actual_catalog,
         "cargo_lock_sha256": actual_lock,
         "vpxtool": bundle["vpxtool"],
@@ -205,9 +215,13 @@ def rollback_plan(bundle: dict) -> dict:
     previous = bundle["previous"]
     return {
         "rollback_bundle_id": previous["bundle_id"],
-        "engine_revision": previous["engine_revision"],
+        "bundle_revision": previous["bundle_revision"],
+        "engine": previous["engine"],
         "validation_workflow_revision": previous["validation_workflow_revision"],
         "release_workflow_revision": previous["release_workflow_revision"],
+        "catalog_sha256": previous["catalog_sha256"],
+        "schemas": previous["schemas"],
+        "vpxtool": previous["vpxtool"],
         "publication": "none",
     }
 
