@@ -1,5 +1,7 @@
 # Codex prompts for the Community Pipeline Public Preview
 
+> **Historical preview plan.** For current work use the [release candidate roadmap](ROADMAP.md) and [phase prompts](ROADMAP_PROMPTS.md).
+
 [Delivery order, branch map and acceptance evidence](COMMUNITY_PIPELINE.md) · [GT backlog](GITHUB_PIPELINE.md)
 
 Paste one block into Codex in the named checkout. Each block is self-contained. Use the reviewed planning branch if the roadmap has not landed on main yet. Check prerequisites against current GitHub state. An implementation PR can require multiple commits. Keep evidence and authorization decisions separate from automated checks.
