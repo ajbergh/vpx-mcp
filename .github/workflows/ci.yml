@@ -78,6 +78,10 @@ jobs:
         run: >-
           python tests/editor_import_smoke.py --server target/release/vpx-mcp.exe
           --vpxtool $env:VPXTOOL_PATH
+      - name: Rehearse dry-run table release workflow
+        run: >-
+          python tests/table_release_smoke.py --server target/release/vpx-mcp.exe
+          --vpxtool $env:VPXTOOL_PATH
       - name: Compare independently assembled example revisions
         run: >-
           python tests/compatibility_pipeline.py --server target/release/vpx-mcp.exe

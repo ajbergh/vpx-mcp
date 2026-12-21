@@ -39,6 +39,12 @@ VPXTool is separately installed: the upstream dependency declares MIT in Cargo.t
 
 Follow [Development](DEVELOPMENT.md) for the exact inspection and copy-regression commands. Use three distinct fixtures, with an unmodified baseline and SHA-256 evidence. The harnesses use temporary copies and do not upload files. Keep private reports out of Git. Document any partial scan or unsupported edit; do not count it as a pass.
 
+## Table releases (separate from engine releases)
+
+Table repositories adopt [`.github/workflows/vpx-table-release.yml`](../.github/workflows/vpx-table-release.yml) by full 40-character commit SHA; the engine beta workflow (`.github/workflows/release.yml`) stays completely separate. Table release validation defaults to `publish: false` (dry-run, `contents: read`), verifies merged commit ancestry and tag uniqueness, checks `rights`, `credits`, `dependencies`, `manual_evidence`, and `known_limitations`, builds cleanly with pinned P1 tools, packages only allowlisted files + `SHA256SUMS.txt` into a verifiable zip matching [`table-release-v1.schema.json`](../schemas/table-release-v1.schema.json), and refuses publication unless external `VPX_TABLE_RELEASE_POLICY=allow` and exact `VPX_TABLE_RELEASE_APPROVAL` match the artifact (or explicitly authorized `approved_extracted_tree_sha256` equivalence).
+
+For recovery and rollback: clean up failed dry-run staging directories before retrying, never force-push or reuse a published tag/release, and remediate defective published releases by reverting on the protected default branch, revalidating, and publishing a new patch version tag (`v<next>`).
+
 ## Post-publication
 
 Confirm the release is marked prerelease, the tag resolves to the tested main commit and every download matches the published checksum. Test first-run installation from each archive, review issue reports and keep major features frozen until beta feedback is triaged. Never claim successful performance or real-table results until they have been obtained.
