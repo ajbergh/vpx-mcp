@@ -55,12 +55,12 @@ Exit when the same build can pass its source check and fail an incomplete deploy
 
 **Promote one tested toolchain and deliver a candidate** · [Codex handoff](ROADMAP_PROMPTS.md#phase-3) · MCP → template → example
 
-- [ ] **RC-07 P0** Version an immutable bundle of engine, validation and release workflow revisions, tool digests, catalog and supported receipt schemas. Verify the combination before promotion.
+ Version an immutable bundle of engine, validation and release workflow revisions, tool digests, catalog and supported receipt schemas. Verify the combination before promotion.
 - [ ] **RC-08 P1** Automate reviewed downstream pin-update PRs with regression evidence, no self-approval and a documented rollback to the previous bundle.
 - [ ] **RC-09 P0** Route Lab validation and release to the same project. Demonstrate authorized short-lived candidate packaging. Reject forks, absent permission, private content, incomplete reviews and digest mismatches.
 - [ ] **RC-10 P0** Have an independent tester download, extract and verify the permitted candidate and evidence. Record run, project, revision, digest and tester result.
 
-**Phase 3 MCP implementation evidence (pending merge):** the `feature/rc-engineering-bundle` branch adds a versioned `rc-phase3-engineering` bundle, reviewed promotion/rollback verifier, and updated trusted pin identities for merged MCP `a1e36d9`. It verifies normalized Cargo.lock and catalog digests, clean checkout/workflow/schema blobs, validation/release workflow revisions, supported schemas and trusted VPXTool identities. Promotion is review-only and has no automatic approval or publication. Local validation passed: 35 Python tests, bundle verification, locked Rust tests, formatting/check and release build. Final hosted rerun and downstream PRs remain pending.
+**Phase 3 MCP implementation evidence (merged bundle):** PR [#27](https://github.com/ajbergh/vpx-mcp/pull/27) merged bundle commit `6927183` and its engine source remains `a1e36d9`. The promotion verifier keeps the bundle/workflow commit and engine revision separate, verifies normalized Cargo.lock and catalog digests, clean checkout/workflow/schema blobs, supported schemas and trusted VPXTool identities. Promotion is review-only and has no automatic approval or publication. Local validation passed: 35 Python tests, bundle verification, locked Rust tests, formatting/check and release build. Hosted downstream reruns remain pending.
 
 The package includes the VPX, permitted companions, Markdown and JSON reviews, compatibility, provenance and deployment records, PLAYTEST.md and SHA256SUMS.txt. Keep integrity, permission to distribute and gameplay sign-off separate.
 

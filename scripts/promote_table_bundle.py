@@ -92,6 +92,7 @@ def validate_bundle(bundle: dict) -> dict:
     for key in ("bundle_id", "bundle_version"):
         if not isinstance(bundle.get(key), str) or not bundle[key].strip():
             raise BundleError(f"{key} is missing")
+    require_sha(bundle.get("bundle_revision"), SHA40, "bundle revision")
     engine = bundle.get("engine")
     ci = bundle.get("validation_workflow")
     release = bundle.get("release_workflow")
@@ -112,8 +113,8 @@ def validate_bundle(bundle: dict) -> dict:
         raise BundleError("engine repository must be ajbergh/vpx-mcp")
     if ci["repository"] != engine["repository"] or release["repository"] != engine["repository"]:
         raise BundleError("bundle workflow repositories must match the engine repository")
-    if ci["revision"] != engine["revision"] or release["revision"] != engine["revision"]:
-        raise BundleError("mixed validation/release/engine revisions are forbidden")
+    if ci["revision"] != bundle["bundle_revision"] or release["revision"] != bundle["bundle_revision"]:
+        raise BundleError("mixed validation/release bundle revisions are forbidden")
     if ci["revision"] == previous.get("validation_workflow_revision"):
         raise BundleError("bundle validation workflow is not promoted beyond the rollback revision")
     if release["revision"] == previous.get("release_workflow_revision"):
@@ -134,8 +135,8 @@ def verify_bundle(checkout: Path, bundle: dict) -> dict:
     engine = bundle["engine"]
     git_clean(checkout)
     head = git_head(checkout)
-    if head != engine["revision"]:
-        raise BundleError("checkout HEAD differs from the immutable bundle engine revision")
+    if head != bundle["bundle_revision"]:
+        raise BundleError("checkout HEAD differs from the immutable bundle revision")
     actual_lock = normalized_lock_sha256(checkout / "Cargo.lock")
     if actual_lock != engine["cargo_lock_sha256"]:
         raise BundleError("Cargo.lock digest differs from the bundle")
