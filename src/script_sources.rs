@@ -29,7 +29,7 @@ pub enum Platform {
     Macos,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub id: String,
@@ -286,6 +286,10 @@ impl ScriptRoots {
         }
         let roots: BTreeMap<String, PathBuf> = serde_json::from_str(value)
             .context("VPX_SCRIPT_ROOTS must map aliases to absolute directories")?;
+        Self::from_map(roots)
+    }
+
+    pub(crate) fn from_map(roots: BTreeMap<String, PathBuf>) -> Result<Self> {
         if roots.len() > 16
             || roots
                 .iter()
@@ -294,6 +298,10 @@ impl ScriptRoots {
             bail!("VPX_SCRIPT_ROOTS permits up to 16 named absolute directories");
         }
         Ok(Self(roots))
+    }
+
+    pub(crate) fn clone_map(&self) -> BTreeMap<String, PathBuf> {
+        self.0.clone()
     }
 }
 

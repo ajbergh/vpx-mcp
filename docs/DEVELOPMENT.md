@@ -33,7 +33,7 @@ Local operator CLI --> transaction.rs --> same reviewed copy engines
 | Native structural operations | item_create.rs, item_remove.rs, geometry.rs, geometry_edit.rs, collection_edit.rs, material_create.rs, modern_material.rs, asset_create.rs, asset_remove.rs |
 | Meshes | mesh_asset.rs, mesh_edit.rs, mesh_inspect.rs |
 | Byte patch and publication | item_patch.rs, gamedata_records.rs, apply_plan.rs, apply_property.rs, apply_item.rs, apply_asset*.rs, apply_table.rs |
-| Orchestration | batch_plan.rs, apply_batch.rs, sequence_plan.rs, transaction.rs |
+| Orchestration | batch_plan.rs, apply_batch.rs, sequence_plan.rs, transaction.rs, table_review.rs, editor_import.rs |
 | Source write and recovery | source_write.rs, backup.rs, table_create.rs |
 
 The independent batch path may compose fixed-width numeric patches and append-only streams in one private copy. Dependent sequences simulate and replay each actual intermediate state. The private-stage engine reuses selective patches for supported operations and verifies the complete snapshot, MAC, typed readback and parser per step; all 23 supported sequential step kinds have a private-stage implementation, with the copy engine retained for equivalence tests. Final publication is no-clobber directly from the private stage. Both enforce original source and reviewed intent; optimization must preserve equivalent evidence. Native workers inherit host permissions: process isolation is crash containment, not a security sandbox.
@@ -120,6 +120,19 @@ canonical producer rather than silently converting either format. See
 [`build-receipt-v2.schema.json`](../schemas/build-receipt-v2.schema.json) and
 [`table-review-v1.schema.json`](../schemas/table-review-v1.schema.json).
 `tests/table_review_smoke.py` is the generated Windows workflow rehearsal.
+
+### Reviewed editor import and P5a wrapper contract
+
+`src/editor_import.rs` exposes shared services for both MCP (`vpx_project_create_working_copy`, `vpx_project_plan_import`, `vpx_project_select_changes`, `vpx_project_export_changeset`, `vpx_project_apply_import`, `vpx_project_verify_import`, `vpx_project_reverse_import`) and the headless `--editor-import` CLI used by starter wrappers (`P5a`):
+
+- `--editor-import create-working-copy --project <dir> --vpxtool <exe> --target <target> --working-copy <fresh_dir> [--profile-id <id> --player-build <n> --platform <windows|linux|macos> [--app-root <dir>] [--prefs-root <dir>]] --json <report.json>`: assembles `base.vpx` cleanly with pinned VPXTool 0.40.6 and writes `base.vpx`, `editor-copy.vpx`, and `working-copy.json` into a fresh directory outside the project root; refuses existing destinations and never launches VPX.
+- `--editor-import plan-import --project <dir> --working-copy <dir> [--edited <saved.vpx>] --scope <spec>... [--profile-id ...] --json <plan.json>`: revalidates project source/manifest/revision, `base.vpx`, and effective script/sidecars; compares `base.vpx` against `edited` (defaulting to `editor-copy.vpx`); classifies `selected_candidates`, `unsupported_selections`, `proven_incidental_changes`, `rename_or_ambiguity_findings`, `verified_normalizations`, `metadata_changes`, `unresolved_native_differences`, and `sidecar_findings`. Scope tokens support `subsystem:<lighting|physics|script|rendering|geometry|audio|timers>`, `object:<name>[:field1,field2]`, `setting:<name>`, `script`, `image:<name>`, and `sound:<name>`.
+- `--editor-import export-changeset ... --scope <spec>... [--select <id>...] [--exclude <id>...] [--acknowledge-unresolved-native] --description <text> --out <changeset.json> [--json <report.json>]`: rejects unsupported selections and unacknowledged unresolved native differences; writes a content-hashed `ImportChangeSet` (`vpx-mcp-editor-import-v1`, up to 128 ops / 256 KiB, attaching a 2–8 op `changeset::ChangeSet` when applicable).
+- `--editor-import apply --project <dir> --working-copy <dir> --changeset <changeset.json> --expected-import-id <sha256> --confirm-apply --output-vpx <fresh.vpx> [--candidate-source <fresh_dir> --vpxtool <exe>] [--state-dir <dir>] [--ttl-seconds <1..3600>] --json <apply.json>`: requires `VPX_ENABLE_WRITES=1`; revalidates base and effective script before claim and before publication; applies only approved edits via a single-use transaction (`imp-*`) into a fresh destination (never overwriting source or existing files).
+- `--editor-import verify --project <dir> --working-copy <dir> --changeset <changeset.json> --candidate-vpx <candidate.vpx> [--candidate-source <dir> --vpxtool <exe>] --json <verify.json>`: independently rebuilds from `base.vpx` + `changeset` (and from `candidate-source` when provided), verifying MAC, logical/binary match, intended changes, preserved excluded fields, and zero extra semantic edits.
+- `--editor-import status --state-dir <dir> --transaction-id <id> --json <status.json>` and `--editor-import discard ...` (requiring `VPX_ENABLE_WRITES=1`) inspect or discard single-use import transactions.
+
+CLI exit codes: `0` success, `2` invalid input / unsupported selection / missing write opt-in, `3` stale base / sidecar shadowing / unacknowledged unresolved native differences, `4` execution or output error. `tests/editor_import_smoke.py` rehearses both the headless CLI and MCP workflows on a generated 24-GI + 8-flasher + 2-unintended-physics 1072 fixture.
 
 For a Windows release build, run `scripts\build.bat` from the repository root, or invoke it by full path from another directory. It runs `cargo build --release --locked` and writes `target\release\vpx-mcp.exe`.
 

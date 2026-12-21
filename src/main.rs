@@ -26,6 +26,7 @@ mod compatibility_rules;
 mod consistency;
 mod coverage_diff;
 mod doctor;
+mod editor_import;
 mod editor_review;
 mod field_diff;
 mod gamedata_records;
@@ -116,6 +117,13 @@ async fn main() -> Result<()> {
         }
         if arg == "--table-review" {
             let exit_code = table_review::cli(args.collect()).await;
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--editor-import" {
+            let exit_code = editor_import::cli(args.collect()).await;
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }

@@ -5,9 +5,9 @@ use crate::{
     backup, batch_plan,
     catalog::{CollectionPage, ItemDetail, ItemPage, ItemQuery, MemberPage},
     change_plan::{self, Edit, Fingerprint, Plan, PlanValidation},
-    changeset, compatibility_finding_diff, compatibility_rules, coverage_diff, editor_review,
-    field_diff, item_create, item_remove, material_create, merge_analysis, modern_material,
-    named_diff,
+    changeset, compatibility_finding_diff, compatibility_rules, coverage_diff, editor_import,
+    editor_review, field_diff, item_create, item_remove, material_create, merge_analysis,
+    modern_material, named_diff,
     native::{ScriptPage, Summary},
     object_properties::ObjectProperties,
     project::{
@@ -532,6 +532,81 @@ struct ProjectEditorReviewResponse {
     edited_table: String,
     expected_base_sha256: String,
     review: editor_review::Report,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ProjectWorkingCopyRequest {
+    project: String,
+    /// Relative destination subdirectory under VPX_OUTPUT_ROOT; must not already exist.
+    destination: String,
+    /// Optional player profile for effective-script baseline capture.
+    profile: Option<Profile>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ProjectPlanImportRequest {
+    project: String,
+    /// Relative working-copy directory under VPX_OUTPUT_ROOT.
+    working_copy: String,
+    /// Optional separate saved .vpx under VPX_TABLES_ROOT; defaults to editor-copy.vpx inside working_copy.
+    edited_table: Option<String>,
+    scope: Vec<editor_import::ImportScope>,
+    profile: Option<Profile>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ProjectSelectChangesRequest {
+    project: String,
+    working_copy: String,
+    edited_table: Option<String>,
+    scope: Vec<editor_import::ImportScope>,
+    selected_ids: Option<Vec<String>>,
+    #[serde(default)]
+    excluded_ids: Vec<String>,
+    #[serde(default)]
+    acknowledge_unresolved_native: bool,
+    description: String,
+    profile: Option<Profile>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ProjectApplyImportRequest {
+    project: String,
+    working_copy: String,
+    output_name: String,
+    changeset: editor_import::ImportChangeSet,
+    expected_import_id: String,
+    confirm_apply: bool,
+    ttl_seconds: u64,
+    /// Optional fresh relative directory under VPX_OUTPUT_ROOT to extract reviewed project source.
+    candidate_source_directory: Option<String>,
+    profile: Option<Profile>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ProjectVerifyImportRequest {
+    project: String,
+    working_copy: String,
+    /// Relative candidate .vpx path under VPX_OUTPUT_ROOT.
+    candidate_path: String,
+    changeset: editor_import::ImportChangeSet,
+    candidate_source_directory: Option<String>,
+    profile: Option<Profile>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ProjectReverseImportRequest {
+    project: String,
+    working_copy: String,
+    candidate_path: String,
+    changeset: editor_import::ImportChangeSet,
+    profile: Option<Profile>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1679,6 +1754,390 @@ impl VpxServer {
             expected_base_sha256: actual_base.sha256,
             review,
         }))
+    }
+
+    #[tool(
+        description = "Create a fingerprinted disposable VPX Editor working copy outside tracked project source under VPX_OUTPUT_ROOT. Requires VPX_ENABLE_PROJECT_WRITES=1, VPX_PROJECTS_ROOT and disjoint VPX_OUTPUT_ROOT. Never launches VPX automatically.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn vpx_project_create_working_copy(
+        &self,
+        Parameters(req): Parameters<ProjectWorkingCopyRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<Json<editor_import::WorkingCopyReport>, ErrorData> {
+        let _slot = self.project_slot()?;
+        let toolchain = self.project_write_tool().await?;
+        let project_workspace = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
+        let (_, manifest, _) = project_workspace.snapshot(&req.project).map_err(invalid)?;
+        let output_root = env::var_os("VPX_OUTPUT_ROOT")
+            .map(PathBuf::from)
+            .ok_or_else(|| {
+                invalid(anyhow::anyhow!(
+                    "Set VPX_OUTPUT_ROOT for disposable editor working copies"
+                ))
+            })?;
+        let output_root =
+            crate::apply_plan::output_directory(&self.root, &output_root).map_err(invalid)?;
+        let rel_dest = project::safe_relative_path(&req.destination, "working copy destination")
+            .map_err(invalid)?;
+        let wc_dir = output_root.join(rel_dest);
+        let script_roots = ScriptRoots::from_env().map_err(invalid)?;
+        let backend = self.backend.clone();
+        let target = manifest.toolchain.vpx_target;
+        let cancellation = context.ct.clone();
+        tokio::select! {
+            result = editor_import::create_working_copy_with_vpxtool(
+                &project_workspace,
+                &req.project,
+                &wc_dir,
+                &backend,
+                &toolchain,
+                &target,
+                req.profile,
+                &script_roots,
+                move || {
+                    if cancellation.is_cancelled() {
+                        bail!("Working copy creation cancelled before publication");
+                    }
+                    Ok(())
+                },
+            ) => result.map(Json).map_err(internal),
+            _ = context.ct.cancelled() => {
+                Err(internal(anyhow::anyhow!("Working copy creation cancelled before publication")))
+            }
+        }
+    }
+
+    #[tool(
+        description = "Revalidate project base and effective script, compare an editor save against the working-copy baseline, classify in-scope/incidental/unsupported/normalization/unresolved-native changes and sidecar shadowing. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_project_plan_import(
+        &self,
+        Parameters(req): Parameters<ProjectPlanImportRequest>,
+    ) -> Result<Json<editor_import::ImportPlanReport>, ErrorData> {
+        let slot = self.project_slot()?;
+        let table_root = self.root.clone();
+        let edited_in_tables = req
+            .edited_table
+            .as_deref()
+            .map(|rel| self.workspace.resolve(rel))
+            .transpose()
+            .map_err(invalid)?;
+        let output_root = env::var_os("VPX_OUTPUT_ROOT")
+            .map(PathBuf::from)
+            .ok_or_else(|| invalid(anyhow::anyhow!("Set VPX_OUTPUT_ROOT")))?;
+        let output_root =
+            crate::apply_plan::output_directory(&self.root, &output_root).map_err(invalid)?;
+        let rel_wc =
+            project::safe_relative_path(&req.working_copy, "working copy").map_err(invalid)?;
+        let wc_dir = output_root.join(rel_wc);
+        let edited_path =
+            edited_in_tables.unwrap_or_else(|| wc_dir.join(editor_import::EDITOR_COPY_NAME));
+        let script_roots = ScriptRoots::from_env().map_err(invalid)?;
+        tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            let projects = ProjectWorkspace::from_env(&table_root)?;
+            editor_import::plan_import(
+                &projects,
+                &req.project,
+                &wc_dir,
+                &edited_path,
+                &req.scope,
+                req.profile.as_ref(),
+                &script_roots,
+            )
+        })
+        .await
+        .map_err(|e| internal(e.into()))?
+        .map(Json)
+        .map_err(invalid)
+    }
+
+    #[tool(
+        description = "Select reviewed editor changes by object/field/subsystem, reject unsupported selections and unacknowledged unresolved native differences, and build a bounded import preview. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_project_select_changes(
+        &self,
+        Parameters(req): Parameters<ProjectSelectChangesRequest>,
+    ) -> Result<Json<editor_import::SelectionReport>, ErrorData> {
+        let slot = self.project_slot()?;
+        let table_root = self.root.clone();
+        let edited_in_tables = req
+            .edited_table
+            .as_deref()
+            .map(|rel| self.workspace.resolve(rel))
+            .transpose()
+            .map_err(invalid)?;
+        let output_root = env::var_os("VPX_OUTPUT_ROOT")
+            .map(PathBuf::from)
+            .ok_or_else(|| invalid(anyhow::anyhow!("Set VPX_OUTPUT_ROOT")))?;
+        let output_root =
+            crate::apply_plan::output_directory(&self.root, &output_root).map_err(invalid)?;
+        let rel_wc =
+            project::safe_relative_path(&req.working_copy, "working copy").map_err(invalid)?;
+        let wc_dir = output_root.join(rel_wc);
+        let edited_path =
+            edited_in_tables.unwrap_or_else(|| wc_dir.join(editor_import::EDITOR_COPY_NAME));
+        let script_roots = ScriptRoots::from_env().map_err(invalid)?;
+        tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            let projects = ProjectWorkspace::from_env(&table_root)?;
+            editor_import::select_and_export(
+                &projects,
+                &req.project,
+                &wc_dir,
+                &edited_path,
+                &req.scope,
+                req.selected_ids.as_deref(),
+                &req.excluded_ids,
+                req.acknowledge_unresolved_native,
+                req.description,
+                req.profile.as_ref(),
+                &script_roots,
+            )
+        })
+        .await
+        .map_err(|e| internal(e.into()))?
+        .map(Json)
+        .map_err(invalid)
+    }
+
+    #[tool(
+        description = "Export a bounded portable editor-import change set with preconditions, target identities, dependency evidence and optional batch changeset. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_project_export_changeset(
+        &self,
+        Parameters(req): Parameters<ProjectSelectChangesRequest>,
+    ) -> Result<Json<editor_import::ImportChangeSet>, ErrorData> {
+        let slot = self.project_slot()?;
+        let table_root = self.root.clone();
+        let edited_in_tables = req
+            .edited_table
+            .as_deref()
+            .map(|rel| self.workspace.resolve(rel))
+            .transpose()
+            .map_err(invalid)?;
+        let output_root = env::var_os("VPX_OUTPUT_ROOT")
+            .map(PathBuf::from)
+            .ok_or_else(|| invalid(anyhow::anyhow!("Set VPX_OUTPUT_ROOT")))?;
+        let output_root =
+            crate::apply_plan::output_directory(&self.root, &output_root).map_err(invalid)?;
+        let rel_wc =
+            project::safe_relative_path(&req.working_copy, "working copy").map_err(invalid)?;
+        let wc_dir = output_root.join(rel_wc);
+        let edited_path =
+            edited_in_tables.unwrap_or_else(|| wc_dir.join(editor_import::EDITOR_COPY_NAME));
+        let script_roots = ScriptRoots::from_env().map_err(invalid)?;
+        tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            let projects = ProjectWorkspace::from_env(&table_root)?;
+            editor_import::select_and_export(
+                &projects,
+                &req.project,
+                &wc_dir,
+                &edited_path,
+                &req.scope,
+                req.selected_ids.as_deref(),
+                &req.excluded_ids,
+                req.acknowledge_unresolved_native,
+                req.description,
+                req.profile.as_ref(),
+                &script_roots,
+            )
+            .map(|report| report.changeset)
+        })
+        .await
+        .map_err(|e| internal(e.into()))?
+        .map(Json)
+        .map_err(invalid)
+    }
+
+    #[tool(
+        description = "Revalidate base and effective script, apply only approved editor-import operations through a single-use no-clobber transaction to a fresh destination under VPX_OUTPUT_ROOT. Requires VPX_ENABLE_WRITES=1, confirm_apply=true, exact expected_import_id and 1–3600s TTL.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn vpx_project_apply_import(
+        &self,
+        Parameters(req): Parameters<ProjectApplyImportRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<Json<editor_import::ApplyImportReport>, ErrorData> {
+        let _slot = self.project_slot()?;
+        if env::var("VPX_ENABLE_WRITES").ok().as_deref() != Some("1") {
+            return Err(invalid(anyhow::anyhow!(
+                "Editor import application requires explicit VPX_ENABLE_WRITES=1"
+            )));
+        }
+        let project_workspace = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
+        let output_root = env::var_os("VPX_OUTPUT_ROOT")
+            .map(PathBuf::from)
+            .ok_or_else(|| {
+                invalid(anyhow::anyhow!(
+                    "Set VPX_OUTPUT_ROOT for reviewed import publication"
+                ))
+            })?;
+        let output_root =
+            crate::apply_plan::output_directory(&self.root, &output_root).map_err(invalid)?;
+        let output_vpx =
+            crate::apply_plan::output_path(&output_root, &req.output_name).map_err(invalid)?;
+        let rel_wc =
+            project::safe_relative_path(&req.working_copy, "working copy").map_err(invalid)?;
+        let wc_dir = output_root.join(rel_wc);
+        let cand_source_dir = req
+            .candidate_source_directory
+            .as_deref()
+            .map(|rel| {
+                let safe = project::safe_relative_path(rel, "candidate source directory")?;
+                Ok::<_, anyhow::Error>(output_root.join(safe))
+            })
+            .transpose()
+            .map_err(invalid)?;
+        let backend = if cand_source_dir.is_some() {
+            self.project_tool_version().await?;
+            Some(self.backend.clone())
+        } else {
+            None
+        };
+        let script_roots = ScriptRoots::from_env().map_err(invalid)?;
+        let cancellation = context.ct.clone();
+        tokio::select! {
+            result = editor_import::apply_import_with_optional_extract(
+                &project_workspace,
+                &req.project,
+                &wc_dir,
+                &req.changeset,
+                &req.expected_import_id,
+                req.confirm_apply,
+                req.ttl_seconds,
+                &output_root,
+                &output_vpx,
+                cand_source_dir.as_deref(),
+                backend.as_ref(),
+                req.profile.as_ref(),
+                &script_roots,
+                move |_| {
+                    if cancellation.is_cancelled() {
+                        bail!("Editor import cancelled before publication");
+                    }
+                    Ok(())
+                },
+            ) => result.map(Json).map_err(invalid),
+            _ = context.ct.cancelled() => {
+                Err(internal(anyhow::anyhow!("Editor import cancelled before publication")))
+            }
+        }
+    }
+
+    #[tool(
+        description = "Independently rebuild an approved editor import from its working-copy base, compare against the published candidate under VPX_OUTPUT_ROOT, verify MAC, intended changes, preserved excluded fields and zero extra semantic edits. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_project_verify_import(
+        &self,
+        Parameters(req): Parameters<ProjectVerifyImportRequest>,
+    ) -> Result<Json<editor_import::VerifyImportReport>, ErrorData> {
+        let _slot = self.project_slot()?;
+        let project_workspace = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
+        let output_root = env::var_os("VPX_OUTPUT_ROOT")
+            .map(PathBuf::from)
+            .ok_or_else(|| invalid(anyhow::anyhow!("Set VPX_OUTPUT_ROOT")))?;
+        let output_root =
+            crate::apply_plan::output_directory(&self.root, &output_root).map_err(invalid)?;
+        let rel_wc =
+            project::safe_relative_path(&req.working_copy, "working copy").map_err(invalid)?;
+        let wc_dir = output_root.join(rel_wc);
+        let candidate_vpx = Workspace::new(&output_root)
+            .and_then(|w| w.resolve(&req.candidate_path))
+            .map_err(invalid)?;
+        let cand_source_dir = req
+            .candidate_source_directory
+            .as_deref()
+            .map(|rel| {
+                let safe = project::safe_relative_path(rel, "candidate source directory")?;
+                Ok::<_, anyhow::Error>(output_root.join(safe))
+            })
+            .transpose()
+            .map_err(invalid)?;
+        let (backend, toolchain) = if cand_source_dir.is_some() {
+            let version = self.project_tool_version().await?;
+            let exe = self.backend.executable().to_owned();
+            let id = tokio::task::spawn_blocking(move || ToolIdentity::capture(&exe, version))
+                .await
+                .map_err(|e| internal(e.into()))?
+                .map_err(internal)?;
+            (Some(self.backend.clone()), Some(id))
+        } else {
+            (None, None)
+        };
+        let script_roots = ScriptRoots::from_env().map_err(invalid)?;
+        editor_import::verify_import_with_optional_source(
+            &project_workspace,
+            &req.project,
+            &wc_dir,
+            &req.changeset,
+            &candidate_vpx,
+            cand_source_dir.as_deref(),
+            backend.as_ref(),
+            toolchain.as_ref(),
+            req.profile.as_ref(),
+            &script_roots,
+        )
+        .await
+        .map(Json)
+        .map_err(invalid)
+    }
+
+    #[tool(
+        description = "Generate a preview-only rollback ImportChangeSet from a verified published candidate back to the working-copy base. Read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_project_reverse_import(
+        &self,
+        Parameters(req): Parameters<ProjectReverseImportRequest>,
+    ) -> Result<Json<editor_import::ImportChangeSet>, ErrorData> {
+        let slot = self.project_slot()?;
+        let table_root = self.root.clone();
+        let output_root = env::var_os("VPX_OUTPUT_ROOT")
+            .map(PathBuf::from)
+            .ok_or_else(|| invalid(anyhow::anyhow!("Set VPX_OUTPUT_ROOT")))?;
+        let output_root =
+            crate::apply_plan::output_directory(&self.root, &output_root).map_err(invalid)?;
+        let rel_wc =
+            project::safe_relative_path(&req.working_copy, "working copy").map_err(invalid)?;
+        let wc_dir = output_root.join(rel_wc);
+        let candidate_vpx = Workspace::new(&output_root)
+            .and_then(|w| w.resolve(&req.candidate_path))
+            .map_err(invalid)?;
+        let script_roots = ScriptRoots::from_env().map_err(invalid)?;
+        tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            let projects = ProjectWorkspace::from_env(&table_root)?;
+            editor_import::reverse_import(
+                &projects,
+                &req.project,
+                &wc_dir,
+                &req.changeset,
+                &candidate_vpx,
+                req.profile.as_ref(),
+                &script_roots,
+            )
+        })
+        .await
+        .map_err(|e| internal(e.into()))?
+        .map(Json)
+        .map_err(invalid)
     }
 
     #[tool(

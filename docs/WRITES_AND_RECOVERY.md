@@ -17,6 +17,7 @@ VPX MCP is read-only by default. There are two separate publication modes: a loc
 | Inspect / plan / validate | No | None | No public output; sequences can simulate privately |
 | Local copy approval | No | VPX_ENABLE_WRITES=1 | New filename under disjoint VPX_OUTPUT_ROOT |
 | MCP change-set application | No | VPX_ENABLE_WRITES=1, exact content ID and confirm_apply=true | New filename under disjoint VPX_OUTPUT_ROOT |
+| MCP editor-import application | No | VPX_ENABLE_WRITES=1, exact expected_import_id and confirm_apply=true | New filename (and optional fresh extracted source dir) under disjoint VPX_OUTPUT_ROOT |
 | MCP merge application | No | VPX_ENABLE_WRITES=1, exact merge ID and confirm_apply=true | New filename under disjoint VPX_OUTPUT_ROOT |
 | MCP source replacement | Yes | Both MCP write flags + disjoint VPX_OUTPUT_ROOT | Original path with mandatory retained backup |
 | MCP create table | Creates a new file only | Both MCP write flags + disjoint VPX_OUTPUT_ROOT | New safe filename at table root |
@@ -42,6 +43,12 @@ Plan IDs are deterministic content fingerprints, not signatures, credentials or 
 The deterministic change-set ID is an integrity fingerprint, not a signature or proof of human approval. Review the complete envelope and explicitly confirm the exact ID before application. Retain the returned transaction ID and receipt. After an interruption, inspect with `--transaction-status ID` and `--inspect-transaction ID`; an unknown claim is not safe to replay. These local inspection commands require the same configured roots but do not require the write opt-in.
 
 `vpx_changeset_reverse` creates a new preview; it does not apply it. It supports script, object scalar-property and global scalar-property edits only, and first verifies that the current candidate exactly matches the original change set's proposed source/script state. Ambiguous fragments, unsupported operation kinds, stale candidates and non-lossless reversals are refused. To reverse an output candidate, configure that candidate's directory as `VPX_TABLES_ROOT` and a different existing directory as `VPX_OUTPUT_ROOT`, then validate and explicitly apply the returned inverse change set. Keep the original and candidate files; when an inverse is refused, recover from a separately verified original or backup.
+
+## Reviewed editor import and rollback
+
+`vpx_project_create_working_copy` (requires `VPX_ENABLE_PROJECT_WRITES=1`) assembles a clean base VPX into a fresh directory under `VPX_OUTPUT_ROOT` alongside `editor-copy.vpx` and a fingerprinted `working-copy.json` (with optional effective-script baseline). `vpx_project_plan_import`, `vpx_project_select_changes`, and `vpx_project_export_changeset` compare a separate editor save against `base.vpx`, keep excluded incidental changes, verified normalizations, rename/ambiguity findings, sidecar shadowing, and unresolved native differences visible, reject unsupported selections and unacknowledged unresolved differences, and export a bounded `ImportChangeSet`.
+
+`vpx_project_apply_import` requires `VPX_ENABLE_WRITES=1`, `confirm_apply=true`, `expected_import_id`, and `ttl_seconds` (1–3600). It revalidates project source, `base.vpx`, and effective script before claiming a single-use transaction under `VPX_OUTPUT_ROOT/.vpx-mcp-editor-import-transactions`, patches only approved edits into a fresh candidate file (with optional fresh VPXTool source extraction), and refuses replay or overwrite. `vpx_project_verify_import` independently rebuilds from `base.vpx` (and optional extracted source) to confirm zero unexpected edits. `vpx_project_reverse_import` emits a preview-only rollback `ImportChangeSet` (and 2–8 op `portable_changeset` when applicable) from the applied candidate back to `base.vpx`. Headless wrappers use `--editor-import status|discard` for transaction inspection and cancellation.
 
 ## Merge two contributions
 
