@@ -204,6 +204,13 @@ class TableReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(table_release.ReleaseError, "stale sign-off"):
                 table_release.load_release_metadata(proj, "release/table-release.json", "1.0.0", "10.9", SHA_A)
 
+            # Unexpected field in release metadata is refused
+            extra_field = json.loads(json.dumps(meta))
+            extra_field["unexpected_tamper"] = True
+            (proj / "release" / "table-release.json").write_text(json.dumps(extra_field), encoding="utf-8")
+            with self.assertRaisesRegex(table_release.ReleaseError, "unexpected fields"):
+                table_release.load_release_metadata(proj, "release/table-release.json", "1.0.0", "10.9", SHA_A)
+
             # Valid metadata loaded, then stale sign-off output SHA checked against rebuilt artifact
             (proj / "release" / "table-release.json").write_text(json.dumps(meta), encoding="utf-8")
             loaded, _, _ = table_release.load_release_metadata(proj, "release/table-release.json", "1.0.0", "10.9", SHA_A)

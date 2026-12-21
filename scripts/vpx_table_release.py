@@ -219,6 +219,19 @@ def verify_merged_and_unused_tag(
         raise ReleaseError(f"reused release refused: GitHub release '{tag}' already exists")
 
 
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+
+
+def _require_exact_keys(obj: dict, required: set[str], optional: set[str], label: str) -> None:
+    missing = required - set(obj)
+    extra = set(obj) - (required | optional)
+    if missing:
+        raise ReleaseError(f"{label} is missing required fields: {sorted(missing)}")
+    if extra:
+        raise ReleaseError(f"{label} contains unexpected fields: {sorted(extra)}")
+
+
 def load_release_metadata(
     project_root: Path,
     manifest_rel_path: str,
@@ -228,8 +241,8 @@ def load_release_metadata(
 ) -> tuple[dict, str, list[Path]]:
     posix = _safe_relative_file(manifest_rel_path, "release-manifest")
     manifest_path = project_root / Path(*posix.parts)
-    if manifest_path.is_symlink() or not manifest_path.is_file():
-        raise ReleaseError("release metadata manifest is missing or is a symlink")
+    if _is_link(manifest_path) or not manifest_path.is_file():
+        raise ReleaseError("release metadata manifest is missing or is a link")
     if manifest_path.stat().st_size > MAX_RELEASE_INPUT_BYTES:
         raise ReleaseError("release metadata manifest exceeds 256 KiB limit")
     raw_bytes = manifest_path.read_bytes()
@@ -241,11 +254,17 @@ def load_release_metadata(
 
     if not isinstance(data, dict) or data.get("schema_version") != 1:
         raise ReleaseError("release metadata manifest must use schema_version 1")
+    _require_exact_keys(
+        data,
+        {"schema_version", "version", "credits", "rights", "known_limitations"},
+        {"dependencies", "manual_evidence", "allowlisted_docs"},
+        "release metadata",
+    )
     if data.get("version") != release_version:
         raise ReleaseError("release metadata version differs from requested release-version")
 
     proj_toml_path = project_root / "vpx-project.toml"
-    if proj_toml_path.is_symlink() or not proj_toml_path.is_file():
+    if _is_link(proj_toml_path) or not proj_toml_path.is_file():
         raise ReleaseError("vpx-project.toml is missing or invalid")
     proj_toml = tomllib.loads(proj_toml_path.read_text(encoding="utf-8"))
     if proj_toml.get("toolchain", {}).get("vpx_target") != target:
@@ -257,6 +276,18 @@ def load_release_metadata(
     rights = data.get("rights")
     if not isinstance(rights, dict):
         raise ReleaseError("missing rights block in release metadata")
+    _require_exact_keys(
+        rights,
+        {
+            "license",
+            "redistribution_authorized",
+            "third_party_cleared",
+            "roms_excluded",
+            "authorization_reference",
+        },
+        set(),
+        "rights",
+    )
     license_name = _nonempty_str(rights.get("license"), "rights.license", 128)
     auth_ref = _nonempty_str(rights.get("authorization_reference"), "rights.authorization_reference", 256)
     if (
@@ -283,6 +314,7 @@ def load_release_metadata(
     for idx, entry in enumerate(raw_credits):
         if not isinstance(entry, dict):
             raise ReleaseError(f"credits[{idx}] must be an object")
+        _require_exact_keys(entry, {"name", "role", "attribution"}, set(), f"credits[{idx}]")
         credits_list.append({
             "name": _nonempty_str(entry.get("name"), f"credits[{idx}].name", 128),
             "role": _nonempty_str(entry.get("role"), f"credits[{idx}].role", 128),
@@ -297,6 +329,12 @@ def load_release_metadata(
     for idx, dep in enumerate(raw_deps):
         if not isinstance(dep, dict) or not isinstance(dep.get("optional"), bool):
             raise ReleaseError(f"dependencies[{idx}] is malformed")
+        _require_exact_keys(
+            dep,
+            {"name", "kind", "version_or_constraint", "optional", "note"},
+            set(),
+            f"dependencies[{idx}]",
+        )
         dependencies.append({
             "name": _nonempty_str(dep.get("name"), f"dependencies[{idx}].name", 128),
             "kind": _nonempty_str(dep.get("kind"), f"dependencies[{idx}].kind", 64),
@@ -315,6 +353,21 @@ def load_release_metadata(
     for idx, item in enumerate(raw_manual):
         if not isinstance(item, dict):
             raise ReleaseError(f"manual_evidence[{idx}] must be an object")
+        _require_exact_keys(
+            item,
+            {
+                "tester_role",
+                "environment",
+                "player_build",
+                "platform",
+                "reviewed_commit_sha",
+                "reviewed_output_sha256",
+                "result",
+                "notes",
+            },
+            {"reviewed_extracted_tree_sha256"},
+            f"manual_evidence[{idx}]",
+        )
         reviewed_commit = item.get("reviewed_commit_sha")
         if reviewed_commit != commit_sha:
             raise ReleaseError(
@@ -382,8 +435,8 @@ def load_release_metadata(
             raise ReleaseError(f"duplicate allowlisted doc '{doc_posix.name}'")
         seen_names.add(doc_posix.name)
         candidate = (proj_resolved / Path(*doc_posix.parts))
-        if candidate.is_symlink() or not candidate.is_file():
-            raise ReleaseError(f"allowlisted doc is missing or is a symlink: '{rel}'")
+        if _is_link(candidate) or not candidate.is_file():
+            raise ReleaseError(f"allowlisted doc is missing or is a link: '{rel}'")
         resolved = candidate.resolve(strict=True)
         resolved.relative_to(proj_resolved)
         if resolved.stat().st_size > MAX_ALLOWLISTED_DOC_BYTES:

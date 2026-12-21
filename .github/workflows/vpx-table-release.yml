@@ -145,9 +145,14 @@ jobs:
           persist-credentials: false
 
       - name: Fetch protected default branch for merge ancestry check
+        env:
+          DEFAULT_BRANCH: ${{ inputs['default-branch'] }}
         shell: pwsh
         run: |
-          git -C _table/source fetch origin ${{ inputs['default-branch'] }}
+          if ($env:DEFAULT_BRANCH -notmatch '^[A-Za-z0-9_.-]+$') {
+            throw 'Invalid default-branch input.'
+          }
+          git -C _table/source fetch origin $env:DEFAULT_BRANCH
           if ($LASTEXITCODE -ne 0) { throw 'Failed to fetch default branch for merge verification.' }
 
       - name: Set up trusted Rust toolchain
@@ -239,11 +244,10 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             throw "Release $env:TAG already exists; refusing overwrite."
           }
-          $remoteTag = git ls-remote --tags origin "refs/tags/$($env:TAG)"
-          if ($LASTEXITCODE -ne 0) { throw 'Failed to query remote tags.' }
-          if ($remoteTag) {
-            $tagSha = ($remoteTag -split '\s+')[0]
-            if ($tagSha -ne $env:COMMIT_SHA) {
+          $tagJson = gh api "repos/$($env:GITHUB_REPOSITORY)/git/ref/tags/$($env:TAG)" 2>$null
+          if ($LASTEXITCODE -eq 0 -and $tagJson) {
+            $tagRef = $tagJson | ConvertFrom-Json
+            if ($tagRef.object.sha -ne $env:COMMIT_SHA) {
               throw "Tag $($env:TAG) already exists on a different commit; refusing reuse."
             }
           }
