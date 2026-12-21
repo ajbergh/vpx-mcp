@@ -103,7 +103,8 @@ Start with the [step-by-step how-to guide](docs/HOW_TO.md). For enabling writes,
 | [Reviewed writes and recovery](docs/WRITES_AND_RECOVERY.md) | Copy-only approval, opt-in source editing, backups and restore |
 | [Development and testing](docs/DEVELOPMENT.md) | Architecture, tests, benchmarks and contributing |
 | [Compatibility matrix and evidence](docs/COMPATIBILITY_MATRIX.md) | Tested player/build/platform and saved-layout coverage, boundaries and extension guidance |
-| [Roadmap](docs/ROADMAP.md) | Current baseline and planned engineering milestones |
+| [Roadmap](docs/ROADMAP.md) | Community Pipeline Release Candidate assessment and RC-01–24 |
+| [Codex prompts](docs/ROADMAP_PROMPTS.md) | Implementation handoffs for each of the six phases |
 | [Security policy](SECURITY.md) | Trust boundaries and reporting vulnerabilities |
 
 See also the [documentation index](docs/README.md) and the checked-in [client configurations](examples/).

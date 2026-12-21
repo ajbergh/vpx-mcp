@@ -1,6 +1,6 @@
 # VPX MCP documentation
 
-This documentation describes the current implementation on main, including the compatibility rules and tested evidence merged in [PR #14](https://github.com/ajbergh/vpx-mcp/pull/14). The public tool schemas exposed by MCP and the Rust implementation are authoritative when details change. See the [roadmap](ROADMAP.md) for outstanding release and compatibility evidence.
+The [release candidate roadmap](ROADMAP.md) records the post-PR #23 assessment. The public tool schemas exposed by MCP and the Rust implementation are authoritative when details change. See the [roadmap](ROADMAP.md) for outstanding release and compatibility evidence.
 
 ## Choose your workflow
 
@@ -15,8 +15,10 @@ This documentation describes the current implementation on main, including the c
 | Check exact field and format support | [Capabilities](CAPABILITIES.md) |
 | Find an MCP tool by name | [Tool reference](TOOL_REFERENCE.md) |
 | Develop, test or contribute | [Development](DEVELOPMENT.md) |
+| Start a release candidate phase | [Codex prompts](ROADMAP_PROMPTS.md) |
+| Look up earlier engineering evidence | [Roadmap archive through PR #23](ROADMAP-PR1-23.md) |
 | Review the post-PR 18 gaps and preview sequence | [Community pipeline](COMMUNITY_PIPELINE.md) |
-| Start a scoped implementation PR in Codex | [Per-PR prompts](COMMUNITY_PIPELINE_PROMPTS.md) |
+| Look up earlier public preview prompts | [Per-PR prompts](COMMUNITY_PIPELINE_PROMPTS.md) |
 | Plan table repository automation | [GitHub pipeline](GITHUB_PIPELINE.md) |
 | Review the VPXCompat adaptation and rule design | [Compatibility engineering](COMPATIBILITY.md) |
 | Pick the next detector, fixture or integration task | [VPXCompat refactor tracker](VPXCOMPAT_REFACTOR.md) |

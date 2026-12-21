@@ -1,5 +1,7 @@
 # Community Pipeline Public Preview
 
+> **Historical preview plan.** For current work use the [release candidate roadmap](ROADMAP.md) and [phase prompts](ROADMAP_PROMPTS.md).
+
 [Engineering roadmap](ROADMAP.md) · [GT acceptance criteria](GITHUB_PIPELINE.md) · [Codex prompts](COMMUNITY_PIPELINE_PROMPTS.md) · [Compatibility tracker](VPXCOMPAT_REFACTOR.md)
 
 **Decision, 20 December 2026.** Prioritize a real table contribution from checkout to reviewed release. Start with a one-field physics PR. A reviewer should see the exact change, inspect the evidence and download a permitted candidate built from the reviewed revision. Keep the pinned MCP rehearsal as a regression suite. Expand the scanner when this workflow exposes a concrete coverage gap.
