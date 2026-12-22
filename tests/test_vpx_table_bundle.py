@@ -113,10 +113,16 @@ class TableBundleTests(unittest.TestCase):
 
         rollback = bundle.rollback_plan(loaded)
         self.assertFalse(rollback["publication"] != "none")
+        self.assertEqual(rollback["rollback_bundle_version"], "1")
         self.assertIn("validation_workflow_revision", rollback)
         self.assertIn("catalog_sha256", rollback)
         self.assertIn("vpxtool", rollback)
         self.assertIn("schemas", rollback)
+
+        incomplete_rollback = copy.deepcopy(loaded)
+        del incomplete_rollback["previous"]["bundle_version"]
+        with self.assertRaisesRegex(bundle.BundleError, "previous bundle_version"):
+            bundle.validate_bundle(incomplete_rollback)
 
 
 if __name__ == "__main__":

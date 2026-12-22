@@ -119,7 +119,20 @@ def validate_bundle(bundle: dict) -> dict:
         raise BundleError("bundle validation workflow is not promoted beyond the rollback revision")
     if release["revision"] == previous.get("release_workflow_revision"):
         raise BundleError("bundle release workflow is not promoted beyond the rollback revision")
+    for key in ("bundle_id", "bundle_version"):
+        if not isinstance(previous.get(key), str) or not previous[key].strip():
+            raise BundleError(f"previous {key} is missing")
     require_sha(previous.get("bundle_revision"), SHA40, "previous bundle revision")
+    require_sha(
+        previous.get("validation_workflow_revision"),
+        SHA40,
+        "previous validation workflow revision",
+    )
+    require_sha(
+        previous.get("release_workflow_revision"),
+        SHA40,
+        "previous release workflow revision",
+    )
     previous_engine = previous.get("engine")
     if not isinstance(previous_engine, dict):
         raise BundleError("previous engine identity is missing")
@@ -215,6 +228,7 @@ def rollback_plan(bundle: dict) -> dict:
     previous = bundle["previous"]
     return {
         "rollback_bundle_id": previous["bundle_id"],
+        "rollback_bundle_version": previous["bundle_version"],
         "bundle_revision": previous["bundle_revision"],
         "engine": previous["engine"],
         "validation_workflow_revision": previous["validation_workflow_revision"],
