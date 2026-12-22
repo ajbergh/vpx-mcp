@@ -246,7 +246,7 @@ def verify_checkout(checkout: Path, expected_sha: str, project_path: str) -> Pat
         raise ValidationError("project path is missing or escapes the clean checkout") from error
     if not project.is_dir():
         raise ValidationError("project path must identify a directory")
-    if (project / ".git").exists():
+    if project != root and (project / ".git").exists():
         raise ValidationError("nested or unrelated Git metadata is not allowed")
     current = project
     while current != root:

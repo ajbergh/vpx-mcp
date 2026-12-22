@@ -287,6 +287,24 @@ class TableCiTests(unittest.TestCase):
             with self.assertRaisesRegex(table_ci.ValidationError, "escapes"):
                 table_ci.verify_checkout(root, revision, "../project")
 
+    def test_checkout_root_project_is_supported(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp) / "checkout"
+            root.mkdir()
+            (root / "vpx-project.toml").write_text("[project]\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.email", "ci@example.invalid"], check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.name", "CI fixture"], check=True)
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-q", "-m", "root project fixture"], check=True)
+            revision = subprocess.check_output(
+                ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
+            ).strip()
+            self.assertEqual(
+                table_ci.verify_checkout(root, revision, "."),
+                root.resolve(),
+            )
+
     def test_nested_metadata_and_affected_project_selection_are_conservative(self):
         with tempfile.TemporaryDirectory() as temp:
             base = pathlib.Path(temp) / "base"
