@@ -1098,7 +1098,15 @@ def aggregate_project_reports(
     if not raw_reports:
         raise ValidationError("at least one affected project is required")
     sanitized = [
-        sanitize_report(raw, revisions, pins, target, profile, review_policy, engine_sha256)
+        sanitize_report(
+            raw,
+            revisions,
+            pins,
+            raw.get("target") if isinstance(raw, dict) else target,
+            profile,
+            review_policy,
+            engine_sha256,
+        )
         for raw in raw_reports
     ]
     rank = {"review_ready": 0, "review_required": 1, "scope_drift": 2, "incomplete_evidence": 3}
@@ -1112,6 +1120,19 @@ def aggregate_project_reports(
     report["projects"] = sanitized
     report["project_count"] = len(sanitized)
     return report
+
+
+def project_target(project: Path) -> str:
+    manifest_path = project / "vpx-project.toml"
+    try:
+        manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
+        raise ValidationError(f"project manifest is unavailable or malformed: {error}") from error
+    toolchain = manifest.get("toolchain") if isinstance(manifest, dict) else None
+    target = toolchain.get("vpx_target") if isinstance(toolchain, dict) else None
+    if not isinstance(target, str) or not TARGET_RE.fullmatch(target):
+        raise ValidationError("project target is missing or malformed")
+    return target
 
 
 def _candidate_output(project: Path, expected_sha256: str) -> Path:
@@ -1238,6 +1259,13 @@ def command_review() -> None:
             head_project = head_checkout if project_path == "." else verify_checkout(
                 head_checkout, resolutions["head_sha"], project_path
             )
+            base_project_target = project_target(base_project)
+            head_project_target = project_target(head_project)
+            if base_project_target != head_project_target:
+                raise ValidationError(
+                    f"affected project {project_path} changed VPX target between revisions"
+                )
+            project_target_value = base_project_target
             project_dir = Path(temp) / f"project-{index}"
             project_dir.mkdir()
             raw_json = project_dir / "raw-review.json"
@@ -1250,7 +1278,7 @@ def command_review() -> None:
                 "--candidate-checkout", str(head_checkout),
                 "--candidate-revision", resolutions["head_sha"],
                 "--vpxtool", os.environ["VPXTOOL_PATH"],
-                "--target", target,
+                "--target", project_target_value,
                 "--profile-id", profile["id"],
                 "--player-build", str(profile["player_build"]),
                 "--platform", profile["platform"],

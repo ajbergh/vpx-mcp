@@ -67,6 +67,7 @@ class TableBundleTests(unittest.TestCase):
         loaded = bundle.load_bundle(ROOT / "scripts" / "vpx-table-bundle.json")
         with tempfile.TemporaryDirectory() as temp:
             checkout, revision = self.synthetic_checkout(temp)
+            loaded["bundle_revision"] = revision
             loaded["engine"]["revision"] = revision
             loaded["validation_workflow"]["revision"] = revision
             loaded["release_workflow"]["revision"] = revision
@@ -90,6 +91,7 @@ class TableBundleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             checkout, revision = self.synthetic_checkout(temp)
             altered = copy.deepcopy(loaded)
+            altered["bundle_revision"] = revision
             altered["engine"]["revision"] = revision
             altered["validation_workflow"]["revision"] = revision
             altered["release_workflow"]["revision"] = revision
@@ -112,6 +114,9 @@ class TableBundleTests(unittest.TestCase):
         rollback = bundle.rollback_plan(loaded)
         self.assertFalse(rollback["publication"] != "none")
         self.assertIn("validation_workflow_revision", rollback)
+        self.assertIn("catalog_sha256", rollback)
+        self.assertIn("vpxtool", rollback)
+        self.assertIn("schemas", rollback)
 
 
 if __name__ == "__main__":
