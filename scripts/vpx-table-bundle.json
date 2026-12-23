@@ -2,7 +2,7 @@
   "schema_version": 1,
   "bundle_id": "rc-phase3-engineering",
   "bundle_version": "3",
-  "bundle_revision": "6e0a98ef58603b4322cf2b33e457b15c96c6678e",
+  "bundle_revision": "9c23e99667617dcf2b5380e3597ad903a2c14d81",
   "engine": {
     "repository": "ajbergh/vpx-mcp",
     "revision": "69af750ce3c5a7f4fae656db365169fc9de6de78",
@@ -11,12 +11,12 @@
   },
   "validation_workflow": {
     "repository": "ajbergh/vpx-mcp",
-    "revision": "6e0a98ef58603b4322cf2b33e457b15c96c6678e",
+    "revision": "9c23e99667617dcf2b5380e3597ad903a2c14d81",
     "path": ".github/workflows/vpx-table-ci.yml"
   },
   "release_workflow": {
     "repository": "ajbergh/vpx-mcp",
-    "revision": "6e0a98ef58603b4322cf2b33e457b15c96c6678e",
+    "revision": "9c23e99667617dcf2b5380e3597ad903a2c14d81",
     "path": ".github/workflows/vpx-table-release.yml"
   },
   "catalog_sha256": "bbd74b87053a297984c95e9b4432ed5c78368d96ec14d7d6ba34cf45d1f4d303",
