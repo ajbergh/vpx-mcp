@@ -44,7 +44,7 @@ class TableProjectTemplateTests(unittest.TestCase):
             source.mkdir()
             output = root / "existing.vpx"
             output.touch()
-            tool = root / "vpxtool.exe"
+            tool = root / "vpx-mcp.exe"
             tool.touch()
             with mock.patch.object(
                 build,
@@ -53,7 +53,7 @@ class TableProjectTemplateTests(unittest.TestCase):
             ), mock.patch.object(build, "run", return_value="VPXTool 0.40.6") as run:
                 with self.assertRaises(FileExistsError):
                     build.build(tool)
-            run.assert_called_once_with([str(tool), "--version"], 30)
+            run.assert_not_called()
 
 
 if __name__ == "__main__":

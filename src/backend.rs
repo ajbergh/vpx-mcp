@@ -119,22 +119,9 @@ impl Backend {
         &self.exe
     }
 
-    pub fn new(exe: &Path) -> Result<Self> {
-        if !exe.is_absolute() {
-            bail!("VPXTOOL_PATH must be an absolute path to the trusted executable");
-        }
-        let exe = dunce::canonicalize(exe).context("Cannot resolve VPXTOOL_PATH")?;
-        if !exe.is_file() {
-            bail!("VPXTOOL_PATH must point to a file");
-        }
-        #[cfg(windows)]
-        if !exe
-            .extension()
-            .and_then(|x| x.to_str())
-            .is_some_and(|x| x.eq_ignore_ascii_case("exe"))
-        {
-            bail!("VPXTOOL_PATH must point to a native .exe, not a batch file");
-        }
+    pub fn new() -> Result<Self> {
+        let exe = dunce::canonicalize(std::env::current_exe()?)
+            .context("Cannot resolve the embedded VPXTool executable")?;
         Ok(Self {
             exe,
             slots: Arc::new(Semaphore::new(2)),
@@ -150,7 +137,8 @@ impl Backend {
             .try_acquire()
             .context("Server busy; retry after an active operation completes")?;
         let mut cmd = Command::new(&self.exe);
-        cmd.args(operation.cli_args(paths))
+        cmd.arg("--internal-vpxtool")
+            .args(operation.cli_args(paths))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -158,7 +146,9 @@ impl Backend {
             .env("CLICOLOR", "0")
             .env("RUST_LOG", "warn")
             .kill_on_drop(true);
-        let mut child = cmd.spawn().context("Failed to start vpxtool")?;
+        let mut child = cmd
+            .spawn()
+            .context("Failed to start the embedded VPXTool backend")?;
         let stdout = child.stdout.take().context("Missing stdout pipe")?;
         let stderr = child.stderr.take().context("Missing stderr pipe")?;
         let (exit, (out, out_cut), (err, err_cut)) =
@@ -166,7 +156,7 @@ impl Backend {
                 tokio::try_join!(child.wait(), read_bounded(stdout), read_bounded(stderr))
             })
             .await
-            .context("vpxtool timed out")??;
+            .context("embedded VPXTool timed out")??;
         let exit_code = exit.code();
         let truncated = out_cut || err_cut;
         let json = if !out_cut {

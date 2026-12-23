@@ -79,10 +79,85 @@ mod workspace;
 use anyhow::Result;
 use rmcp::{ServiceExt, transport::stdio};
 use server::VpxServer;
+use std::ffi::OsString;
 
-#[tokio::main]
-async fn main() -> Result<()> {
-    let mut args = std::env::args_os().skip(1);
+fn main() -> Result<()> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let mut args = args.into_iter();
+    if let Some(arg) = args.next() {
+        if arg == "--internal-vpxtool" {
+            return run_embedded_vpxtool(args);
+        }
+        if is_vpxtool_command(&arg) {
+            return run_embedded_vpxtool(std::iter::once(arg).chain(args));
+        }
+        return tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?
+            .block_on(async_main(std::iter::once(arg).chain(args)));
+    }
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(async_main(std::iter::empty()))
+}
+
+fn is_vpxtool_command(command: &OsString) -> bool {
+    command.to_str().is_some_and(|command| {
+        matches!(
+            command,
+            "info"
+                | "table"
+                | "diff"
+                | "frontend"
+                | "index"
+                | "capture"
+                | "script"
+                | "ls"
+                | "extract"
+                | "extractvbs"
+                | "importvbs"
+                | "verify"
+                | "audit"
+                | "optimize"
+                | "optimise"
+                | "lock"
+                | "unlock"
+                | "lock-status"
+                | "convert"
+                | "assemble"
+                | "patch"
+                | "new"
+                | "config"
+                | "images"
+                | "sounds"
+                | "collections"
+                | "materials"
+                | "gameitems"
+                | "gamedata"
+                | "dipswitches"
+                | "romname"
+                | "nvram"
+                | "scores"
+                | "export"
+                | "--help"
+                | "-h"
+        )
+    })
+}
+
+fn run_embedded_vpxtool(args: impl IntoIterator<Item = OsString>) -> Result<()> {
+    let code = vpxtool::fixprint::safe_main(|| {
+        vpxtool::cli::run_from(std::iter::once(OsString::from("vpxtool")).chain(args))
+    });
+    if code != std::process::ExitCode::SUCCESS {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
+    let mut args = args.into_iter();
     if let Some(arg) = args.next() {
         if let Some(
             cmd @ ("--analyze-compatibility"

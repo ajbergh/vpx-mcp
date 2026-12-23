@@ -53,7 +53,7 @@ On Windows, you can run `scripts\build.bat` instead; it builds the release execu
 
 The executable is `target/release/vpx-mcp.exe` on Windows and `target/release/vpx-mcp` elsewhere.
 
-Install VPXTool separately. Standard Windows CI uses the [upstream 0.40.6 release](https://github.com/francisdb/vpxtool/releases/tag/v0.40.6); project extraction, assembly and round-trip checks require that version. See [Getting started](docs/GETTING_STARTED.md) for version-output requirements.
+VPXTool 0.40.6 is vendored and built into the `vpx-mcp` executable. No separate VPXTool installation or runtime dependency is required.
 
 ### 2. Connect your MCP client
 
@@ -65,13 +65,12 @@ command = 'C:\Tools\vpx-mcp\target\release\vpx-mcp.exe'
 
 [mcp_servers.vpx.env]
 VPX_TABLES_ROOT = 'D:\VPX-Development\Tables'
-VPXTOOL_PATH = 'C:\Tools\vpxtool.exe'
 ```
 
-On Windows, `scripts/preview_setup.py` previews Codex CLI TOML or VS Code JSON configuration without writing it. It validates the supplied server, table-root and VPXTool paths; `--verify-server` additionally runs the server's read-only `--doctor` check. For example:
+On Windows, `scripts/preview_setup.py` previews Codex CLI TOML or VS Code JSON configuration without writing it. It validates the supplied server and table-root paths; `--verify-server` additionally runs the server's read-only `--doctor` check. For example:
 
 ```powershell
-python scripts\preview_setup.py --client codex --server 'C:\Tools\vpx-mcp.exe' --tables-root 'D:\VPX\Tables' --vpxtool 'D:\VPinballX\vpxtool.exe' --verify-server
+python scripts\preview_setup.py --client codex --server 'C:\Tools\vpx-mcp.exe' --tables-root 'D:\VPX\Tables' --verify-server
 ```
 
 An optional `--config` path is parsed to detect an existing VPX entry; configuration contents are not printed or modified. Release archives include the utility under `scripts\preview_setup.py`. It does not install a client or publish configuration.

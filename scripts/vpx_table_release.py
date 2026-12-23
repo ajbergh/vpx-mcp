@@ -813,7 +813,7 @@ def command_build_and_package() -> None:
 
     pins = table_ci.load_pins(Path(os.environ["TRUSTED_WORKFLOW_ROOT"]) / "scripts" / "vpx-table-ci-pins.json")
     engine_binary = Path(os.environ["ENGINE_BINARY"])
-    vpxtool = Path(os.environ["VPXTOOL_PATH"])
+    vpxtool = engine_binary
     engine_sha256 = table_ci.verify_tools(Path(os.environ["ENGINE_CHECKOUT"]), engine_binary, vpxtool, pins)
 
     metadata, metadata_sha256, allowlisted_docs = load_release_metadata(
@@ -834,7 +834,6 @@ def command_build_and_package() -> None:
                 "--project", str(project_root),
                 "--checkout", str(checkout),
                 "--revision", ctx["commit_sha"],
-                "--vpxtool", str(vpxtool),
                 "--target", target,
                 "--json", str(build_json),
                 "--markdown", str(build_md),
@@ -953,7 +952,7 @@ def command_build_and_package() -> None:
                 "engine_sha256": engine_sha256,
                 "vpxtool_version": pins["vpxtool"]["version"],
                 "vpxtool_revision": pins["vpxtool"]["revision"],
-                "vpxtool_sha256": pins["vpxtool"]["windows_x64_executable_sha256"],
+                "vpxtool_sha256": engine_sha256,
                 "rust_toolchain": pins["engine"]["rust_toolchain"],
             },
             "rules": {

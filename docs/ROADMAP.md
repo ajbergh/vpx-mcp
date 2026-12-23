@@ -7,6 +7,13 @@
 
 The goal is for three contributors to change physics, lighting and scoring independently, see what changed in GitHub, test an authorized candidate and combine their work into one reviewed release. Success requires a tester to obtain and verify the actual package.
 
+## Self-contained VPXTool integration
+
+- [x] **Embedded VPXTool 0.40.6:** vendored the upstream VPXTool source into `vpx-mcp`, exposed its CLI modes from the single binary, and replaced the separate `VPXTOOL_PATH` process boundary with an embedded self-dispatch backend.
+- [x] **Removed external installer/runtime requirement:** client examples, setup diagnostics, project/release workflows and local smoke defaults now use the built `vpx-mcp` executable only. Provenance records bind embedded VPXTool work to the engine binary digest.
+
+**Implementation evidence (local, hosted promotion pending):** the merged binary reports `vpxtool 0.40.6`; 248 Rust unit tests passed with 6 ignored; 37 Python policy tests passed; the full MCP smoke suite passed without an external VPXTool; reviewed editor import, table review and dry-run release rehearsals passed. The separate VPXTool install steps were removed from CI and release workflows. A hosted run and promoted downstream pins remain pending.
+
 ## Assessment
 
 | Repository at review | Verified baseline | Remaining gap |

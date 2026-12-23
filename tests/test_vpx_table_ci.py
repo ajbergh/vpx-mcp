@@ -49,7 +49,7 @@ def sample_report():
             "receipt_sha256": HASH_A,
             "embedded_script_sha256": HASH_B,
             "engine_sha256": HASH_A,
-            "vpxtool_sha256": HASH_C,
+            "vpxtool_sha256": HASH_A,
         }
 
     return {

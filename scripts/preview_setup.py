@@ -44,7 +44,7 @@ def toml_string(value):
     return json.dumps(str(value), ensure_ascii=False)
 
 
-def render_codex(server, tables_root, vpxtool):
+def render_codex(server, tables_root):
     return "\n".join((
         "[mcp_servers.vpx]",
         f"command = {toml_string(server)}",
@@ -52,11 +52,10 @@ def render_codex(server, tables_root, vpxtool):
         "",
         "[mcp_servers.vpx.env]",
         f"VPX_TABLES_ROOT = {toml_string(tables_root)}",
-        f"VPXTOOL_PATH = {toml_string(vpxtool)}",
     ))
 
 
-def render_vscode(server, tables_root, vpxtool):
+def render_vscode(server, tables_root):
     return json.dumps({
         "servers": {
             "vpx": {
@@ -65,18 +64,16 @@ def render_vscode(server, tables_root, vpxtool):
                 "args": [],
                 "env": {
                     "VPX_TABLES_ROOT": str(tables_root),
-                    "VPXTOOL_PATH": str(vpxtool),
                 },
             },
         },
     }, indent=2, ensure_ascii=False)
 
 
-def verify_server(server, tables_root, vpxtool):
+def verify_server(server, tables_root):
     env = {
         **os.environ,
         "VPX_TABLES_ROOT": str(tables_root),
-        "VPXTOOL_PATH": str(vpxtool),
     }
     try:
         result = subprocess.run(
@@ -101,17 +98,16 @@ def verify_server(server, tables_root, vpxtool):
     return bool(diagnostic.get("ready_for_server")), codes
 
 
-def preview(client, server, tables_root, vpxtool, config=None):
+def preview(client, server, tables_root, config=None):
     server = existing_path(server, "server")
     tables_root = existing_path(tables_root, "VPX_TABLES_ROOT", directory=True)
-    vpxtool = existing_path(vpxtool, "VPXTOOL_PATH")
     config_status = inspect_existing_config(client, config)
     snippet = (
-        render_codex(server, tables_root, vpxtool)
+        render_codex(server, tables_root)
         if client == "codex"
-        else render_vscode(server, tables_root, vpxtool)
+        else render_vscode(server, tables_root)
     )
-    return server, tables_root, vpxtool, config_status, snippet
+    return server, tables_root, config_status, snippet
 
 
 def main():
@@ -119,17 +115,16 @@ def main():
     parser.add_argument("--client", choices=("codex", "vscode"), required=True)
     parser.add_argument("--server", required=True, help="Absolute path to the vpx-mcp executable")
     parser.add_argument("--tables-root", required=True, help="Absolute table workspace root")
-    parser.add_argument("--vpxtool", required=True, help="Absolute path to the VPXTool executable")
     parser.add_argument("--config", help="Optional existing TOML (Codex) or JSON (VS Code) config to inspect")
     parser.add_argument("--verify-server", action="store_true",
                         help="Run the server's read-only --doctor readiness check")
     args = parser.parse_args()
     try:
-        server, tables_root, vpxtool, config_status, snippet = preview(
-            args.client, args.server, args.tables_root, args.vpxtool, args.config)
+        server, tables_root, config_status, snippet = preview(
+            args.client, args.server, args.tables_root, args.config)
         print(f"Existing VPX entry: {config_status}. No configuration was written.")
         if args.verify_server:
-            ready, codes = verify_server(server, tables_root, vpxtool)
+            ready, codes = verify_server(server, tables_root)
             print(f"Server readiness: {'ready' if ready else 'not ready'}")
             if codes:
                 print("Readiness codes: " + ", ".join(codes))

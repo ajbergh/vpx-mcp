@@ -48,7 +48,6 @@ def make_fixture_clean(server, vpxtool, tables_dir, projects_dir, backup_dir):
         **os.environ,
         "VPX_TABLES_ROOT": str(tables_dir),
         "VPX_OUTPUT_ROOT": str(backup_dir),
-        "VPXTOOL_PATH": str(vpxtool),
         "VPX_ENABLE_MCP_WRITES": "1",
         "VPX_ENABLE_SOURCE_WRITES": "1",
         "VPX_TOOL_PROFILES": "author,inspect",
@@ -135,7 +134,6 @@ def make_fixture_clean(server, vpxtool, tables_dir, projects_dir, backup_dir):
         **os.environ,
         "VPX_TABLES_ROOT": str(tables_dir),
         "VPX_PROJECTS_ROOT": str(projects_dir),
-        "VPXTOOL_PATH": str(vpxtool),
         "VPX_ENABLE_PROJECT_WRITES": "1",
         "VPX_TOOL_PROFILES": "project",
     }
@@ -172,7 +170,6 @@ def simulate_editor_save(server, vpxtool, editor_vpx, tables_dir, backup_dir, ol
         **os.environ,
         "VPX_TABLES_ROOT": str(tables_dir),
         "VPX_OUTPUT_ROOT": str(backup_dir),
-        "VPXTOOL_PATH": str(vpxtool),
         "VPX_ENABLE_MCP_WRITES": "1",
         "VPX_ENABLE_SOURCE_WRITES": "1",
         "VPX_TOOL_PROFILES": "author,inspect",
@@ -482,7 +479,6 @@ def verify(server, vpxtool):
             "VPX_TABLES_ROOT": str(tables_dir),
             "VPX_PROJECTS_ROOT": str(projects_dir),
             "VPX_OUTPUT_ROOT": str(mcp_out),
-            "VPXTOOL_PATH": str(vpxtool),
             "VPX_ENABLE_PROJECT_WRITES": "1",
             "VPX_ENABLE_WRITES": "1",
             "VPX_SCRIPT_ROOTS": json.dumps({"app": str(app_root), "prefs": str(prefs_root)}),
@@ -611,6 +607,7 @@ def verify(server, vpxtool):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", required=True, type=Path)
-    parser.add_argument("--vpxtool", required=True, type=Path)
+    parser.add_argument("--vpxtool", type=Path)
     args = parser.parse_args()
-    verify(args.server.resolve(strict=True), args.vpxtool.resolve(strict=True))
+    server = args.server.resolve(strict=True)
+    verify(server, (args.vpxtool or server).resolve(strict=True))

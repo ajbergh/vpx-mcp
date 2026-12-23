@@ -53,7 +53,7 @@ def verify(server, vpxtool, template, example):
                      expect_success=False)
 
         env = {**os.environ, "VPX_TABLES_ROOT": str(tables), "VPX_PROJECTS_ROOT": str(projects),
-               "VPXTOOL_PATH": str(vpxtool), "VPX_ENABLE_PROJECT_WRITES": "1",
+               "VPX_ENABLE_PROJECT_WRITES": "1",
                "VPX_TOOL_PROFILES": "project"}
         for key in ("VPX_ASSETS_ROOT", "VPX_OUTPUT_ROOT"):
             env.pop(key, None)
@@ -92,8 +92,10 @@ def verify(server, vpxtool, template, example):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", required=True, type=Path)
-    parser.add_argument("--vpxtool", required=True, type=Path)
+    parser.add_argument("--vpxtool", type=Path)
     parser.add_argument("--template", required=True, type=Path)
     parser.add_argument("--example", required=True, type=Path)
     args = parser.parse_args()
-    verify(*(getattr(args, name).resolve(strict=True) for name in ("server", "vpxtool", "template", "example")))
+    server = args.server.resolve(strict=True)
+    verify(server, (args.vpxtool or server).resolve(strict=True), args.template.resolve(strict=True),
+           args.example.resolve(strict=True))

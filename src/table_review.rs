@@ -1114,10 +1114,7 @@ async fn run_cli(args: Vec<std::ffi::OsString>) -> std::result::Result<u8, CliEr
             ));
         }
     }
-    let vpxtool_path = required_path(&values, "vpxtool")?;
-    let (backend, toolchain) = trusted_backend(&vpxtool_path)
-        .await
-        .map_err(CliError::Execution)?;
+    let (backend, toolchain) = trusted_backend().await.map_err(CliError::Execution)?;
 
     match command.as_str() {
         "build" | "check" => {
@@ -1572,22 +1569,8 @@ fn parse_profile(
     })
 }
 
-pub(crate) async fn trusted_backend(path: &Path) -> Result<(Backend, ToolIdentity)> {
-    let backend = Backend::new(path)?;
-    #[cfg(windows)]
-    {
-        let pin: Value = serde_json::from_str(include_str!("../scripts/vpxtool-pin.json"))?;
-        let expected = pin["windows_x64_executable_sha256"]
-            .as_str()
-            .context("Trusted Windows VPXTool digest is absent")?;
-        let actual = change_plan::fingerprint(backend.executable())?;
-        if actual.sha256 != expected {
-            bail!("VPXTool executable SHA-256 does not match the reviewed Windows x64 pin");
-        }
-    }
-    #[cfg(not(windows))]
-    bail!("No reviewed VPXTool executable digest is configured for this platform");
-
+pub(crate) async fn trusted_backend() -> Result<(Backend, ToolIdentity)> {
+    let backend = Backend::new()?;
     let version = backend.run(Operation::Version, &[]).await?;
     if !version.exit_success || version.truncated {
         bail!("VPXTool version probe failed or was truncated");

@@ -169,10 +169,6 @@ jobs:
         working-directory: _engine
         run: cargo build --release --locked
 
-      - name: Install VPXTool from trusted pin
-        shell: pwsh
-        run: .\_engine\scripts\install-vpxtool.ps1
-
       - name: Verify merged revision, build cleanly, package allowlisted release, and verify extraction
         id: package
         env:

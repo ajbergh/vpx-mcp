@@ -12,7 +12,7 @@ Run the local checks:
 
 ```powershell
 python scripts\validate_manifest.py
-python scripts\build.py --vpxtool 'D:\VPinballX-10.9.0\vpxtool.exe'
+python scripts\build.py --server 'C:\Tools\vpx-mcp.exe'
 ```
 
 Manifest validation works on the initialized starter before source exists. The build command requires extracted source and produces a standalone verified candidate. Use `vpx_project_extract`, `vpx_project_assemble` and `vpx_project_check` under a separate MCP project root to obtain source-bound MCP provenance. Use a fresh build destination when switching producers. See the [build and deployment guide](../../docs/HOW_TO.md#check-build-and-deployment-evidence).

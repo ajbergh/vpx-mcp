@@ -309,7 +309,7 @@ class TableReleaseTests(unittest.TestCase):
                     "engine_sha256": HASH_A,
                     "vpxtool_version": "0.40.6",
                     "vpxtool_revision": SHA_B,
-                    "vpxtool_sha256": HASH_C,
+                    "vpxtool_sha256": HASH_A,
                     "rust_toolchain": "1.100.1",
                 },
                 "rules": {"catalog_sha256": HASH_B, "ruleset": "vpx-script-locator-v1"},

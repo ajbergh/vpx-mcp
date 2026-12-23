@@ -153,7 +153,7 @@ def run_one(server, vpxtool, original, ordinal, max_pages):
         table = root / 'fixture.vpx'
         shutil.copyfile(original, table)
         require(digest(table) == before, 'Copy fingerprint mismatch')
-        env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPXTOOL_PATH': vpxtool,
+        env = {**os.environ, 'VPX_TABLES_ROOT': str(root),
                'VPX_TOOL_PROFILES': 'full'}
         client = Client(server, env)
         try:
@@ -195,14 +195,12 @@ def main():
     parser.add_argument('--table', action='append', required=True,
                         help='Repeat for each trusted, licensed/user-owned VPX path relative to root')
     parser.add_argument('--server', required=True, type=pathlib.Path)
-    parser.add_argument('--vpxtool', default=shutil.which('vpxtool'))
+    parser.add_argument('--vpxtool')
     parser.add_argument('--max-pages', type=int, default=3, choices=range(1, 21),
                         help='Bound catalog scans per fixture; partial coverage is nonpassing')
     parser.add_argument('--report', required=True, type=pathlib.Path,
                         help='New local JSON report outside the table root')
     args = parser.parse_args()
-    if not args.vpxtool:
-        parser.error('Supply a trusted --vpxtool executable')
     root = args.tables_root.resolve(strict=True)
     report = args.report.resolve()
     if report.is_relative_to(root) or report.exists():
@@ -212,7 +210,7 @@ def main():
     try:
         tables = collect_files(root, args.table)
         server = str(args.server.resolve(strict=True))
-        vpxtool = str(pathlib.Path(args.vpxtool).resolve(strict=True))
+        vpxtool = str(pathlib.Path(args.vpxtool or server).resolve(strict=True))
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
     results = []

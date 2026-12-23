@@ -4403,7 +4403,6 @@ async fn run_cli(args: Vec<OsString>) -> std::result::Result<u8, CliError> {
     match cmd.as_str() {
         "create-working-copy" => {
             let project_root = PathBuf::from(cli_req(&values, "project")?);
-            let vpxtool_path = PathBuf::from(cli_req(&values, "vpxtool")?);
             let target = cli_req(&values, "target")?;
             let wc_dir = PathBuf::from(cli_req(&values, "working-copy")?);
             let json_path = PathBuf::from(cli_req(&values, "json")?);
@@ -4411,7 +4410,7 @@ async fn run_cli(args: Vec<OsString>) -> std::result::Result<u8, CliError> {
                 .map_err(|e| CliError::Invalid(e.to_string()))?;
             let (projects, project_name) =
                 ProjectWorkspace::from_project_root(&project_root).map_err(classify_err)?;
-            let (backend, toolchain) = table_review::trusted_backend(&vpxtool_path)
+            let (backend, toolchain) = table_review::trusted_backend()
                 .await
                 .map_err(CliError::Execution)?;
             let report = create_working_copy_with_vpxtool(
@@ -4538,9 +4537,9 @@ async fn run_cli(args: Vec<OsString>) -> std::result::Result<u8, CliError> {
                         .to_path_buf()
                 });
             let cand_source = cli_opt(&values, "candidate-source").map(PathBuf::from);
-            let backend = if let Some(vpxtool_raw) = cli_opt(&values, "vpxtool") {
+            let backend = if cand_source.is_some() {
                 Some(
-                    table_review::trusted_backend(Path::new(vpxtool_raw))
+                    table_review::trusted_backend()
                         .await
                         .map_err(CliError::Execution)?
                         .0,
@@ -4584,8 +4583,8 @@ async fn run_cli(args: Vec<OsString>) -> std::result::Result<u8, CliError> {
             project::require_absent(&json_path, "JSON output destination")
                 .map_err(|e| CliError::Invalid(e.to_string()))?;
             let cand_source = cli_opt(&values, "candidate-source").map(PathBuf::from);
-            let (backend, toolchain) = if let Some(vpxtool_raw) = cli_opt(&values, "vpxtool") {
-                let (b, t) = table_review::trusted_backend(Path::new(vpxtool_raw))
+            let (backend, toolchain) = if cand_source.is_some() {
+                let (b, t) = table_review::trusted_backend()
                     .await
                     .map_err(CliError::Execution)?;
                 (Some(b), Some(t))

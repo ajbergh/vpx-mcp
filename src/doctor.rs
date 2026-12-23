@@ -112,33 +112,26 @@ pub async fn cli() -> Result<()> {
         ));
     }
 
-    match env::var_os("VPXTOOL_PATH") {
-        None => checks.push(Check::failed(
-            "VPXTOOL_PATH",
-            "VPXTOOL_PATH_UNSET",
-            "Set VPXTOOL_PATH to the trusted VPXTool executable.",
+    match Backend::new() {
+        Err(_) => checks.push(Check::failed(
+            "VPXTOOL_EMBEDDED",
+            "VPXTOOL_UNAVAILABLE",
+            "Rebuild vpx-mcp with its embedded VPXTool backend.",
         )),
-        Some(value) => match Backend::new(&PathBuf::from(value)) {
-            Err(_) => checks.push(Check::failed(
-                "VPXTOOL_PATH",
-                "VPXTOOL_INVALID",
-                "Check that VPXTOOL_PATH is an absolute path to an accessible native executable.",
-            )),
-            Ok(backend) => match backend.run(Operation::Version, &[]).await {
-                Ok(report) if report.exit_success => match extract_version(&report.stdout) {
-                    Some(version) => checks.push(Check::passed("VPXTOOL_PATH", Some(version))),
-                    None => checks.push(Check::warning(
-                        "VPXTOOL_PATH",
-                        "VPXTOOL_VERSION_UNRECOGNIZED",
-                        "Verify the VPXTool version command output and compatibility.",
-                    )),
-                },
-                _ => checks.push(Check::failed(
-                    "VPXTOOL_PATH",
-                    "VPXTOOL_VERSION_FAILED",
-                    "Verify the configured VPXTool executable and its version command.",
+        Ok(backend) => match backend.run(Operation::Version, &[]).await {
+            Ok(report) if report.exit_success => match extract_version(&report.stdout) {
+                Some(version) => checks.push(Check::passed("VPXTOOL_EMBEDDED", Some(version))),
+                None => checks.push(Check::warning(
+                    "VPXTOOL_EMBEDDED",
+                    "VPXTOOL_VERSION_UNRECOGNIZED",
+                    "Verify the embedded VPXTool version output and compatibility.",
                 )),
             },
+            _ => checks.push(Check::failed(
+                "VPXTOOL_EMBEDDED",
+                "VPXTOOL_VERSION_FAILED",
+                "Rebuild vpx-mcp and retry the embedded VPXTool version probe.",
+            )),
         },
     }
 
@@ -180,9 +173,9 @@ pub async fn cli() -> Result<()> {
     let ready_for_server = checks.iter().all(|check| {
         !matches!(
             check.name,
-            "VPX_TABLES_ROOT" | "VPX_TOOL_PROFILES" | "VPXTOOL_PATH"
+            "VPX_TABLES_ROOT" | "VPX_TOOL_PROFILES" | "VPXTOOL_EMBEDDED"
         ) || check.status == "ok"
-            || (check.name == "VPXTOOL_PATH" && check.status == "warning")
+            || (check.name == "VPXTOOL_EMBEDDED" && check.status == "warning")
     });
     println!(
         "{}",

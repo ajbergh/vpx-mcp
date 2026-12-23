@@ -432,9 +432,7 @@ def verify_engine_source(engine_root: Path, pins: dict) -> None:
     except (OSError, json.JSONDecodeError) as error:
         raise ValidationError(f"P1 VPXTool pin file is unavailable or malformed: {error}") from error
     expected_tool = pins["vpxtool"]
-    if any(tool_pin.get(key) != expected_tool.get(key) for key in (
-        "version", "revision", "windows_x64_executable_sha256", "windows_x64_archive_sha256"
-    )):
+    if any(tool_pin.get(key) != expected_tool.get(key) for key in ("version", "revision")):
         raise ValidationError("P1 VPXTool pins differ from the trusted reusable-workflow pins")
 
 
@@ -457,12 +455,11 @@ def verify_rust_toolchain(expected: str) -> None:
 
 def verify_tools(engine_root: Path, binary: Path, vpxtool: Path, pins: dict) -> str:
     verify_engine_source(engine_root, pins)
-    vpxtool_pin = pins["vpxtool"]
     engine_sha256 = file_digest(binary) if binary.is_file() else ""
     if not SHA256_RE.fullmatch(engine_sha256):
         raise ValidationError("P1 engine binary is missing or unreadable")
-    if not vpxtool.is_file() or file_digest(vpxtool) != vpxtool_pin["windows_x64_executable_sha256"]:
-        raise ValidationError("VPXTool executable does not match its trusted SHA-256 pin")
+    if vpxtool.resolve() != binary.resolve():
+        raise ValidationError("VPXTool is no longer external; use the verified engine binary")
     try:
         result = subprocess.run(
             [str(binary), "--list-compatibility-rules"],
@@ -529,8 +526,8 @@ def _report_build(build: object, expected_revision: str, pins: dict, engine_sha2
     if build["engine_sha256"] != engine_sha256:
         raise ValidationError("build receipt identifies a different engine binary")
     _sha(build.get("vpxtool_sha256"), "build VPXTool digest", SHA256_RE)
-    if build["vpxtool_sha256"] != pins["vpxtool"]["windows_x64_executable_sha256"]:
-        raise ValidationError("build receipt identifies a different VPXTool binary")
+    if build["vpxtool_sha256"] != engine_sha256:
+        raise ValidationError("build receipt does not identify the embedded VPXTool backend")
     _sha(build.get("embedded_script_sha256"), "embedded script digest", SHA256_RE)
     return {
         "revision": expected_revision,
@@ -793,7 +790,7 @@ def sanitize_report(
             "engine_sha256": engine_sha256,
             "catalog_sha256": pins["catalog_sha256"],
             "vpxtool_revision": pins["vpxtool"]["revision"],
-            "vpxtool_sha256": pins["vpxtool"]["windows_x64_executable_sha256"],
+            "vpxtool_sha256": engine_sha256,
         },
         "target": target,
         "profile": expected_profile,
@@ -1034,7 +1031,6 @@ def command_pins() -> None:
         "engine_cargo_lock_sha256": pins["engine"]["cargo_lock_sha256"],
         "rust_toolchain": pins["engine"]["rust_toolchain"],
         "catalog_sha256": pins["catalog_sha256"],
-        "vpxtool_sha256": pins["vpxtool"]["windows_x64_executable_sha256"],
     })
 
 
@@ -1058,7 +1054,7 @@ def command_verify_tools() -> None:
     engine_sha256 = verify_tools(
         Path(os.environ["ENGINE_CHECKOUT"]),
         Path(os.environ["ENGINE_BINARY"]),
-        Path(os.environ["VPXTOOL_PATH"]),
+        Path(os.environ["ENGINE_BINARY"]),
         pins,
     )
     write_action_outputs(Path(os.environ["GITHUB_OUTPUT"]), {"engine_sha256": engine_sha256})
@@ -1221,7 +1217,7 @@ def command_review() -> None:
     engine_sha256 = verify_tools(
         Path(os.environ["ENGINE_CHECKOUT"]),
         Path(os.environ["ENGINE_BINARY"]),
-        Path(os.environ["VPXTOOL_PATH"]),
+        Path(os.environ["ENGINE_BINARY"]),
         pins,
     )
 
@@ -1277,7 +1273,6 @@ def command_review() -> None:
                 "--base-revision", resolutions["base_sha"],
                 "--candidate-checkout", str(head_checkout),
                 "--candidate-revision", resolutions["head_sha"],
-                "--vpxtool", os.environ["VPXTOOL_PATH"],
                 "--target", project_target_value,
                 "--profile-id", profile["id"],
                 "--player-build", str(profile["player_build"]),

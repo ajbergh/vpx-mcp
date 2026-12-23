@@ -97,7 +97,8 @@ def verify(server, vpxtool, example):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", required=True, type=Path)
-    parser.add_argument("--vpxtool", required=True, type=Path)
+    parser.add_argument("--vpxtool", type=Path)
     parser.add_argument("--example", required=True, type=Path)
     args = parser.parse_args()
-    verify(*(getattr(args, name).resolve(strict=True) for name in ("server", "vpxtool", "example")))
+    server = args.server.resolve(strict=True)
+    verify(server, (args.vpxtool or server).resolve(strict=True), args.example.resolve(strict=True))

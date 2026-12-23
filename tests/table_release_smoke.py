@@ -219,7 +219,7 @@ require_backup = true
                 "engine_sha256": engine_sha,
                 "vpxtool_version": pins["vpxtool"]["version"],
                 "vpxtool_revision": pins["vpxtool"]["revision"],
-                "vpxtool_sha256": pins["vpxtool"]["windows_x64_executable_sha256"],
+                "vpxtool_sha256": table_ci.file_digest(server),
                 "rust_toolchain": pins["engine"]["rust_toolchain"],
             },
             "rules": {"catalog_sha256": pins["catalog_sha256"], "ruleset": prof["scripts"]["ruleset"]},
@@ -283,6 +283,7 @@ require_backup = true
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", required=True, type=Path)
-    parser.add_argument("--vpxtool", required=True, type=Path)
+    parser.add_argument("--vpxtool", type=Path)
     args = parser.parse_args()
-    verify(args.server.resolve(strict=True), args.vpxtool.resolve(strict=True))
+    server = args.server.resolve(strict=True)
+    verify(server, (args.vpxtool or server).resolve(strict=True))

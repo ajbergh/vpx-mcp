@@ -894,7 +894,6 @@ pub struct VpxServer {
 impl VpxServer {
     pub fn from_env() -> Result<Self> {
         let root = PathBuf::from(env::var_os("VPX_TABLES_ROOT").context("Set VPX_TABLES_ROOT")?);
-        let exe = PathBuf::from(env::var_os("VPXTOOL_PATH").context("Set VPXTOOL_PATH")?);
         let profiles = ToolProfiles::from_env()?;
         let mut tool_router = Self::tool_routes();
         let hidden: Vec<_> = tool_router
@@ -908,7 +907,7 @@ impl VpxServer {
         }
         Ok(Self {
             workspace: Workspace::new(&root)?,
-            backend: Backend::new(&exe)?,
+            backend: Backend::new()?,
             worker: Worker::new()?,
             root: dunce::canonicalize(&root)?,
             project_slots: Arc::new(Semaphore::new(2)),
@@ -1071,7 +1070,7 @@ fn project_relative_path(
 #[tool_router(router = tool_routes)]
 impl VpxServer {
     #[tool(
-        description = "Check the configured VPXTool executable version.",
+        description = "Check the embedded VPXTool backend version.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_version(&self) -> Result<Json<CommandReport>, ErrorData> {
@@ -1456,7 +1455,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Compare a verified private build against a table base and source snapshot. Reports exact evidence, classified stored changes, verified narrow normalizations and unknowns. Optionally repeat assembly from the same snapshot. Requires VPXTool 0.40.6 and publishes no files.",
+        description = "Compare a verified private build against a table base and source snapshot. Reports exact evidence, classified stored changes, verified narrow normalizations and unknowns. Optionally repeat assembly from the same snapshot. Uses embedded VPXTool 0.40.6 and publishes no files.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_project_roundtrip(

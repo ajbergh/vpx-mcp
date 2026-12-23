@@ -126,7 +126,6 @@ Configure your MCP client to launch the server with both write flags and a disjo
 command = 'C:\Tools\vpx-mcp\target\release\vpx-mcp.exe'
 [mcp_servers.vpx.env]
 VPX_TABLES_ROOT = 'D:\VPX-Development\Tables'
-VPXTOOL_PATH = 'C:\Tools\vpxtool.exe'
 VPX_OUTPUT_ROOT = 'D:\VPX-Development\Backups'
 VPX_ENABLE_MCP_WRITES = '1'
 VPX_ENABLE_SOURCE_WRITES = '1'
