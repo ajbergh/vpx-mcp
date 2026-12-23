@@ -27,7 +27,7 @@ def sha(path):
 def vpxtool_pin():
     pin = json.loads((ROOT / "scripts" / "vpxtool-pin.json").read_text(encoding="utf-8"))
     return {"vpxtool_revision": pin["revision"], "vpxtool_version": pin["version"],
-            "vpxtool_bundled": False}
+            "vpxtool_bundled": True}
 
 
 def metadata(target):

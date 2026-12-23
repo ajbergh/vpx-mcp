@@ -53,7 +53,30 @@ class TableProjectTemplateTests(unittest.TestCase):
             ), mock.patch.object(build, "run", return_value="VPXTool 0.40.6") as run:
                 with self.assertRaises(FileExistsError):
                     build.build(tool)
-            run.assert_not_called()
+            run.assert_called_once_with(
+                [str(tool), "--internal-vpxtool", "--version"], 30
+            )
+
+    def test_build_refuses_mismatched_embedded_vpxtool_version(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            source = root / "source"
+            source.mkdir()
+            tool = root / "vpx-mcp.exe"
+            tool.touch()
+            with mock.patch.object(
+                build,
+                "load_manifest",
+                return_value=(
+                    {"toolchain": {"vpxtool": "0.40.6"}},
+                    source,
+                    root / "build" / "output.vpx",
+                ),
+            ), mock.patch.object(
+                build, "run", return_value="vpxtool git:v0.39.0"
+            ):
+                with self.assertRaisesRegex(ValueError, "does not match"):
+                    build.build(tool)
 
 
 if __name__ == "__main__":

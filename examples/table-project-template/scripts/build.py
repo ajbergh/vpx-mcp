@@ -1,6 +1,7 @@
 """Assemble and verify a new table candidate using vpx-mcp's embedded VPXTool."""
 import argparse
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -27,6 +28,10 @@ def build(server):
     tool = pathlib.Path(server).expanduser()
     if not tool.is_absolute() or not tool.is_file():
         raise ValueError("--server must be an absolute path to the vpx-mcp executable")
+    version = run([str(tool), "--internal-vpxtool", "--version"], 30)
+    expected = manifest["toolchain"]["vpxtool"]
+    if not re.search(rf"(?<![0-9])v?{re.escape(expected)}(?![0-9])", version):
+        raise ValueError(f"Embedded VPXTool version does not match the manifest pin {expected}")
     if output.exists():
         raise FileExistsError("Refusing to overwrite an existing build output")
     output.parent.mkdir(parents=True, exist_ok=True)

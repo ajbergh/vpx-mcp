@@ -813,8 +813,9 @@ def command_build_and_package() -> None:
 
     pins = table_ci.load_pins(Path(os.environ["TRUSTED_WORKFLOW_ROOT"]) / "scripts" / "vpx-table-ci-pins.json")
     engine_binary = Path(os.environ["ENGINE_BINARY"])
-    vpxtool = engine_binary
+    vpxtool = Path(os.environ.get("VPXTOOL_PATH", str(engine_binary)))
     engine_sha256 = table_ci.verify_tools(Path(os.environ["ENGINE_CHECKOUT"]), engine_binary, vpxtool, pins)
+    vpxtool_sha256 = table_ci.file_digest(vpxtool)
 
     metadata, metadata_sha256, allowlisted_docs = load_release_metadata(
         project_root,
@@ -828,16 +829,19 @@ def command_build_and_package() -> None:
         tmp = Path(temp)
         build_json = tmp / "build.json"
         build_md = tmp / "build.md"
+        build_command = [
+            str(engine_binary), "--table-review", "build",
+            "--project", str(project_root),
+            "--checkout", str(checkout),
+            "--revision", ctx["commit_sha"],
+            "--target", target,
+            "--json", str(build_json),
+            "--markdown", str(build_md),
+        ]
+        if vpxtool.resolve() != engine_binary.resolve():
+            build_command.extend(["--vpxtool", str(vpxtool)])
         build_res = subprocess.run(
-            [
-                str(engine_binary), "--table-review", "build",
-                "--project", str(project_root),
-                "--checkout", str(checkout),
-                "--revision", ctx["commit_sha"],
-                "--target", target,
-                "--json", str(build_json),
-                "--markdown", str(build_md),
-            ],
+            build_command,
             capture_output=True,
             stdin=subprocess.DEVNULL,
             timeout=600,
@@ -952,7 +956,7 @@ def command_build_and_package() -> None:
                 "engine_sha256": engine_sha256,
                 "vpxtool_version": pins["vpxtool"]["version"],
                 "vpxtool_revision": pins["vpxtool"]["revision"],
-                "vpxtool_sha256": engine_sha256,
+                "vpxtool_sha256": vpxtool_sha256,
                 "rust_toolchain": pins["engine"]["rust_toolchain"],
             },
             "rules": {

@@ -458,8 +458,28 @@ def verify_tools(engine_root: Path, binary: Path, vpxtool: Path, pins: dict) -> 
     engine_sha256 = file_digest(binary) if binary.is_file() else ""
     if not SHA256_RE.fullmatch(engine_sha256):
         raise ValidationError("P1 engine binary is missing or unreadable")
-    if vpxtool.resolve() != binary.resolve():
-        raise ValidationError("VPXTool is no longer external; use the verified engine binary")
+    if vpxtool.resolve() == binary.resolve():
+        try:
+            result = subprocess.run(
+                [str(binary), "--internal-vpxtool", "--version"],
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                timeout=30,
+                check=False,
+                text=True,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            raise ValidationError(f"unable to verify embedded VPXTool: {error}") from error
+        expected = pins["vpxtool"]["version"]
+        if (
+            result.returncode != 0
+            or f"git:v{expected}" not in result.stdout.split()
+        ):
+            raise ValidationError("embedded VPXTool does not match the source pin")
+    else:
+        vpxtool_sha256 = file_digest(vpxtool) if vpxtool.is_file() else ""
+        if vpxtool_sha256 != pins["vpxtool"]["windows_x64_executable_sha256"]:
+            raise ValidationError("standalone VPXTool executable differs from the pinned binary")
     try:
         result = subprocess.run(
             [str(binary), "--list-compatibility-rules"],
@@ -502,7 +522,13 @@ def _integer(value: object, name: str) -> int:
     return value
 
 
-def _report_build(build: object, expected_revision: str, pins: dict, engine_sha256: str) -> dict:
+def _report_build(
+    build: object,
+    expected_revision: str,
+    pins: dict,
+    engine_sha256: str,
+    vpxtool_sha256: str,
+) -> dict:
     if not isinstance(build, dict):
         raise ValidationError("build identity is missing")
     revision = build.get("revision")
@@ -526,8 +552,8 @@ def _report_build(build: object, expected_revision: str, pins: dict, engine_sha2
     if build["engine_sha256"] != engine_sha256:
         raise ValidationError("build receipt identifies a different engine binary")
     _sha(build.get("vpxtool_sha256"), "build VPXTool digest", SHA256_RE)
-    if build["vpxtool_sha256"] != engine_sha256:
-        raise ValidationError("build receipt does not identify the embedded VPXTool backend")
+    if build["vpxtool_sha256"] != vpxtool_sha256:
+        raise ValidationError("build receipt identifies a different VPXTool backend")
     _sha(build.get("embedded_script_sha256"), "embedded script digest", SHA256_RE)
     return {
         "revision": expected_revision,
@@ -591,7 +617,10 @@ def sanitize_report(
     profile: dict,
     review_policy: str,
     engine_sha256: str,
+    vpxtool_sha256: str | None = None,
 ) -> dict:
+    if vpxtool_sha256 is None:
+        vpxtool_sha256 = engine_sha256
     if (
         not isinstance(raw, dict)
         or isinstance(raw.get("schema_version"), bool)
@@ -637,8 +666,12 @@ def sanitize_report(
         or exit_code != EXIT_CODES[outcome]
     ):
         raise ValidationError("P1 review policy outcome and exit code are inconsistent")
-    base = _report_build(raw.get("base"), revisions.base_sha, pins, engine_sha256)
-    candidate = _report_build(raw.get("candidate"), revisions.head_sha, pins, engine_sha256)
+    base = _report_build(
+        raw.get("base"), revisions.base_sha, pins, engine_sha256, vpxtool_sha256
+    )
+    candidate = _report_build(
+        raw.get("candidate"), revisions.head_sha, pins, engine_sha256, vpxtool_sha256
+    )
     if base.get("target") != target or candidate.get("target") != target:
         raise ValidationError("build receipt target differs from the requested target")
     context = raw.get("context")
@@ -790,7 +823,7 @@ def sanitize_report(
             "engine_sha256": engine_sha256,
             "catalog_sha256": pins["catalog_sha256"],
             "vpxtool_revision": pins["vpxtool"]["revision"],
-            "vpxtool_sha256": engine_sha256,
+            "vpxtool_sha256": vpxtool_sha256,
         },
         "target": target,
         "profile": expected_profile,
@@ -1051,10 +1084,11 @@ def command_verify_checkouts() -> None:
 
 def command_verify_tools() -> None:
     pins = load_pins(Path(os.environ["TRUSTED_WORKFLOW_ROOT"]) / "scripts" / "vpx-table-ci-pins.json")
+    engine = Path(os.environ["ENGINE_BINARY"])
     engine_sha256 = verify_tools(
         Path(os.environ["ENGINE_CHECKOUT"]),
-        Path(os.environ["ENGINE_BINARY"]),
-        Path(os.environ["ENGINE_BINARY"]),
+        engine,
+        Path(os.environ.get("VPXTOOL_PATH", str(engine))),
         pins,
     )
     write_action_outputs(Path(os.environ["GITHUB_OUTPUT"]), {"engine_sha256": engine_sha256})
@@ -1090,6 +1124,7 @@ def aggregate_project_reports(
     profile: dict,
     review_policy: str,
     engine_sha256: str,
+    vpxtool_sha256: str,
 ) -> dict:
     if not raw_reports:
         raise ValidationError("at least one affected project is required")
@@ -1102,6 +1137,7 @@ def aggregate_project_reports(
             profile,
             review_policy,
             engine_sha256,
+            vpxtool_sha256,
         )
         for raw in raw_reports
     ]
@@ -1214,12 +1250,15 @@ def command_review() -> None:
         resolutions["head_sha"],
     )
     pins = load_pins(Path(os.environ["TRUSTED_WORKFLOW_ROOT"]) / "scripts" / "vpx-table-ci-pins.json")
+    binary = Path(os.environ["ENGINE_BINARY"])
+    vpxtool = Path(os.environ.get("VPXTOOL_PATH", str(binary)))
     engine_sha256 = verify_tools(
         Path(os.environ["ENGINE_CHECKOUT"]),
-        Path(os.environ["ENGINE_BINARY"]),
-        Path(os.environ["ENGINE_BINARY"]),
+        binary,
+        vpxtool,
         pins,
     )
+    vpxtool_sha256 = file_digest(vpxtool)
 
     profile = {
         "id": os.environ["INPUT_PROFILE_ID"],
@@ -1245,7 +1284,6 @@ def command_review() -> None:
     )
 
     with tempfile.TemporaryDirectory(prefix="vpx-table-review-") as temp:
-        binary = Path(os.environ["ENGINE_BINARY"])
         raw_reports = []
         project_markdowns = []
         for index, project_path in enumerate(affected):
@@ -1279,6 +1317,8 @@ def command_review() -> None:
                 "--platform", profile["platform"],
                 "--json", str(raw_json), "--markdown", str(raw_markdown),
             ]
+            if vpxtool.resolve() != binary.resolve():
+                command.extend(["--vpxtool", str(vpxtool)])
             for scope in scopes:
                 command.extend(["--scope", scope])
             command.extend([
@@ -1328,7 +1368,14 @@ def command_review() -> None:
             )
 
         report = aggregate_project_reports(
-            raw_reports, revisions, pins, target, profile, review_policy, engine_sha256
+            raw_reports,
+            revisions,
+            pins,
+            target,
+            profile,
+            review_policy,
+            engine_sha256,
+            vpxtool_sha256,
         )
         report["trust"]["workflow_sha"] = os.environ["REUSABLE_WORKFLOW_SHA"]
         markdown = render_summary(report)

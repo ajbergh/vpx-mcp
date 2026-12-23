@@ -88,7 +88,7 @@ fn main() -> Result<()> {
         if arg == "--internal-vpxtool" {
             return run_embedded_vpxtool(args);
         }
-        if is_vpxtool_command(&arg) {
+        if is_vpxtool_invocation(&arg) {
             return run_embedded_vpxtool(std::iter::once(arg).chain(args));
         }
         return tokio::runtime::Builder::new_multi_thread()
@@ -102,9 +102,15 @@ fn main() -> Result<()> {
         .block_on(async_main(std::iter::empty()))
 }
 
-fn is_vpxtool_command(command: &OsString) -> bool {
-    command.to_str().is_some_and(|command| {
-        matches!(
+fn is_vpxtool_invocation(command: &OsString) -> bool {
+    command.to_str().is_some_and(|command| match command {
+        "-v" | "--verbose" => true,
+        "-V" | "--version" => std::env::current_exe().is_ok_and(|path| {
+            path.file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|stem| stem.eq_ignore_ascii_case("vpxtool"))
+        }),
+        _ => matches!(
             command,
             "info"
                 | "table"
@@ -142,7 +148,7 @@ fn is_vpxtool_command(command: &OsString) -> bool {
                 | "export"
                 | "--help"
                 | "-h"
-        )
+        ),
     })
 }
 
@@ -240,4 +246,30 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
     let service = server.serve(stdio()).await?;
     service.waiting().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::is_vpxtool_invocation;
+    use std::ffi::OsString;
+
+    #[test]
+    fn vpxtool_global_options_dispatch_before_commands() {
+        assert!(is_vpxtool_invocation(&OsString::from("-v")));
+        assert!(is_vpxtool_invocation(&OsString::from("--verbose")));
+        assert!(is_vpxtool_invocation(&OsString::from("new")));
+    }
+
+    #[test]
+    fn mcp_version_remains_reserved_for_mcp_binary() {
+        assert!(!is_vpxtool_invocation(&OsString::from("--unknown")));
+        assert_eq!(
+            is_vpxtool_invocation(&OsString::from("--version")),
+            std::env::current_exe().is_ok_and(|path| {
+                path.file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .is_some_and(|stem| stem.eq_ignore_ascii_case("vpxtool"))
+            })
+        );
+    }
 }

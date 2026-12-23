@@ -39,7 +39,7 @@ use vpin::vpx::{ExtractResult, expanded, extractvbs, importvbs};
 use vpin::vpz;
 
 // see https://github.com/fusion-engineering/rust-git-version/issues/21
-const GIT_VERSION: &str = env!("CARGO_PKG_VERSION");
+const GIT_VERSION: &str = concat!("git:v", env!("CARGO_PKG_VERSION"));
 
 const OK: Emoji = Emoji("✅", "[launch]");
 const NOK: Emoji = Emoji("❌", "[crash]");

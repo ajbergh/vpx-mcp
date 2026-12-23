@@ -196,6 +196,10 @@ jobs:
         working-directory: _engine
         run: cargo build --release --locked
 
+      - name: Install the standalone VPXTool required by the immutable P1 engine
+        shell: pwsh
+        run: .\_trusted-workflow\scripts\install-vpxtool.ps1
+
       - name: Verify the engine binary, embedded rules, and VPXTool
         id: tools
         env:

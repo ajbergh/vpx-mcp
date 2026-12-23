@@ -34,6 +34,11 @@ def run_pipeline(project, action, *arguments, expect_success=True):
 def verify(server, vpxtool, template, example):
     with tempfile.TemporaryDirectory(prefix="vpx-companion-smoke-") as directory:
         root = Path(directory)
+        if vpxtool.resolve() == server.resolve():
+            tool_dir = root / "tools"
+            tool_dir.mkdir()
+            vpxtool = tool_dir / ("vpxtool.exe" if os.name == "nt" else "vpxtool")
+            shutil.copy2(server, vpxtool)
         tables = root / "tables"
         projects = root / "projects"
         tables.mkdir()

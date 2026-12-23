@@ -30,7 +30,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_smoke_dependency_matches_project_pin(self):
         pin = release.vpxtool_pin()
-        self.assertFalse(pin["vpxtool_bundled"])
+        self.assertTrue(pin["vpxtool_bundled"])
         self.assertRegex(pin["vpxtool_revision"], r"^[0-9a-f]{40}$")
         rust = (release.ROOT / "src" / "project.rs").read_text(encoding="utf-8")
         self.assertIn(f'VPXTOOL_PINNED_VERSION: &str = "{pin["vpxtool_version"]}"', rust)
