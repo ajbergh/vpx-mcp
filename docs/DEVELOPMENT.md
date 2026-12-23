@@ -137,7 +137,7 @@ The [CI workflow](../.github/workflows/ci.yml) currently runs harness unit tests
 
 The smoke suite creates generated minimal tables/media, exercises typed tools, traversal/refusal, read-only fingerprints, asset and scene-analysis report shapes, approval/application, source backups and restoration. Do not substitute production or commercial tables in CI.
 
-The companion integration smoke copies the pinned public starter and generated example into isolated temporary projects. It checks the Python pipelines, rejects their receipts under the MCP verification contract, then builds the same source with MCP and checks drift. To run it with local companion checkouts, provide `--template` and `--example` alongside `--server` pointing to the release binary.
+The companion integration smoke copies the starter and generated example into isolated temporary projects. It runs their pipelines, checks their receipts with MCP, then rebuilds the same source with the supplied server and checks for drift. For a local run, pass the companion checkouts as `--template` and `--example` and the release binary as `--server`. Checkouts with `scripts/trusted-pipeline.json` use the tools installed by their documented setup.
 
 ```powershell
 python tests/project_pipeline_smoke.py --server target/release/vpx-mcp.exe --template ../vpx-table-template --example ../vpx-example-table
