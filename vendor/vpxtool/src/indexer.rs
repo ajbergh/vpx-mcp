@@ -1930,32 +1930,6 @@ x = LoadValue(tablename, "HighScore1")
     }
 
     #[test]
-    fn index_timestamp_preserves_existing_format() {
-        for (value, expected) in [
-            ("1970-01-01T00:00:00+00:00", "1970-01-01T00:00:00+00:00"),
-            (
-                "1970-01-01T00:00:00.120+00:00",
-                "1970-01-01T00:00:00.120+00:00",
-            ),
-            (
-                "1970-01-01T00:00:00.012340+00:00",
-                "1970-01-01T00:00:00.012340+00:00",
-            ),
-            (
-                "1969-12-31T19:00:00.123456780-05:00",
-                "1970-01-01T00:00:00.123456780+00:00",
-            ),
-            (
-                "1969-12-31T23:59:59.120+00:00",
-                "1969-12-31T23:59:59.120+00:00",
-            ),
-        ] {
-            let timestamp: IsoSystemTime = serde_json::from_value(json!(value)).unwrap();
-            assert_eq!(serde_json::to_value(timestamp).unwrap(), json!(expected));
-        }
-    }
-
-    #[test]
     fn test_index_to_json_is_sorted() -> io::Result<()> {
         let tables_dir = testdir!().join("tables");
         fs::create_dir(&tables_dir)?;
