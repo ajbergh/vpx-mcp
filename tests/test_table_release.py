@@ -110,7 +110,7 @@ require_backup = true
 
 class TableReleaseTests(unittest.TestCase):
     def test_receipt_must_name_the_verified_backend(self):
-        tools = table_ci.VerifiedTools(Path("vpx-mcp.exe"), HASH_A, HASH_A, None)
+        tools = table_ci.VerifiedTools(Path("vpx-mcp.exe"), HASH_A)
         evidence = {"toolchain": {
             "vpxtool_version": "0.40.6",
             "vpx_mcp": {"sha256": HASH_A},
