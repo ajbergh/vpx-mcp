@@ -11,4 +11,5 @@ Changes relative to the upstream base
 - `src/cli.rs` accepts explicit arguments for isolated backend calls, keeps wildcard handling in the public CLI, reports missing subcommands through Clap, and returns a failing status when verification fails in either output format. Help text documents the fork's VPX 10.9 target.
 - `src/config.rs` looks for the VPX 10.9 preferences directory.
 - `src/fixprint.rs` accepts a function or closure to support both entry points.
+- Jiff supplies local save dates, UTC play-log times, and table index timestamps in the existing formats.
 - `src/indexer.rs` has comment and formatting changes. `src/optimize.rs` documents VPX 10.9 playback considerations.
