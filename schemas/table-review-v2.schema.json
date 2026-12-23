@@ -1,0 +1,366 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ajbergh/vpx-mcp/schemas/table-review-v2.schema.json",
+  "title": "Sanitized VPX workspace review report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "event", "trust", "workspace", "projects"],
+  "properties": {
+    "schema_version": { "const": 2 },
+    "event": { "$ref": "#/$defs/Event" },
+    "trust": { "$ref": "#/$defs/Trust" },
+    "workspace": { "$ref": "#/$defs/Workspace" },
+    "projects": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/ProjectReview" }
+    }
+  },
+  "$defs": {
+    "Event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "base_sha", "head_sha", "merge_ref_sha", "is_fork"],
+      "properties": {
+        "name": { "type": "string" },
+        "base_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "head_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "merge_ref_sha": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "is_fork": { "type": "boolean" }
+      }
+    },
+    "Trust": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workflow_sha",
+        "engine_revision",
+        "engine_sha256",
+        "catalog_sha256",
+        "vpxtool_revision",
+        "vpxtool_sha256"
+      ],
+      "properties": {
+        "workflow_sha": { "type": ["string", "null"] },
+        "engine_revision": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "engine_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "catalog_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "vpxtool_revision": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "vpxtool_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "Policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requested", "outcome", "exit_code"],
+      "properties": {
+        "requested": { "enum": ["advisory", "require-ready"] },
+        "outcome": {
+          "enum": [
+            "review_ready",
+            "review_required",
+            "scope_drift",
+            "incomplete_evidence"
+          ]
+        },
+        "exit_code": { "enum": [0, 1, 3] }
+      }
+    },
+    "Profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "player_build", "platform"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "player_build": { "type": "integer", "minimum": 1 },
+        "platform": { "enum": ["windows", "linux", "macos"] }
+      }
+    },
+    "ReviewContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "mandatory_evidence",
+        "external_inputs",
+        "package_profile_complete",
+        "candidate_authorized"
+      ],
+      "properties": {
+        "id": { "enum": ["source", "build", "deployment", "release"] },
+        "mandatory_evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "status", "detail"],
+            "properties": {
+              "id": { "type": "string" },
+              "status": { "enum": ["observed", "missing"] },
+              "detail": { "type": "string" }
+            }
+          }
+        },
+        "external_inputs": { "type": "array", "items": { "type": "string" } },
+        "package_profile_complete": { "type": "boolean" },
+        "candidate_authorized": { "type": "boolean" }
+      }
+    },
+    "Workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "policy",
+        "project_count",
+        "profiles",
+        "profile_totals",
+        "totals",
+        "candidate_project"
+      ],
+      "properties": {
+        "policy": { "$ref": "#/$defs/Policy" },
+        "project_count": { "type": "integer", "minimum": 1 },
+        "profiles": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["target", "profile"],
+            "properties": {
+              "target": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)+$" },
+              "profile": { "$ref": "#/$defs/Profile" }
+            }
+          }
+        },
+        "profile_totals": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["target", "profile", "project_count", "totals"],
+            "properties": {
+              "target": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)+$" },
+              "profile": { "$ref": "#/$defs/Profile" },
+              "project_count": { "type": "integer", "minimum": 1 },
+              "totals": { "$ref": "#/$defs/Totals" }
+            }
+          }
+        },
+        "totals": { "$ref": "#/$defs/Totals" },
+        "candidate_project": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "project_path",
+            "target",
+            "profile",
+            "revision",
+            "output_sha256",
+            "manifest_sha256",
+            "context_id",
+            "context",
+            "policy",
+            "candidate_authorized",
+            "project_authorized",
+            "workspace_authorized"
+          ],
+          "properties": {
+            "project_path": { "type": "string", "minLength": 1 },
+            "target": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)+$" },
+            "profile": { "$ref": "#/$defs/Profile" },
+            "revision": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+            "output_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "manifest_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "context_id": { "enum": ["source", "build", "deployment", "release"] },
+            "context": { "$ref": "#/$defs/ReviewContext" },
+            "policy": {
+              "type": "object",
+              "additionalProperties": true,
+              "required": ["outcome", "exit_code"],
+              "properties": {
+                "outcome": {
+                  "enum": [
+                    "review_ready",
+                    "review_required",
+                    "scope_drift",
+                    "incomplete_evidence"
+                  ]
+                },
+                "exit_code": { "enum": [0, 1, 3] }
+              }
+            },
+            "candidate_authorized": { "type": "boolean" },
+            "project_authorized": { "type": "boolean" },
+            "workspace_authorized": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "Totals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "findings",
+        "modeled_changes",
+        "scope_drift",
+        "unknowns",
+        "truncation"
+      ],
+      "properties": {
+        "findings": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["new", "existing", "resolved", "unassessed"],
+          "properties": {
+            "new": { "type": "integer", "minimum": 0 },
+            "existing": { "type": "integer", "minimum": 0 },
+            "resolved": { "type": "integer", "minimum": 0 },
+            "unassessed": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "modeled_changes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "streams",
+            "objects",
+            "assets",
+            "settings",
+            "object_field_changes",
+            "dependencies"
+          ],
+          "properties": {
+            "streams": { "type": "integer", "minimum": 0 },
+            "objects": { "type": "integer", "minimum": 0 },
+            "assets": { "type": "integer", "minimum": 0 },
+            "settings": { "type": "integer", "minimum": 0 },
+            "object_field_changes": { "type": "integer", "minimum": 0 },
+            "dependencies": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "scope_drift": { "type": "integer", "minimum": 0 },
+        "unknowns": { "type": "integer", "minimum": 0 },
+        "truncation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["projects", "any"],
+          "properties": {
+            "projects": { "type": "integer", "minimum": 0 },
+            "any": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "ProjectReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_path",
+        "schema_version",
+        "event",
+        "trust",
+        "target",
+        "profile",
+        "context",
+        "policy",
+        "builds",
+        "compatibility",
+        "native_changes"
+      ],
+      "properties": {
+        "project_path": { "type": "string", "minLength": 1 },
+        "schema_version": { "const": 1 },
+        "event": { "$ref": "#/$defs/Event" },
+        "trust": { "$ref": "#/$defs/Trust" },
+        "target": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)+$" },
+        "profile": { "$ref": "#/$defs/Profile" },
+        "context": { "$ref": "#/$defs/ReviewContext" },
+        "policy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "requested",
+            "outcome",
+            "exit_code",
+            "evidence_truncated",
+            "scope_drift_count",
+            "unknown_count"
+          ],
+          "properties": {
+            "requested": { "enum": ["advisory", "require-ready"] },
+            "outcome": {
+              "enum": [
+                "review_ready",
+                "review_required",
+                "scope_drift",
+                "incomplete_evidence"
+              ]
+            },
+            "exit_code": { "enum": [0, 1, 3] },
+            "evidence_truncated": { "type": "boolean" },
+            "scope_drift_count": { "type": "integer", "minimum": 0 },
+            "unknown_count": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "builds": {
+          "type": "object",
+          "required": ["base", "candidate"],
+          "properties": {
+            "base": { "$ref": "#/$defs/Build" },
+            "candidate": { "$ref": "#/$defs/Build" }
+          }
+        },
+        "compatibility": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["new", "existing", "resolved", "unassessed"],
+          "properties": {
+            "new": { "type": "integer", "minimum": 0 },
+            "existing": { "type": "integer", "minimum": 0 },
+            "resolved": { "type": "integer", "minimum": 0 },
+            "unassessed": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "native_changes": { "type": "object" }
+      }
+    },
+    "Build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revision",
+        "repository_sha",
+        "project_path",
+        "manifest_sha256",
+        "source_sha256",
+        "output_sha256",
+        "receipt_sha256",
+        "engine_sha256",
+        "vpxtool_sha256",
+        "embedded_script_sha256",
+        "target"
+      ],
+      "properties": {
+        "revision": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "repository_sha": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "project_path": { "type": "string", "minLength": 1 },
+        "manifest_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "source_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "output_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "receipt_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "engine_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "vpxtool_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "embedded_script_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "target": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)+$" }
+      }
+    }
+  }
+}

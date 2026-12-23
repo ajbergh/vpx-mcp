@@ -36,6 +36,7 @@ PROFILE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 TARGET_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)+$")
 FIELD_RE = re.compile(r"^[A-Za-z0-9_. -]{1,128}$")
 SCOPE_RE = re.compile(r"^(?:setting|object|asset|dependency):[^\r\n\x00]{1,512}$|^script:effective$")
+EVIDENCE_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,127}$")
 
 
 class ValidationError(ValueError):
@@ -401,8 +402,13 @@ def select_affected_projects(
                     f"ambiguous project ownership for changed path: {path}"
                 )
             selected.add(owners[0])
+        elif "." in union and (
+            path == "vpx-project.toml"
+            or path.startswith(("src/table/", "release/"))
+        ):
+            selected.add(".")
         else:
-            # Root/shared/docs/assets and unknown paths affect every existing project.
+            # Shared tooling and unknown paths conservatively affect every project.
             selected.update(union)
     return sorted(selected)
 
@@ -549,13 +555,7 @@ def _report_build(
     if repository_sha is not None and repository_sha != expected_revision:
         raise ValidationError("build receipt repository SHA does not match the selected source")
     project_path = build.get("project_path")
-    if project_path is None:
-        project_path = ""
-    if not isinstance(project_path, str) or "\\" in project_path:
-        raise ValidationError("build receipt project path is not normalized")
-    normalized = PurePosixPath(project_path)
-    if normalized.is_absolute() or any(part in {"", ".", "..", ".git"} for part in normalized.parts):
-        raise ValidationError("build receipt project path escapes or targets Git metadata")
+    project_path = _normalize_project_path(project_path, "build receipt")
     hashes = {}
     for key in ("manifest_sha256", "source_sha256", "output_sha256", "receipt_sha256"):
         hashes[key] = _sha(build.get(key), key, SHA256_RE)
@@ -576,6 +576,30 @@ def _report_build(
         "embedded_script_sha256": build["embedded_script_sha256"],
         "target": build.get("target"),
     }
+
+
+def _normalize_project_path(value: object, source: str = "project path") -> str:
+    if (
+        not isinstance(value, str)
+        or not value
+        or "\x00" in value
+        or any(ord(character) < 32 for character in value)
+        or "\\" in value
+        or PureWindowsPath(value).is_absolute()
+        or PureWindowsPath(value).drive
+    ):
+        raise ValidationError(f"{source} is not normalized")
+    if value == ".":
+        return value
+    path = PurePosixPath(value)
+    if (
+        path.is_absolute()
+        or not path.parts
+        or path.as_posix() != value
+        or any(part in {"", ".", "..", ".git"} for part in path.parts)
+    ):
+        raise ValidationError(f"{source} is not normalized")
+    return value
 
 
 def _safe_setting(change: object) -> dict:
@@ -718,16 +742,25 @@ def sanitize_report(
             raise ValidationError("mandatory evidence status is malformed")
         if not isinstance(detail, str) or len(detail) > 1024:
             raise ValidationError("mandatory evidence detail is malformed")
+        safe_id = (
+            evidence_id
+            if EVIDENCE_NAME_RE.fullmatch(evidence_id)
+            else f"evidence-sha256:{hashlib.sha256(evidence_id.encode()).hexdigest()}"
+        )
         safe_mandatory.append({
-            "id": evidence_id,
+            "id": safe_id,
             "status": status,
-            "detail": detail,
+            "detail": "Evidence detail omitted by sanitizer.",
         })
     safe_external = []
     for external in external_inputs:
         if not isinstance(external, str) or len(external) > 128:
             raise ValidationError("external input identity is malformed")
-        safe_external.append(external)
+        safe_external.append(
+            external
+            if EVIDENCE_NAME_RE.fullmatch(external)
+            else f"input-sha256:{hashlib.sha256(external.encode()).hexdigest()}"
+        )
 
     compatibility = raw.get("compatibility")
     counts = compatibility.get("counts") if isinstance(compatibility, dict) else None
@@ -868,6 +901,166 @@ def sanitize_report(
 
 
 def render_summary(report: dict) -> str:
+    if report.get("schema_version") == 2:
+        event = report["event"]
+        workspace = report["workspace"]
+        decision = workspace["policy"]
+        totals = workspace["totals"]
+        lines = [
+            "## Static VPX workspace review",
+            "",
+            "Table scripts are not executed. This report does not certify gameplay or cabinet behavior.",
+            "",
+            f"- Workspace decision: **{decision['outcome']}** (exit {decision['exit_code']}; "
+            f"policy `{decision['requested']}`)",
+            f"- Event: `{event['name']}`; fork: `{'yes' if event['is_fork'] else 'no'}`",
+            f"- Base revision: `{event['base_sha']}`",
+            f"- Candidate revision: `{event['head_sha']}`",
+            f"- Merge ref SHA: `{event['merge_ref_sha'] or 'not applicable'}`",
+            "",
+            "| Project | Target | Profile | Outcome | Exit |",
+            "| --- | --- | --- | --- | ---: |",
+        ]
+        for project in report["projects"]:
+            profile = project["profile"]
+            path = html.escape(project["project_path"]).replace("`", "&#96;")
+            path = path.replace("|", "&#124;")
+            lines.append(
+                f"| `{path}` | `{project['target']}` | "
+                f"`{profile['id']}` / {profile['player_build']} / `{profile['platform']}` | "
+                f"**{project['policy']['outcome']}** | {project['policy']['exit_code']} |"
+            )
+        findings = totals["findings"]
+        changes = totals["modeled_changes"]
+        truncation = totals["truncation"]
+        lines.extend([
+            "",
+            "| Workspace totals | Count |",
+            "| --- | ---: |",
+            f"| Findings: new / existing / resolved / unassessed | "
+            f"{findings['new']} / {findings['existing']} / {findings['resolved']} / {findings['unassessed']} |",
+            f"| Modeled changes: streams / objects / assets / settings | "
+            f"{changes['streams']} / {changes['objects']} / {changes['assets']} / {changes['settings']} |",
+            f"| Modeled changes: object fields / dependencies | "
+            f"{changes['object_field_changes']} / {changes['dependencies']} |",
+            f"| Scope drift entries | {totals['scope_drift']} |",
+            f"| Unknowns | {totals['unknowns']} |",
+            f"| Projects with truncated evidence | {truncation['projects']} "
+            f"(any: `{'yes' if truncation['any'] else 'no'}`) |",
+            "",
+            "## Totals by target/profile",
+            "",
+            "| Target | Profile | Projects | Findings new/existing/resolved/unassessed | Modeled changes S/O/A/S/F/D | Scope drift | Unknowns | Truncated projects |",
+            "| --- | --- | ---: | --- | --- | ---: | ---: | ---: |",
+        ])
+        for profile_total in workspace["profile_totals"]:
+            profile = profile_total["profile"]
+            values = profile_total["totals"]
+            finding_counts = values["findings"]
+            modeled = values["modeled_changes"]
+            lines.append(
+                f"| `{profile_total['target']}` | "
+                f"`{profile['id']}` / {profile['player_build']} / `{profile['platform']}` | "
+                f"{profile_total['project_count']} | "
+                f"{finding_counts['new']}/{finding_counts['existing']}/"
+                f"{finding_counts['resolved']}/{finding_counts['unassessed']} | "
+                f"{modeled['streams']}/{modeled['objects']}/{modeled['assets']}/"
+                f"{modeled['settings']}/{modeled['object_field_changes']}/"
+                f"{modeled['dependencies']} | "
+                f"{values['scope_drift']} | {values['unknowns']} | "
+                f"{values['truncation']['projects']} |"
+            )
+        lines.extend([
+            "",
+            "## Per-project evidence",
+            "",
+        ])
+        for project in report["projects"]:
+            path = html.escape(project["project_path"]).replace("`", "&#96;")
+            path = path.replace("|", "&#124;")
+            coverage = project["native_changes"]["effective_scripts"]
+            base_coverage = coverage[0]["coverage_complete"]
+            candidate_coverage = coverage[1]["coverage_complete"]
+            lost_coverage = base_coverage and not candidate_coverage
+            missing_evidence = [
+                html.escape(item["id"]).replace("|", "&#124;")
+                for item in project["context"]["mandatory_evidence"]
+                if item["status"] == "missing"
+            ]
+            missing_text = ", ".join(f"`{item}`" for item in missing_evidence) or "none"
+            project_findings = project["compatibility"]
+            project_changes = project["native_changes"]
+            lines.extend([
+                f"### `{path}` — {project['policy']['outcome']}",
+                "",
+                f"- Findings new/existing/resolved/unassessed: "
+                f"{project_findings['new']}/{project_findings['existing']}/"
+                f"{project_findings['resolved']}/{project_findings['unassessed']}.",
+                f"- Modeled changes: {project_changes['streams']} streams, "
+                f"{project_changes['objects']} objects, {project_changes['assets']} assets, "
+                f"{len(project_changes['settings'])} settings, "
+                f"{sum(item['total_changed_fields'] for item in project_changes['object_fields'])} "
+                f"object fields, {project_changes['dependencies']['changes']} dependency deltas.",
+                f"- Context: `{project['context']['id']}`; package profile complete: "
+                f"`{'yes' if project['context']['package_profile_complete'] else 'no'}`; "
+                f"candidate authorized by review: "
+                f"`{'yes' if project['context']['candidate_authorized'] else 'no'}`.",
+                f"- Missing mandatory evidence: {missing_text}.",
+                f"- Effective-script coverage: base `{'complete' if base_coverage else 'incomplete'}`, "
+                f"candidate `{'complete' if candidate_coverage else 'incomplete'}`; "
+                f"lost coverage: `{'yes' if lost_coverage else 'no'}`.",
+                f"- Scope drift: {project['policy']['scope_drift_count']}; "
+                f"unknowns: {project['policy']['unknown_count']}; "
+                f"evidence truncated: `{'yes' if project['policy']['evidence_truncated'] else 'no'}`.",
+                "",
+                "| Setting | Before | After | Change | Scope |",
+                "| --- | --- | --- | --- | --- |",
+            ])
+            settings = project["native_changes"]["settings"]
+            if settings:
+                for change in settings:
+                    before = change["before"]
+                    after = change["after"]
+                    if isinstance(before, dict):
+                        before = f"sha256:{before['sha256']}"
+                    if isinstance(after, dict):
+                        after = f"sha256:{after['sha256']}"
+                    percent = (
+                        "undefined (zero baseline)"
+                        if change["zero_baseline"]
+                        else "not numeric"
+                        if change["percent_change"] is None
+                        else f"{change['percent_change']:+.0f}%"
+                    )
+                    field = html.escape(change["field"]).replace("`", "&#96;")
+                    field = field.replace("|", "&#124;")
+                    lines.append(
+                        f"| `{field}` | `{before}` | `{after}` | {percent} | "
+                        f"{change['classification']} |"
+                    )
+            else:
+                lines.append("| _No setting changes reported_ | — | — | — | — |")
+            lines.append("")
+        selected = workspace["candidate_project"]
+        lines.extend([
+            "## Candidate decision",
+            "",
+            f"- Configured project: `{selected['project_path']}` at verified head "
+            f"`{selected['revision']}`.",
+            f"- Project decision: **{selected['policy']['outcome']}** "
+            f"(exit {selected['policy']['exit_code']}); workspace candidate authorization: "
+            f"`{'yes' if selected['workspace_authorized'] else 'no'}`.",
+            f"- Candidate output SHA-256: `{selected['output_sha256']}`; "
+            f"manifest SHA-256: `{selected['manifest_sha256']}`.",
+            f"- Candidate context: `{selected['context_id']}`; target `{selected['target']}`; "
+            f"profile `{selected['profile']['id']}` / build "
+            f"`{selected['profile']['player_build']}` / `{selected['profile']['platform']}`.",
+            "",
+            "Only sanitized metadata is shown; private paths, raw scripts, dependency names, "
+            "and asset/object names are omitted. The JSON report is the machine-readable evidence.",
+        ])
+        return "\n".join(lines) + "\n"
+
     event = report["event"]
     policy = report["policy"]
     counts = report["compatibility"]
@@ -958,6 +1151,8 @@ def should_publish_candidate(
     outcome: str,
     context: str = "source",
     package_profile_complete: bool = False,
+    candidate_authorized: bool = False,
+    project_outcome: str | None = None,
 ) -> bool:
     if policy not in {"deny", "allow"}:
         raise ValidationError("candidate publication policy must be deny or allow")
@@ -965,8 +1160,10 @@ def should_publish_candidate(
         policy == "allow"
         and not is_fork
         and outcome == "review_ready"
+        and (project_outcome is None or project_outcome == "review_ready")
         and context in {"deployment", "release"}
         and package_profile_complete
+        and candidate_authorized
     )
 
 
@@ -980,30 +1177,44 @@ def create_candidate_package(
     candidate_vpx: Path,
     report: dict,
     markdown: str,
+    project_report: dict | None = None,
 ) -> Path:
+    project_report = project_report or report
     if not candidate_vpx.is_file() or candidate_vpx.is_symlink():
         raise ValidationError("candidate VPX is missing or is not a regular file")
     output_directory.mkdir(parents=True, exist_ok=False)
     shutil.copyfile(candidate_vpx, output_directory / "candidate.vpx")
     _write_json(output_directory / "review.json", report)
+    if project_report is not report:
+        _write_json(output_directory / "project-review.json", project_report)
     (output_directory / "review.md").write_text(markdown, encoding="utf-8")
     _write_json(output_directory / "compatibility.json", {
         "schema_version": 1,
-        "counts": report["compatibility"],
+        "counts": project_report["compatibility"],
     })
     _write_json(output_directory / "deployment.json", {
         "schema_version": 1,
         "event": report["event"],
-        "target": report["target"],
-        "base": report["builds"]["base"],
-        "candidate": report["builds"]["candidate"],
+        "target": project_report["target"],
+        "profile": project_report["profile"],
+        "context": project_report["context"],
+        "workspace_decision": (
+            report["workspace"]["policy"]
+            if isinstance(report.get("workspace"), dict)
+            else report.get("policy")
+        ),
+        "base": project_report["builds"]["base"],
+        "candidate": project_report["builds"]["candidate"],
         "engine_sha256": report["trust"]["engine_sha256"],
         "vpxtool_sha256": report["trust"]["vpxtool_sha256"],
     })
     _write_json(output_directory / "provenance.json", {
         "schema_version": 1,
-        "base_receipt_sha256": report["builds"]["base"]["receipt_sha256"],
-        "candidate_receipt_sha256": report["builds"]["candidate"]["receipt_sha256"],
+        "project_path": project_report.get("project_path", project_report["builds"]["candidate"]["project_path"]),
+        "base_receipt_sha256": project_report["builds"]["base"]["receipt_sha256"],
+        "candidate_receipt_sha256": project_report["builds"]["candidate"]["receipt_sha256"],
+        "candidate_output_sha256": project_report["builds"]["candidate"]["output_sha256"],
+        "manifest_sha256": project_report["builds"]["candidate"]["manifest_sha256"],
         "engine_revision": report["trust"]["engine_revision"],
         "engine_sha256": report["trust"]["engine_sha256"],
         "vpxtool_sha256": report["trust"]["vpxtool_sha256"],
@@ -1130,6 +1341,7 @@ def aggregate_project_reports(
     review_policy: str,
     engine_sha256: str,
     vpxtool_sha256: str,
+    candidate_project_path: str,
 ) -> dict:
     if not raw_reports:
         raise ValidationError("at least one affected project is required")
@@ -1146,17 +1358,193 @@ def aggregate_project_reports(
         )
         for raw in raw_reports
     ]
+    projects = []
+    for item in sanitized:
+        base_path = item["builds"]["base"]["project_path"]
+        candidate_path = item["builds"]["candidate"]["project_path"]
+        if base_path != candidate_path:
+            raise ValidationError("base and candidate receipts identify different projects")
+        project_path = _normalize_project_path(candidate_path, "build receipt project path")
+        item["project_path"] = project_path
+        projects.append(item)
+    projects.sort(key=lambda item: item["project_path"])
+    project_paths = [item["project_path"] for item in projects]
+    if len(project_paths) != len(set(project_paths)):
+        raise ValidationError("duplicate affected project reports are not allowed")
+
+    candidate_project_path = _normalize_project_path(
+        candidate_project_path, "configured candidate project path"
+    )
+    selected = [item for item in projects if item["project_path"] == candidate_project_path]
+    if not selected:
+        raise ValidationError("configured candidate project is not in the affected project set")
+    if len(selected) != 1:
+        raise ValidationError("duplicate configured candidate project reports are not allowed")
+    selected = selected[0]
+
     rank = {"review_ready": 0, "review_required": 1, "scope_drift": 2, "incomplete_evidence": 3}
     outcome = max(
-        (report["policy"]["outcome"] for report in sanitized),
+        (item["policy"]["outcome"] for item in projects),
         key=lambda value: rank[value],
     )
-    report = dict(sanitized[0])
-    report["policy"]["outcome"] = outcome
-    report["policy"]["exit_code"] = EXIT_CODES[outcome]
-    report["projects"] = sanitized
-    report["project_count"] = len(sanitized)
-    return report
+
+    def totals_for(reports: list[dict]) -> dict:
+        truncated_projects = sum(
+            item["policy"]["evidence_truncated"] for item in reports
+        )
+        return {
+            "findings": {
+                key: sum(item["compatibility"][key] for item in reports)
+                for key in ("new", "existing", "resolved", "unassessed")
+            },
+            "modeled_changes": {
+                "streams": sum(item["native_changes"]["streams"] for item in reports),
+                "objects": sum(item["native_changes"]["objects"] for item in reports),
+                "assets": sum(item["native_changes"]["assets"] for item in reports),
+                "settings": sum(
+                    len(item["native_changes"]["settings"]) for item in reports
+                ),
+                "object_field_changes": sum(
+                    field["total_changed_fields"]
+                    for item in reports
+                    for field in item["native_changes"]["object_fields"]
+                ),
+                "dependencies": sum(
+                    item["native_changes"]["dependencies"]["changes"]
+                    for item in reports
+                ),
+            },
+            "scope_drift": sum(
+                item["policy"]["scope_drift_count"] for item in reports
+            ),
+            "unknowns": sum(item["policy"]["unknown_count"] for item in reports),
+            "truncation": {
+                "projects": truncated_projects,
+                "any": truncated_projects > 0,
+            },
+        }
+
+    profiles = {}
+    for item in projects:
+        profile_key = (
+            item["target"],
+            item["profile"]["id"],
+            item["profile"]["player_build"],
+            item["profile"]["platform"],
+        )
+        profiles.setdefault(profile_key, []).append(item)
+    profile_totals = [
+        {
+            "target": key[0],
+            "profile": group[0]["profile"],
+            "project_count": len(group),
+            "totals": totals_for(group),
+        }
+        for key, group in sorted(profiles.items())
+    ]
+    project_authorized = (
+        selected["policy"]["outcome"] == "review_ready"
+        and selected["context"]["candidate_authorized"]
+        and selected["context"]["package_profile_complete"]
+    )
+    workspace_authorized = outcome == "review_ready" and project_authorized
+    return {
+        "schema_version": 2,
+        "event": projects[0]["event"],
+        "trust": projects[0]["trust"],
+        "workspace": {
+            "policy": {
+                "requested": review_policy,
+                "outcome": outcome,
+                "exit_code": EXIT_CODES[outcome],
+            },
+            "project_count": len(projects),
+            "profiles": [
+                {"target": key[0], "profile": reports[0]["profile"]}
+                for key, reports in sorted(profiles.items())
+            ],
+            "profile_totals": profile_totals,
+            "totals": totals_for(projects),
+            "candidate_project": {
+                "project_path": candidate_project_path,
+                "target": selected["target"],
+                "profile": selected["profile"],
+                "revision": selected["builds"]["candidate"]["revision"],
+                "output_sha256": selected["builds"]["candidate"]["output_sha256"],
+                "manifest_sha256": selected["builds"]["candidate"]["manifest_sha256"],
+                "context_id": selected["context"]["id"],
+                "context": selected["context"],
+                "policy": selected["policy"],
+                "candidate_authorized": selected["context"]["candidate_authorized"],
+                "project_authorized": project_authorized,
+                "workspace_authorized": workspace_authorized,
+            },
+        },
+        "projects": projects,
+    }
+
+
+def select_candidate_project(
+    report: dict,
+    configured_project_path: str,
+    expected_head_revision: str,
+) -> dict:
+    configured_project_path = _normalize_project_path(
+        configured_project_path, "configured candidate project path"
+    )
+    expected_head_revision = _sha(expected_head_revision, "verified candidate revision")
+    if report.get("schema_version") != 2 or not isinstance(report.get("workspace"), dict):
+        raise ValidationError("workspace candidate report is missing or unsupported")
+    projects = report.get("projects")
+    if not isinstance(projects, list):
+        raise ValidationError("affected project reports are missing")
+    matches = [
+        item for item in projects
+        if isinstance(item, dict) and item.get("project_path") == configured_project_path
+    ]
+    if not matches:
+        raise ValidationError("configured candidate project is not in the affected set")
+    if len(matches) != 1:
+        raise ValidationError("duplicate reports for configured candidate project")
+    selected = matches[0]
+    candidate = report["workspace"].get("candidate_project")
+    if not isinstance(candidate, dict) or candidate.get("project_path") != configured_project_path:
+        raise ValidationError("configured candidate project differs from workspace selection")
+    builds = selected.get("builds")
+    identity = builds.get("candidate") if isinstance(builds, dict) else None
+    context = selected.get("context")
+    policy = selected.get("policy")
+    if (
+        not isinstance(identity, dict)
+        or identity.get("project_path") != configured_project_path
+        or identity.get("revision") != expected_head_revision
+        or candidate.get("revision") != expected_head_revision
+    ):
+        raise ValidationError("candidate project report does not match the verified head revision")
+    for key in ("output_sha256", "manifest_sha256"):
+        if candidate.get(key) != identity.get(key):
+            raise ValidationError(f"workspace candidate {key} differs from project evidence")
+    if (
+        candidate.get("target") != selected.get("target")
+        or candidate.get("profile") != selected.get("profile")
+        or not isinstance(context, dict)
+        or not isinstance(policy, dict)
+        or candidate.get("context_id") != context.get("id")
+        or candidate.get("context") != context
+        or candidate.get("policy") != policy
+        or candidate.get("candidate_authorized") != context.get("candidate_authorized")
+        or candidate.get("project_authorized") != (
+            policy.get("outcome") == "review_ready"
+            and context.get("candidate_authorized") is True
+            and context.get("package_profile_complete") is True
+        )
+        or candidate.get("workspace_authorized") != (
+            report["workspace"]["policy"].get("outcome") == "review_ready"
+            and candidate.get("project_authorized") is True
+        )
+    ):
+        raise ValidationError("workspace candidate decision differs from project evidence")
+    return selected
 
 
 def project_target(project: Path) -> str:
@@ -1172,13 +1560,24 @@ def project_target(project: Path) -> str:
     return target
 
 
-def _candidate_output(project: Path, expected_sha256: str) -> Path:
+def _candidate_output(
+    project: Path,
+    expected_sha256: str,
+    expected_manifest_sha256: str | None = None,
+) -> Path:
     manifest_path = project / "vpx-project.toml"
     try:
         if manifest_path.is_symlink() or not manifest_path.is_file():
             raise ValidationError("candidate project manifest is not a regular file")
         if manifest_path.stat().st_size > 1024 * 1024:
             raise ValidationError("candidate project manifest exceeds the supported size")
+        if (
+            expected_manifest_sha256 is not None
+            and file_digest(manifest_path) != _sha(
+                expected_manifest_sha256, "candidate manifest digest", SHA256_RE
+            )
+        ):
+            raise ValidationError("candidate manifest differs from the verified build receipt")
         manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         raise ValidationError(f"candidate project manifest is unavailable or malformed: {error}") from error
@@ -1242,11 +1641,14 @@ def command_review() -> None:
     resolutions = json.loads(Path(os.environ["REVISIONS_JSON"]).read_text(encoding="utf-8"))
     base_checkout = Path(os.environ["BASE_CHECKOUT"])
     head_checkout = Path(os.environ["HEAD_CHECKOUT"])
+    configured_project_path = _normalize_project_path(
+        os.environ["PROJECT_PATH"], "configured project path"
+    )
     base_root = verify_checkout(
-        base_checkout, resolutions["base_sha"], os.environ["PROJECT_PATH"]
+        base_checkout, resolutions["base_sha"], configured_project_path
     )
     head_root = verify_checkout(
-        head_checkout, resolutions["head_sha"], os.environ["PROJECT_PATH"]
+        head_checkout, resolutions["head_sha"], configured_project_path
     )
     affected = select_affected_projects(
         base_checkout,
@@ -1268,6 +1670,8 @@ def command_review() -> None:
         raise ValidationError("review policy must be advisory or require-ready")
     if not TARGET_RE.fullmatch(target):
         raise ValidationError("target must be a dotted VPX target version")
+    if project_target(head_root) != target or project_target(base_root) != target:
+        raise ValidationError("configured target differs from the project's verified manifest")
     scopes = _review_scope(os.environ.get("INPUT_EXPECTED_SCOPE", ""))
     revisions = Revisions(
         event_name=resolutions["event_name"],
@@ -1282,7 +1686,6 @@ def command_review() -> None:
 
     with tempfile.TemporaryDirectory(prefix="vpx-table-review-") as temp:
         raw_reports = []
-        project_markdowns = []
         for index, project_path in enumerate(affected):
             base_project = base_checkout if project_path == "." else verify_checkout(
                 base_checkout, resolutions["base_sha"], project_path
@@ -1357,10 +1760,6 @@ def command_review() -> None:
                     f"P1 process exit code differs from its report for {project_path}"
                 )
             raw_reports.append(raw)
-            project_markdowns.append(
-                f"## Project `{project_path}`\n\n"
-                + raw_markdown.read_text(encoding="utf-8")
-            )
 
         report = aggregate_project_reports(
             raw_reports,
@@ -1371,10 +1770,20 @@ def command_review() -> None:
             review_policy,
             tools.engine_sha256,
             tools.vpxtool_sha256,
+            configured_project_path,
         )
         report["trust"]["workflow_sha"] = os.environ["REUSABLE_WORKFLOW_SHA"]
+        for project in report["projects"]:
+            project["trust"]["workflow_sha"] = os.environ["REUSABLE_WORKFLOW_SHA"]
         markdown = render_summary(report)
-        markdown += "\n\n" + "\n\n".join(project_markdowns)
+        selected_project = select_candidate_project(
+            report, configured_project_path, resolutions["head_sha"]
+        )
+        candidate_output = _candidate_output(
+            head_root,
+            selected_project["builds"]["candidate"]["output_sha256"],
+            selected_project["builds"]["candidate"]["manifest_sha256"],
+        )
         _write_json(json_output, report)
         markdown_output.parent.mkdir(parents=True, exist_ok=True)
         markdown_output.write_text(markdown, encoding="utf-8")
@@ -1386,23 +1795,27 @@ def command_review() -> None:
         candidate_allowed = should_publish_candidate(
             os.environ.get("CANDIDATE_ARTIFACT_POLICY", "deny"),
             revisions.is_fork,
-            report["policy"]["outcome"],
-            report["context"]["id"],
-            report["context"]["package_profile_complete"],
+            report["workspace"]["policy"]["outcome"],
+            selected_project["context"]["id"],
+            selected_project["context"]["package_profile_complete"],
+            selected_project["context"]["candidate_authorized"],
+            selected_project["policy"]["outcome"],
         )
         package_path = ""
         if candidate_allowed:
             package_path = str(create_candidate_package(
                 Path(os.environ["RUNNER_TEMP"]) / "vpx-table-candidate",
-                _candidate_output(
-                    head_root, report["builds"]["candidate"]["output_sha256"]
-                ),
+                candidate_output,
                 report,
                 markdown,
+                selected_project,
             ))
         write_action_outputs(Path(os.environ["GITHUB_OUTPUT"]), {
-            "outcome": report["policy"]["outcome"],
-            "policy_passed": review_policy == "advisory" or report["policy"]["outcome"] == "review_ready",
+            "outcome": report["workspace"]["policy"]["outcome"],
+            "policy_passed": (
+                review_policy == "advisory"
+                or report["workspace"]["policy"]["outcome"] == "review_ready"
+            ),
             "candidate_allowed": candidate_allowed,
             "package_path": package_path,
         })

@@ -41,6 +41,7 @@ def sample_report():
     def build(revision):
         return {
             "revision": revision,
+            "project_path": ".",
             "target": "10.9",
             "manifest_sha256": HASH_A,
             "source_sha256": HASH_B,
@@ -148,7 +149,7 @@ class TableCiTests(unittest.TestCase):
             "allow", False, "review_ready", "deployment", False
         ))
         self.assertTrue(table_ci.should_publish_candidate(
-            "allow", False, "review_ready", "deployment", True
+            "allow", False, "review_ready", "deployment", True, True
         ))
         self.assertFalse(table_ci.should_publish_candidate(
             "allow", True, "review_ready", "release", True
@@ -265,6 +266,7 @@ class TableCiTests(unittest.TestCase):
                         {"id": "windows-7328", "player_build": 7328, "platform": "windows"},
                         "advisory",
                         HASH_A,
+                        HASH_A,
                     )
 
     def test_project_target_is_read_per_project_and_validated(self):
@@ -376,6 +378,407 @@ class TableCiTests(unittest.TestCase):
             with self.assertRaisesRegex(table_ci.ValidationError, "nested"):
                 table_ci.verify_checkout(base, base_sha, "fixtures/engineering-lab")
 
+    def test_root_project_change_isolated_and_removed_or_moved_projects_fail_closed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = pathlib.Path(temp) / "base"
+            head = pathlib.Path(temp) / "head"
+            for checkout in (base, head):
+                (checkout / "src" / "table").mkdir(parents=True)
+                (checkout / "fixtures" / "engineering-lab").mkdir(parents=True)
+                (checkout / "fixtures" / "generated-1080").mkdir(parents=True)
+                (checkout / "vpx-project.toml").write_text("[project]\n", encoding="utf-8")
+                (checkout / "fixtures" / "engineering-lab" / "vpx-project.toml").write_text(
+                    "[project]\n", encoding="utf-8"
+                )
+                (checkout / "fixtures" / "generated-1080" / "vpx-project.toml").write_text(
+                    "[project]\n", encoding="utf-8"
+                )
+                subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+                subprocess.run(
+                    ["git", "-C", str(checkout), "config", "user.email", "ci@example.invalid"],
+                    check=True,
+                )
+                subprocess.run(
+                    ["git", "-C", str(checkout), "config", "user.name", "CI fixture"],
+                    check=True,
+                )
+                subprocess.run(["git", "-C", str(checkout), "add", "."], check=True)
+                subprocess.run(
+                    ["git", "-C", str(checkout), "commit", "-q", "-m", "generated fixture"],
+                    check=True,
+                )
+            base_sha = subprocess.check_output(
+                ["git", "-C", str(base), "rev-parse", "HEAD"], text=True
+            ).strip()
+            (head / "src" / "table" / "root-only.vbs").write_text(
+                "' generated inert fixture\n", encoding="utf-8"
+            )
+            subprocess.run(["git", "-C", str(head), "add", "."], check=True)
+            subprocess.run(
+                ["git", "-C", str(head), "commit", "-q", "-m", "root-only source change"],
+                check=True,
+            )
+            root_head_sha = subprocess.check_output(
+                ["git", "-C", str(head), "rev-parse", "HEAD"], text=True
+            ).strip()
+            self.assertEqual(
+                table_ci.select_affected_projects(base, head, base_sha, root_head_sha),
+                ["."],
+            )
+
+            moved = head / "fixtures" / "engineering-lab"
+            destination = head / "fixtures" / "lab-renamed"
+            moved.rename(destination)
+            subprocess.run(["git", "-C", str(head), "add", "-A"], check=True)
+            subprocess.run(
+                ["git", "-C", str(head), "commit", "-q", "-m", "move lab project"],
+                check=True,
+            )
+            moved_head_sha = subprocess.check_output(
+                ["git", "-C", str(head), "rev-parse", "HEAD"], text=True
+            ).strip()
+            affected = table_ci.select_affected_projects(
+                base, head, base_sha, moved_head_sha
+            )
+            self.assertIn("fixtures/engineering-lab", affected)
+            self.assertIn("fixtures/lab-renamed", affected)
+            with self.assertRaisesRegex(table_ci.ValidationError, "missing"):
+                table_ci.verify_checkout(head, moved_head_sha, "fixtures/engineering-lab")
+
+    def test_workspace_aggregation_preserves_project_results_and_is_order_independent(self):
+        revisions = table_ci.Revisions(
+            "push", SHA_A, SHA_B, None,
+            "table-owner/table", "table-owner/table", False, "refs/heads/main",
+        )
+        profile = {"id": "windows-7328", "player_build": 7328, "platform": "windows"}
+
+        def project(path, target, output_hash, outcome, exit_code):
+            raw = sample_report()
+            raw["target"] = target
+            raw["policy_outcome"] = outcome
+            raw["exit_code"] = exit_code
+            raw["base"]["project_path"] = path
+            raw["candidate"]["project_path"] = path
+            raw["base"]["target"] = target
+            raw["candidate"]["target"] = target
+            raw["candidate"]["output_sha256"] = output_hash
+            return raw
+
+        root = project(".", "10.9", HASH_A, "review_ready", 0)
+        lab = project("fixtures/engineering-lab", "10.9", HASH_B, "incomplete_evidence", 3)
+        lab["context"]["package_profile_complete"] = False
+        lab["context"]["candidate_authorized"] = False
+        lab["context"]["mandatory_evidence"][0]["status"] = "missing"
+        control = project("fixtures/generated-1080", "10.8", HASH_C, "review_required", 1)
+        control["evidence_truncated"] = True
+        control["setting_changes"] = []
+        lab["effective_scripts"][1]["coverage_complete"] = False
+        original_root_policy = dict(root["context"])
+        first = table_ci.aggregate_project_reports(
+            [root, lab, control],
+            revisions,
+            trusted_pins(),
+            "10.9",
+            profile,
+            "advisory",
+            HASH_A,
+            HASH_A,
+            "fixtures/engineering-lab",
+        )
+        second = table_ci.aggregate_project_reports(
+            [control, lab, root],
+            revisions,
+            trusted_pins(),
+            "10.9",
+            profile,
+            "advisory",
+            HASH_A,
+            HASH_A,
+            "fixtures/engineering-lab",
+        )
+
+        self.assertEqual(first["schema_version"], 2)
+        self.assertEqual(first["workspace"]["policy"]["outcome"], "incomplete_evidence")
+        self.assertEqual(first["workspace"]["policy"]["exit_code"], 3)
+        self.assertEqual(
+            [(item["project_path"], item["policy"]["outcome"], item["policy"]["exit_code"])
+             for item in first["projects"]],
+            [
+                (".", "review_ready", 0),
+                ("fixtures/engineering-lab", "incomplete_evidence", 3),
+                ("fixtures/generated-1080", "review_required", 1),
+            ],
+        )
+        self.assertEqual(first, second)
+        self.assertEqual(root["context"], original_root_policy)
+        self.assertEqual(first["workspace"]["profiles"], [
+            {"target": "10.8", "profile": profile},
+            {"target": "10.9", "profile": profile},
+        ])
+        self.assertEqual(
+            [
+                (item["target"], item["totals"]["findings"]["existing"])
+                for item in first["workspace"]["profile_totals"]
+            ],
+            [("10.8", 2), ("10.9", 4)],
+        )
+        self.assertEqual(first["workspace"]["totals"]["findings"], {
+            "new": 0, "existing": 6, "resolved": 0, "unassessed": 0,
+        })
+        self.assertEqual(first["workspace"]["totals"]["modeled_changes"], {
+            "streams": 3,
+            "objects": 3,
+            "assets": 3,
+            "settings": 2,
+            "object_field_changes": 3,
+            "dependencies": 3,
+        })
+        self.assertEqual(first["workspace"]["totals"]["scope_drift"], 3)
+        self.assertEqual(first["workspace"]["totals"]["unknowns"], 3)
+        self.assertTrue(first["workspace"]["totals"]["truncation"]["any"])
+        self.assertFalse(first["workspace"]["candidate_project"]["project_authorized"])
+        self.assertFalse(first["workspace"]["candidate_project"]["workspace_authorized"])
+        markdown = table_ci.render_summary(first)
+        self.assertIn("`friction` | `0.075` | `0.12` | +60%", markdown)
+        self.assertIn("_No setting changes reported_", markdown)
+        self.assertIn("lost coverage: `yes`", markdown)
+        self.assertIn("## Totals by target/profile", markdown)
+        self.assertIn("Missing mandatory evidence: `application-root`", markdown)
+        serialized = json.dumps(first)
+        for secret in ("C:\\Users\\personal", "private-object", "private-asset", "never include"):
+            self.assertNotIn(secret, serialized)
+        self.assertNotIn("C:\\Users\\personal", markdown)
+        root_failure = project(".", "10.9", HASH_A, "incomplete_evidence", 3)
+        lab_ready = project(
+            "fixtures/engineering-lab", "10.9", HASH_B, "review_ready", 0
+        )
+        control_ready = project(
+            "fixtures/generated-1080", "10.8", HASH_C, "review_ready", 0
+        )
+        mandatory_failure = table_ci.aggregate_project_reports(
+            [root_failure, lab_ready, control_ready],
+            revisions,
+            trusted_pins(),
+            "10.9",
+            profile,
+            "advisory",
+            HASH_A,
+            HASH_A,
+            "fixtures/engineering-lab",
+        )
+        self.assertEqual(
+            mandatory_failure["workspace"]["candidate_project"]["policy"]["outcome"],
+            "review_ready",
+        )
+        self.assertTrue(
+            mandatory_failure["workspace"]["candidate_project"]["project_authorized"]
+        )
+        self.assertEqual(
+            mandatory_failure["workspace"]["policy"]["outcome"],
+            "incomplete_evidence",
+        )
+        self.assertFalse(
+            mandatory_failure["workspace"]["candidate_project"]["workspace_authorized"]
+        )
+
+    def test_candidate_digest_mismatch_fails_before_writing_reports(self):
+        with tempfile.TemporaryDirectory() as temp:
+            workspace = pathlib.Path(temp) / "workspace"
+            base_checkout = pathlib.Path(temp) / "base"
+            head_checkout = pathlib.Path(temp) / "head"
+            base_project = base_checkout / "fixtures" / "engineering-lab"
+            head_project = head_checkout / "fixtures" / "engineering-lab"
+            for project in (base_project, head_project):
+                (project / "dist").mkdir(parents=True)
+                (project / "vpx-project.toml").write_text(
+                    '[toolchain]\nvpx_target = "10.9"\n'
+                    '[build]\ndirectory = "dist"\nfilename = "candidate.vpx"\n',
+                    encoding="utf-8",
+                )
+            candidate_bytes = b"generated candidate with wrong receipt digest"
+            (head_project / "dist" / "candidate.vpx").write_bytes(candidate_bytes)
+            head_manifest_sha = table_ci.file_digest(head_project / "vpx-project.toml")
+            revisions_path = pathlib.Path(temp) / "revisions.json"
+            revisions_path.write_text(json.dumps({
+                "event_name": "push",
+                "base_sha": SHA_A,
+                "head_sha": SHA_B,
+                "merge_ref_sha": None,
+                "base_repository": "table-owner/table",
+                "head_repository": "table-owner/table",
+                "is_fork": False,
+                "event_ref": "refs/heads/main",
+            }), encoding="utf-8")
+            environment = {
+                "GITHUB_WORKSPACE": str(workspace),
+                "INPUT_REPORT_JSON": "reports/review.json",
+                "INPUT_REPORT_MARKDOWN": "reports/review.md",
+                "REVISIONS_JSON": str(revisions_path),
+                "BASE_CHECKOUT": str(base_checkout),
+                "HEAD_CHECKOUT": str(head_checkout),
+                "PROJECT_PATH": "fixtures/engineering-lab",
+                "TRUSTED_WORKFLOW_ROOT": str(temp),
+                "INPUT_PROFILE_ID": "windows-7328",
+                "INPUT_PLAYER_BUILD": "7328",
+                "INPUT_PLATFORM": "windows",
+                "INPUT_TARGET": "10.9",
+                "INPUT_REVIEW_POLICY": "advisory",
+                "INPUT_REVIEW_CONTEXT": "deployment",
+                "INPUT_EXPECTED_SCOPE": "",
+                "REUSABLE_WORKFLOW_SHA": SHA_D,
+                "GITHUB_OUTPUT": str(pathlib.Path(temp) / "outputs.txt"),
+                "RUNNER_TEMP": str(pathlib.Path(temp) / "runner-temp"),
+                "CANDIDATE_ARTIFACT_POLICY": "allow",
+            }
+            raw = sample_report()
+            raw["base"]["project_path"] = "fixtures/engineering-lab"
+            raw["candidate"]["project_path"] = "fixtures/engineering-lab"
+            raw["base"]["target"] = "10.9"
+            raw["candidate"]["target"] = "10.9"
+            raw["candidate"]["manifest_sha256"] = head_manifest_sha
+            raw["candidate"]["output_sha256"] = HASH_A
+
+            def run_review(command, **_kwargs):
+                raw_json = pathlib.Path(command[command.index("--json") + 1])
+                raw_markdown = pathlib.Path(command[command.index("--markdown") + 1])
+                raw_json.write_text(json.dumps(raw), encoding="utf-8")
+                raw_markdown.write_text("private raw markdown must not be published", encoding="utf-8")
+                return subprocess.CompletedProcess(command, 0, b"", b"")
+
+            def verified_project(checkout, _revision, project_path):
+                return (pathlib.Path(checkout) / project_path).resolve()
+
+            with (
+                patch.dict(table_ci.os.environ, environment, clear=True),
+                patch.object(table_ci, "load_pins", return_value=trusted_pins()),
+                patch.object(
+                    table_ci, "configured_tools",
+                    return_value=table_ci.VerifiedTools(pathlib.Path(temp) / "engine", HASH_A),
+                ),
+                patch.object(table_ci, "verify_checkout", side_effect=verified_project),
+                patch.object(
+                    table_ci, "select_affected_projects",
+                    return_value=["fixtures/engineering-lab"],
+                ),
+                patch.object(table_ci.subprocess, "run", side_effect=run_review),
+            ):
+                with self.assertRaisesRegex(table_ci.ValidationError, "do not match"):
+                    table_ci.command_review()
+
+            self.assertFalse((workspace / "reports" / "review.json").exists())
+            self.assertFalse((workspace / "reports" / "review.md").exists())
+            self.assertFalse(pathlib.Path(environment["GITHUB_OUTPUT"]).exists())
+
+    def test_candidate_project_selection_is_exact_and_rejects_missing_duplicate_or_stale(self):
+        revisions = table_ci.Revisions(
+            "push", SHA_A, SHA_B, None,
+            "table-owner/table", "table-owner/table", False, "refs/heads/main",
+        )
+        profile = {"id": "windows-7328", "player_build": 7328, "platform": "windows"}
+
+        def project(path, output_hash):
+            raw = sample_report()
+            raw["base"]["project_path"] = path
+            raw["candidate"]["project_path"] = path
+            raw["candidate"]["output_sha256"] = output_hash
+            if path == "fixtures/engineering-lab":
+                raw["candidate"]["manifest_sha256"] = HASH_B
+            return raw
+
+        lab_bytes = b"generated Lab candidate fixture"
+        lab_output_sha256 = hashlib.sha256(lab_bytes).hexdigest()
+        root = project(".", HASH_A)
+        lab = project("fixtures/engineering-lab", lab_output_sha256)
+        generated = project("fixtures/generated-1080", HASH_C)
+        self.assertEqual(len({HASH_A, lab_output_sha256, HASH_C}), 3)
+        report = table_ci.aggregate_project_reports(
+            [root, lab, generated], revisions, trusted_pins(), "10.9", profile,
+            "advisory", HASH_A, HASH_A, "fixtures/engineering-lab",
+        )
+        selected = table_ci.select_candidate_project(
+            report, "fixtures/engineering-lab", SHA_B
+        )
+        self.assertEqual(
+            selected["builds"]["candidate"]["project_path"],
+            "fixtures/engineering-lab",
+        )
+        self.assertEqual(
+            selected["builds"]["candidate"]["output_sha256"], lab_output_sha256
+        )
+        self.assertEqual(selected["context"]["id"], "deployment")
+        self.assertTrue(selected["context"]["candidate_authorized"])
+        self.assertEqual(
+            report["workspace"]["candidate_project"]["manifest_sha256"],
+            selected["builds"]["candidate"]["manifest_sha256"],
+        )
+        self.assertEqual(
+            report["workspace"]["candidate_project"]["context"],
+            selected["context"],
+        )
+        self.assertTrue(report["workspace"]["candidate_project"]["project_authorized"])
+        self.assertTrue(report["workspace"]["candidate_project"]["workspace_authorized"])
+        with tempfile.TemporaryDirectory() as temp:
+            root_dir = pathlib.Path(temp)
+            candidate = root_dir / "generated-lab.vpx"
+            candidate.write_bytes(lab_bytes)
+            package = table_ci.create_candidate_package(
+                root_dir / "candidate-package",
+                candidate,
+                report,
+                table_ci.render_summary(report),
+                selected,
+            )
+            project_report = json.loads(
+                (package / "project-review.json").read_text(encoding="utf-8")
+            )
+            provenance = json.loads(
+                (package / "provenance.json").read_text(encoding="utf-8")
+            )
+            deployment = json.loads(
+                (package / "deployment.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(project_report["project_path"], "fixtures/engineering-lab")
+            self.assertEqual(
+                project_report["builds"]["candidate"]["output_sha256"],
+                lab_output_sha256,
+            )
+            self.assertEqual(provenance["project_path"], "fixtures/engineering-lab")
+            self.assertEqual(provenance["candidate_output_sha256"], lab_output_sha256)
+            self.assertEqual(provenance["manifest_sha256"], HASH_B)
+            self.assertEqual(deployment["context"], selected["context"])
+
+        with self.assertRaisesRegex(table_ci.ValidationError, "affected"):
+            table_ci.select_candidate_project(report, "fixtures/not-affected", SHA_B)
+        with self.assertRaisesRegex(table_ci.ValidationError, "normalized"):
+            table_ci.select_candidate_project(report, "../engineering-lab", SHA_B)
+        for invalid_path in ("C:/outside", "fixtures/../engineering-lab", "fixtures/\nlab"):
+            with self.subTest(path=invalid_path):
+                with self.assertRaisesRegex(table_ci.ValidationError, "normalized"):
+                    table_ci.select_candidate_project(report, invalid_path, SHA_B)
+        with self.assertRaisesRegex(table_ci.ValidationError, "duplicate"):
+            duplicated = table_ci.aggregate_project_reports(
+                [root, lab, project("fixtures/engineering-lab", HASH_C)],
+                revisions, trusted_pins(), "10.9", profile, "advisory", HASH_A, HASH_A,
+                "fixtures/engineering-lab",
+            )
+            table_ci.select_candidate_project(
+                duplicated, "fixtures/engineering-lab", SHA_B
+            )
+        stale = project("fixtures/engineering-lab", HASH_B)
+        stale["candidate"]["revision"] = SHA_C
+        with self.assertRaisesRegex(table_ci.ValidationError, "revision"):
+            table_ci.aggregate_project_reports(
+                [root, stale], revisions, trusted_pins(), "10.9", profile,
+                "advisory", HASH_A, HASH_A, "fixtures/engineering-lab",
+            )
+        mixed_profile = project("fixtures/engineering-lab", HASH_B)
+        mixed_profile["profile"]["player_build"] = 2051
+        with self.assertRaisesRegex(table_ci.ValidationError, "profile"):
+            table_ci.aggregate_project_reports(
+                [root, mixed_profile], revisions, trusted_pins(), "10.9", profile,
+                "advisory", HASH_A, HASH_A, "fixtures/engineering-lab",
+            )
+
     def test_report_outputs_are_exact_files_inside_reports_directory(self):
         with tempfile.TemporaryDirectory() as temp:
             workspace = pathlib.Path(temp)
@@ -417,14 +820,28 @@ class TableCiTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(table_ci.ValidationError, "do not match"):
                 table_ci._candidate_output(project, HASH_A)
+            with self.assertRaisesRegex(table_ci.ValidationError, "manifest differs"):
+                table_ci._candidate_output(
+                    project, expected_sha256, expected_manifest_sha256=HASH_A
+                )
 
     def test_sanitized_report_excludes_untrusted_paths_names_and_raw_script_text(self):
         revisions = table_ci.Revisions(
             "pull_request", SHA_A, SHA_B, SHA_C,
             "table-owner/table", "contributor/table", True, "refs/pull/17/merge",
         )
+        raw = sample_report()
+        raw["context"]["mandatory_evidence"][0]["detail"] = (
+            "C:\\Users\\private\\scripts\\secret.vbs"
+        )
+        raw["context"]["external_inputs"].append(
+            "C:\\Users\\private\\settings"
+        )
+        raw["context"]["mandatory_evidence"][0]["id"] = (
+            "C:\\Users\\private\\evidence"
+        )
         result = table_ci.sanitize_report(
-            sample_report(),
+            raw,
             revisions,
             trusted_pins(),
             "10.9",
@@ -433,7 +850,13 @@ class TableCiTests(unittest.TestCase):
             HASH_A,
         )
         serialized = json.dumps(result)
-        for secret in ("C:\\Users\\personal", "private-object", "private-asset", "never include"):
+        for secret in (
+            "C:\\Users\\personal",
+            "C:\\Users\\private",
+            "private-object",
+            "private-asset",
+            "never include",
+        ):
             self.assertNotIn(secret, serialized)
         self.assertEqual(result["native_changes"]["settings"][0]["percent_change"], 60.0)
         self.assertEqual(result["compatibility"]["new"], 0)
@@ -449,7 +872,13 @@ class TableCiTests(unittest.TestCase):
         self.assertFalse(table_ci.should_publish_candidate("allow", True, "review_ready"))
         self.assertFalse(table_ci.should_publish_candidate("allow", False, "scope_drift"))
         self.assertTrue(table_ci.should_publish_candidate(
-            "allow", False, "review_ready", "deployment", True
+            "allow", False, "review_ready", "deployment", True, True, "review_ready"
+        ))
+        self.assertFalse(table_ci.should_publish_candidate(
+            "allow", False, "review_ready", "deployment", True, True, "incomplete_evidence"
+        ))
+        self.assertFalse(table_ci.should_publish_candidate(
+            "allow", False, "incomplete_evidence", "deployment", True, True, "review_ready"
         ))
         with self.assertRaisesRegex(table_ci.ValidationError, "must be deny or allow"):
             table_ci.should_publish_candidate("yes", False, "review_ready")
@@ -483,6 +912,22 @@ class TableCiTests(unittest.TestCase):
             self.assertTrue((package / "candidate.vpx").is_file())
             self.assertTrue((package / "PLAYTEST.md").is_file())
             self.assertNotIn("generated.vpx", sums)
+
+    def test_workspace_schema_declares_versioned_project_and_total_evidence(self):
+        schema = json.loads(
+            (table_ci.ROOT / "schemas" / "table-review-v2.schema.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(schema["properties"]["schema_version"]["const"], 2)
+        workspace = schema["$defs"]["Workspace"]["properties"]
+        self.assertIn("candidate_project", workspace)
+        self.assertIn("profile_totals", workspace)
+        totals = schema["$defs"]["Totals"]["properties"]
+        self.assertEqual(
+            set(totals),
+            {"findings", "modeled_changes", "scope_drift", "unknowns", "truncation"},
+        )
 
 
 if __name__ == "__main__":

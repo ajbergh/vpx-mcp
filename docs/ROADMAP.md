@@ -35,6 +35,16 @@ The source review used advisory policy and exit code 3. Its summary showed zero 
 1. [Aggregation](https://github.com/ajbergh/vpx-mcp/blob/144ea0e1f3b54b51854caf355b2a287a4bf033b0/scripts/vpx_table_ci.py#L1154) shallow-copies the first sanitized report, then changes its nested policy. A local probe with stubbed sanitized inputs reproduced a ready first result becoming incomplete when a second project was incomplete. Other summary fields still describe the first project. Compute an independent workspace result and preserve every per-project result.
 2. [Packaging](https://github.com/ajbergh/vpx-mcp/blob/144ea0e1f3b54b51854caf355b2a287a4bf033b0/scripts/vpx_table_ci.py#L1386) uses the configured head project with the aggregate candidate digest inherited from the first report. The inspected artifact has the root first and a different Lab digest. This is a code-path risk. Upload was skipped, so a failed or incorrect publication was not observed. Match the verified revision and normalized path explicitly and refuse absent or ambiguous targets.
 
+Phase 1 regression tests reproduced both defects before production changes. `test_workspace_aggregation_preserves_project_results_and_is_order_independent` failed because the aggregate remained schema v1 and aliased the first project's policy; `test_candidate_project_selection_is_exact_and_rejects_missing_duplicate_or_stale` failed because no project-identity selector existed. A third failing control, `test_root_project_change_isolated_and_removed_or_moved_projects_fail_closed`, showed that a root-table-only change selected all three projects. After the changes, all three regressions pass on generated inputs.
+
+### Phase 1 implementation evidence — local, not hosted
+
+- The reusable workflow now emits workspace schema v2 with sorted per-project schema-v1 evidence, preserved per-project outcomes/exit codes, deterministic workspace policy, target/profile-specific totals, and explicit configured-project authorization. The Rust compare output remains schema v1, so single-project Rust consumers are unchanged.
+- Candidate selection requires one normalized configured project in the affected set, matching the verified head revision and manifest/output digests. Workspace and project decisions, context, authorization and candidate identities are linked before report files are written. Fork, external artifact policy and review context gates remain required.
+- Markdown is rendered from sanitized reports only. It includes per-project outcomes, exact setting values, no-change rows, coverage loss and machine-readable counts; raw engine Markdown and private evidence detail are not published.
+- Local checks: `test_vpx_table_ci.py` (22 tests), full Python discovery (49 tests), `actionlint`, and generated `table_review_smoke.py` passed. The companion pipeline integration smoke passed for the starter and example checkouts after isolated setup from the starter's pinned bundle; both pipelines, receipt checks, and source-drift rejection passed. The temporary tool cache was removed. No table scripts were executed, no real upload was attempted, and no human gameplay or rights result is claimed.
+- Hosted follow-up remains a dependency: after the workflow/schema change is promoted into an immutable bundle, update the promoted caller at `vpx-example-table/.github/workflows/validate.yml` and run Lab-only and shared-change controls. Confirm distinct root/Lab/1080 results and the Lab candidate digest; keep external artifact authorization unchanged. This follow-up is not evidence until hosted runs exist.
+
 ## RC ledger
 
 **Delivered** means the specified engineering capability has implementation and test evidence. **Partial** means a remaining acceptance condition is listed. **Open** includes work without sufficient proof. No numerical readiness estimate substitutes for acceptance.
@@ -43,20 +53,20 @@ The source review used advisory policy and exit code 3. Its summary showed zero 
 | --- | --- | --- |
 | RC-01 | Delivered | Nested receipts bind checkout revision and project path. Retain negative ancestry and escape tests. |
 | RC-02 | Delivered | Bounded project discovery supports the three layouts. Preserve single-project use. |
-| RC-03 | Partial | Selection and aggregation run. Fix per-project isolation and show hosted Lab-only and shared-file controls. |
+| RC-03 | Partial | Local project isolation, root/Lab/1080 selection and deterministic schema-v2 aggregation are regression-tested. Hosted Lab-only and shared-file controls remain pending on the promoted caller. |
 | RC-04 | Delivered | Source, build, deployment and release contexts exist. Preserve their distinct evidence requirements. |
 | RC-05 | Partial | Eligibility predicates exist. Demonstrate a real complete deployment profile yielding review_ready on the Lab. |
 | RC-06 | Partial | Denials and strict policy exist. Demonstrate mandatory failures and advisory warnings separately in hosted consumer checks. |
 | RC-07 | Delivered | Versioned v3 engine, workflows, catalog, schema identities and rollback record are in place. |
 | RC-08 | Partial | The [promotion helper](../scripts/promote_table_bundle.py) verifies a checkout and emits a receipt. Prove repeatable downstream update PRs and rollback, including the external-to-embedded transition. |
-| RC-09 | Partial | Review and release point to the Lab. Prove a permitted short-lived package for the right project and deny unauthorized cases. |
+| RC-09 | Partial | Local candidate selection binds the configured Lab path, exact head, manifest, output digest, report and package; generated denials cover invalid identities. A hosted authorized package remains unproven and no upload is claimed. |
 | RC-10 | Open | Independent download, file list, checksum and tester record. |
 | RC-11 | Open | Hosted release workflow dispatch against an approved merged Lab revision, publication disabled. |
 | RC-12 | Open | Versioned prerelease rehearsal, duplicate-tag refusal and demonstrated rollback. |
 | RC-13 | Open | Finish P5a editor preparation, selective import and verification wrappers in the starter. |
 | RC-14 | Partial | The engine has headless review. Deliver one local command matching hosted scope, profile and output. |
 | RC-15 | Open | Record a fresh GitHub Desktop contribution with an actual editor save and review. |
-| RC-16 | Partial | Current summary needs truthful totals, per-project eligibility, exact settings, scope, unknowns and manual checks. |
+| RC-16 | Partial | Sanitized Markdown and schema-v2 JSON now include per-project decisions, exact settings, per-profile and workspace totals, unknowns, truncation and lost coverage. Hosted caller evidence remains pending. |
 | RC-17 | Partial | Tester guidance exists. Validate it on a downloaded candidate and record recovery steps. |
 | RC-18 | Open | Evidence-linked project dashboard. Distinguish build, review, artifact, gameplay and release states. |
 | RC-19 | Open | Manual Lab playtest on a digest-bound candidate. Structural tests are insufficient. |
