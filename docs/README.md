@@ -1,6 +1,6 @@
 # VPX MCP documentation
 
-The [release candidate roadmap](ROADMAP.md) records the post-PR #23 assessment. The public tool schemas exposed by MCP and the Rust implementation are authoritative when details change. See the [roadmap](ROADMAP.md) for outstanding release and compatibility evidence.
+The [release candidate roadmap](ROADMAP.md) records the post-PR #36 assessment. The public tool schemas exposed by MCP and the Rust implementation are authoritative when details change. See the [roadmap](ROADMAP.md) for outstanding release and compatibility evidence.
 
 ## Choose your workflow
 
@@ -16,6 +16,7 @@ The [release candidate roadmap](ROADMAP.md) records the post-PR #23 assessment. 
 | Find an MCP tool by name | [Tool reference](TOOL_REFERENCE.md) |
 | Develop, test or contribute | [Development](DEVELOPMENT.md) |
 | Start a release candidate phase | [Codex prompts](ROADMAP_PROMPTS.md) |
+| Review the prior RC cycle | [Archived roadmap](ROADMAP-PR24-36.md) · [Archived prompts](ROADMAP_PROMPTS-PR24-36.md) |
 | Look up earlier engineering evidence | [Roadmap archive through PR #23](ROADMAP-PR1-23.md) |
 | Review the post-PR 18 gaps and preview sequence | [Community pipeline](COMMUNITY_PIPELINE.md) |
 | Look up earlier public preview prompts | [Per-PR prompts](COMMUNITY_PIPELINE_PROMPTS.md) |
