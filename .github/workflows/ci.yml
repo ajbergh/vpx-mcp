@@ -47,7 +47,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ajbergh/vpx-table-template
-          ref: bf19a33bc772d75af9e8dd7e81c78a61d34872ab
+          ref: 5b372f52d4afb9bad33cb843cb137e210defb0fc
           path: .fixtures/vpx-table-template
           persist-credentials: false
       - name: Check out the pinned generated example
@@ -55,7 +55,7 @@ jobs:
         with:
           repository: ajbergh/vpx-example-table
           fetch-depth: 0
-          ref: 5201ef74b6e17c555daf9d54cf80237ce02ed1e9
+          ref: 851e825874d45b133b079e242a2a7bb4a45dd752
           path: .fixtures/vpx-example-table
           persist-credentials: false
       - name: Set up the pinned companion Rust toolchain
