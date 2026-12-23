@@ -19,7 +19,7 @@ import tomllib
 
 try:
     from scripts import vpxtool_provenance
-except ModuleNotFoundError:  # Direct invocation from scripts/
+except ImportError:  # Direct invocation or loading from a companion checkout
     import vpxtool_provenance
 
 
@@ -195,8 +195,6 @@ def load_pins(path: Path = PIN_PATH) -> dict:
     if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValidationError("VPXTool version pin is missing or malformed")
     _sha(vpxtool.get("revision"), "VPXTool source revision pin")
-    _sha(vpxtool.get("windows_x64_executable_sha256"), "VPXTool executable digest pin", SHA256_RE)
-    _sha(vpxtool.get("windows_x64_archive_sha256"), "VPXTool archive digest pin", SHA256_RE)
     return pins
 
 
@@ -425,7 +423,7 @@ def verify_workflow_revision(checkout: Path, expected_sha: str) -> None:
         raise ValidationError(f"trusted workflow source is stale: expected {expected_sha}, got {actual}")
 
 
-def verify_engine_source(engine_root: Path, pins: dict) -> dict | None:
+def verify_engine_source(engine_root: Path, pins: dict) -> dict:
     engine = pins["engine"]
     verify_workflow_revision(engine_root, engine["revision"])
     if normalized_file_digest(engine_root / "Cargo.lock") != engine["cargo_lock_sha256"]:
@@ -441,10 +439,9 @@ def verify_engine_source(engine_root: Path, pins: dict) -> dict | None:
         embedded = vpxtool_provenance.pinned_source_identity(engine_root, engine["revision"])
     except ValueError as error:
         raise ValidationError(str(error)) from error
-    keys = ("version", "revision")
     if embedded is None:
-        keys += ("windows_x64_executable_sha256", "windows_x64_archive_sha256")
-    if any(tool_pin.get(key) != expected_tool.get(key) for key in keys):
+        raise ValidationError("P1 engine must contain embedded VPXTool")
+    if any(tool_pin.get(key) != expected_tool.get(key) for key in ("version", "revision")):
         raise ValidationError("P1 VPXTool pins differ from the trusted reusable-workflow pins")
     return embedded
 
@@ -470,32 +467,22 @@ def verify_rust_toolchain(expected: str) -> None:
 class VerifiedTools:
     engine: Path
     engine_sha256: str
-    vpxtool_sha256: str
-    standalone_vpxtool: Path | None
+
+    @property
+    def vpxtool_sha256(self) -> str:
+        return self.engine_sha256
 
 
-def verify_tools(
-    engine_root: Path, binary: Path, pins: dict, standalone_vpxtool: Path | None = None
-) -> VerifiedTools:
+def verify_tools(engine_root: Path, binary: Path, pins: dict) -> VerifiedTools:
     embedded_source = verify_engine_source(engine_root, pins)
     binary = binary.resolve()
     engine_sha256 = file_digest(binary) if binary.is_file() else ""
     if not SHA256_RE.fullmatch(engine_sha256):
         raise ValidationError("P1 engine binary is missing or unreadable")
-    if embedded_source is not None:
-        try:
-            vpxtool_provenance.verify_embedded(binary, embedded_source, pins["vpxtool"])
-        except ValueError as error:
-            raise ValidationError(str(error)) from error
-        standalone_vpxtool = None
-        vpxtool_sha256 = engine_sha256
-    else:
-        if standalone_vpxtool is None or not standalone_vpxtool.is_file():
-            raise ValidationError("the pinned standalone VPXTool is required by this engine")
-        standalone_vpxtool = standalone_vpxtool.resolve()
-        vpxtool_sha256 = file_digest(standalone_vpxtool)
-        if vpxtool_sha256 != pins["vpxtool"]["windows_x64_executable_sha256"]:
-            raise ValidationError("standalone VPXTool executable differs from the pinned binary")
+    try:
+        vpxtool_provenance.verify_embedded(binary, embedded_source, pins["vpxtool"])
+    except ValueError as error:
+        raise ValidationError(str(error)) from error
     try:
         result = subprocess.run(
             [str(binary), "--list-compatibility-rules"],
@@ -513,16 +500,14 @@ def verify_tools(
         or embedded.get("catalog_sha256") != pins["catalog_sha256"]
     ):
         raise ValidationError("P1 engine embedded rules do not match the trusted catalog pin")
-    return VerifiedTools(binary, engine_sha256, vpxtool_sha256, standalone_vpxtool)
+    return VerifiedTools(binary, engine_sha256)
 
 
 def configured_tools(pins: dict) -> VerifiedTools:
-    standalone = os.environ.get("VPXTOOL_PATH")
     return verify_tools(
         Path(os.environ["ENGINE_CHECKOUT"]),
         Path(os.environ["ENGINE_BINARY"]),
         pins,
-        Path(standalone) if standalone else None,
     )
 
 
@@ -1329,8 +1314,6 @@ def command_review() -> None:
                 "--platform", profile["platform"],
                 "--json", str(raw_json), "--markdown", str(raw_markdown),
             ]
-            if tools.standalone_vpxtool is not None:
-                command.extend(["--vpxtool", str(tools.standalone_vpxtool)])
             for scope in scopes:
                 command.extend(["--scope", scope])
             command.extend([

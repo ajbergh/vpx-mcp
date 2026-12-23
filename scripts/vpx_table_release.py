@@ -662,7 +662,7 @@ def package_and_verify_release(
     deployment_report: dict,
     manifest: dict,
     allowlisted_docs: list[Path],
-    vpxtool: Path,
+    engine: Path,
 ) -> tuple[Path, Path]:
     if dist_dir.exists():
         raise ReleaseError(f"release output directory already exists: {dist_dir}")
@@ -749,9 +749,9 @@ def package_and_verify_release(
         if extracted_manifest["output"]["sha256"] != manifest["output"]["sha256"]:
             raise ReleaseError("extracted release-manifest output digest mismatch")
 
-        if vpxtool.is_file():
+        if engine.is_file():
             verify_res = subprocess.run(
-                [str(vpxtool), "verify", "--json", str(verify_dir / "candidate.vpx")],
+                [str(engine), "--internal-vpxtool", "verify", "--json", str(verify_dir / "candidate.vpx")],
                 capture_output=True,
                 stdin=subprocess.DEVNULL,
                 text=True,
@@ -849,8 +849,6 @@ def command_build_and_package() -> None:
             "--json", str(build_json),
             "--markdown", str(build_md),
         ]
-        if tools.standalone_vpxtool is not None:
-            build_command.extend(["--vpxtool", str(tools.standalone_vpxtool)])
         build_res = subprocess.run(
             build_command,
             capture_output=True,
@@ -874,12 +872,8 @@ def command_build_and_package() -> None:
         receipt_sha256 = table_ci.file_digest(provenance_path)
 
         extracted_dir = tmp / "extracted-candidate"
-        extract_command = (
-            [str(tools.standalone_vpxtool)] if tools.standalone_vpxtool is not None
-            else [str(tools.engine), "--internal-vpxtool"]
-        )
         ext_res = subprocess.run(
-            [*extract_command, "extract", "-o", str(extracted_dir), str(candidate_vpx)],
+            [str(tools.engine), "--internal-vpxtool", "extract", "-o", str(extracted_dir), str(candidate_vpx)],
             capture_output=True,
             stdin=subprocess.DEVNULL,
             text=True,
@@ -1032,7 +1026,7 @@ def command_build_and_package() -> None:
             deployment_summary,
             release_manifest,
             allowlisted_docs,
-            tools.standalone_vpxtool or tools.engine,
+            tools.engine,
         )
 
         notes_out = Path(os.environ["RUNNER_TEMP"]) / "vpx-table-release-notes.md"

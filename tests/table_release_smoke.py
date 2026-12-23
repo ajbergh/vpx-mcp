@@ -36,7 +36,7 @@ def run_git(repo: Path, *args: str) -> str:
     return res.stdout.strip()
 
 
-def verify(server: Path, vpxtool: Path) -> None:
+def verify(server: Path) -> None:
     pins = table_ci.load_pins(ROOT / "scripts" / "vpx-table-ci-pins.json")
     with tempfile.TemporaryDirectory(prefix="vpx-table-release-smoke-") as temp:
         tmp = Path(temp)
@@ -57,9 +57,8 @@ def verify(server: Path, vpxtool: Path) -> None:
                 "commit", "-qm", "Embedded engine source fixture")
         pins["engine"]["revision"] = run_git(engine_root, "rev-parse", "HEAD")
         pins["engine"]["cargo_lock_sha256"] = table_ci.normalized_file_digest(engine_root / "Cargo.lock")
-        stale_standalone = vpxtool if vpxtool != server else tmp / "missing-standalone-vpxtool.exe"
-        tools = table_ci.verify_tools(engine_root, server, pins, stale_standalone)
-        assert tools.standalone_vpxtool is None
+        tools = table_ci.verify_tools(engine_root, server, pins)
+        assert tools.vpxtool_sha256 == tools.engine_sha256
         engine_sha = tools.engine_sha256
 
         remote = tmp / "origin.git"
@@ -75,9 +74,9 @@ def verify(server: Path, vpxtool: Path) -> None:
         (repo / "src").mkdir(parents=True)
         (repo / "release").mkdir(parents=True)
         base_vpx = tmp / "generated.vpx"
-        subprocess.run([str(vpxtool), "new", str(base_vpx)], check=True, capture_output=True, timeout=120)
+        subprocess.run([str(server), "--internal-vpxtool", "new", str(base_vpx)], check=True, capture_output=True, timeout=120)
         subprocess.run(
-            [str(vpxtool), "extract", "-o", str(repo / "src" / "table"), str(base_vpx)],
+            [str(server), "--internal-vpxtool", "extract", "-o", str(repo / "src" / "table"), str(base_vpx)],
             check=True, capture_output=True, timeout=120,
         )
         (repo / "src" / "table" / "version.txt").write_bytes(b"1072")
@@ -176,7 +175,7 @@ require_backup = true
         candidate_vpx = repo / evidence["output_path"]
         extracted_dir = tmp / "extracted-candidate"
         subprocess.run(
-            [str(vpxtool), "extract", "-o", str(extracted_dir), str(candidate_vpx)],
+            [str(server), "--internal-vpxtool", "extract", "-o", str(extracted_dir), str(candidate_vpx)],
             check=True, capture_output=True, timeout=120,
         )
         extracted_tree_sha = table_release.hash_extracted_tree(extracted_dir)
@@ -275,7 +274,7 @@ require_backup = true
             {"schema_version": 1, "commit_sha": main_sha},
             manifest,
             allowlisted_docs,
-            vpxtool,
+            server,
         )
         assert archive.is_file() and checksum.is_file()
         with zipfile.ZipFile(archive, "r") as zf:
@@ -301,7 +300,6 @@ require_backup = true
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", required=True, type=Path)
-    parser.add_argument("--vpxtool", type=Path)
     args = parser.parse_args()
     server = args.server.resolve(strict=True)
-    verify(server, (args.vpxtool or server).resolve(strict=True))
+    verify(server)

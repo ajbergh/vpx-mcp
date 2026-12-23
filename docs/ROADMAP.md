@@ -12,7 +12,7 @@ The goal is for three contributors to change physics, lighting and scoring indep
 - [x] **Embedded VPXTool 0.40.6:** vendored the upstream VPXTool source into `vpx-mcp`, exposed its CLI modes from the single binary, and replaced the separate `VPXTOOL_PATH` process boundary with an embedded self-dispatch backend.
 - [x] **Removed external installer/runtime requirement:** client examples, setup diagnostics, project/release workflows and local smoke defaults now use the built `vpx-mcp` executable only. Provenance records bind embedded VPXTool work to the engine binary digest.
 
-The local Rust and Python suites, full MCP smoke suite, reviewed editor import, table review and dry-run release rehearsals passed with the embedded VPXTool. The reusable workflows install the verified standalone tool for a pinned pre-embedding engine. With an embedded engine, they check the vendored source identity and use the engine digest as the backend digest. A hosted run and promoted downstream engine pins remain pending.
+The local Rust and Python suites, full MCP smoke suite, reviewed editor import, table review and dry-run release rehearsals passed with the embedded VPXTool. The reusable workflows verify the embedded VPXTool source against the pinned engine commit and bind the backend identity to the engine executable digest.
 
 ## Assessment
 

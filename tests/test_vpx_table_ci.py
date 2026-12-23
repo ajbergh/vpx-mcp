@@ -33,8 +33,6 @@ def trusted_pins():
         "vpxtool": {
             "version": "0.40.6",
             "revision": SHA_C,
-            "windows_x64_executable_sha256": HASH_C,
-            "windows_x64_archive_sha256": HASH_A,
         },
     }
 
@@ -123,27 +121,23 @@ def sample_report():
 
 
 class TableCiTests(unittest.TestCase):
-    def test_legacy_engine_requires_the_pinned_standalone_binary(self):
+    def test_embedded_verification_binds_the_backend_to_the_engine(self):
         pins = trusted_pins()
+        identity = {"version": pins["vpxtool"]["version"]}
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             engine = root / "engine.exe"
-            standalone = root / "vpxtool.exe"
-            engine.write_bytes(b"legacy engine")
-            standalone.write_bytes(b"standalone VPXTool")
-            pins["vpxtool"]["windows_x64_executable_sha256"] = table_ci.file_digest(standalone)
+            engine.write_bytes(b"embedding fixture")
             rules = json.dumps({"catalog_sha256": pins["catalog_sha256"]}).encode()
             with (
-                patch.object(table_ci, "verify_engine_source", return_value=None),
+                patch.object(table_ci, "verify_engine_source", return_value=identity),
+                patch.object(table_ci.vpxtool_provenance, "verify_embedded") as verify,
                 patch.object(table_ci.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, rules)),
             ):
-                tools = table_ci.verify_tools(root, engine, pins, standalone)
-                self.assertEqual(tools.standalone_vpxtool, standalone.resolve())
-                self.assertEqual(tools.vpxtool_sha256, pins["vpxtool"]["windows_x64_executable_sha256"])
-                with self.assertRaisesRegex(table_ci.ValidationError, "required by this engine"):
-                    table_ci.verify_tools(root, engine, pins)
-                with self.assertRaisesRegex(table_ci.ValidationError, "differs from the pinned binary"):
-                    table_ci.verify_tools(root, engine, pins, engine)
+                tools = table_ci.verify_tools(root, engine, pins)
+                verify.assert_called_once_with(engine.resolve(), identity, pins["vpxtool"])
+                self.assertEqual(tools.engine_sha256, table_ci.file_digest(engine))
+                self.assertEqual(tools.vpxtool_sha256, tools.engine_sha256)
 
     def test_candidate_publication_requires_deployment_context_and_complete_profile(self):
         self.assertFalse(table_ci.should_publish_candidate("allow", False, "review_ready"))

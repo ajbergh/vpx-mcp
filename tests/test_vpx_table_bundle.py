@@ -113,7 +113,7 @@ class TableBundleTests(unittest.TestCase):
 
         rollback = bundle.rollback_plan(loaded)
         self.assertFalse(rollback["publication"] != "none")
-        self.assertEqual(rollback["rollback_bundle_version"], "1")
+        self.assertEqual(rollback["rollback_bundle_version"], loaded["previous"]["bundle_version"])
         self.assertIn("validation_workflow_revision", rollback)
         self.assertIn("catalog_sha256", rollback)
         self.assertIn("vpxtool", rollback)

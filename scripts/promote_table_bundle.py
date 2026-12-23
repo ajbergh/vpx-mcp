@@ -107,8 +107,8 @@ def validate_bundle(bundle: dict) -> dict:
     require_sha(ci.get("revision"), SHA40, "validation workflow revision")
     require_sha(release.get("revision"), SHA40, "release workflow revision")
     require_sha(vpxtool.get("revision"), SHA40, "VPXTool revision")
-    require_sha(vpxtool.get("windows_x64_executable_sha256"), SHA256, "VPXTool executable digest")
-    require_sha(vpxtool.get("windows_x64_archive_sha256"), SHA256, "VPXTool archive digest")
+    if not isinstance(vpxtool.get("version"), str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", vpxtool["version"]):
+        raise BundleError("VPXTool version is missing or malformed")
     if engine["repository"] != "ajbergh/vpx-mcp":
         raise BundleError("engine repository must be ajbergh/vpx-mcp")
     if ci["repository"] != engine["repository"] or release["repository"] != engine["repository"]:
@@ -205,11 +205,8 @@ def verify_bundle(checkout: Path, bundle: dict) -> dict:
     if (
         trusted_vpx["version"] != vpxtool["version"]
         or trusted_vpx["revision"] != vpxtool["revision"]
-        or trusted_vpx["windows_x64_executable_sha256"] != vpxtool["windows_x64_executable_sha256"]
-        or trusted_vpx["windows_x64_archive_sha256"] != vpxtool["windows_x64_archive_sha256"]
         or trusted_vpxtool["version"] != vpxtool["version"]
         or trusted_vpxtool["revision"] != vpxtool["revision"]
-        or trusted_vpxtool["windows_x64_executable_sha256"] != vpxtool["windows_x64_executable_sha256"]
     ):
         raise BundleError("VPXTool identity differs from trusted pin files")
 
