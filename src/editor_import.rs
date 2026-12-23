@@ -3383,7 +3383,7 @@ pub async fn apply_import_with_optional_extract(
     before_publish: impl FnOnce(&Fingerprint) -> Result<()> + Send + 'static,
 ) -> Result<ApplyImportReport> {
     if candidate_source_dir.is_some() && backend.is_none() {
-        bail!("--vpxtool is required when extracting --candidate-source");
+        bail!("The embedded VPXTool backend is required to extract candidate source");
     }
     let projects_owned = projects.clone();
     let project_owned = project_path.to_owned();
@@ -3743,7 +3743,7 @@ pub async fn verify_import_with_optional_source(
     roots: &ScriptRoots,
 ) -> Result<VerifyImportReport> {
     if candidate_source_dir.is_some() && (backend.is_none() || toolchain.is_none()) {
-        bail!("--vpxtool is required when verifying --candidate-source");
+        bail!("The embedded VPXTool backend and identity are required to verify candidate source");
     }
     let projects_owned = projects.clone();
     let project_owned = project_path.to_owned();
@@ -4398,6 +4398,7 @@ fn classify_err(err: anyhow::Error) -> CliError {
 
 async fn run_cli(args: Vec<OsString>) -> std::result::Result<u8, CliError> {
     let (cmd, values, flags) = parse_cli_args(args)?;
+    table_review::warn_legacy_vpxtool_option(values.contains_key("vpxtool"));
     let (profile, roots) = parse_cli_profile_and_roots(&values)?;
 
     match cmd.as_str() {

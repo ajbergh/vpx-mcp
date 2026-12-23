@@ -6,6 +6,7 @@ import pathlib
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts import vpx_table_ci as table_ci
 
@@ -122,6 +123,28 @@ def sample_report():
 
 
 class TableCiTests(unittest.TestCase):
+    def test_legacy_engine_requires_the_pinned_standalone_binary(self):
+        pins = trusted_pins()
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            engine = root / "engine.exe"
+            standalone = root / "vpxtool.exe"
+            engine.write_bytes(b"legacy engine")
+            standalone.write_bytes(b"standalone VPXTool")
+            pins["vpxtool"]["windows_x64_executable_sha256"] = table_ci.file_digest(standalone)
+            rules = json.dumps({"catalog_sha256": pins["catalog_sha256"]}).encode()
+            with (
+                patch.object(table_ci, "verify_engine_source", return_value=None),
+                patch.object(table_ci.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, rules)),
+            ):
+                tools = table_ci.verify_tools(root, engine, pins, standalone)
+                self.assertEqual(tools.standalone_vpxtool, standalone.resolve())
+                self.assertEqual(tools.vpxtool_sha256, pins["vpxtool"]["windows_x64_executable_sha256"])
+                with self.assertRaisesRegex(table_ci.ValidationError, "required by this engine"):
+                    table_ci.verify_tools(root, engine, pins)
+                with self.assertRaisesRegex(table_ci.ValidationError, "differs from the pinned binary"):
+                    table_ci.verify_tools(root, engine, pins, engine)
+
     def test_candidate_publication_requires_deployment_context_and_complete_profile(self):
         self.assertFalse(table_ci.should_publish_candidate("allow", False, "review_ready"))
         self.assertFalse(table_ci.should_publish_candidate(

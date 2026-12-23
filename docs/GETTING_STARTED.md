@@ -31,7 +31,7 @@ cargo test --locked
 
 No separate VPXTool installation is needed. The binary includes the VPXTool library and exposes its commands as direct CLI modes. Project extraction, assembly and round-trip checks use the embedded 0.40.6 implementation.
 
-Locate the installed tools:
+Locate the server executable:
 
 ```powershell
 # PowerShell (from the cloned repo)
@@ -57,7 +57,7 @@ The server is a stdio MCP service; running it directly in a terminal without an 
 
 ## 3. Configure a client
 
-The samples below assume Windows; substitute real paths. On Linux/macOS use e.g. `/home/alex/vpx-mcp/target/release/vpx-mcp` (macOS typically `/Users/alex/...`) and your installed VPXTool path. JSON needs escaped backslashes; TOML single-quoted literal strings do not.
+The samples below assume Windows; substitute real paths. On Linux/macOS use e.g. `/home/alex/vpx-mcp/target/release/vpx-mcp` (macOS typically `/Users/alex/...`). JSON needs escaped backslashes; TOML single-quoted literal strings do not.
 
 ### Codex
 
@@ -151,7 +151,7 @@ If tools are missing, inspect the client connection status and confirm it launch
 
 | Symptom | What to check |
 | --- | --- |
-| Server exits on startup | Existing tables root, absolute VPXTool path, correct executable architecture and permissions; on Windows use a native EXE. |
+| Server exits on startup | Run `vpx-mcp --doctor` with your client environment. Check the tables root and the server executable's architecture and permissions. |
 | No tables listed | File extension, folder permissions and discovery depth/result limits. |
 | Project tools reject a workspace | Confirm `VPX_PROJECTS_ROOT` exists and is separate from table, asset and output roots; manifests must use schema version 1 and distinct safe source/build directories. |
 | Table not found | Use the exact relative path from discovery, not a full path. Check that the canonical target is inside the root. |

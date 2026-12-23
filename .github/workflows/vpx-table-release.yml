@@ -169,7 +169,8 @@ jobs:
         working-directory: _engine
         run: cargo build --release --locked
 
-      - name: Install the standalone VPXTool required by the immutable P1 engine
+      - name: Install standalone VPXTool for a pre-embedding engine
+        if: ${{ hashFiles('_engine/vendor/vpxtool/Cargo.toml') == '' }}
         shell: pwsh
         run: .\_trusted-workflow\scripts\install-vpxtool.ps1
 

@@ -35,11 +35,11 @@ Group transforms also support canonical invisible polygon triggers and update th
 
 ## Public beta
 
-Release engineering for the first public prerelease, `v0.1.0-beta.1`, was merged in [PR #8](https://github.com/ajbergh/vpx-mcp/pull/8), but the release has not been published. When available, download the Windows x64 archive from [GitHub Releases](https://github.com/ajbergh/vpx-mcp/releases), verify its SHA-256 and follow the [beta installation guide](docs/BETA_INSTALL.md). VPXTool is installed separately. Source writes are experimental; use trusted disposable copies and leave writes disabled initially. Generated CI fixtures do not certify gameplay or universal table compatibility.
+Release engineering for the first public prerelease, `v0.1.0-beta.1`, was merged in [PR #8](https://github.com/ajbergh/vpx-mcp/pull/8), but the release has not been published. When available, download the Windows x64 archive from [GitHub Releases](https://github.com/ajbergh/vpx-mcp/releases), verify its SHA-256 and follow the [beta installation guide](docs/BETA_INSTALL.md). Source writes are experimental; use trusted disposable copies and leave writes disabled initially. Generated CI fixtures do not certify gameplay or universal table compatibility.
 
 ## Quick start
 
-Requirements: Git, current stable Rust (edition 2024), a compatible VPXTool executable, a local stdio-capable MCP client and a private directory containing trusted VPX copies. Windows is currently covered by CI; Linux and macOS runners are temporarily disabled. Python is needed only for the test harnesses; Node, Docker and WSL are not required by the server.
+Build and run the server with Git, current stable Rust (edition 2024), a local stdio-capable MCP client and a private directory containing trusted VPX copies. CI currently covers Windows. The test harnesses require Python.
 
 ### 1. Build the server
 
@@ -53,7 +53,7 @@ On Windows, you can run `scripts\build.bat` instead; it builds the release execu
 
 The executable is `target/release/vpx-mcp.exe` on Windows and `target/release/vpx-mcp` elsewhere.
 
-VPXTool 0.40.6 is vendored and built into the `vpx-mcp` executable. No separate VPXTool installation or runtime dependency is required.
+The `vpx-mcp` executable includes the vendored VPXTool 0.40.6 build. List its commands with `vpx-mcp help`. [Vendored source and license](vendor/vpxtool/UPSTREAM.md).
 
 ### 2. Connect your MCP client
 

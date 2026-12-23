@@ -1,3 +1,4 @@
+// Modified by VPX MCP. See ../UPSTREAM.md.
 use std::path::{Path, PathBuf};
 
 use crate::menu::{KeyMap, MenuKeys};

@@ -78,6 +78,23 @@ class TableProjectTemplateTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "does not match"):
                     build.build(tool)
 
+    def test_build_checks_the_json_verification_result(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            output = root / "output.vpx"
+            tool = root / "vpx-mcp.exe"
+            tool.touch()
+            with mock.patch.object(
+                build,
+                "load_manifest",
+                return_value=({"toolchain": {"vpxtool": "0.40.6"}}, root, output),
+            ):
+                with mock.patch.object(build, "run", side_effect=["0.40.6", "", '[{"valid": false}]']):
+                    with self.assertRaisesRegex(ValueError, "did not verify the candidate"):
+                        build.build(tool)
+                with mock.patch.object(build, "run", side_effect=["0.40.6", "", '[{"valid": true}]']):
+                    self.assertEqual(build.build(tool), output)
+
 
 if __name__ == "__main__":
     unittest.main()

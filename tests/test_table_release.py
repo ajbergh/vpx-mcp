@@ -109,6 +109,18 @@ require_backup = true
 
 
 class TableReleaseTests(unittest.TestCase):
+    def test_receipt_must_name_the_verified_backend(self):
+        tools = table_ci.VerifiedTools(Path("vpx-mcp.exe"), HASH_A, HASH_A, None)
+        evidence = {"toolchain": {
+            "vpxtool_version": "0.40.6",
+            "vpx_mcp": {"sha256": HASH_A},
+            "vpxtool": {"sha256": HASH_B},
+        }}
+        with self.assertRaisesRegex(table_release.ReleaseError, "differs from the verified"):
+            table_release.verify_build_toolchain(evidence, tools, "0.40.6")
+        evidence["toolchain"]["vpxtool"]["sha256"] = HASH_A
+        table_release.verify_build_toolchain(evidence, tools, "0.40.6")
+
     def setUp(self):
         self.workflow_ref = f"ajbergh/vpx-mcp/.github/workflows/vpx-table-release.yml@{SHA_C}"
 

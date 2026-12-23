@@ -20,7 +20,7 @@
 - Static OBJ and restricted embedded glTF/GLB mesh import, inspection, export and optimization previews.
 - Explicit-reference planar group transforms for canonical invisible triggers, supported shaped lights/flashers and transformed center anchors across supported object layouts, per-domain object field change summaries, ranked mesh-preview review candidates and cross-domain resource profiles, static asset observations with bounded PNG/JPEG and plain-PCM structural checks, physics/framework candidates, VPX 10.8 desktop lighting with primitive/flasher rendering inventories and grouped unresolved stored image/material references, timer event candidates and metadata-gated screenshot comparisons.
 - Read-only Codex/VS Code setup preview and an in-repository table-project starter; no persistent client settings or table assets are changed.
-- Windows x64 release packaging; Linux/macOS CI and packaged smoke remain disabled. VPXTool is separately installed.
+- Windows x64 release packaging; Linux/macOS CI and packaged smoke remain disabled. VPXTool is embedded in the server executable.
 - SHA-256 checksums, license inventory and dependency SBOM included in release packaging.
 
 Limitations: trusted local inputs only; source writes experimental; no runtime script execution, gameplay certification, arbitrary deletion/reindexing, or cascading rename. Dynamic references may be missed by static audits; exact screenshot pixels do not establish perceptual equivalence. Generated fixtures validate supported layouts, not arbitrary real-world tables. See docs/CAPABILITIES.md and SECURITY.md.

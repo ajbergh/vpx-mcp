@@ -21,11 +21,11 @@ The package is not signed; do not bypass OS security warnings for unverified dow
 
 ## Embedded VPXTool
 
-VPXTool 0.40.6 is included in `vpx-mcp.exe`; no separate executable or environment variable is required. The merged binary also supports the VPXTool CLI commands directly.
+`vpx-mcp.exe` includes the vendored VPXTool 0.40.6 build. Run `vpx-mcp.exe help` to see its direct CLI commands.
 
 ## Connect your client
 
-Create a private folder for copies of trusted VPX tables. Configure Codex as follows (adjust both executable paths):
+Create a private folder for copies of trusted VPX tables. Configure Codex as follows (adjust the executable and table directory paths):
 
 ```toml
 [mcp_servers.vpx]

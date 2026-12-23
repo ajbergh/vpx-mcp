@@ -1095,6 +1095,7 @@ pub async fn cli(args: Vec<std::ffi::OsString>) -> u8 {
 
 async fn run_cli(args: Vec<std::ffi::OsString>) -> std::result::Result<u8, CliError> {
     let (command, values) = parse_args(args)?;
+    warn_legacy_vpxtool_option(values.contains_key("vpxtool"));
     let target = required(&values, "target")?.to_owned();
     let json_path = required_path(&values, "json")?;
     let markdown_path = required_path(&values, "markdown")?;
@@ -1567,6 +1568,12 @@ fn parse_profile(
         player_build,
         platform,
     })
+}
+
+pub(crate) fn warn_legacy_vpxtool_option(supplied: bool) {
+    if supplied {
+        eprintln!("--vpxtool is deprecated and ignored. This command uses the embedded VPXTool.");
+    }
 }
 
 pub(crate) async fn trusted_backend() -> Result<(Backend, ToolIdentity)> {

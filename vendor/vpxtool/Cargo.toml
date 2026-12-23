@@ -1,11 +1,12 @@
+# Modified by VPX MCP. See UPSTREAM.md.
 [package]
 name = "vpxtool"
 edition = "2024"
 version = "0.40.6"
-license = "MIT"
+license = "Apache-2.0"
 description = "Terminal based frontend and utilities for Visual Pinball VPX 10.9"
-repository = "https://github.com/ajbergh/vpxtool-new"
-readme = "README.md"
+repository = "https://github.com/francisdb/vpxtool"
+readme = "UPSTREAM.md"
 documentation = "https://docs.rs/vpxtool"
 
 [lib]
@@ -77,6 +78,9 @@ testdir = "0.10.0"
 pretty_assertions = "1.4.1"
 rand = "0.10.1"
 
+[build-dependencies]
+sha2 = "0.11.0"
+walkdir = "2"
 
 [profile.test]
 # level 0 is very slow for writing to compound files

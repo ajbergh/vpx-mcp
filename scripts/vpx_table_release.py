@@ -582,6 +582,20 @@ def hash_extracted_tree(extracted_dir: Path) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def verify_build_toolchain(evidence: dict, tools: table_ci.VerifiedTools, version: str) -> None:
+    try:
+        toolchain = evidence["toolchain"]
+        engine_sha256 = toolchain["vpx_mcp"]["sha256"]
+        vpxtool_sha256 = toolchain["vpxtool"]["sha256"]
+        vpxtool_version = toolchain["vpxtool_version"]
+    except (KeyError, TypeError) as error:
+        raise ReleaseError("build receipt is missing toolchain identity") from error
+    if (engine_sha256, vpxtool_sha256, vpxtool_version) != (
+        tools.engine_sha256, tools.vpxtool_sha256, version
+    ):
+        raise ReleaseError("build receipt toolchain differs from the verified release toolchain")
+
+
 def render_release_notes(manifest: dict) -> str:
     lines = [
         f"# {manifest['project']['name']} {manifest['tag']}",
@@ -812,10 +826,7 @@ def command_build_and_package() -> None:
         raise ReleaseError("clean release build requires no pre-existing build directory")
 
     pins = table_ci.load_pins(Path(os.environ["TRUSTED_WORKFLOW_ROOT"]) / "scripts" / "vpx-table-ci-pins.json")
-    engine_binary = Path(os.environ["ENGINE_BINARY"])
-    vpxtool = Path(os.environ.get("VPXTOOL_PATH", str(engine_binary)))
-    engine_sha256 = table_ci.verify_tools(Path(os.environ["ENGINE_CHECKOUT"]), engine_binary, vpxtool, pins)
-    vpxtool_sha256 = table_ci.file_digest(vpxtool)
+    tools = table_ci.configured_tools(pins)
 
     metadata, metadata_sha256, allowlisted_docs = load_release_metadata(
         project_root,
@@ -830,7 +841,7 @@ def command_build_and_package() -> None:
         build_json = tmp / "build.json"
         build_md = tmp / "build.md"
         build_command = [
-            str(engine_binary), "--table-review", "build",
+            str(tools.engine), "--table-review", "build",
             "--project", str(project_root),
             "--checkout", str(checkout),
             "--revision", ctx["commit_sha"],
@@ -838,8 +849,8 @@ def command_build_and_package() -> None:
             "--json", str(build_json),
             "--markdown", str(build_md),
         ]
-        if vpxtool.resolve() != engine_binary.resolve():
-            build_command.extend(["--vpxtool", str(vpxtool)])
+        if tools.standalone_vpxtool is not None:
+            build_command.extend(["--vpxtool", str(tools.standalone_vpxtool)])
         build_res = subprocess.run(
             build_command,
             capture_output=True,
@@ -857,13 +868,18 @@ def command_build_and_package() -> None:
         provenance_path = project_root / "build" / "provenance.json"
         provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
         evidence = provenance["evidence"]
+        verify_build_toolchain(evidence, tools, pins["vpxtool"]["version"])
         candidate_vpx = project_root / evidence["output_path"]
         output_sha256 = evidence["output"]["sha256"]
         receipt_sha256 = table_ci.file_digest(provenance_path)
 
         extracted_dir = tmp / "extracted-candidate"
+        extract_command = (
+            [str(tools.standalone_vpxtool)] if tools.standalone_vpxtool is not None
+            else [str(tools.engine), "--internal-vpxtool"]
+        )
         ext_res = subprocess.run(
-            [str(vpxtool), "extract", "-o", str(extracted_dir), str(candidate_vpx)],
+            [*extract_command, "extract", "-o", str(extracted_dir), str(candidate_vpx)],
             capture_output=True,
             stdin=subprocess.DEVNULL,
             text=True,
@@ -884,7 +900,7 @@ def command_build_and_package() -> None:
         compat_env = {k: v for k, v in os.environ.items() if not k.startswith("VPX")}
         compat_env["VPX_TABLES_ROOT"] = str(candidate_vpx.parent)
         compat_res = subprocess.run(
-            [str(engine_binary), "--analyze-compatibility"],
+            [str(tools.engine), "--analyze-compatibility"],
             input=compat_req.encode("utf-8"),
             capture_output=True,
             env=compat_env,
@@ -953,10 +969,10 @@ def command_build_and_package() -> None:
             "toolchain": {
                 "engine_repository": pins["engine"]["repository"],
                 "engine_revision": pins["engine"]["revision"],
-                "engine_sha256": engine_sha256,
+                "engine_sha256": tools.engine_sha256,
                 "vpxtool_version": pins["vpxtool"]["version"],
                 "vpxtool_revision": pins["vpxtool"]["revision"],
-                "vpxtool_sha256": vpxtool_sha256,
+                "vpxtool_sha256": tools.vpxtool_sha256,
                 "rust_toolchain": pins["engine"]["rust_toolchain"],
             },
             "rules": {
@@ -1016,7 +1032,7 @@ def command_build_and_package() -> None:
             deployment_summary,
             release_manifest,
             allowlisted_docs,
-            vpxtool,
+            tools.standalone_vpxtool or tools.engine,
         )
 
         notes_out = Path(os.environ["RUNNER_TEMP"]) / "vpx-table-release-notes.md"

@@ -1,3 +1,4 @@
+// Modified by VPX MCP. See ../UPSTREAM.md.
 //! The `optimize` command: the fixes from [`vpin::vpx::fix`] that keep a
 //! table rendering and playing the same, and the repairs that make it play
 //! in current vpinball, applied in memory and written back in one go, which

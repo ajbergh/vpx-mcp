@@ -10,6 +10,11 @@ import tarfile
 import tempfile
 import zipfile
 
+try:
+    from scripts import vpxtool_provenance
+except ModuleNotFoundError:  # Direct invocation from scripts/
+    import vpxtool_provenance
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 TARGETS = {
     "x86_64-pc-windows-msvc": ("windows-x64", "vpx-mcp.exe", ".zip"),
@@ -22,12 +27,6 @@ TARGETS = {
 def sha(path):
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
-
-
-def vpxtool_pin():
-    pin = json.loads((ROOT / "scripts" / "vpxtool-pin.json").read_text(encoding="utf-8"))
-    return {"vpxtool_revision": pin["revision"], "vpxtool_version": pin["version"],
-            "vpxtool_bundled": True}
 
 
 def metadata(target):
@@ -85,6 +84,11 @@ def package(target, version, revision, binary, notices, out, extracted):
     root = next(p for p in meta["packages"] if p["id"] == meta["resolve"]["root"])
     if root["version"] != version:
         raise ValueError("Cargo version mismatch")
+    upstream_pin_file = ROOT / "scripts" / "vpxtool-pin.json"
+    upstream_pin = json.loads(upstream_pin_file.read_bytes())
+    embedded_source = vpxtool_provenance.pinned_source_identity(ROOT, revision)
+    if embedded_source is None:
+        raise ValueError("The release revision does not contain embedded VPXTool")
     out.mkdir(parents=True, exist_ok=True)
     name = f"vpx-mcp-{version}-{label}"
     archive = out / (name + ext)
@@ -95,6 +99,7 @@ def package(target, version, revision, binary, notices, out, extracted):
         stage.mkdir()
         shutil.copy2(binary, stage / exe)
         (stage / exe).chmod(0o755)
+        vpxtool = vpxtool_provenance.verify_embedded(stage / exe, embedded_source, upstream_pin)
         for doc in ("LICENSE", "README.md", "SECURITY.md", "CHANGELOG.md"):
             shutil.copy2(ROOT / doc, stage / doc)
         shutil.copytree(ROOT / "docs", stage / "docs",
@@ -103,13 +108,22 @@ def package(target, version, revision, binary, notices, out, extracted):
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         (stage / "scripts").mkdir()
         shutil.copy2(ROOT / "scripts" / "preview_setup.py", stage / "scripts" / "preview_setup.py")
-        shutil.copy2(ROOT / "scripts" / "vpxtool-pin.json", stage / "scripts" / "vpxtool-pin.json")
+        shutil.copy2(upstream_pin_file, stage / "scripts" / "vpxtool-pin.json")
+        vendor = vpxtool_provenance.VENDOR_PATH
+        (stage / vendor).mkdir(parents=True)
+        for notice in ("LICENSE", "UPSTREAM.json", "UPSTREAM.md"):
+            shutil.copy2(ROOT / vendor / notice, stage / vendor / notice)
         shutil.copy2(notices, stage / "THIRD_PARTY_LICENSES.html")
         (stage / "SBOM.cdx.json").write_text(json.dumps(sbom(meta, target, revision), indent=2) + "\n", encoding="utf-8")
         (stage / "BUILD.json").write_text(json.dumps({
             "version": version, "revision": revision, "target": target,
             "binary_sha256": sha(stage / exe),
-            **vpxtool_pin()}, indent=2) + "\n", encoding="utf-8")
+            "vpxtool_bundled": True,
+            "vpxtool_version": vpxtool["version"],
+            "vpxtool_upstream_repository": vpxtool["upstream_repository"],
+            "vpxtool_upstream_revision": vpxtool["upstream_revision"],
+            "vpxtool_source_sha256": vpxtool["source_sha256"],
+        }, indent=2) + "\n", encoding="utf-8")
         expected = {p.relative_to(stage).as_posix(): sha(p)
                     for p in stage.rglob("*") if p.is_file()}
         if ext == ".zip":

@@ -3111,6 +3111,7 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "toml_edit 0.25.22+spec-1.1.0",
  "vpin 0.43.1",
+ "walkdir",
  "wild",
  "zip",
 ]

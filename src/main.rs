@@ -82,14 +82,30 @@ use server::VpxServer;
 use std::ffi::OsString;
 
 fn main() -> Result<()> {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let mut args = args.into_iter();
+    let mut args = std::env::args_os().skip(1);
     if let Some(arg) = args.next() {
         if arg == "--internal-vpxtool" {
-            return run_embedded_vpxtool(args);
+            return run_embedded_vpxtool(|| {
+                vpxtool::cli::run_from(std::iter::once(OsString::from("vpxtool")).chain(args))
+            });
+        }
+        if arg == "--embedded-vpxtool-provenance" {
+            anyhow::ensure!(
+                args.next().is_none(),
+                "--embedded-vpxtool-provenance takes no arguments"
+            );
+            let mut provenance: serde_json::Value =
+                serde_json::from_str(include_str!("../vendor/vpxtool/UPSTREAM.json"))?;
+            anyhow::ensure!(
+                provenance["version"].as_str() == Some(vpxtool::cli::VERSION),
+                "Embedded VPXTool version differs from its provenance"
+            );
+            provenance["source_sha256"] = vpxtool::cli::SOURCE_SHA256.into();
+            println!("{provenance}");
+            return Ok(());
         }
         if is_vpxtool_invocation(&arg) {
-            return run_embedded_vpxtool(std::iter::once(arg).chain(args));
+            return run_embedded_vpxtool(vpxtool::cli::run);
         }
         return tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -146,16 +162,17 @@ fn is_vpxtool_invocation(command: &OsString) -> bool {
                 | "nvram"
                 | "scores"
                 | "export"
+                | "help"
                 | "--help"
                 | "-h"
         ),
     })
 }
 
-fn run_embedded_vpxtool(args: impl IntoIterator<Item = OsString>) -> Result<()> {
-    let code = vpxtool::fixprint::safe_main(|| {
-        vpxtool::cli::run_from(std::iter::once(OsString::from("vpxtool")).chain(args))
-    });
+fn run_embedded_vpxtool(
+    run: impl FnOnce() -> std::io::Result<std::process::ExitCode>,
+) -> Result<()> {
+    let code = vpxtool::fixprint::safe_main(run);
     if code != std::process::ExitCode::SUCCESS {
         std::process::exit(1);
     }

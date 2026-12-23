@@ -1,5 +1,6 @@
 """Assemble and verify a new table candidate using vpx-mcp's embedded VPXTool."""
 import argparse
+import json
 import pathlib
 import re
 import subprocess
@@ -36,7 +37,17 @@ def build(server):
         raise FileExistsError("Refusing to overwrite an existing build output")
     output.parent.mkdir(parents=True, exist_ok=True)
     run([str(tool), "assemble", str(source), str(output)], 120)
-    run([str(tool), "verify", "--json", str(output)], 120)
+    try:
+        reports = json.loads(run([str(tool), "verify", "--json", str(output)], 120))
+    except json.JSONDecodeError as exc:
+        raise ValueError("VPXTool did not return a verification report") from exc
+    if (
+        not isinstance(reports, list)
+        or len(reports) != 1
+        or not isinstance(reports[0], dict)
+        or reports[0].get("valid") is not True
+    ):
+        raise ValueError("VPXTool did not verify the candidate")
     return output
 
 

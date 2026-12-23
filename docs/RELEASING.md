@@ -8,7 +8,7 @@ This is a public developer prerelease, not a stable release. Do not publish sole
 | --- | --- |
 | Exact source | Merged main SHA, matching Cargo.toml/Cargo.lock/MCP version; no unreviewed changes |
 | Standard CI | Locked Rust tests, release build and MCP smoke on Windows only; Linux/macOS runners are temporarily disabled |
-| Release validation | Native x64 Windows package; archive extraction, executable version and full packaged MCP smoke |
+| Release validation | Native x64 Windows package, verified archive extraction, engine version, embedded VPXTool source identity and full packaged MCP smoke |
 | Dependencies | cargo-audit warnings/errors gate, cargo-about accepted license/notice report, CycloneDX resolved Cargo graph inventory |
 | Benchmarks | Run both generated opt-in workloads manually with logical-state equality; report timing only for the measured host |
 | Real-table acceptance | At least three trusted, licensed/user-owned fixtures; run inspection and copy-only regressions, record sanitized evidence privately, no unexplained failures |
@@ -31,9 +31,9 @@ gh workflow run release.yml --ref main -f publish=false -f acceptance_reviewed=f
 gh workflow run release.yml --ref main -f publish=true -f acceptance_reviewed=true
 ```
 
-The aggregate SHA256SUMS.txt and Windows archive are uploaded together. The archive contains the MIT license, generated third-party license report, CycloneDX SBOM, BUILD.json with source/target/hash metadata, docs and examples. The SBOM is a resolved Cargo graph inventory including build/test dependencies; it is not an attestation of the exact linked binary contents. Check the published release target and compare uploaded hashes; do not label a workflow artifact a release.
+The aggregate SHA256SUMS.txt and Windows archive are uploaded together. The archive contains VPX MCP's MIT license, the vendored VPXTool license and attribution, the generated third-party license report, the CycloneDX SBOM, `BUILD.json`, docs and examples. The SBOM inventories the resolved Cargo graph, including build and test dependencies. Check the published release target and compare uploaded hashes.
 
-VPXTool is separately installed: the upstream dependency declares MIT in Cargo.toml but its LICENSE file contains Apache-2.0. Redistribution is deferred pending upstream license clarification and a separate dependency notice audit. Both Windows workflows verify the upstream 0.40.6 release archive and probe its version. The [shared pin](../scripts/vpxtool-pin.json) supplies the tag version and corresponding commit recorded in `BUILD.json`. Smoke tests use the verified executable explicitly. Packages are unsigned and not notarized.
+The Windows package embeds the [vendored VPXTool 0.40.6 build](../vendor/vpxtool/UPSTREAM.md). Packaging checks the vendored checkout and the executable's source identity against the selected Git revision. `BUILD.json` records the upstream base revision, the vendored source digest and the packaged binary digest. Smoke tests run the extracted executable. Packages are unsigned.
 
 ## Real-table local acceptance
 

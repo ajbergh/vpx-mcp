@@ -38,12 +38,30 @@ def run_git(repo: Path, *args: str) -> str:
 
 def verify(server: Path, vpxtool: Path) -> None:
     pins = table_ci.load_pins(ROOT / "scripts" / "vpx-table-ci-pins.json")
-    engine_sha = table_ci.file_digest(server)
-    catalog_sha = table_release.table_ci.catalog_digest(ROOT)
-    assert catalog_sha == pins["catalog_sha256"]
-
     with tempfile.TemporaryDirectory(prefix="vpx-table-release-smoke-") as temp:
         tmp = Path(temp)
+        # Give local builds, including uncommitted edits, a real fixture revision.
+        engine_root = tmp / "engine-repo"
+        engine_root.mkdir()
+        for directory in ("data", "scripts", "vendor"):
+            (engine_root / directory).mkdir()
+        for name in (
+            "Cargo.lock", "scripts/vpxtool-pin.json",
+            "data/compatibility-rules-v2.json", "data/compatibility-detectors-v1.json",
+        ):
+            shutil.copyfile(ROOT / name, engine_root / name)
+        shutil.copytree(ROOT / "vendor/vpxtool", engine_root / "vendor/vpxtool")
+        run_git(engine_root, "init", "-q")
+        run_git(engine_root, "add", ".")
+        run_git(engine_root, "-c", "user.email=ci@example.invalid", "-c", "user.name=CI Fixture",
+                "commit", "-qm", "Embedded engine source fixture")
+        pins["engine"]["revision"] = run_git(engine_root, "rev-parse", "HEAD")
+        pins["engine"]["cargo_lock_sha256"] = table_ci.normalized_file_digest(engine_root / "Cargo.lock")
+        stale_standalone = vpxtool if vpxtool != server else tmp / "missing-standalone-vpxtool.exe"
+        tools = table_ci.verify_tools(engine_root, server, pins, stale_standalone)
+        assert tools.standalone_vpxtool is None
+        engine_sha = tools.engine_sha256
+
         remote = tmp / "origin.git"
         subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
 
@@ -144,7 +162,6 @@ require_backup = true
             [
                 str(server), "--table-review", "build",
                 "--project", str(repo),
-                "--vpxtool", str(vpxtool),
                 "--target", "10.9",
                 "--json", str(build_json),
                 "--markdown", str(build_md),
@@ -155,6 +172,7 @@ require_backup = true
         provenance_path = repo / "build" / "provenance.json"
         provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
         evidence = provenance["evidence"]
+        table_release.verify_build_toolchain(evidence, tools, pins["vpxtool"]["version"])
         candidate_vpx = repo / evidence["output_path"]
         extracted_dir = tmp / "extracted-candidate"
         subprocess.run(

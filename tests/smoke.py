@@ -1889,6 +1889,42 @@ def check_structural_authoring(server, vpxtool):
     print('PASS: native table, objects, group-center preview, tail removal, restore, media insertion and full-script initialization')
 
 
+def check_embedded_cli(server):
+    help_result = subprocess.run(
+        [server, 'help', 'verify'], check=True, capture_output=True, text=True, timeout=30
+    )
+    assert 'Usage:' in help_result.stdout and '--json' in help_result.stdout, help_result
+    for option in ('-v', '--verbose'):
+        verbose = subprocess.run([server, option], capture_output=True, text=True, timeout=30)
+        assert verbose.returncode == 2 and 'Usage:' in verbose.stderr, verbose
+
+    with tempfile.TemporaryDirectory(prefix='vpx-cli-smoke-') as directory:
+        root = pathlib.Path(directory)
+        subprocess.run([server, 'new', str(root / 'Test-1.vpx')], check=True, timeout=30)
+        shutil.copyfile(root / 'Test-1.vpx', root / 'Test-2.vpx')
+        args = ['Test-*.vpx'] if os.name == 'nt' else ['Test-1.vpx', 'Test-2.vpx']
+        result = subprocess.run(
+            [server, '--verbose', 'verify', '--json', *args],
+            cwd=root, check=True, capture_output=True, text=True, timeout=30,
+        )
+        reports = json.loads(result.stdout)
+        assert {report['path'] for report in reports if report['valid']} == {
+            'Test-1.vpx', 'Test-2.vpx'
+        }, reports
+        missing = subprocess.run(
+            [server, 'verify', 'Missing.vpx'],
+            cwd=root, capture_output=True, text=True, timeout=30,
+        )
+        assert missing.returncode != 0 and 'Missing.vpx' in missing.stderr, missing
+        mixed = subprocess.run(
+            [server, 'verify', '--json', 'Test-1.vpx', 'Missing.vpx'],
+            cwd=root, capture_output=True, text=True, timeout=30,
+        )
+        assert mixed.returncode == 1, mixed
+        assert [report['valid'] for report in json.loads(mixed.stdout)] == [True, False], mixed
+    print('PASS: embedded VPXTool help, global flags and batch verification')
+
+
 def main():
     parser = argparse.ArgumentParser()
     binary = 'vpx-mcp.exe' if os.name == 'nt' else 'vpx-mcp'
@@ -1897,6 +1933,7 @@ def main():
     args = parser.parse_args()
     server = str(pathlib.Path(args.server).resolve(strict=True))
     vpxtool = str(pathlib.Path(args.vpxtool or server).resolve(strict=True))
+    check_embedded_cli(server)
     check_environment_diagnostics(server)
     check_finding_diff_cli(server)
     check_tool_profiles(server, vpxtool)
@@ -2188,6 +2225,10 @@ def main():
             broken = root / 'Malformed.vpx'
             broken.write_bytes(b'not a compound VPX file')
             try:
+                verification = client.call('vpx_verify_table', {'path': broken.name})
+                assert verification['exit_code'] == 1, verification
+                assert verification['status'] == 'diagnostic_nonzero_review_output', verification
+                assert verification['json'][0]['valid'] is False, verification
                 client.call('vpx_table_summary', {'path': broken.name}, expect_error=True)
                 assert client.call('vpx_table_summary', {'path': original.name})['schema_version'] == 1
                 assert broken.read_bytes() == b'not a compound VPX file'

@@ -1,3 +1,4 @@
+// Modified by VPX MCP. See ../UPSTREAM.md.
 use crate::capture::{CaptureFormat, CaptureOptions, CaptureOutcome, capture_table};
 use crate::config::{ResolvedConfig, SetupConfigResult};
 use crate::indexer::{DEFAULT_INDEX_FILE_NAME, IndexError, Progress, is_pack};
@@ -38,8 +39,10 @@ use vpin::vpx::tableinfo::info_to_json;
 use vpin::vpx::{ExtractResult, expanded, extractvbs, importvbs};
 use vpin::vpz;
 
-// see https://github.com/fusion-engineering/rust-git-version/issues/21
-const GIT_VERSION: &str = concat!("git:v", env!("CARGO_PKG_VERSION"));
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const SOURCE_SHA256: &str = env!("VPXTOOL_SOURCE_SHA256");
+// Preserve the CLI version format for callers. Source identity is reported separately.
+const DISPLAY_VERSION: &str = concat!("git:v", env!("CARGO_PKG_VERSION"));
 
 const OK: Emoji = Emoji("✅", "[launch]");
 const NOK: Emoji = Emoji("❌", "[crash]");
@@ -174,7 +177,7 @@ impl Progress for ProgressBarProgress {
 }
 
 pub fn run() -> io::Result<ExitCode> {
-    run_from(wild::args())
+    run_from(wild::args_os())
 }
 
 pub fn run_from<I, T>(args: I) -> io::Result<ExitCode>
@@ -657,10 +660,15 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
             let json = sub_matches.get_flag("JSON");
             let results: Vec<VerifyReport> =
                 paths.iter().map(|path| verify_file(path, json)).collect();
+            let status = if results.iter().all(|check| check.valid) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            };
             if json {
                 let json = serde_json::to_string_pretty(&results).map_err(io::Error::other)?;
                 crate::println!("{json}")?;
-                return Ok(ExitCode::SUCCESS);
+                return Ok(status);
             }
             for check in results {
                 if check.valid {
@@ -677,7 +685,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 let warning = format!("{NOK} {} {}", check.path, reason).truecolor(255, 125, 0);
                 crate::eprintln!("{}", warning)?;
             }
-            Ok(ExitCode::SUCCESS)
+            Ok(status)
         }
         Some((CMD_AUDIT, sub_matches)) => {
             let paths: Vec<&str> = sub_matches
@@ -1149,11 +1157,12 @@ fn build_command() -> Command {
     // I had to enable the "string" module
     // is this considered a bad idea?
     Command::new("vpxtool")
-        .version(GIT_VERSION)
-        .author("AJ Bergh")
+        .version(DISPLAY_VERSION)
+        .author("Francis DB")
         .about("Terminal based frontend and utilities for Visual Pinball")
         .arg_required_else_help(true)
-        .before_help(format!("Vpxtool {GIT_VERSION}"))
+        .subcommand_required(true)
+        .before_help(format!("Vpxtool {DISPLAY_VERSION}"))
         .arg(
             Arg::new(ARG_VERBOSE)
                 .short('v')
