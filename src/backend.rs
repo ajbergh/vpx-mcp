@@ -232,6 +232,37 @@ mod tests {
         );
     }
 
+    #[test]
+    fn index_timestamp_preserves_existing_format() {
+        // Use values that also fit Windows SystemTime's 100 ns resolution.
+        for (value, expected) in [
+            ("1970-01-01T00:00:00+00:00", "1970-01-01T00:00:00+00:00"),
+            (
+                "1970-01-01T00:00:00.120+00:00",
+                "1970-01-01T00:00:00.120+00:00",
+            ),
+            (
+                "1970-01-01T00:00:00.012340+00:00",
+                "1970-01-01T00:00:00.012340+00:00",
+            ),
+            (
+                "1969-12-31T19:00:00.123456700-05:00",
+                "1970-01-01T00:00:00.123456700+00:00",
+            ),
+            (
+                "1969-12-31T23:59:59.120+00:00",
+                "1969-12-31T23:59:59.120+00:00",
+            ),
+        ] {
+            let timestamp: vpxtool::indexer::IsoSystemTime =
+                serde_json::from_value(serde_json::json!(value)).unwrap();
+            assert_eq!(
+                serde_json::to_value(timestamp).unwrap(),
+                serde_json::json!(expected)
+            );
+        }
+    }
+
     #[tokio::test]
     async fn bounds_output() -> Result<()> {
         let bytes = vec![b'x'; OUTPUT_LIMIT + 99];

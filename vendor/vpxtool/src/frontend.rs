@@ -1127,7 +1127,7 @@ fn launch(selected_path: &PathBuf, launch_template: &LaunchTemplate, ini: Option
         ));
     }
 
-    let started = chrono::Utc::now();
+    let started = jiff::Timestamp::now();
     let clock = Instant::now();
     let result = launch_table(selected_path, launch_template, ini);
     if let Ok(status) = &result {
@@ -1169,7 +1169,7 @@ fn launch(selected_path: &PathBuf, launch_template: &LaunchTemplate, ini: Option
 /// launch itself already happened
 fn record_play(
     selected_path: &Path,
-    started: chrono::DateTime<chrono::Utc>,
+    started: jiff::Timestamp,
     duration: Duration,
     status: ExitStatus,
 ) {
@@ -1181,7 +1181,7 @@ fn record_play(
         .unwrap_or_else(|_| selected_path.to_path_buf());
     let record = PlayRecord {
         path,
-        started: started.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        started: format!("{started:.0}"),
         seconds: duration.as_secs(),
         exit: if status.success() {
             "ok".to_string()

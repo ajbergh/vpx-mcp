@@ -1,6 +1,6 @@
 // Modified by VPX MCP. See ../UPSTREAM.md.
-use chrono::{DateTime, Utc};
 use ignore::{WalkBuilder, WalkState};
+use jiff::{Timestamp, tz::Offset};
 use log::info;
 use rayon::prelude::*;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -122,8 +122,17 @@ impl Serialize for IsoSystemTime {
     where
         S: Serializer,
     {
-        let now: DateTime<Utc> = self.0.into();
-        now.to_rfc3339().serialize(serializer)
+        let timestamp = Timestamp::try_from(self.0).map_err(serde::ser::Error::custom)?;
+        // Preserve the existing index format: UTC offset and 0, 3, 6, or 9 fractional digits.
+        let nanos = timestamp.subsec_nanosecond();
+        let precision = match nanos {
+            0 => 0,
+            nanos if nanos % 1_000_000 == 0 => 3,
+            nanos if nanos % 1_000 == 0 => 6,
+            _ => 9,
+        };
+        let display = timestamp.display_with_offset(Offset::UTC);
+        serializer.collect_str(&format_args!("{display:.precision$}"))
     }
 }
 impl<'de> Deserialize<'de> for IsoSystemTime {
@@ -131,9 +140,11 @@ impl<'de> Deserialize<'de> for IsoSystemTime {
     where
         D: Deserializer<'de>,
     {
-        let s = String::deserialize(deserializer)?;
-        let dt = DateTime::parse_from_rfc3339(&s).map_err(serde::de::Error::custom)?;
-        Ok(IsoSystemTime(dt.into()))
+        String::deserialize(deserializer)?
+            .parse::<Timestamp>()
+            .and_then(SystemTime::try_from)
+            .map(Self)
+            .map_err(serde::de::Error::custom)
     }
 }
 

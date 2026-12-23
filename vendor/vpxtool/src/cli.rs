@@ -3539,8 +3539,8 @@ fn convert(input: &Path, output: &Path) -> io::Result<()> {
         .extension()
         .and_then(OsStr::to_str)
         .map(str::to_ascii_lowercase);
-    let save_date = chrono::Local::now()
-        .format("%a %b %e %H:%M:%S %Y")
+    let save_date = jiff::ZonedDateTime::now()
+        .strftime("%a %b %e %H:%M:%S %Y")
         .to_string();
     if extension.as_deref() == Some("vpx") {
         if !is_pack(input) {
