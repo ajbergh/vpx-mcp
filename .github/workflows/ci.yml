@@ -47,7 +47,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ajbergh/vpx-table-template
-          ref: bf646a045bde545161563a32981365df4e122e52
+          ref: a08fb6ed49d0c110c1e8056800c42d983850de35
           path: .fixtures/vpx-table-template
           persist-credentials: false
       - name: Check out the pinned generated example
@@ -55,9 +55,16 @@ jobs:
         with:
           repository: ajbergh/vpx-example-table
           fetch-depth: 0
-          ref: 37b20ecf81736ba455fe67ad38b0dfea15c7707c
+          ref: f63c6c3ec7a420d100d3783294314f69a3d4de37
           path: .fixtures/vpx-example-table
           persist-credentials: false
+      - name: Set up the pinned companion Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: '1.100.1'
+      - name: Build the trusted embedded companion engine
+        shell: pwsh
+        run: .\.fixtures\vpx-table-template\scripts\setup.ps1
       - name: Rehearse the companion project pipelines
         run: >-
           python tests/project_pipeline_smoke.py --server target/release/vpx-mcp.exe
