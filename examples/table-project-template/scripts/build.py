@@ -1,9 +1,11 @@
-"""Assemble and verify a new table candidate using the manifest's pinned VPXTool."""
+"""Assemble and verify a new table candidate using vpx-mcp's embedded VPXTool."""
 import argparse
+import json
+import os
 import pathlib
-import re
 import subprocess
 import sys
+import tempfile
 
 from validate_manifest import load_manifest
 
@@ -21,31 +23,55 @@ def run(command, timeout):
     return result.stdout.strip()
 
 
-def build(vpxtool):
+def build(server):
     manifest, source, output = load_manifest()
     if not source.is_dir():
         raise ValueError("Extract a table into the source directory before building")
-    tool = pathlib.Path(vpxtool).expanduser()
+    tool = pathlib.Path(server).expanduser()
     if not tool.is_absolute() or not tool.is_file():
-        raise ValueError("--vpxtool must be an absolute path to an existing executable")
-    version = run([str(tool), "--version"], 30)
+        raise ValueError("--server must be an absolute path to the vpx-mcp executable")
+    version = run([str(tool), "--internal-vpxtool", "--version"], 30).split()
     expected = manifest["toolchain"]["vpxtool"]
-    if not re.search(rf"(?<![0-9])v?{re.escape(expected)}(?![0-9])", version):
-        raise ValueError(f"VPXTool version does not match the manifest pin {expected}")
-    if output.exists():
+    if (
+        len(version) != 2
+        or version[0].casefold() != "vpxtool"
+        or version[1].removeprefix("git:").removeprefix("v") != expected
+    ):
+        raise ValueError(f"Embedded VPXTool version does not match the manifest pin {expected}")
+    if os.path.lexists(output):
         raise FileExistsError("Refusing to overwrite an existing build output")
     output.parent.mkdir(parents=True, exist_ok=True)
-    run([str(tool), "assemble", str(source), str(output)], 120)
-    run([str(tool), "verify", "--json", str(output)], 120)
+    with tempfile.TemporaryDirectory(prefix=".vpx-build-", dir=output.parent) as stage:
+        candidate = pathlib.Path(stage) / output.name
+        run([str(tool), "assemble", str(source), str(candidate)], 120)
+        try:
+            reports = json.loads(run([str(tool), "verify", "--json", str(candidate)], 120))
+        except json.JSONDecodeError as exc:
+            raise ValueError("VPXTool did not return a verification report") from exc
+        if (
+            not isinstance(reports, list)
+            or len(reports) != 1
+            or not isinstance(reports[0], dict)
+            or reports[0].get("valid") is not True
+        ):
+            raise ValueError("VPXTool did not verify the candidate")
+        try:
+            # Windows rename and POSIX hard link both fail if the destination exists.
+            if os.name == "nt":
+                candidate.rename(output)
+            else:
+                output.hardlink_to(candidate)
+        except FileExistsError as exc:
+            raise FileExistsError("Refusing to overwrite an existing build output") from exc
     return output
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--vpxtool", required=True, help="Absolute path to pinned VPXTool 0.40.6")
+    parser.add_argument("--server", required=True, help="Absolute path to vpx-mcp")
     args = parser.parse_args()
     try:
-        output = build(args.vpxtool)
+        output = build(args.server)
     except (OSError, ValueError) as exc:
         print(f"Build failed: {exc}", file=sys.stderr)
         return 1

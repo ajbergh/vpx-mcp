@@ -240,8 +240,8 @@ cargo fmt --all -- --check
 cargo test --locked
 python -m unittest discover -s tests -p "test_*.py"
 cargo build --release --locked
-python tests/smoke.py --server target/release/vpx-mcp.exe --vpxtool $env:VPXTOOL_PATH
-python tests/project_pipeline_smoke.py --server target/release/vpx-mcp.exe --vpxtool $env:VPXTOOL_PATH --template ../vpx-table-template --example ../vpx-example-table
+python tests/smoke.py --server target/release/vpx-mcp.exe
+python tests/project_pipeline_smoke.py --server target/release/vpx-mcp.exe --template ../vpx-table-template --example ../vpx-example-table
 ```
 
 **Completion gates**

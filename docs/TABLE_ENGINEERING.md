@@ -84,7 +84,6 @@ command = 'D:\VPinballX-10.9.0\vpx-mcp.exe'
 
 [mcp_servers.vpx.env]
 VPX_TABLES_ROOT = 'D:\VPinballX-10.9.0\Tables'
-VPXTOOL_PATH = 'D:\VPinballX-10.9.0\vpxtool.exe'
 VPX_TOOL_PROFILES = 'inspect,audit,author'
 VPX_PROJECTS_ROOT = 'D:\VPX-Development'
 ```

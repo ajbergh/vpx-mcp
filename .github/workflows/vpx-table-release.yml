@@ -169,9 +169,10 @@ jobs:
         working-directory: _engine
         run: cargo build --release --locked
 
-      - name: Install VPXTool from trusted pin
+      - name: Install standalone VPXTool for a pre-embedding engine
+        if: ${{ hashFiles('_engine/vendor/vpxtool/Cargo.toml') == '' }}
         shell: pwsh
-        run: .\_engine\scripts\install-vpxtool.ps1
+        run: .\_trusted-workflow\scripts\install-vpxtool.ps1
 
       - name: Verify merged revision, build cleanly, package allowlisted release, and verify extraction
         id: package

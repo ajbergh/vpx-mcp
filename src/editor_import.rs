@@ -3383,7 +3383,7 @@ pub async fn apply_import_with_optional_extract(
     before_publish: impl FnOnce(&Fingerprint) -> Result<()> + Send + 'static,
 ) -> Result<ApplyImportReport> {
     if candidate_source_dir.is_some() && backend.is_none() {
-        bail!("--vpxtool is required when extracting --candidate-source");
+        bail!("The embedded VPXTool backend is required to extract candidate source");
     }
     let projects_owned = projects.clone();
     let project_owned = project_path.to_owned();
@@ -3743,7 +3743,7 @@ pub async fn verify_import_with_optional_source(
     roots: &ScriptRoots,
 ) -> Result<VerifyImportReport> {
     if candidate_source_dir.is_some() && (backend.is_none() || toolchain.is_none()) {
-        bail!("--vpxtool is required when verifying --candidate-source");
+        bail!("The embedded VPXTool backend and identity are required to verify candidate source");
     }
     let projects_owned = projects.clone();
     let project_owned = project_path.to_owned();
@@ -4398,12 +4398,12 @@ fn classify_err(err: anyhow::Error) -> CliError {
 
 async fn run_cli(args: Vec<OsString>) -> std::result::Result<u8, CliError> {
     let (cmd, values, flags) = parse_cli_args(args)?;
+    table_review::warn_legacy_vpxtool_option(values.contains_key("vpxtool"));
     let (profile, roots) = parse_cli_profile_and_roots(&values)?;
 
     match cmd.as_str() {
         "create-working-copy" => {
             let project_root = PathBuf::from(cli_req(&values, "project")?);
-            let vpxtool_path = PathBuf::from(cli_req(&values, "vpxtool")?);
             let target = cli_req(&values, "target")?;
             let wc_dir = PathBuf::from(cli_req(&values, "working-copy")?);
             let json_path = PathBuf::from(cli_req(&values, "json")?);
@@ -4411,7 +4411,7 @@ async fn run_cli(args: Vec<OsString>) -> std::result::Result<u8, CliError> {
                 .map_err(|e| CliError::Invalid(e.to_string()))?;
             let (projects, project_name) =
                 ProjectWorkspace::from_project_root(&project_root).map_err(classify_err)?;
-            let (backend, toolchain) = table_review::trusted_backend(&vpxtool_path)
+            let (backend, toolchain) = table_review::trusted_backend()
                 .await
                 .map_err(CliError::Execution)?;
             let report = create_working_copy_with_vpxtool(
@@ -4538,9 +4538,9 @@ async fn run_cli(args: Vec<OsString>) -> std::result::Result<u8, CliError> {
                         .to_path_buf()
                 });
             let cand_source = cli_opt(&values, "candidate-source").map(PathBuf::from);
-            let backend = if let Some(vpxtool_raw) = cli_opt(&values, "vpxtool") {
+            let backend = if cand_source.is_some() {
                 Some(
-                    table_review::trusted_backend(Path::new(vpxtool_raw))
+                    table_review::trusted_backend()
                         .await
                         .map_err(CliError::Execution)?
                         .0,
@@ -4584,8 +4584,8 @@ async fn run_cli(args: Vec<OsString>) -> std::result::Result<u8, CliError> {
             project::require_absent(&json_path, "JSON output destination")
                 .map_err(|e| CliError::Invalid(e.to_string()))?;
             let cand_source = cli_opt(&values, "candidate-source").map(PathBuf::from);
-            let (backend, toolchain) = if let Some(vpxtool_raw) = cli_opt(&values, "vpxtool") {
-                let (b, t) = table_review::trusted_backend(Path::new(vpxtool_raw))
+            let (backend, toolchain) = if cand_source.is_some() {
+                let (b, t) = table_review::trusted_backend()
                     .await
                     .map_err(CliError::Execution)?;
                 (Some(b), Some(t))

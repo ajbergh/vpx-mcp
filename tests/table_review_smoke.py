@@ -47,7 +47,7 @@ def verify(server, vpxtool, example):
                 "--candidate",
                 str(candidate),
                 "--vpxtool",
-                str(vpxtool),
+                str(vpxtool or root / "obsolete-vpxtool.exe"),
                 "--target",
                 target,
                 "--profile-id",
@@ -67,6 +67,7 @@ def verify(server, vpxtool, example):
             text=True,
             timeout=300,
         )
+        assert "--vpxtool is deprecated and ignored" in result.stderr, result.stderr
         report = json.loads(json_path.read_bytes())
         assert result.returncode == report["exit_code"], result.stderr
         assert report["schema_version"] == 1
@@ -97,7 +98,8 @@ def verify(server, vpxtool, example):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", required=True, type=Path)
-    parser.add_argument("--vpxtool", required=True, type=Path)
+    parser.add_argument("--vpxtool", type=Path)
     parser.add_argument("--example", required=True, type=Path)
     args = parser.parse_args()
-    verify(*(getattr(args, name).resolve(strict=True) for name in ("server", "vpxtool", "example")))
+    server = args.server.resolve(strict=True)
+    verify(server, args.vpxtool, args.example.resolve(strict=True))

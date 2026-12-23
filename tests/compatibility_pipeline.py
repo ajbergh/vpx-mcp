@@ -32,9 +32,8 @@ def git(repo, *args):
 
 
 def check_tools(args):
-    pin = json.loads((ROOT / "scripts/vpxtool-pin.json").read_bytes())
-    require(digest(args.vpxtool) == pin["windows_x64_executable_sha256"], "VPXTool changed")
     require(digest(args.server) == args.engine_sha256, "MCP executable changed")
+    require(args.vpxtool.resolve() == args.server.resolve(), "VPXTool is not embedded")
     require(re.fullmatch("[0-9a-f]{40}", args.engine_revision)
             and args.engine_revision == git(ROOT, "rev-parse", "HEAD"), "Wrong engine revision")
 
@@ -79,7 +78,7 @@ def rehearse(args, root):
     projects.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith("VPX")}
     env.update(VPX_TABLES_ROOT=str(tables), VPX_PROJECTS_ROOT=str(projects),
-               VPXTOOL_PATH=str(args.vpxtool), VPX_ENABLE_PROJECT_WRITES="1",
+               VPX_ENABLE_PROJECT_WRITES="1",
                VPX_TOOL_PROFILES="full")
     client = Client(str(args.server), env)
     try:
@@ -321,13 +320,15 @@ def summarize(report, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for key in ["server", "vpxtool", "example"]:
-        parser.add_argument("--" + key, type=lambda path: Path(path).resolve(strict=True), required=True)
+    parser.add_argument("--server", type=lambda path: Path(path).resolve(strict=True), required=True)
+    parser.add_argument("--vpxtool", type=lambda path: Path(path).resolve(strict=True))
+    parser.add_argument("--example", type=lambda path: Path(path).resolve(strict=True), required=True)
     parser.add_argument("--engine-sha256", required=True)
     parser.add_argument("--engine-revision", required=True)
     parser.add_argument("--reference", type=Path, help="Optional trusted VPXCompat reference executable")
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
+    args.vpxtool = args.vpxtool or args.server
     with tempfile.TemporaryDirectory(prefix="compat-ci-") as tmp:
         report = rehearse(args, Path(tmp))
     with args.report.open("x", encoding="utf-8") as output:

@@ -40,16 +40,9 @@ jobs:
         run: |
           $sha = (Get-FileHash target/release/vpx-mcp.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           "ENGINE_SHA256=$sha" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-      - name: Install pinned upstream VPXTool
-        shell: pwsh
-        run: ./scripts/install-vpxtool.ps1
       - name: Protocol smoke test (release binary)
         shell: pwsh
-        run: |
-          if (-not (Test-Path -LiteralPath $env:VPXTOOL_PATH -PathType Leaf)) {
-            throw 'The pinned VPXTool executable was not found at its release path.'
-          }
-          python tests/smoke.py --server target/release/vpx-mcp.exe --vpxtool $env:VPXTOOL_PATH
+        run: python tests/smoke.py --server target/release/vpx-mcp.exe
       - name: Check out the pinned table starter
         uses: actions/checkout@v4
         with:
@@ -68,25 +61,23 @@ jobs:
       - name: Rehearse the companion project pipelines
         run: >-
           python tests/project_pipeline_smoke.py --server target/release/vpx-mcp.exe
-          --vpxtool $env:VPXTOOL_PATH --template .fixtures/vpx-table-template
+          --template .fixtures/vpx-table-template
           --example .fixtures/vpx-example-table
       - name: Rehearse the headless table review
         run: >-
           python tests/table_review_smoke.py --server target/release/vpx-mcp.exe
-          --vpxtool $env:VPXTOOL_PATH --example .fixtures/vpx-example-table
+          --example .fixtures/vpx-example-table
       - name: Rehearse reviewed editor import (CLI and MCP)
         run: >-
           python tests/editor_import_smoke.py --server target/release/vpx-mcp.exe
-          --vpxtool $env:VPXTOOL_PATH
       - name: Rehearse dry-run table release workflow
         run: >-
           python tests/table_release_smoke.py --server target/release/vpx-mcp.exe
-          --vpxtool $env:VPXTOOL_PATH
       - name: Compare independently assembled example revisions
         run: >-
           python tests/compatibility_pipeline.py --server target/release/vpx-mcp.exe
           --engine-sha256 $env:ENGINE_SHA256 --engine-revision $env:GITHUB_SHA
-          --vpxtool $env:VPXTOOL_PATH --example .fixtures/vpx-example-table
+          --example .fixtures/vpx-example-table
           --report target/compatibility.json
       - name: Upload generated compatibility evidence
         uses: actions/upload-artifact@v4

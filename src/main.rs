@@ -79,10 +79,108 @@ mod workspace;
 use anyhow::Result;
 use rmcp::{ServiceExt, transport::stdio};
 use server::VpxServer;
+use std::ffi::OsString;
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
+    if let Some(arg) = args.next() {
+        if arg == "--internal-vpxtool" {
+            return run_embedded_vpxtool(|| {
+                vpxtool::cli::run_from(std::iter::once(OsString::from("vpxtool")).chain(args))
+            });
+        }
+        if arg == "--embedded-vpxtool-provenance" {
+            anyhow::ensure!(
+                args.next().is_none(),
+                "--embedded-vpxtool-provenance takes no arguments"
+            );
+            let mut provenance: serde_json::Value =
+                serde_json::from_str(include_str!("../vendor/vpxtool/UPSTREAM.json"))?;
+            anyhow::ensure!(
+                provenance["version"].as_str() == Some(vpxtool::cli::VERSION),
+                "Embedded VPXTool version differs from its provenance"
+            );
+            provenance["source_sha256"] = vpxtool::cli::SOURCE_SHA256.into();
+            println!("{provenance}");
+            return Ok(());
+        }
+        if is_vpxtool_invocation(&arg) {
+            return run_embedded_vpxtool(vpxtool::cli::run);
+        }
+        return tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?
+            .block_on(async_main(std::iter::once(arg).chain(args)));
+    }
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(async_main(std::iter::empty()))
+}
+
+fn is_vpxtool_invocation(command: &OsString) -> bool {
+    command.to_str().is_some_and(|command| match command {
+        "-v" | "--verbose" => true,
+        "-V" | "--version" => std::env::current_exe().is_ok_and(|path| {
+            path.file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|stem| stem.eq_ignore_ascii_case("vpxtool"))
+        }),
+        _ => matches!(
+            command,
+            "info"
+                | "table"
+                | "diff"
+                | "frontend"
+                | "index"
+                | "capture"
+                | "script"
+                | "ls"
+                | "extract"
+                | "extractvbs"
+                | "importvbs"
+                | "verify"
+                | "audit"
+                | "optimize"
+                | "optimise"
+                | "lock"
+                | "unlock"
+                | "lock-status"
+                | "convert"
+                | "assemble"
+                | "patch"
+                | "new"
+                | "config"
+                | "images"
+                | "sounds"
+                | "collections"
+                | "materials"
+                | "gameitems"
+                | "gamedata"
+                | "dipswitches"
+                | "romname"
+                | "nvram"
+                | "scores"
+                | "export"
+                | "help"
+                | "--help"
+                | "-h"
+        ),
+    })
+}
+
+fn run_embedded_vpxtool(
+    run: impl FnOnce() -> std::io::Result<std::process::ExitCode>,
+) -> Result<()> {
+    let code = vpxtool::fixprint::safe_main(run);
+    if code != std::process::ExitCode::SUCCESS {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
+    let mut args = args.into_iter();
     if let Some(arg) = args.next() {
         if let Some(
             cmd @ ("--analyze-compatibility"
@@ -165,4 +263,30 @@ async fn main() -> Result<()> {
     let service = server.serve(stdio()).await?;
     service.waiting().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::is_vpxtool_invocation;
+    use std::ffi::OsString;
+
+    #[test]
+    fn vpxtool_global_options_dispatch_before_commands() {
+        assert!(is_vpxtool_invocation(&OsString::from("-v")));
+        assert!(is_vpxtool_invocation(&OsString::from("--verbose")));
+        assert!(is_vpxtool_invocation(&OsString::from("new")));
+    }
+
+    #[test]
+    fn mcp_version_remains_reserved_for_mcp_binary() {
+        assert!(!is_vpxtool_invocation(&OsString::from("--unknown")));
+        assert_eq!(
+            is_vpxtool_invocation(&OsString::from("--version")),
+            std::env::current_exe().is_ok_and(|path| {
+                path.file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .is_some_and(|stem| stem.eq_ignore_ascii_case("vpxtool"))
+            })
+        );
+    }
 }

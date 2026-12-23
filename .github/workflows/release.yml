@@ -67,13 +67,10 @@ jobs:
           }
       - run: cargo test --locked
       - run: cargo build --release --locked --target x86_64-pc-windows-msvc
-      - name: Install pinned upstream VPXTool
-        shell: pwsh
-        run: ./scripts/install-vpxtool.ps1
       - name: Package and verify extraction
         run: python scripts/release_package.py --target x86_64-pc-windows-msvc --version ${{ env.VERSION }} --revision ${{ github.sha }} --binary target/x86_64-pc-windows-msvc/release/vpx-mcp.exe --notices THIRD_PARTY_LICENSES.html --out dist --extracted extracted
       - name: Smoke test the extracted release binary
-        run: python tests/smoke.py --server extracted/vpx-mcp.exe --vpxtool $env:VPXTOOL_PATH
+        run: python tests/smoke.py --server extracted/vpx-mcp.exe
       - uses: actions/upload-artifact@v4
         with:
           name: beta-windows-x64

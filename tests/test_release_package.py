@@ -1,8 +1,11 @@
 """Unit tests for release metadata and archive integrity (no Rust build)."""
 import importlib.util
+import json
 import pathlib
+import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 MODULE = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "release_package.py"
 spec = importlib.util.spec_from_file_location("release_package", MODULE)
@@ -29,11 +32,58 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual({d["ref"] for d in doc["dependencies"]}, {"root", "lib"})
 
     def test_smoke_dependency_matches_project_pin(self):
-        pin = release.vpxtool_pin()
-        self.assertFalse(pin["vpxtool_bundled"])
-        self.assertRegex(pin["vpxtool_revision"], r"^[0-9a-f]{40}$")
+        pin = json.loads((release.ROOT / "scripts" / "vpxtool-pin.json").read_bytes())
+        identity = release.vpxtool_provenance.source_identity(release.ROOT)
+        self.assertEqual(identity["upstream_revision"], pin["revision"])
+        self.assertEqual(identity["version"], pin["version"])
         rust = (release.ROOT / "src" / "project.rs").read_text(encoding="utf-8")
-        self.assertIn(f'VPXTOOL_PINNED_VERSION: &str = "{pin["vpxtool_version"]}"', rust)
+        self.assertIn(f'VPXTOOL_PINNED_VERSION: &str = "{pin["version"]}"', rust)
+
+    def test_rejects_embedded_provenance_with_same_version_but_different_source(self):
+        pin = json.loads((release.ROOT / "scripts" / "vpxtool-pin.json").read_bytes())
+        provenance = release.vpxtool_provenance
+        expected = provenance.source_identity(release.ROOT)
+        actual = {**expected, "source_sha256": "0" * 64}
+        with patch.object(provenance.subprocess, "check_output", return_value=json.dumps(actual)):
+            with self.assertRaisesRegex(ValueError, "differs from the trusted source"):
+                provenance.verify_embedded(pathlib.Path("unused"), expected, pin)
+
+    def test_vendored_source_must_match_pinned_commit(self):
+        provenance = release.vpxtool_provenance
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            git = ["git", "-C", str(root)]
+            subprocess.run([*git, "init", "-q"], check=True)
+            (root / "README.md").touch()
+            subprocess.run([*git, "add", "README.md"], check=True)
+            identity = ["-c", "user.email=ci@example.invalid", "-c", "user.name=CI Fixture"]
+            subprocess.run([*git, *identity, "commit", "-qm", "Legacy fixture"], check=True)
+            legacy = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+            self.assertIsNone(provenance.pinned_source_identity(root, legacy))
+
+            vendor = root / provenance.VENDOR_PATH
+            vendor.mkdir(parents=True)
+            for name in provenance.BUILD_FILES:
+                (vendor / name).write_bytes((release.ROOT / provenance.VENDOR_PATH / name).read_bytes())
+            (vendor / "src").mkdir()
+            source = vendor / "src" / "lib.rs"
+            source.write_bytes(b"// fixture\r\n")
+            with self.assertRaisesRegex(ValueError, "absent from the pinned engine revision"):
+                provenance.pinned_source_identity(root, legacy)
+            subprocess.run([*git, "add", "vendor"], check=True)
+            subprocess.run([*git, *identity, "commit", "-qm", "Embedded fixture"], check=True)
+            revision = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+            source.write_bytes(b"// fixture\n")
+            self.assertEqual(provenance.pinned_source_identity(root, revision), provenance.source_identity(root))
+
+            extra = vendor / "src" / "untracked.rs"
+            extra.touch()
+            with self.assertRaisesRegex(ValueError, "differs from the pinned Git tree"):
+                provenance.pinned_source_identity(root, revision)
+            extra.unlink()
+            source.write_bytes(b"// modified\n")
+            with self.assertRaisesRegex(ValueError, "differs from the pinned Git tree"):
+                provenance.pinned_source_identity(root, revision)
 
     def test_sha(self):
         with tempfile.TemporaryDirectory() as d:

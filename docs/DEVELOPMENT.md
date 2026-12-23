@@ -40,7 +40,7 @@ The independent batch path may compose fixed-width numeric patches and append-on
 
 ## Build and test
 
-Install stable Rust, Python 3 (CI uses 3.12) and the pinned VPXTool described in [Getting started](GETTING_STARTED.md). From the repository root:
+Install stable Rust and Python 3 (CI uses 3.12). VPXTool is vendored into the repository and built into the server. From the repository root:
 
 ```sh
 cargo fmt --all -- --check
@@ -50,7 +50,7 @@ cargo clippy --locked --all-targets
 cargo build --release --locked
 python -m unittest discover -s tests -p 'test_*.py'
 actionlint -color -shellcheck= -pyflakes=
-python tests/smoke.py --server target/release/vpx-mcp --vpxtool /absolute/path/to/vpxtool
+python tests/smoke.py --server target/release/vpx-mcp
 ```
 
 The initial headless compatibility-diff command reads one schema-v1 JSON
@@ -67,15 +67,13 @@ diagnostics use `VPX_COMPARE_INVALID_INPUT:` on stderr. The CLI accepts no file
 arguments; all input is through stdin, capped at 16 MiB. It compares supplied
 snapshots only and does not establish their provenance.
 
-On Windows use `target/release/vpx-mcp.exe` and the actual VPXTool EXE. If running formatting on changed Rust files, avoid unrelated repository-wide churn. The repository pins VPin 0.42.0 (script-audit enabled) and rmcp 3.15.0; keep compatible dependencies and the lockfile.
+On Windows use `target/release/vpx-mcp.exe`. If running formatting on changed Rust files, avoid unrelated repository-wide churn. The repository pins VPin 0.42.0 (script-audit enabled) and rmcp 3.15.0; keep compatible dependencies and the lockfile.
 
 ### Headless project build and table review
 
 The `--table-review` CLI and MCP project build/check routes use the same Rust
 build orchestration. It accepts project roots as data, invokes only the
-reviewed VPXTool 0.40.6 executable, and never executes table scripts. The CLI
-currently accepts Windows x64 VPXTool only because that is the only platform
-with a reviewed executable digest. Set `VPX_SCRIPT_ROOTS` only when the review
+embedded VPXTool 0.40.6 backend, and never executes table scripts. Set `VPX_SCRIPT_ROOTS` only when the review
 needs operator-configured external effective-script search roots.
 
 `build` assembles one project into its manifest output and then checks its
@@ -88,14 +86,13 @@ Both report destinations are required and must not already exist.
 
 ```powershell
 $server = "target/release/vpx-mcp.exe"
-$vpxtool = $env:VPXTOOL_PATH
 $target = "10.9"
-& $server --table-review build --project .\candidate --vpxtool $vpxtool `
+& $server --table-review build --project .\candidate `
   --target $target --json .\candidate-build.json --markdown .\candidate-build.md
-& $server --table-review check --project .\candidate --vpxtool $vpxtool `
+& $server --table-review check --project .\candidate `
   --target $target --json .\candidate-check.json --markdown .\candidate-check.md
 & $server --table-review compare --base .\base --candidate .\candidate `
-  --vpxtool $vpxtool --target $target --profile-id windows-7328 `
+  --target $target --profile-id windows-7328 `
   --player-build 7328 --platform windows --scope setting:friction `
   --json .\review.json --markdown .\review.md
 ```
@@ -125,25 +122,25 @@ canonical producer rather than silently converting either format. See
 
 `src/editor_import.rs` exposes shared services for both MCP (`vpx_project_create_working_copy`, `vpx_project_plan_import`, `vpx_project_select_changes`, `vpx_project_export_changeset`, `vpx_project_apply_import`, `vpx_project_verify_import`, `vpx_project_reverse_import`) and the headless `--editor-import` CLI used by starter wrappers (`P5a`):
 
-- `--editor-import create-working-copy --project <dir> --vpxtool <exe> --target <target> --working-copy <fresh_dir> [--profile-id <id> --player-build <n> --platform <windows|linux|macos> [--app-root <dir>] [--prefs-root <dir>]] --json <report.json>`: assembles `base.vpx` cleanly with pinned VPXTool 0.40.6 and writes `base.vpx`, `editor-copy.vpx`, and `working-copy.json` into a fresh directory outside the project root; refuses existing destinations and never launches VPX.
+- `--editor-import create-working-copy --project <dir> --target <target> --working-copy <fresh_dir> [--profile-id <id> --player-build <n> --platform <windows|linux|macos> [--app-root <dir>] [--prefs-root <dir>]] --json <report.json>`: assembles `base.vpx` cleanly with pinned VPXTool 0.40.6 and writes `base.vpx`, `editor-copy.vpx`, and `working-copy.json` into a fresh directory outside the project root; refuses existing destinations and never launches VPX.
 - `--editor-import plan-import --project <dir> --working-copy <dir> [--edited <saved.vpx>] --scope <spec>... [--profile-id ...] --json <plan.json>`: revalidates project source/manifest/revision, `base.vpx`, and effective script/sidecars; compares `base.vpx` against `edited` (defaulting to `editor-copy.vpx`); classifies `selected_candidates`, `unsupported_selections`, `proven_incidental_changes`, `rename_or_ambiguity_findings`, `verified_normalizations`, `metadata_changes`, `unresolved_native_differences`, and `sidecar_findings`. Scope tokens support `subsystem:<lighting|physics|script|rendering|geometry|audio|timers>`, `object:<name>[:field1,field2]`, `setting:<name>`, `script`, `image:<name>`, and `sound:<name>`.
 - `--editor-import export-changeset ... --scope <spec>... [--select <id>...] [--exclude <id>...] [--acknowledge-unresolved-native] --description <text> --out <changeset.json> [--json <report.json>]`: rejects unsupported selections and unacknowledged unresolved native differences; writes a content-hashed `ImportChangeSet` (`vpx-mcp-editor-import-v1`, up to 128 ops / 256 KiB, attaching a 2–8 op `changeset::ChangeSet` when applicable).
-- `--editor-import apply --project <dir> --working-copy <dir> --changeset <changeset.json> --expected-import-id <sha256> --confirm-apply --output-vpx <fresh.vpx> [--candidate-source <fresh_dir> --vpxtool <exe>] [--state-dir <dir>] [--ttl-seconds <1..3600>] --json <apply.json>`: requires `VPX_ENABLE_WRITES=1`; revalidates base and effective script before claim and before publication; applies only approved edits via a single-use transaction (`imp-*`) into a fresh destination (never overwriting source or existing files).
-- `--editor-import verify --project <dir> --working-copy <dir> --changeset <changeset.json> --candidate-vpx <candidate.vpx> [--candidate-source <dir> --vpxtool <exe>] --json <verify.json>`: independently rebuilds from `base.vpx` + `changeset` (and from `candidate-source` when provided), verifying MAC, logical/binary match, intended changes, preserved excluded fields, and zero extra semantic edits.
+- `--editor-import apply --project <dir> --working-copy <dir> --changeset <changeset.json> --expected-import-id <sha256> --confirm-apply --output-vpx <fresh.vpx> [--candidate-source <fresh_dir>] [--state-dir <dir>] [--ttl-seconds <1..3600>] --json <apply.json>`: requires `VPX_ENABLE_WRITES=1`; revalidates base and effective script before claim and before publication; applies only approved edits via a single-use transaction (`imp-*`) into a fresh destination (never overwriting source or existing files).
+- `--editor-import verify --project <dir> --working-copy <dir> --changeset <changeset.json> --candidate-vpx <candidate.vpx> [--candidate-source <dir>] --json <verify.json>`: independently rebuilds from `base.vpx` + `changeset` (and from `candidate-source` when provided), verifying MAC, logical/binary match, intended changes, preserved excluded fields, and zero extra semantic edits.
 - `--editor-import status --state-dir <dir> --transaction-id <id> --json <status.json>` and `--editor-import discard ...` (requiring `VPX_ENABLE_WRITES=1`) inspect or discard single-use import transactions.
 
 CLI exit codes: `0` success, `2` invalid input / unsupported selection / missing write opt-in, `3` stale base / sidecar shadowing / unacknowledged unresolved native differences, `4` execution or output error. `tests/editor_import_smoke.py` rehearses both the headless CLI and MCP workflows on a generated 24-GI + 8-flasher + 2-unintended-physics 1072 fixture.
 
 For a Windows release build, run `scripts\build.bat` from the repository root, or invoke it by full path from another directory. It runs `cargo build --release --locked` and writes `target\release\vpx-mcp.exe`.
 
-The [CI workflow](../.github/workflows/ci.yml) currently runs harness unit tests, locked Rust tests, release build and release-executable protocol smoke on Windows only. It downloads the upstream VPXTool 0.40.6 Windows release, verifies its pinned SHA-256 and version output, and passes its explicit path to the smoke suite. Linux and macOS runners are temporarily disabled, so passing CI does not validate those platforms. Validated binaries are uploaded as workflow artifacts; that is not a public versioned release. Superseded PR runs may be cancelled. Verify the workflow belongs to the reviewed head.
+The [CI workflow](../.github/workflows/ci.yml) currently runs harness unit tests, locked Rust tests, release build and release-executable protocol smoke on Windows only. Smoke tests exercise the release executable and its embedded VPXTool. Linux and macOS runners are temporarily disabled, so passing CI does not validate those platforms. Validated binaries are uploaded as workflow artifacts; that is not a public versioned release. Superseded PR runs may be cancelled. Verify the workflow belongs to the reviewed head.
 
 The smoke suite creates generated minimal tables/media, exercises typed tools, traversal/refusal, read-only fingerprints, asset and scene-analysis report shapes, approval/application, source backups and restoration. Do not substitute production or commercial tables in CI.
 
-The companion integration smoke copies the pinned public starter and generated example into isolated temporary projects. It checks the Python pipelines, rejects their receipts under the MCP verification contract, then builds the same source with MCP and checks drift. To run it with local companion checkouts, provide `--template` and `--example` alongside the release binary and pinned VPXTool paths.
+The companion integration smoke copies the starter and generated example into isolated temporary projects. It runs their pipelines, checks their receipts with MCP, then rebuilds the same source with the supplied server and checks for drift. For a local run, pass the companion checkouts as `--template` and `--example` and the release binary as `--server`. Checkouts with `scripts/trusted-pipeline.json` use the tools installed by their documented setup.
 
 ```powershell
-python tests/project_pipeline_smoke.py --server target/release/vpx-mcp.exe --vpxtool $env:VPXTOOL_PATH --template ../vpx-table-template --example ../vpx-example-table
+python tests/project_pipeline_smoke.py --server target/release/vpx-mcp.exe --template ../vpx-table-template --example ../vpx-example-table
 ```
 
 ### Native compatibility rehearsal
@@ -153,7 +150,7 @@ Use a clean engine checkout and the full history of the generated example. On Wi
 ```powershell
 $server = "target/release/vpx-mcp.exe"
 $sha = (Get-FileHash $server -Algorithm SHA256).Hash.ToLowerInvariant()
-python tests/compatibility_pipeline.py --server $server --vpxtool $env:VPXTOOL_PATH --example ../vpx-example-table --engine-revision (git rev-parse HEAD) --engine-sha256 $sha --report target/compatibility.json
+python tests/compatibility_pipeline.py --server $server --example ../vpx-example-table --engine-revision (git rev-parse HEAD) --engine-sha256 $sha --report target/compatibility.json
 ```
 
 The local digest records which binary ran. A trusted release consumer should supply an independently reviewed digest. The [workflow rehearsal](GITHUB_PIPELINE.md#compatibility-integration) checks two detached builds, native semantic coverage, exact script selection and a generated 1080 layout. The CLI performs analysis and snapshot comparison. Assembly and structural checks use a local stdio client with project publication enabled only in a temporary workspace. No player installation is needed.
@@ -162,7 +159,7 @@ For a development-only differential, confirm a clean reference checkout at `ebb5
 
 Run `target/release/vpx-mcp.exe --doctor` (Windows) or `target/release/vpx-mcp --doctor` to check the required startup configuration before connecting a client. It emits stable JSON codes without reporting filesystem paths; `ready_for_server` summarizes required configuration, while `source_writes_ready` separately reflects optional backup/write configuration. It probes only the fixed VPXTool version command and never opens a table or launches Visual Pinball.
 
-Project smoke exercises the release MCP server against generated VPX tables and the pinned VPXTool. It covers project discovery, absent-source initialization, first extraction, no-clobber refusal, assembly and revalidation, malformed or modified source, receipt and output drift, and player-specific deployment drift without rebuilding. Rust tests additionally drop a prepared build before publication and verify rejection of source changes between staging and publication. The Unix-only link and collision fixture uses a case-sensitive temporary filesystem. All tests use generated tables and inert script text.
+Project smoke exercises the release MCP server and embedded VPXTool against generated VPX tables. It covers project discovery, absent-source initialization, first extraction, no-clobber refusal, assembly and revalidation, malformed or modified source, receipt and output drift, and player-specific deployment drift without rebuilding. Rust tests additionally drop a prepared build before publication and verify rejection of source changes between staging and publication. The Unix-only link and collision fixture uses a case-sensitive temporary filesystem. All tests use generated tables and inert script text.
 
 The same smoke builds generated 1072 and 1080 tables twice from private source snapshots. It checks the narrow empty-tag normalization, exact extracted trees, separately observed CFB metadata, and source-only entry loss. Rust fixtures cover mixed known and unknown GameData changes, opaque stream removal, named asset changes, and the unassessed count beyond the detail page.
 
@@ -205,7 +202,7 @@ Use at least three distinct trusted licensed/user-owned tables, for example a le
 PowerShell example:
 
 ```powershell
-python tests/regression.py --server target/release/vpx-mcp.exe --vpxtool C:/Tools/vpxtool.exe --tables-root D:/Tables --table "Table A.vpx" --table "Table B.vpx" --table "Table C.vpx" --max-pages 10 --report regression-result.json
+python tests/regression.py --server target/release/vpx-mcp.exe --tables-root D:/Tables --table "Table A.vpx" --table "Table B.vpx" --table "Table C.vpx" --max-pages 10 --report regression-result.json
 ```
 
 Use actual licensed file names and a new report path. The harness does not upload tables or reports. A page-capped scan is partial and nonpassing; increase max pages or investigate. Static findings are evidence, not gameplay certification.
@@ -215,7 +212,7 @@ Use actual licensed file names and a new report path. The harness does not uploa
 The opt-in copy regression exercises global friction edits on private temporary copies, checks approval/receipt, candidate and source hashes, MAC, script preservation, readback and replay refusal. Its schema-version-2 report records MCP/VPXTool versions, host OS/architecture and tool inventory without including fixture names. It is not a comprehensive multi-edit or runtime compatibility suite.
 
 ```powershell
-python tests/copy_regression.py --allow-copy-edits --server target/release/vpx-mcp.exe --vpxtool C:/Tools/vpxtool.exe --tables-root D:/Tables --table "Table A.vpx" --table "Table B.vpx" --table "Table C.vpx" --report copy-regression.json
+python tests/copy_regression.py --allow-copy-edits --server target/release/vpx-mcp.exe --tables-root D:/Tables --table "Table A.vpx" --table "Table B.vpx" --table "Table C.vpx" --report copy-regression.json
 ```
 
 Do not commit proprietary tables, ROMs, extracted media or private reports. Prefer generated fixtures and assets with explicit redistribution rights.

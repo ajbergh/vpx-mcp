@@ -14,7 +14,7 @@ VPX MCP is a local Model Context Protocol server for Visual Pinball X. Connect C
 
 ## Installation
 
-Download the Windows x64 archive, compare SHA-256 against SHA256SUMS.txt, and extract. Read docs/BETA_INSTALL.md in the archive. A compatible VPXTool executable is a separate prerequisite (pinned tested revision documented). This beta currently provides a Windows x64 package only; Linux and macOS are not currently covered by CI or packaged releases. The package is unsigned.
+Download the Windows x64 archive, compare SHA-256 against SHA256SUMS.txt, and extract. Read docs/BETA_INSTALL.md in the archive. The executable includes the vendored VPXTool 0.40.6 build. This beta currently provides a Windows x64 package only; Linux and macOS are not currently covered by CI or packaged releases. The package is unsigned.
 
 ## Important limitations
 

@@ -35,11 +35,11 @@ Group transforms also support canonical invisible polygon triggers and update th
 
 ## Public beta
 
-Release engineering for the first public prerelease, `v0.1.0-beta.1`, was merged in [PR #8](https://github.com/ajbergh/vpx-mcp/pull/8), but the release has not been published. When available, download the Windows x64 archive from [GitHub Releases](https://github.com/ajbergh/vpx-mcp/releases), verify its SHA-256 and follow the [beta installation guide](docs/BETA_INSTALL.md). VPXTool is installed separately. Source writes are experimental; use trusted disposable copies and leave writes disabled initially. Generated CI fixtures do not certify gameplay or universal table compatibility.
+Release engineering for the first public prerelease, `v0.1.0-beta.1`, was merged in [PR #8](https://github.com/ajbergh/vpx-mcp/pull/8), but the release has not been published. When available, download the Windows x64 archive from [GitHub Releases](https://github.com/ajbergh/vpx-mcp/releases), verify its SHA-256 and follow the [beta installation guide](docs/BETA_INSTALL.md). Source writes are experimental; use trusted disposable copies and leave writes disabled initially. Generated CI fixtures do not certify gameplay or universal table compatibility.
 
 ## Quick start
 
-Requirements: Git, current stable Rust (edition 2024), a compatible VPXTool executable, a local stdio-capable MCP client and a private directory containing trusted VPX copies. Windows is currently covered by CI; Linux and macOS runners are temporarily disabled. Python is needed only for the test harnesses; Node, Docker and WSL are not required by the server.
+Build and run the server with Git, current stable Rust (edition 2024), a local stdio-capable MCP client and a private directory containing trusted VPX copies. CI currently covers Windows. The test harnesses require Python.
 
 ### 1. Build the server
 
@@ -53,7 +53,7 @@ On Windows, you can run `scripts\build.bat` instead; it builds the release execu
 
 The executable is `target/release/vpx-mcp.exe` on Windows and `target/release/vpx-mcp` elsewhere.
 
-Install VPXTool separately. Standard Windows CI uses the [upstream 0.40.6 release](https://github.com/francisdb/vpxtool/releases/tag/v0.40.6); project extraction, assembly and round-trip checks require that version. See [Getting started](docs/GETTING_STARTED.md) for version-output requirements.
+The `vpx-mcp` executable includes the vendored VPXTool 0.40.6 build. List its commands with `vpx-mcp help`. [Vendored source and license](vendor/vpxtool/UPSTREAM.md).
 
 ### 2. Connect your MCP client
 
@@ -65,13 +65,12 @@ command = 'C:\Tools\vpx-mcp\target\release\vpx-mcp.exe'
 
 [mcp_servers.vpx.env]
 VPX_TABLES_ROOT = 'D:\VPX-Development\Tables'
-VPXTOOL_PATH = 'C:\Tools\vpxtool.exe'
 ```
 
-On Windows, `scripts/preview_setup.py` previews Codex CLI TOML or VS Code JSON configuration without writing it. It validates the supplied server, table-root and VPXTool paths; `--verify-server` additionally runs the server's read-only `--doctor` check. For example:
+On Windows, `scripts/preview_setup.py` previews Codex CLI TOML or VS Code JSON configuration without writing it. It validates the supplied server and table-root paths; `--verify-server` additionally runs the server's read-only `--doctor` check. For example:
 
 ```powershell
-python scripts\preview_setup.py --client codex --server 'C:\Tools\vpx-mcp.exe' --tables-root 'D:\VPX\Tables' --vpxtool 'D:\VPinballX\vpxtool.exe' --verify-server
+python scripts\preview_setup.py --client codex --server 'C:\Tools\vpx-mcp.exe' --tables-root 'D:\VPX\Tables' --verify-server
 ```
 
 An optional `--config` path is parsed to detect an existing VPX entry; configuration contents are not printed or modified. Release archives include the utility under `scripts\preview_setup.py`. It does not install a client or publish configuration.

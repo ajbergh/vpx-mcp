@@ -63,7 +63,7 @@ def global_copy_check(server, vpxtool, original):
         shutil.copyfile(original, table)
         require(digest(table) == before, 'Temporary source differs')
         env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPX_OUTPUT_ROOT': str(output),
-               'VPXTOOL_PATH': vpxtool, 'VPX_TOOL_PROFILES': 'full'}
+               'VPX_TOOL_PROFILES': 'full'}
         env.pop('VPX_ENABLE_WRITES', None)
         client, identity = connect(server, env)
         try:
@@ -129,18 +129,18 @@ def main():
     parser.add_argument('--tables-root', required=True, type=pathlib.Path)
     parser.add_argument('--table', action='append', required=True)
     parser.add_argument('--server', required=True, type=pathlib.Path)
-    parser.add_argument('--vpxtool', default=shutil.which('vpxtool'))
+    parser.add_argument('--vpxtool')
     parser.add_argument('--report', required=True, type=pathlib.Path)
     parser.add_argument('--allow-copy-edits', action='store_true',
                         help='Explicitly authorize temporary-copy modifications, never source edits')
     a = parser.parse_args()
-    if not a.allow_copy_edits or not a.vpxtool or len(a.table) < 3:
-        parser.error('Require --allow-copy-edits, VPXTool, and at least three distinct tables')
+    if not a.allow_copy_edits or len(a.table) < 3:
+        parser.error('Require --allow-copy-edits and at least three distinct tables')
     try:
         root = a.tables_root.resolve(strict=True)
         tables = collect_files(root, a.table)
         server = str(a.server.resolve(strict=True))
-        vpxtool = str(pathlib.Path(a.vpxtool).resolve(strict=True))
+        vpxtool = str(pathlib.Path(a.vpxtool or server).resolve(strict=True))
         report = a.report.resolve()
         if report.exists() or report.is_relative_to(root):
             raise ValueError('Report must be a new path outside source root')

@@ -19,20 +19,19 @@ C:\Tools\VPXMCP\vpx-mcp.exe --version
 
 The package is not signed; do not bypass OS security warnings for unverified downloads. Checksums detect corruption but are not an independent signature. Use only the official repository release. Linux and macOS users can build from source, but those platforms are not currently covered by CI or packaged releases.
 
-## Install the separate VPXTool prerequisite
+## Embedded VPXTool
 
-VPX MCP requires a trusted, absolute VPXTool executable path at startup. VPXTool is **not bundled** with this beta. Standard Windows CI uses the [upstream 0.40.6 release](https://github.com/francisdb/vpxtool/releases/tag/v0.40.6). Project extraction, assembly and round-trip checks require a parseable 0.40.6 version; a Cargo Git build may report only a commit hash and fail that check. Run `vpxtool --version` and locate the absolute executable path using `Get-Command vpxtool` on Windows or `command -v vpxtool` on Unix. Other upstream versions are not certified.
+`vpx-mcp.exe` includes the vendored VPXTool 0.40.6 build. Run `vpx-mcp.exe help` to see its direct CLI commands.
 
 ## Connect your client
 
-Create a private folder for copies of trusted VPX tables. Configure Codex as follows (adjust both executable paths):
+Create a private folder for copies of trusted VPX tables. Configure Codex as follows (adjust the executable and table directory paths):
 
 ```toml
 [mcp_servers.vpx]
 command = 'C:\Tools\VPXMCP\vpx-mcp.exe'
 [mcp_servers.vpx.env]
 VPX_TABLES_ROOT = 'D:\VPX-Development\Tables'
-VPXTOOL_PATH = 'C:\Tools\vpxtool.exe'
 ```
 
 The archive contains client examples for VS Code and Claude Desktop, plus the read-only setup preview and table-project starter. See [Getting started](GETTING_STARTED.md) for setup and [How-to](HOW_TO.md) for first inspection prompts. Confirm the server advertises 129 tools, list the tables and check that source writes are disabled.

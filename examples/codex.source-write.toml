@@ -3,7 +3,6 @@
 command = 'C:\Tools\vpx-mcp\target\release\vpx-mcp.exe'
 [mcp_servers.vpx.env]
 VPX_TABLES_ROOT = 'D:\VPX-Development\Tables'
-VPXTOOL_PATH = 'C:\Tools\vpxtool.exe'
 VPX_PROJECTS_ROOT = 'D:\VPX-Development\Projects'
 VPX_OUTPUT_ROOT = 'D:\VPX-Development\Backups'
 VPX_ENABLE_MCP_WRITES = '1'
