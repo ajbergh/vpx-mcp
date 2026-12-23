@@ -1,22 +1,22 @@
 {
   "schema_version": 1,
   "bundle_id": "rc-phase3-engineering",
-  "bundle_version": "2",
-  "bundle_revision": "d964c7e9680fbbde46d28e7ae149760256609f4d",
+  "bundle_version": "3",
+  "bundle_revision": "9c23e99667617dcf2b5380e3597ad903a2c14d81",
   "engine": {
     "repository": "ajbergh/vpx-mcp",
-    "revision": "a1e36d9a12bc4d2f1444ef88740daeef891dc1e4",
-    "cargo_lock_sha256": "8826ef209252468863050a0adbe93bc53470c4c75fa6c26e4706bee4cf049628",
+    "revision": "69af750ce3c5a7f4fae656db365169fc9de6de78",
+    "cargo_lock_sha256": "c3ebf99f16de5c9801566d02391eda1b1b3fe7e030b383ee25a3e0aa4be48a49",
     "rust_toolchain": "1.100.1"
   },
   "validation_workflow": {
     "repository": "ajbergh/vpx-mcp",
-    "revision": "d964c7e9680fbbde46d28e7ae149760256609f4d",
+    "revision": "9c23e99667617dcf2b5380e3597ad903a2c14d81",
     "path": ".github/workflows/vpx-table-ci.yml"
   },
   "release_workflow": {
     "repository": "ajbergh/vpx-mcp",
-    "revision": "d964c7e9680fbbde46d28e7ae149760256609f4d",
+    "revision": "9c23e99667617dcf2b5380e3597ad903a2c14d81",
     "path": ".github/workflows/vpx-table-release.yml"
   },
   "catalog_sha256": "bbd74b87053a297984c95e9b4432ed5c78368d96ec14d7d6ba34cf45d1f4d303",
@@ -27,22 +27,18 @@
   },
   "vpxtool": {
     "version": "0.40.6",
-    "revision": "9718210dfa1af799f3f9a1e633b13fa99775f32d",
-    "windows_x64_executable_sha256": "3ea7abe28f0e67063387ff19efe4fe6ad7fce20b0fd437ee4fdb9e3b9642e6d2",
-    "windows_x64_archive_sha256": "558a7ac4148199efe7fa5bed7b0eb25e616dc6b7b7d4a578c61b6873b89395e9"
+    "revision": "9718210dfa1af799f3f9a1e633b13fa99775f32d"
   },
   "previous": {
     "bundle_id": "rc-phase3-engineering",
-    "bundle_version": "1",
-    "bundle_revision": "8113841a0e6c0f6c9b51ba7bb05d703a0e901f46",
+    "bundle_version": "2",
+    "bundle_revision": "d964c7e9680fbbde46d28e7ae149760256609f4d",
     "engine": {
       "repository": "ajbergh/vpx-mcp",
       "revision": "a1e36d9a12bc4d2f1444ef88740daeef891dc1e4",
       "cargo_lock_sha256": "8826ef209252468863050a0adbe93bc53470c4c75fa6c26e4706bee4cf049628",
       "rust_toolchain": "1.100.1"
     },
-    "validation_workflow_revision": "8113841a0e6c0f6c9b51ba7bb05d703a0e901f46",
-    "release_workflow_revision": "8113841a0e6c0f6c9b51ba7bb05d703a0e901f46",
     "catalog_sha256": "bbd74b87053a297984c95e9b4432ed5c78368d96ec14d7d6ba34cf45d1f4d303",
     "schemas": {
       "build_receipt": "schemas/build-receipt-v2.schema.json",
@@ -54,6 +50,8 @@
       "revision": "9718210dfa1af799f3f9a1e633b13fa99775f32d",
       "windows_x64_executable_sha256": "3ea7abe28f0e67063387ff19efe4fe6ad7fce20b0fd437ee4fdb9e3b9642e6d2",
       "windows_x64_archive_sha256": "558a7ac4148199efe7fa5bed7b0eb25e616dc6b7b7d4a578c61b6873b89395e9"
-    }
+    },
+    "validation_workflow_revision": "d964c7e9680fbbde46d28e7ae149760256609f4d",
+    "release_workflow_revision": "d964c7e9680fbbde46d28e7ae149760256609f4d"
   }
 }
