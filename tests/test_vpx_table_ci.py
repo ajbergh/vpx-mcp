@@ -779,6 +779,35 @@ class TableCiTests(unittest.TestCase):
                 "advisory", HASH_A, HASH_A, "fixtures/engineering-lab",
             )
 
+    def test_empty_rust_root_receipt_path_normalizes_and_selects_root(self):
+        revisions = table_ci.Revisions(
+            "push", SHA_A, SHA_B, None,
+            "table-owner/table", "table-owner/table", False, "refs/heads/main",
+        )
+        profile = {"id": "windows-7328", "player_build": 7328, "platform": "windows"}
+        raw = sample_report()
+        raw["base"]["project_path"] = ""
+        raw["candidate"]["project_path"] = ""
+
+        report = table_ci.aggregate_project_reports(
+            [raw],
+            revisions,
+            trusted_pins(),
+            "10.9",
+            profile,
+            "advisory",
+            HASH_A,
+            HASH_A,
+            ".",
+        )
+
+        self.assertEqual(report["projects"][0]["project_path"], ".")
+        self.assertEqual(
+            report["projects"][0]["builds"]["candidate"]["project_path"], "."
+        )
+        selected = table_ci.select_candidate_project(report, ".", SHA_B)
+        self.assertEqual(selected["project_path"], ".")
+
     def test_report_outputs_are_exact_files_inside_reports_directory(self):
         with tempfile.TemporaryDirectory() as temp:
             workspace = pathlib.Path(temp)

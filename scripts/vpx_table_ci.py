@@ -555,6 +555,8 @@ def _report_build(
     if repository_sha is not None and repository_sha != expected_revision:
         raise ValidationError("build receipt repository SHA does not match the selected source")
     project_path = build.get("project_path")
+    if project_path == "":
+        project_path = "."
     project_path = _normalize_project_path(project_path, "build receipt")
     hashes = {}
     for key in ("manifest_sha256", "source_sha256", "output_sha256", "receipt_sha256"):
