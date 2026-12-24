@@ -64,6 +64,7 @@ Phase 1 regression tests reproduced both defects before production changes. `tes
 
 - Local regressions cover package binding/tampering, stale or mixed profile, missing roots, exact selected script bytes, sanitized JSON/Markdown, advisory structural failures, fork and artifact gates, and release completeness. Keep the hosted cases above distinct from this generated fixture evidence; no real package upload has been attempted.
 - Latest local checks: workflow/release helper tests (37), full Python discovery (57), Rust tests with `--locked` (255 passed, 8 ignored), locked release build, `cargo fmt --all -- --check`, `actionlint` on both changed workflows, Python compilation, schema JSON parsing, and the generated four-context CLI smoke all passed. No hosted caller run, real upload, human approval or gameplay test occurred; a JSON Schema semantic validator was unavailable in this environment.
+- The repository's [Build and smoke test](https://github.com/ajbergh/vpx-mcp/actions/runs/51537893980) passed on implementation commit `ba995963ba2f16fe6b8a14969410eb3971314c21`, including locked Rust checks, release build, companion pipeline rehearsals and the headless review/release smokes. This is repository CI evidence, not a promoted caller run or a real candidate upload; no human approval or gameplay result is claimed.
 
 ## RC ledger
 
