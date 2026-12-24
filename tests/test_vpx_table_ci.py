@@ -871,6 +871,9 @@ class TableCiTests(unittest.TestCase):
             output = head_project / "build" / "Example.vpx"
             output.parent.mkdir()
             output.write_bytes(b"authorized generated candidate bytes")
+            (head_project / "PLAYTEST.md").write_text(
+                "# Generated deployment checklist\n", encoding="utf-8"
+            )
             profile = {
                 "id": "windows-7328",
                 "player_build": 7328,
@@ -974,6 +977,9 @@ class TableCiTests(unittest.TestCase):
                 "INPUT_EXPECTED_SCOPE": "",
                 "REUSABLE_WORKFLOW_SHA": SHA_D,
                 "GITHUB_OUTPUT": str(pathlib.Path(temp) / "outputs.txt"),
+                "GITHUB_REPOSITORY": "table-owner/table",
+                "GITHUB_RUN_ID": "123",
+                "GITHUB_SERVER_URL": "https://github.com",
                 "RUNNER_TEMP": str(runner_temp),
                 "CANDIDATE_ARTIFACT_POLICY": "allow",
             }
@@ -1080,12 +1086,63 @@ class TableCiTests(unittest.TestCase):
             root_dir = pathlib.Path(temp)
             candidate = root_dir / "generated-lab.vpx"
             candidate.write_bytes(lab_bytes)
+            playtest = root_dir / "PLAYTEST.md"
+            playtest.write_text("# Generated Lab checklist\n", encoding="utf-8")
+            for field, value in (
+                ("manifest_sha256", HASH_C),
+                ("context_id", "source"),
+                ("revision", SHA_A),
+                ("workspace_authorized", False),
+            ):
+                with self.subTest(candidate_decision_field=field):
+                    mismatched = copy.deepcopy(report)
+                    mismatched["workspace"]["candidate_project"][field] = value
+                    output_dir = root_dir / f"invalid-{field}"
+                    with self.assertRaisesRegex(
+                        table_ci.ValidationError,
+                        "workspace decision does not authorize",
+                    ):
+                        table_ci.create_candidate_package(
+                            output_dir,
+                            candidate,
+                            mismatched,
+                            table_ci.render_summary(mismatched),
+                            selected,
+                            project_root=root_dir,
+                            playtest_path=playtest,
+                            run_url="https://github.com/table-owner/table/actions/runs/123",
+                            artifact_name=f"vpx-table-candidate-{SHA_B}",
+                        )
+                    self.assertFalse(output_dir.exists())
+
+            stale_report = copy.deepcopy(report)
+            stale_report["event"]["head_sha"] = SHA_A
+            with self.assertRaisesRegex(
+                table_ci.ValidationError, "verified head revision"
+            ):
+                table_ci.create_candidate_package(
+                    root_dir / "stale-report",
+                    candidate,
+                    stale_report,
+                    table_ci.render_summary(stale_report),
+                    selected,
+                    project_root=root_dir,
+                    playtest_path=playtest,
+                    run_url="https://github.com/table-owner/table/actions/runs/123",
+                    artifact_name=f"vpx-table-candidate-{SHA_B}",
+                )
+            self.assertFalse((root_dir / "stale-report").exists())
+
             package = table_ci.create_candidate_package(
                 root_dir / "candidate-package",
                 candidate,
                 report,
                 table_ci.render_summary(report),
                 selected,
+                project_root=root_dir,
+                playtest_path=playtest,
+                run_url="https://github.com/table-owner/table/actions/runs/123",
+                artifact_name=f"vpx-table-candidate-{SHA_B}",
             )
             project_report = json.loads(
                 (package / "project-review.json").read_text(encoding="utf-8")
@@ -1105,6 +1162,26 @@ class TableCiTests(unittest.TestCase):
             self.assertEqual(provenance["candidate_output_sha256"], lab_output_sha256)
             self.assertEqual(provenance["manifest_sha256"], HASH_B)
             self.assertEqual(deployment["context"], selected["context"])
+            self.assertEqual(
+                deployment["candidate_project_decision"],
+                report["workspace"]["candidate_project"],
+            )
+            self.assertEqual(
+                (package / "PLAYTEST.md").read_text(encoding="utf-8"),
+                "# Generated Lab checklist\n",
+            )
+            receipts = json.loads(
+                (package / "build-receipts.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                receipts["candidate"]["receipt_sha256"],
+                selected["builds"]["candidate"]["receipt_sha256"],
+            )
+            handoff = (package / "TESTER-HANDOFF.md").read_text(encoding="utf-8")
+            self.assertIn("actions/runs/123", handoff)
+            self.assertIn("3 days", handoff)
+            self.assertIn("SHA256SUMS.txt", handoff)
+            self.assertIn("Recovery", handoff)
 
         with self.assertRaisesRegex(table_ci.ValidationError, "affected"):
             table_ci.select_candidate_project(report, "fixtures/not-affected", SHA_B)
@@ -1336,13 +1413,53 @@ class TableCiTests(unittest.TestCase):
             root = pathlib.Path(temp)
             candidate = root / "generated.vpx"
             candidate.write_bytes(b"generated fixture, not a real table")
+            with self.assertRaisesRegex(
+                table_ci.ValidationError, "differs from the selected build receipt"
+            ):
+                table_ci.create_candidate_package(
+                    root / "wrong-digest",
+                    candidate,
+                    report,
+                    markdown,
+                    project_root=root,
+                    playtest_path=root / "PLAYTEST.md",
+                    run_url="https://github.com/table-owner/table/actions/runs/456",
+                    artifact_name=f"vpx-table-candidate-{SHA_B}",
+                )
+            self.assertFalse((root / "wrong-digest").exists())
+            report["builds"]["candidate"]["output_sha256"] = hashlib.sha256(
+                candidate.read_bytes()
+            ).hexdigest()
+            playtest = root / "PLAYTEST.md"
+            playtest.write_text("# Generated control checklist\n", encoding="utf-8")
+            with self.assertRaisesRegex(table_ci.ValidationError, "PLAYTEST.md is missing"):
+                table_ci.create_candidate_package(
+                    root / "missing-playtest",
+                    candidate,
+                    report,
+                    markdown,
+                    project_root=root,
+                    playtest_path=root / "missing.md",
+                    run_url="https://github.com/table-owner/table/actions/runs/456",
+                    artifact_name=f"vpx-table-candidate-{SHA_B}",
+                )
+            self.assertFalse((root / "missing-playtest").exists())
             package = table_ci.create_candidate_package(
-                root / "package", candidate, report, markdown
+                root / "package",
+                candidate,
+                report,
+                markdown,
+                project_root=root,
+                playtest_path=playtest,
+                run_url="https://github.com/table-owner/table/actions/runs/456",
+                artifact_name=f"vpx-table-candidate-{SHA_B}",
             )
             sums = (package / "SHA256SUMS.txt").read_text(encoding="ascii")
             self.assertIn(hashlib.sha256(candidate.read_bytes()).hexdigest(), sums)
             self.assertTrue((package / "candidate.vpx").is_file())
             self.assertTrue((package / "PLAYTEST.md").is_file())
+            self.assertTrue((package / "build-receipts.json").is_file())
+            self.assertTrue((package / "TESTER-HANDOFF.md").is_file())
             self.assertNotIn("generated.vpx", sums)
 
     def test_workspace_schema_declares_versioned_project_and_total_evidence(self):
