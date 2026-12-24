@@ -116,6 +116,20 @@ the distinct Python-pipeline and prior MCP schema-v1 receipts; rebuild with the
 canonical producer rather than silently converting either format. See
 [`build-receipt-v2.schema.json`](../schemas/build-receipt-v2.schema.json) and
 [`table-review-v1.schema.json`](../schemas/table-review-v1.schema.json).
+The Rust `--table-review compare` command remains a schema-v1, single-project
+report. The reusable workflow wraps every affected project in a separate
+schema-v2 workspace report (`schemas/table-review-v2.schema.json`), with a
+deterministic workspace decision, per-project results, and independently
+computed totals. Candidate authorization is bound to the configured normalized
+project path, its verified head revision, manifest digest, output digest,
+project context and project decision; workspace failures also deny packaging.
+Workspace totals sum findings by compatibility status; modeled changes are
+counted separately as native streams, named objects, named assets, settings,
+changed object fields and dependency deltas. Scope drift and unknowns are
+summed by project, while truncation records both the number of affected
+projects and whether any project is truncated. Different target/profile pairs
+remain listed independently with their own totals as well as explicit
+workspace-wide totals.
 `tests/table_review_smoke.py` is the generated Windows workflow rehearsal.
 
 ### Reviewed editor import and P5a wrapper contract

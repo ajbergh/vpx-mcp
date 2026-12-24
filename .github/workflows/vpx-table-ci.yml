@@ -85,10 +85,10 @@ on:
         type: string
     outputs:
       policy_outcome:
-        description: Sanitized static-review outcome.
+        description: Workspace outcome aggregated from every affected project.
         value: ${{ jobs.review.outputs.policy_outcome }}
       candidate_package_authorized:
-        description: Whether external policy authorized preparation of a candidate package.
+        description: Whether external policy authorized packaging the configured, verified project.
         value: ${{ jobs.review.outputs.candidate_package_authorized }}
 
 permissions:
