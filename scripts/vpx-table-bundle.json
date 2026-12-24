@@ -1,8 +1,8 @@
 {
   "schema_version": 2,
   "bundle_id": "rc-phase3-engineering",
-  "bundle_version": "4",
-  "bundle_revision": "879e53b3b46943261065155a52dde620e1638c0b",
+  "bundle_version": "5",
+  "bundle_revision": "ed521f7bd8162b51f358064acda4ba3549545d82",
   "engine": {
     "repository": "ajbergh/vpx-mcp",
     "revision": "474fa586d427daefc10017d04de59c21765e6e56",
@@ -11,12 +11,12 @@
   },
   "validation_workflow": {
     "repository": "ajbergh/vpx-mcp",
-    "revision": "879e53b3b46943261065155a52dde620e1638c0b",
+    "revision": "ed521f7bd8162b51f358064acda4ba3549545d82",
     "path": ".github/workflows/vpx-table-ci.yml"
   },
   "release_workflow": {
     "repository": "ajbergh/vpx-mcp",
-    "revision": "879e53b3b46943261065155a52dde620e1638c0b",
+    "revision": "ed521f7bd8162b51f358064acda4ba3549545d82",
     "path": ".github/workflows/vpx-table-release.yml"
   },
   "catalog_sha256": "bbd74b87053a297984c95e9b4432ed5c78368d96ec14d7d6ba34cf45d1f4d303",
@@ -28,7 +28,7 @@
   },
   "runtime_files": {
     "scripts/vpx-table-ci-pins.json": "bc0ce6cbe2707a3246d796988b69fd2365752a97dfa2ad72505ed7e2ba173d55",
-    "scripts/vpx_table_ci.py": "168d3aab334f88442643da507de08cddafba1702fd6c6520f3b7786d6fc1e91d",
+    "scripts/vpx_table_ci.py": "2b3154ece2e06e0d92fac1882b7e686bbd13af2a89b723ce022b973f6f29cfeb",
     "scripts/vpx_table_release.py": "a773b6c26fa9e2bbac99669b313967cc2c8c0b31b426177c64c8a96a248a8586",
     "scripts/vpxtool-pin.json": "002d08c6c36b37bbea8746de0e38c1612498f5024b961aae84b9093605c0bbcc",
     "scripts/vpxtool_provenance.py": "0a35909c062b276b32467660478a594fc5835ccdbbf0f010492aa606eb2954bb"

@@ -39,6 +39,10 @@ REQUIRED_RUNTIME_FILES = {
     "scripts/vpx-table-ci-pins.json",
     "scripts/vpxtool-pin.json",
 }
+CONSUMER_CALLER_FILES = {
+    "validation_workflow": ".github/workflows/validate.yml",
+    "release_workflow": ".github/workflows/release.yml",
+}
 
 
 class BundleError(ValueError):
@@ -457,6 +461,33 @@ def verify_embedded_binary(binary: Path, bundle: dict, checkout: Path) -> dict:
         ) from error
 
 
+def read_consumer_caller(
+    checkout: Path,
+    relative: str,
+    workflow_repository: str,
+    workflow_path: str,
+) -> tuple[bytes, re.Match[bytes]]:
+    if not git_file_matches(checkout, relative):
+        raise BundleError(f"consumer caller is not tracked and unchanged: {relative}")
+    path = checkout.joinpath(*PurePosixPath(relative).parts)
+    try:
+        content = path.read_bytes()
+    except OSError as error:
+        raise BundleError(f"consumer caller is unavailable: {relative}: {error}") from error
+    reference = f"{workflow_repository}/{workflow_path}@".encode("ascii")
+    pattern = re.compile(
+        rb"(?m)^([ \t]*uses:[ \t]*"
+        + re.escape(reference)
+        + rb")([0-9a-f]{40})([ \t]*\r?)$"
+    )
+    matches = list(pattern.finditer(content))
+    if len(matches) != 1:
+        raise BundleError(
+            f"consumer caller must contain exactly one immutable workflow pin: {relative}"
+        )
+    return content, matches[0]
+
+
 def prepare_consumer_pr(
     checkout: Path,
     consumer: str,
@@ -505,19 +536,47 @@ def prepare_consumer_pr(
         current = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise BundleError(f"consumer trusted pipeline is malformed: {error}") from error
-    if not isinstance(current, dict) or current.get("schema_version") != 1:
+    schema_version = current.get("schema_version") if isinstance(current, dict) else None
+    if (
+        not isinstance(current, dict)
+        or isinstance(schema_version, bool)
+        or not isinstance(schema_version, int)
+        or schema_version != 1
+    ):
         raise BundleError("consumer trusted-pipeline schema is unsupported")
     if current.get("workflow_repository") != bundle["validation_workflow"]["repository"]:
         raise BundleError("consumer workflow repository differs from the bundle")
-    if (
-        current.get("workflow_revision") == bundle["validation_workflow"]["revision"]
-        and current.get("release_workflow_revision")
-        == bundle["release_workflow"]["revision"]
-    ):
+    callers = {}
+    caller_contents = {}
+    caller_matches = {}
+    for workflow_key, caller_path in CONSUMER_CALLER_FILES.items():
+        content, match = read_consumer_caller(
+            checkout,
+            caller_path,
+            bundle[workflow_key]["repository"],
+            bundle[workflow_key]["path"],
+        )
+        callers[workflow_key] = match.group(2).decode("ascii")
+        caller_contents[workflow_key] = content
+        caller_matches[workflow_key] = match
+    current_revisions = {
+        "validation_workflow": current.get("workflow_revision"),
+        "release_workflow": current.get("release_workflow_revision"),
+    }
+    if callers != current_revisions:
+        raise BundleError("consumer caller references differ from trusted-pipeline pins")
+    target_revisions = {
+        key: bundle[key]["revision"] for key in CONSUMER_CALLER_FILES
+    }
+    if current_revisions == target_revisions:
         return {
             "consumer": repository,
             "base_revision": head,
             "pin_path": relative,
+            "before": current,
+            "after": current,
+            "callers": callers,
+            "file_changes": [],
             "changed": False,
             "automatic_approval": False,
             "automatic_merge": False,
@@ -533,11 +592,40 @@ def prepare_consumer_pr(
     updated = dict(current)
     updated["workflow_revision"] = bundle["validation_workflow"]["revision"]
     updated["release_workflow_revision"] = bundle["release_workflow"]["revision"]
+    pin_bytes = (json.dumps(updated, indent=2) + "\n").encode("utf-8")
+    file_updates = {relative: pin_bytes}
+    file_changes = [{
+        "path": relative,
+        "before_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "after_sha256": hashlib.sha256(pin_bytes).hexdigest(),
+    }]
+    updated_callers = {}
+    for workflow_key, caller_path in CONSUMER_CALLER_FILES.items():
+        content = caller_contents[workflow_key]
+        match = caller_matches[workflow_key]
+        revision_start, revision_end = match.span(2)
+        after = (
+            content[:revision_start]
+            + target_revisions[workflow_key].encode("ascii")
+            + content[revision_end:]
+        )
+        file_updates[caller_path] = after
+        file_changes.append({
+            "path": caller_path,
+            "before_sha256": hashlib.sha256(content).hexdigest(),
+            "after_sha256": hashlib.sha256(after).hexdigest(),
+        })
+        updated_callers[workflow_key] = target_revisions[workflow_key]
+        if callers[workflow_key] != bundle["previous"][
+            f"{workflow_key}_revision"
+        ]:
+            raise BundleError("consumer workflow callers do not match the rollback pins")
     body = (
         f"Promote `{bundle['bundle_id']}` bundle v{bundle['bundle_version']} for "
         f"`{repository}`.\n\n"
         f"- Validation workflow: `{bundle['validation_workflow']['revision']}`\n"
         f"- Release workflow: `{bundle['release_workflow']['revision']}`\n"
+        "- Updated both reusable workflow caller references and trusted pins.\n"
         f"- Engine: `{bundle['engine']['revision']}`; Cargo.lock SHA-256: "
         f"`{bundle['engine']['cargo_lock_sha256']}`\n"
         f"- VPXTool backend: `{vpxtool_backend(bundle)}` "
@@ -552,6 +640,9 @@ def prepare_consumer_pr(
         "pin_path": relative,
         "before": current,
         "after": updated,
+        "callers_before": callers,
+        "callers_after": updated_callers,
+        "file_changes": file_changes,
         "changed": current != updated,
         "pull_request": {
             "title": f"Promote reviewed VPX tooling bundle v{bundle['bundle_version']}",
@@ -564,7 +655,8 @@ def prepare_consumer_pr(
         "automatic_publication": False,
     }
     if write and plan["changed"]:
-        path.write_text(json.dumps(updated, indent=2) + "\n", encoding="utf-8")
+        for relative_path, content in file_updates.items():
+            checkout.joinpath(*PurePosixPath(relative_path).parts).write_bytes(content)
     return plan
 
 

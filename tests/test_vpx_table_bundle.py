@@ -78,6 +78,20 @@ class TableBundleTests(unittest.TestCase):
         checkout.mkdir()
         scripts = checkout / "scripts"
         scripts.mkdir()
+        workflows = checkout / ".github" / "workflows"
+        workflows.mkdir(parents=True)
+        (workflows / "validate.yml").write_text(
+            "jobs:\n  review:\n    uses: "
+            "ajbergh/vpx-mcp/.github/workflows/vpx-table-ci.yml@"
+            "9c23e99667617dcf2b5380e3597ad903a2c14d81\n",
+            encoding="utf-8",
+        )
+        (workflows / "release.yml").write_text(
+            "jobs:\n  release:\n    uses: "
+            "ajbergh/vpx-mcp/.github/workflows/vpx-table-release.yml@"
+            "9c23e99667617dcf2b5380e3597ad903a2c14d81\n",
+            encoding="utf-8",
+        )
         (scripts / "trusted-pipeline.json").write_text(
             json.dumps(
                 {
@@ -182,6 +196,11 @@ class TableBundleTests(unittest.TestCase):
 
     def test_rollback_chain_crosses_embedded_to_external_backend(self):
         candidate = bundle.load_bundle(ROOT / "scripts" / "vpx-table-bundle.json")
+        self.assertEqual(candidate["bundle_version"], "5")
+        self.assertEqual(
+            candidate["bundle_revision"],
+            "ed521f7bd8162b51f358064acda4ba3549545d82",
+        )
         current = bundle.rollback_plan(candidate)
         legacy = bundle.rollback_plan(candidate, "2")
         self.assertEqual(current["rollback_bundle_version"], "3")
@@ -231,6 +250,28 @@ class TableBundleTests(unittest.TestCase):
                     plan["after"]["release_workflow_revision"],
                     candidate["release_workflow"]["revision"],
                 )
+                self.assertEqual(
+                    plan["callers_before"],
+                    {
+                        "validation_workflow": "9c23e99667617dcf2b5380e3597ad903a2c14d81",
+                        "release_workflow": "9c23e99667617dcf2b5380e3597ad903a2c14d81",
+                    },
+                )
+                self.assertEqual(
+                    plan["callers_after"],
+                    {
+                        "validation_workflow": candidate["validation_workflow"]["revision"],
+                        "release_workflow": candidate["release_workflow"]["revision"],
+                    },
+                )
+                self.assertEqual(
+                    {change["path"] for change in plan["file_changes"]},
+                    {
+                        "scripts/trusted-pipeline.json",
+                        ".github/workflows/validate.yml",
+                        ".github/workflows/release.yml",
+                    },
+                )
                 self.assertEqual(plan["after"]["target"], "10.9")
                 self.assertFalse(plan["automatic_approval"])
                 self.assertFalse(plan["automatic_merge"])
@@ -243,7 +284,25 @@ class TableBundleTests(unittest.TestCase):
                 )
                 self.assertTrue(applied["changed"])
                 self.assertTrue((checkout / "scripts" / "trusted-pipeline.json").is_file())
-                git(checkout, "add", "scripts/trusted-pipeline.json")
+                self.assertIn(
+                    candidate["validation_workflow"]["revision"],
+                    (checkout / ".github" / "workflows" / "validate.yml").read_text(
+                        encoding="utf-8"
+                    ),
+                )
+                self.assertIn(
+                    candidate["release_workflow"]["revision"],
+                    (checkout / ".github" / "workflows" / "release.yml").read_text(
+                        encoding="utf-8"
+                    ),
+                )
+                git(
+                    checkout,
+                    "add",
+                    "scripts/trusted-pipeline.json",
+                    ".github/workflows/validate.yml",
+                    ".github/workflows/release.yml",
+                )
                 git(checkout, "commit", "-q", "-m", "pin candidate workflow")
                 git(
                     checkout,
@@ -293,7 +352,19 @@ class TableBundleTests(unittest.TestCase):
             pins = json.loads(pin_path.read_text(encoding="utf-8"))
             pins["workflow_revision"] = SHA40
             pin_path.write_text(json.dumps(pins, indent=2) + "\n", encoding="utf-8")
-            git(checkout, "add", ".")
+            validate_path = checkout / ".github" / "workflows" / "validate.yml"
+            validate_path.write_text(
+                validate_path.read_text(encoding="utf-8").replace(
+                    "9c23e99667617dcf2b5380e3597ad903a2c14d81", SHA40
+                ),
+                encoding="utf-8",
+            )
+            git(
+                checkout,
+                "add",
+                "scripts/trusted-pipeline.json",
+                ".github/workflows/validate.yml",
+            )
             git(checkout, "commit", "-q", "-m", "stale pin fixture")
             git(
                 checkout,
@@ -395,6 +466,56 @@ class TableBundleTests(unittest.TestCase):
                         remote, "ajbergh/vpx-table-template"
                     )
                 )
+
+    def test_consumer_plan_rejects_mixed_or_duplicate_workflow_callers_before_writing(self):
+        for duplicate in (False, True):
+            with tempfile.TemporaryDirectory() as temp:
+                workflow_checkout, candidate = self.synthetic_checkout(temp)
+                git(
+                    workflow_checkout,
+                    "update-ref",
+                    "refs/remotes/origin/main",
+                    candidate["bundle_revision"],
+                )
+                binary = Path(temp) / "vpx-mcp.exe"
+                binary.write_bytes(b"synthetic engine binary")
+                checkout = self.synthetic_consumer(
+                    temp, bundle.CONSUMERS["template"]
+                )
+                caller_path = checkout / ".github" / "workflows" / "validate.yml"
+                caller = caller_path.read_bytes()
+                if duplicate:
+                    caller_path.write_bytes(caller + caller)
+                else:
+                    caller_path.write_bytes(caller.replace(b"9c23e996", b"aaaaaaaa"))
+                git(checkout, "add", ".github/workflows/validate.yml")
+                git(checkout, "commit", "-q", "-m", "invalid caller fixture")
+                git(
+                    checkout,
+                    "update-ref",
+                    "refs/remotes/origin/main",
+                    git(checkout, "rev-parse", "HEAD"),
+                )
+                before = {
+                    relative: (checkout / relative).read_bytes()
+                    for relative in (
+                        "scripts/trusted-pipeline.json",
+                        ".github/workflows/validate.yml",
+                        ".github/workflows/release.yml",
+                    )
+                }
+                expected = "exactly one immutable workflow pin" if duplicate else "differ"
+                with self.assertRaisesRegex(bundle.BundleError, expected):
+                    self.prepare_consumer(
+                        checkout,
+                        "template",
+                        candidate,
+                        workflow_checkout,
+                        binary,
+                        write=True,
+                    )
+                for relative, content in before.items():
+                    self.assertEqual((checkout / relative).read_bytes(), content)
 
 
 if __name__ == "__main__":
