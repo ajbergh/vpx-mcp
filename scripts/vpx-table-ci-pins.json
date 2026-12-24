@@ -2,8 +2,8 @@
   "schema_version": 1,
   "engine": {
     "repository": "ajbergh/vpx-mcp",
-    "revision": "69af750ce3c5a7f4fae656db365169fc9de6de78",
-    "cargo_lock_sha256": "c3ebf99f16de5c9801566d02391eda1b1b3fe7e030b383ee25a3e0aa4be48a49",
+    "revision": "474fa586d427daefc10017d04de59c21765e6e56",
+    "cargo_lock_sha256": "6b918d401829de9d86efab4720e00bffe099a445eaecd645591e7f403ea30c94",
     "rust_toolchain": "1.100.1"
   },
   "catalog_sha256": "bbd74b87053a297984c95e9b4432ed5c78368d96ec14d7d6ba34cf45d1f4d303",

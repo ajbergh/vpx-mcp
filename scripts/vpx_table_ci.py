@@ -1613,10 +1613,149 @@ def create_candidate_package(
     report: dict,
     markdown: str,
     project_report: dict | None = None,
+    *,
+    project_root: Path,
+    playtest_path: Path,
+    run_url: str,
+    artifact_name: str,
 ) -> Path:
-    project_report = project_report or report
-    if not candidate_vpx.is_file() or candidate_vpx.is_symlink():
+    if not isinstance(report, dict):
+        raise ValidationError("candidate package report is malformed")
+    report_schema = report.get("schema_version")
+    if (
+        isinstance(report_schema, bool)
+        or not isinstance(report_schema, int)
+        or report_schema not in {1, 2}
+    ):
+        raise ValidationError("candidate package report has an unsupported schema")
+    if report_schema == 1 and project_report is not None and project_report is not report:
+        raise ValidationError("single-project report cannot use a separate project decision")
+    if project_report is None:
+        project_report = report
+    if not isinstance(project_report, dict):
+        raise ValidationError("candidate project report is malformed")
+    project_schema = project_report.get("schema_version")
+    if (
+        isinstance(project_schema, bool)
+        or not isinstance(project_schema, int)
+        or project_schema != 1
+    ):
+        raise ValidationError("candidate project report has an unsupported schema")
+    if (
+        _is_link_or_junction(candidate_vpx)
+        or not candidate_vpx.is_file()
+        or _is_link_or_junction(project_root)
+        or not project_root.is_dir()
+    ):
         raise ValidationError("candidate VPX is missing or is not a regular file")
+    project_root = project_root.resolve(strict=True)
+    candidate_vpx = candidate_vpx.resolve(strict=True)
+    try:
+        candidate_vpx.relative_to(project_root)
+    except ValueError as error:
+        raise ValidationError("candidate VPX is outside the configured project") from error
+
+    project_builds = project_report.get("builds")
+    if not isinstance(project_builds, dict):
+        raise ValidationError("candidate package is missing build receipt evidence")
+    expected_candidate = project_builds.get("candidate")
+    if not isinstance(expected_candidate, dict):
+        raise ValidationError("candidate package is missing candidate build evidence")
+    expected_sha = expected_candidate.get("output_sha256")
+    if not SHA256_RE.fullmatch(str(expected_sha)) or file_digest(candidate_vpx) != expected_sha:
+        raise ValidationError("candidate VPX differs from the selected build receipt")
+
+    project_context = project_report.get("context")
+    project_policy = project_report.get("policy")
+    workspace = report.get("workspace")
+    if (
+        not isinstance(project_context, dict)
+        or project_context.get("id") not in {"deployment", "release"}
+        or project_context.get("candidate_authorized") is not True
+        or project_context.get("package_profile_complete") is not True
+        or not isinstance(project_policy, dict)
+        or project_policy.get("outcome") != "review_ready"
+    ):
+        raise ValidationError("candidate package requires an authorized ready project report")
+    if report_schema == 2:
+        candidate_decision = (
+            workspace.get("candidate_project")
+            if isinstance(workspace, dict)
+            else None
+        )
+        project_identity = expected_candidate.get("project_path")
+        project_profile = project_report.get("profile")
+        if (
+            not isinstance(workspace, dict)
+            or not isinstance(workspace.get("policy"), dict)
+            or workspace["policy"].get("outcome") != "review_ready"
+            or not isinstance(candidate_decision, dict)
+            or candidate_decision.get("project_path") != project_identity
+            or candidate_decision.get("revision") != expected_candidate.get("revision")
+            or candidate_decision.get("workspace_authorized") is not True
+            or candidate_decision.get("project_authorized") is not True
+            or candidate_decision.get("candidate_authorized") is not True
+            or candidate_decision.get("output_sha256") != expected_sha
+            or candidate_decision.get("manifest_sha256")
+            != expected_candidate.get("manifest_sha256")
+            or candidate_decision.get("target") != project_report.get("target")
+            or candidate_decision.get("profile") != project_profile
+            or candidate_decision.get("context_id") != project_context.get("id")
+            or candidate_decision.get("context") != project_context
+            or candidate_decision.get("policy") != project_policy
+        ):
+            raise ValidationError("workspace decision does not authorize this project package")
+    else:
+        single_policy = report.get("policy")
+        single_context = report.get("context")
+        if (
+            not isinstance(single_policy, dict)
+            or single_policy.get("outcome") != "review_ready"
+            or not isinstance(single_context, dict)
+            or single_context.get("candidate_authorized") is not True
+        ):
+            raise ValidationError("single-project report does not authorize a candidate package")
+
+    report_event = report.get("event")
+    if (
+        not isinstance(report_event, dict)
+        or report_event.get("head_sha") != expected_candidate.get("revision")
+    ):
+        raise ValidationError("candidate package report differs from the verified head revision")
+
+    if _is_link_or_junction(playtest_path) or not playtest_path.is_file():
+        raise ValidationError("project PLAYTEST.md is missing or is a link")
+    try:
+        relative_playtest = playtest_path.resolve(strict=True).relative_to(project_root)
+    except (OSError, ValueError) as error:
+        raise ValidationError("project PLAYTEST.md is outside the configured project") from error
+    current = project_root
+    for part in relative_playtest.parts:
+        current = current / part
+        if _is_link_or_junction(current):
+            raise ValidationError("project PLAYTEST.md traverses a link")
+    if playtest_path.stat().st_size > 1024 * 1024:
+        raise ValidationError("project PLAYTEST.md exceeds its size limit")
+    try:
+        playtest = playtest_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        raise ValidationError(f"project PLAYTEST.md is unreadable: {error}") from error
+
+    head_sha = expected_candidate.get("revision")
+    if not SHA1_RE.fullmatch(str(head_sha)):
+        raise ValidationError("candidate build receipt revision is malformed")
+    if (
+        not isinstance(run_url, str)
+        or not re.fullmatch(r"https://[^/\s]+/.+/actions/runs/[0-9]+", run_url)
+        or artifact_name != f"vpx-table-candidate-{head_sha}"
+    ):
+        raise ValidationError("tester handoff run or artifact identity is malformed")
+    if (
+        not isinstance(project_builds.get("base"), dict)
+        or not isinstance(project_builds.get("candidate"), dict)
+    ):
+        raise ValidationError("candidate package is missing build receipt evidence")
+
     output_directory.mkdir(parents=True, exist_ok=False)
     shutil.copyfile(candidate_vpx, output_directory / "candidate.vpx")
     _write_json(output_directory / "review.json", report)
@@ -1626,6 +1765,11 @@ def create_candidate_package(
     _write_json(output_directory / "compatibility.json", {
         "schema_version": 1,
         "counts": project_report["compatibility"],
+    })
+    _write_json(output_directory / "build-receipts.json", {
+        "schema_version": 1,
+        "base": project_builds["base"],
+        "candidate": project_builds["candidate"],
     })
     _write_json(output_directory / "deployment.json", {
         "schema_version": 1,
@@ -1637,6 +1781,18 @@ def create_candidate_package(
             report["workspace"]["policy"]
             if isinstance(report.get("workspace"), dict)
             else report.get("policy")
+        ),
+        "candidate_project_decision": (
+            report["workspace"]["candidate_project"]
+            if isinstance(report.get("workspace"), dict)
+            else {
+                "project_path": expected_candidate["project_path"],
+                "revision": expected_candidate["revision"],
+                "output_sha256": expected_candidate["output_sha256"],
+                "manifest_sha256": expected_candidate["manifest_sha256"],
+                "context": project_context,
+                "policy": project_policy,
+            }
         ),
         "base": project_report["builds"]["base"],
         "candidate": project_report["builds"]["candidate"],
@@ -1655,16 +1811,47 @@ def create_candidate_package(
         "vpxtool_sha256": report["trust"]["vpxtool_sha256"],
         "catalog_sha256": report["trust"]["catalog_sha256"],
     })
-    (output_directory / "PLAYTEST.md").write_text(
-        "# Manual test plan\n\nStatic CI does not run table scripts or gameplay. "
-        "Test the exact candidate on an authorized desktop/cabinet and record "
-        "the player build, observations, failures, and candidate SHA-256 separately.\n",
+    (output_directory / "PLAYTEST.md").write_text(playtest, encoding="utf-8")
+    (output_directory / "TESTER-HANDOFF.md").write_text(
+        f"# Independent tester handoff\n\n"
+        f"- Review run: {run_url}\n"
+        f"- Artifact name: `{artifact_name}` (retained for 3 days)\n"
+        f"- Reviewed head: `{head_sha}`\n"
+        f"- Candidate VPX SHA-256: `{expected_sha}`\n"
+        "- This is static evidence only; it is not gameplay certification.\n\n"
+        "## Verify before opening the table\n\n"
+        "Run this PowerShell check after extracting the downloaded artifact:\n\n"
+        "```powershell\n"
+        "Get-Content .\\SHA256SUMS.txt | ForEach-Object {\n"
+        "  $hash, $name = $_ -split '  ', 2\n"
+        "  if ((Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash -ne $hash) {\n"
+        "    throw \"Checksum mismatch: $name\"\n"
+        "  }\n"
+        "}\n"
+        "```\n\n"
+        "## Recovery\n\n"
+        "If any checksum fails, do not open or play the candidate. Keep the run "
+        "URL and mismatch output, discard the extracted copy, and download the "
+        "artifact again from that same run. If the artifact expired, request a "
+        "new reviewed run for the exact source revision; do not rebuild or edit "
+        "the downloaded VPX to repair it. Record human results separately in "
+        "`PLAYTEST.md` and bind them to this candidate digest.\n",
         encoding="utf-8",
     )
     files = sorted(path for path in output_directory.iterdir() if path.is_file())
     sums = "".join(f"{file_digest(path)}  {path.name}\n" for path in files)
     (output_directory / "SHA256SUMS.txt").write_text(sums, encoding="ascii")
     return output_directory
+
+
+def action_run_url(repository: str, run_id: str, server_url: str) -> str:
+    if (
+        not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository)
+        or not re.fullmatch(r"[0-9]+", run_id)
+        or not re.fullmatch(r"https://[^/\s]+", server_url)
+    ):
+        raise ValidationError("GitHub Actions run identity is malformed")
+    return f"{server_url}/{repository}/actions/runs/{run_id}"
 
 
 def write_action_outputs(path: Path, values: dict[str, object]) -> None:
@@ -2309,6 +2496,14 @@ def command_review() -> None:
                 report,
                 markdown,
                 selected_project,
+                project_root=head_root,
+                playtest_path=head_root / "PLAYTEST.md",
+                run_url=action_run_url(
+                    os.environ.get("GITHUB_REPOSITORY", ""),
+                    os.environ.get("GITHUB_RUN_ID", ""),
+                    os.environ.get("GITHUB_SERVER_URL", "https://github.com"),
+                ),
+                artifact_name=f"vpx-table-candidate-{resolutions['head_sha']}",
             ))
         write_action_outputs(Path(os.environ["GITHUB_OUTPUT"]), {
             "outcome": report["workspace"]["policy"]["outcome"],
