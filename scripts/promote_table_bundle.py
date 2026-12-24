@@ -11,6 +11,7 @@ from pathlib import PurePosixPath
 import re
 import subprocess
 import sys
+from urllib.parse import urlsplit
 
 try:
     from scripts import vpxtool_provenance
@@ -130,6 +131,41 @@ def git_clean(checkout: Path) -> None:
         raise BundleError("unable to verify bundle checkout cleanliness")
     if status.stdout.strip():
         raise BundleError("bundle checkout is dirty")
+
+
+def remote_matches_repository(remote_url: str, repository: str) -> bool:
+    scp_url = re.fullmatch(r"git@github\.com:([^?#]+)", remote_url)
+    if scp_url:
+        path = scp_url.group(1)
+    else:
+        try:
+            parsed = urlsplit(remote_url)
+            port = parsed.port
+        except ValueError:
+            return False
+        scheme = parsed.scheme.casefold()
+        allowed_port = {"https": None, "ssh": 22}.get(scheme)
+        if (
+            scheme not in {"https", "ssh"}
+            or parsed.hostname != "github.com"
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+            or port not in {None, allowed_port}
+            or (scheme == "https" and parsed.username is not None)
+            or (scheme == "ssh" and parsed.username not in {None, "git"})
+        ):
+            return False
+        path = parsed.path.removeprefix("/")
+    if path.endswith("/"):
+        return False
+    if path.endswith(".git"):
+        path = path[:-4]
+    return (
+        path.count("/") == 1
+        and all(path.split("/"))
+        and path.casefold() == repository.casefold()
+    )
 
 
 def git_file_matches(checkout: Path, relative: str) -> bool:
@@ -293,7 +329,9 @@ def load_bundle(path: Path = BUNDLE_PATH) -> dict:
     return validate_bundle(bundle)
 
 
-def verify_bundle(checkout: Path, bundle: dict) -> dict:
+def verify_bundle(
+    checkout: Path, bundle: dict, *, require_merged_workflow: bool = False
+) -> dict:
     checkout = checkout.resolve(strict=True)
     engine = bundle["engine"]
     git_clean(checkout)
@@ -305,6 +343,10 @@ def verify_bundle(checkout: Path, bundle: dict) -> dict:
         raise BundleError("engine revision is not an ancestor of the workflow bundle")
     if not git_is_ancestor(checkout, engine_revision, "origin/main"):
         raise BundleError("engine revision is not merged into origin/main")
+    if require_merged_workflow and not git_is_ancestor(
+        checkout, head, "origin/main"
+    ):
+        raise BundleError("workflow bundle revision is not merged into origin/main")
     engine_lock = git_bytes(checkout, engine_revision, "Cargo.lock")
     actual_lock = hashlib.sha256(engine_lock.replace(b"\r\n", b"\n")).hexdigest()
     if actual_lock != engine["cargo_lock_sha256"]:
@@ -428,11 +470,21 @@ def prepare_consumer_pr(
     if repository is None:
         raise BundleError("consumer must be template or example")
     bundle_checkout = bundle_checkout.resolve(strict=True)
-    verify_bundle(bundle_checkout, bundle)
+    verify_bundle(bundle_checkout, bundle, require_merged_workflow=True)
     verify_embedded_binary(binary, bundle, bundle_checkout)
     checkout = checkout.resolve(strict=True)
     git_clean(checkout)
     head = git_head(checkout)
+    main = subprocess.run(
+        ["git", "-C", str(checkout), "rev-parse", "--verify", "refs/remotes/origin/main"],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        timeout=30,
+        check=False,
+    )
+    if main.returncode != 0 or git_head(checkout) != main.stdout.strip():
+        raise BundleError("consumer checkout is not at the current origin/main")
     remote = subprocess.run(
         ["git", "-C", str(checkout), "remote", "get-url", "origin"],
         capture_output=True,
@@ -441,7 +493,9 @@ def prepare_consumer_pr(
         timeout=30,
         check=False,
     )
-    if remote.returncode != 0 or repository.casefold() not in remote.stdout.casefold():
+    if remote.returncode != 0 or not remote_matches_repository(
+        remote.stdout.strip(), repository
+    ):
         raise BundleError(f"consumer checkout origin is not {repository}")
     relative = "scripts/trusted-pipeline.json"
     if not git_file_matches(checkout, relative):
@@ -574,7 +628,11 @@ def main() -> int:
             )
             print(json.dumps(plan, indent=2))
             return 0
-        receipt = verify_bundle(Path(args.checkout), bundle)
+        receipt = verify_bundle(
+            Path(args.checkout),
+            bundle,
+            require_merged_workflow=args.command == "promote",
+        )
         if args.binary:
             receipt["vpxtool_binary"] = verify_embedded_binary(
                 Path(args.binary), bundle, Path(args.checkout).resolve(strict=True)

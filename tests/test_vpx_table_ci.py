@@ -1088,6 +1088,49 @@ class TableCiTests(unittest.TestCase):
             candidate.write_bytes(lab_bytes)
             playtest = root_dir / "PLAYTEST.md"
             playtest.write_text("# Generated Lab checklist\n", encoding="utf-8")
+            for schema_version in (None, True, 3):
+                unsupported = copy.deepcopy(report)
+                if schema_version is None:
+                    unsupported.pop("schema_version")
+                else:
+                    unsupported["schema_version"] = schema_version
+                output_dir = root_dir / f"unsupported-schema-{schema_version}"
+                with self.subTest(schema_version=schema_version):
+                    with self.assertRaisesRegex(
+                        table_ci.ValidationError, "unsupported schema"
+                    ):
+                        table_ci.create_candidate_package(
+                            output_dir,
+                            candidate,
+                            unsupported,
+                            table_ci.render_summary(report),
+                            selected,
+                            project_root=root_dir,
+                            playtest_path=playtest,
+                            run_url="https://github.com/table-owner/table/actions/runs/123",
+                            artifact_name=f"vpx-table-candidate-{SHA_B}",
+                        )
+                    self.assertFalse(output_dir.exists())
+
+            unsupported_project = copy.deepcopy(selected)
+            unsupported_project["schema_version"] = 3
+            output_dir = root_dir / "unsupported-project-schema"
+            with self.assertRaisesRegex(
+                table_ci.ValidationError, "project report has an unsupported schema"
+            ):
+                table_ci.create_candidate_package(
+                    output_dir,
+                    candidate,
+                    report,
+                    table_ci.render_summary(report),
+                    unsupported_project,
+                    project_root=root_dir,
+                    playtest_path=playtest,
+                    run_url="https://github.com/table-owner/table/actions/runs/123",
+                    artifact_name=f"vpx-table-candidate-{SHA_B}",
+                )
+            self.assertFalse(output_dir.exists())
+
             for field, value in (
                 ("manifest_sha256", HASH_C),
                 ("context_id", "source"),

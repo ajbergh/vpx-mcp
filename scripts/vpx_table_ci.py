@@ -1619,7 +1619,28 @@ def create_candidate_package(
     run_url: str,
     artifact_name: str,
 ) -> Path:
-    project_report = project_report or report
+    if not isinstance(report, dict):
+        raise ValidationError("candidate package report is malformed")
+    report_schema = report.get("schema_version")
+    if (
+        isinstance(report_schema, bool)
+        or not isinstance(report_schema, int)
+        or report_schema not in {1, 2}
+    ):
+        raise ValidationError("candidate package report has an unsupported schema")
+    if report_schema == 1 and project_report is not None and project_report is not report:
+        raise ValidationError("single-project report cannot use a separate project decision")
+    if project_report is None:
+        project_report = report
+    if not isinstance(project_report, dict):
+        raise ValidationError("candidate project report is malformed")
+    project_schema = project_report.get("schema_version")
+    if (
+        isinstance(project_schema, bool)
+        or not isinstance(project_schema, int)
+        or project_schema != 1
+    ):
+        raise ValidationError("candidate project report has an unsupported schema")
     if (
         _is_link_or_junction(candidate_vpx)
         or not candidate_vpx.is_file()
@@ -1656,7 +1677,7 @@ def create_candidate_package(
         or project_policy.get("outcome") != "review_ready"
     ):
         raise ValidationError("candidate package requires an authorized ready project report")
-    if report.get("schema_version") == 2:
+    if report_schema == 2:
         candidate_decision = (
             workspace.get("candidate_project")
             if isinstance(workspace, dict)

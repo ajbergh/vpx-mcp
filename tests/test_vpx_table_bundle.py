@@ -67,6 +67,10 @@ class TableBundleTests(unittest.TestCase):
         candidate["runtime_files"]["scripts/vpx-table-ci-pins.json"] = (
             bundle.normalized_source_sha256(ci_pin_path.read_bytes())
         )
+        for relative in bundle.REQUIRED_RUNTIME_FILES:
+            candidate["runtime_files"][relative] = bundle.normalized_source_sha256(
+                (checkout / relative).read_bytes()
+            )
         return checkout, candidate
 
     def synthetic_consumer(self, temp: str, repository: str) -> Path:
@@ -94,6 +98,12 @@ class TableBundleTests(unittest.TestCase):
         git(checkout, "remote", "add", "origin", f"https://github.com/{repository}.git")
         git(checkout, "add", ".")
         git(checkout, "commit", "-q", "-m", "consumer baseline")
+        git(
+            checkout,
+            "update-ref",
+            "refs/remotes/origin/main",
+            git(checkout, "rev-parse", "HEAD"),
+        )
         return checkout
 
     def prepare_consumer(
@@ -194,6 +204,12 @@ class TableBundleTests(unittest.TestCase):
         for consumer in ("template", "example"):
             with tempfile.TemporaryDirectory() as temp:
                 workflow_checkout, candidate = self.synthetic_checkout(temp)
+                git(
+                    workflow_checkout,
+                    "update-ref",
+                    "refs/remotes/origin/main",
+                    candidate["bundle_revision"],
+                )
                 binary = Path(temp) / "vpx-mcp.exe"
                 binary.write_bytes(b"synthetic engine binary")
                 checkout = self.synthetic_consumer(temp, bundle.CONSUMERS[consumer])
@@ -229,6 +245,12 @@ class TableBundleTests(unittest.TestCase):
                 self.assertTrue((checkout / "scripts" / "trusted-pipeline.json").is_file())
                 git(checkout, "add", "scripts/trusted-pipeline.json")
                 git(checkout, "commit", "-q", "-m", "pin candidate workflow")
+                git(
+                    checkout,
+                    "update-ref",
+                    "refs/remotes/origin/main",
+                    git(checkout, "rev-parse", "HEAD"),
+                )
                 self.assertFalse(
                     self.prepare_consumer(
                         checkout, consumer, candidate, workflow_checkout, binary
@@ -238,6 +260,12 @@ class TableBundleTests(unittest.TestCase):
     def test_consumer_plan_rejects_unknown_origin_and_stale_pins(self):
         with tempfile.TemporaryDirectory() as temp:
             workflow_checkout, candidate = self.synthetic_checkout(temp)
+            git(
+                workflow_checkout,
+                "update-ref",
+                "refs/remotes/origin/main",
+                candidate["bundle_revision"],
+            )
             binary = Path(temp) / "vpx-mcp.exe"
             binary.write_bytes(b"synthetic engine binary")
             checkout = self.synthetic_consumer(
@@ -250,6 +278,12 @@ class TableBundleTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             workflow_checkout, candidate = self.synthetic_checkout(temp)
+            git(
+                workflow_checkout,
+                "update-ref",
+                "refs/remotes/origin/main",
+                candidate["bundle_revision"],
+            )
             binary = Path(temp) / "vpx-mcp.exe"
             binary.write_bytes(b"synthetic engine binary")
             checkout = self.synthetic_consumer(
@@ -261,7 +295,36 @@ class TableBundleTests(unittest.TestCase):
             pin_path.write_text(json.dumps(pins, indent=2) + "\n", encoding="utf-8")
             git(checkout, "add", ".")
             git(checkout, "commit", "-q", "-m", "stale pin fixture")
+            git(
+                checkout,
+                "update-ref",
+                "refs/remotes/origin/main",
+                git(checkout, "rev-parse", "HEAD"),
+            )
             with self.assertRaisesRegex(bundle.BundleError, "rollback workflow"):
+                self.prepare_consumer(
+                    checkout, "template", candidate, workflow_checkout, binary
+                )
+
+        with tempfile.TemporaryDirectory() as temp:
+            workflow_checkout, candidate = self.synthetic_checkout(temp)
+            git(
+                workflow_checkout,
+                "update-ref",
+                "refs/remotes/origin/main",
+                candidate["bundle_revision"],
+            )
+            binary = Path(temp) / "vpx-mcp.exe"
+            binary.write_bytes(b"synthetic engine binary")
+            checkout = self.synthetic_consumer(
+                temp, bundle.CONSUMERS["template"]
+            )
+            (checkout / "local-change.txt").write_text("not main", encoding="utf-8")
+            git(checkout, "add", "local-change.txt")
+            git(checkout, "commit", "-q", "-m", "diverged consumer checkout")
+            with self.assertRaisesRegex(
+                bundle.BundleError, "not at the current origin/main"
+            ):
                 self.prepare_consumer(
                     checkout, "template", candidate, workflow_checkout, binary
                 )
@@ -276,6 +339,24 @@ class TableBundleTests(unittest.TestCase):
             )
             pin_path = checkout / "scripts" / "trusted-pipeline.json"
             before = pin_path.read_bytes()
+            with self.assertRaisesRegex(
+                bundle.BundleError, "workflow bundle revision is not merged"
+            ):
+                self.prepare_consumer(
+                    checkout,
+                    "template",
+                    candidate,
+                    workflow_checkout,
+                    binary,
+                    write=True,
+                )
+            self.assertEqual(pin_path.read_bytes(), before)
+            git(
+                workflow_checkout,
+                "update-ref",
+                "refs/remotes/origin/main",
+                candidate["bundle_revision"],
+            )
             invalid = copy.deepcopy(candidate)
             invalid["runtime_files"]["scripts/vpx_table_ci.py"] = SHA256
             with self.assertRaisesRegex(bundle.BundleError, "runtime file digest"):
@@ -288,6 +369,32 @@ class TableBundleTests(unittest.TestCase):
                     write=True,
                 )
             self.assertEqual(pin_path.read_bytes(), before)
+
+    def test_consumer_origin_matching_is_exact(self):
+        for remote in (
+            "https://github.com/ajbergh/vpx-table-template.git",
+            "git@github.com:ajbergh/vpx-table-template.git",
+            "ssh://git@github.com/ajbergh/vpx-table-template.git",
+        ):
+            with self.subTest(remote=remote):
+                self.assertTrue(
+                    bundle.remote_matches_repository(
+                        remote, "ajbergh/vpx-table-template"
+                    )
+                )
+        for remote in (
+            "https://github.com.evil/ajbergh/vpx-table-template.git",
+            "https://github.com/other/vpx-table-template.git",
+            "https://github.com/ajbergh/vpx-table-template.git.evil",
+            "https://user:token@github.com/ajbergh/vpx-table-template.git",
+            "git@github.com:ajbergh/vpx-table-template.git.evil",
+        ):
+            with self.subTest(remote=remote):
+                self.assertFalse(
+                    bundle.remote_matches_repository(
+                        remote, "ajbergh/vpx-table-template"
+                    )
+                )
 
 
 if __name__ == "__main__":
