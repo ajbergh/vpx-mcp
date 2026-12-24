@@ -99,7 +99,9 @@
             "required": ["id", "status", "detail"],
             "properties": {
               "id": { "type": "string" },
-              "status": { "enum": ["observed", "missing"] },
+              "status": {
+                "enum": ["observed", "observed_empty", "missing", "unavailable"]
+              },
               "detail": { "type": "string" }
             }
           }
@@ -326,7 +328,124 @@
             "unassessed": { "type": "integer", "minimum": 0 }
           }
         },
-        "native_changes": { "type": "object" }
+        "native_changes": {
+          "type": "object",
+          "properties": {
+            "effective_scripts": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": { "$ref": "#/$defs/EffectiveScriptSummary" }
+            }
+          }
+        },
+        "deployment_package": { "$ref": "#/$defs/DeploymentPackage" }
+      }
+    },
+    "EffectiveScriptSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "selected_sha256",
+        "selected_bytes",
+        "origin",
+        "root_alias",
+        "search_step",
+        "embedded_sha256",
+        "search_policy_sha256",
+        "inventory_sha256",
+        "coverage_complete",
+        "root_evidence"
+      ],
+      "properties": {
+        "selected_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "selected_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "origin": { "enum": ["embedded", "table_name", "folder_name", null] },
+        "root_alias": { "type": ["string", "null"], "maxLength": 96 },
+        "search_step": { "type": ["string", "null"], "maxLength": 64 },
+        "embedded_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "search_policy_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "inventory_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "coverage_complete": { "type": "boolean" },
+        "root_evidence": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "$ref": "#/$defs/ScriptRootSummary" }
+        }
+      }
+    },
+    "ScriptRootSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "alias",
+        "status",
+        "inventory_sha256",
+        "script_count",
+        "total_bytes"
+      ],
+      "properties": {
+        "role": { "enum": ["application", "preferences"] },
+        "alias": { "type": ["string", "null"], "maxLength": 96 },
+        "status": {
+          "enum": [
+            "observed",
+            "observed_empty",
+            "unconfigured",
+            "missing",
+            "unavailable",
+            "limit_exceeded"
+          ]
+        },
+        "inventory_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "script_count": { "type": ["integer", "null"], "minimum": 0 },
+        "total_bytes": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "DeploymentPackage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "manifest_sha256",
+        "project_path",
+        "head_sha",
+        "profile",
+        "roots"
+      ],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "manifest_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "project_path": { "type": "string", "minLength": 1 },
+        "head_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "profile": { "$ref": "#/$defs/Profile" },
+        "roots": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["application", "preferences"],
+          "properties": {
+            "application": { "$ref": "#/$defs/DeploymentRoot" },
+            "preferences": { "$ref": "#/$defs/DeploymentRoot" }
+          }
+        }
+      }
+    },
+    "DeploymentRoot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "inventory_sha256",
+        "script_count",
+        "total_bytes"
+      ],
+      "properties": {
+        "status": { "enum": ["observed", "observed_empty"] },
+        "inventory_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "script_count": { "type": "integer", "minimum": 0 },
+        "total_bytes": { "type": "integer", "minimum": 0 }
       }
     },
     "Build": {

@@ -37,6 +37,9 @@ TARGET_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)+$")
 FIELD_RE = re.compile(r"^[A-Za-z0-9_. -]{1,128}$")
 SCOPE_RE = re.compile(r"^(?:setting|object|asset|dependency):[^\r\n\x00]{1,512}$|^script:effective$")
 EVIDENCE_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,127}$")
+MAX_DEPLOYMENT_PACKAGE_BYTES = 64 * 1024
+MAX_SCRIPT_ROOT_FILES = 2_048
+MAX_SCRIPT_ROOT_BYTES = 64 * 1024 * 1024
 
 
 class ValidationError(ValueError):
@@ -604,6 +607,264 @@ def _normalize_project_path(value: object, source: str = "project path") -> str:
     return value
 
 
+def _is_link_or_junction(path: Path) -> bool:
+    return path.is_symlink() or (
+        hasattr(path, "is_junction") and path.is_junction()
+    )
+
+
+def _script_root_inventory(root: Path) -> dict:
+    try:
+        resolved_root = root.resolve(strict=True)
+        if _is_link_or_junction(root) or not resolved_root.is_dir():
+            raise ValidationError("deployment search root is not a regular directory")
+        entries = 0
+        script_rows = []
+        total_bytes = 0
+        for current, directories, files in os.walk(
+            resolved_root, topdown=True, followlinks=False
+        ):
+            current_path = Path(current)
+            depth = len(current_path.relative_to(resolved_root).parts)
+            if depth > 16:
+                raise ValidationError("deployment search root exceeds the depth limit")
+            for name in directories + files:
+                entries += 1
+                path = current_path / name
+                if entries > 10_000 or _is_link_or_junction(path):
+                    raise ValidationError("deployment search root is linked or exceeds entry limits")
+                if name in directories and not path.is_dir():
+                    raise ValidationError("deployment search root contains an invalid directory")
+            for name in files:
+                path = current_path / name
+                if path.suffix.lower() != ".vbs":
+                    continue
+                if not path.is_file():
+                    raise ValidationError("deployment script entry is not a regular file")
+                size = path.stat().st_size
+                if size > 8 * 1024 * 1024 or len(script_rows) >= MAX_SCRIPT_ROOT_FILES:
+                    raise ValidationError("deployment script inventory exceeds file limits")
+                content = path.read_bytes()
+                if len(content) != size:
+                    raise ValidationError("deployment script changed while reading")
+                total_bytes += size
+                if total_bytes > MAX_SCRIPT_ROOT_BYTES:
+                    raise ValidationError("deployment script inventory exceeds byte limits")
+                relative = path.relative_to(resolved_root).as_posix()
+                script_rows.append(
+                    (relative, size, hashlib.sha256(content).hexdigest())
+                )
+        script_rows.sort(key=lambda row: row[0])
+        encoded = bytearray()
+        for relative, size, digest in script_rows:
+            encoded.extend(relative.encode("utf-8"))
+            encoded.extend(b"\0")
+            encoded.extend(str(size).encode("ascii"))
+            encoded.extend(b"\0")
+            encoded.extend(digest.encode("ascii"))
+            encoded.extend(b"\n")
+        return {
+            "status": "observed" if script_rows else "observed_empty",
+            "inventory_sha256": hashlib.sha256(encoded).hexdigest(),
+            "script_count": len(script_rows),
+            "total_bytes": total_bytes,
+        }
+    except ValidationError:
+        raise
+    except (OSError, UnicodeError, ValueError) as error:
+        raise ValidationError(f"deployment search root is unavailable: {error}") from error
+
+
+def load_deployment_package(
+    project_root: Path,
+    package_path: str,
+    profile: dict,
+    project_path: str,
+    head_sha: str,
+) -> dict:
+    normalized = _normalize_project_path(package_path, "deployment package path")
+    if normalized == ".":
+        raise ValidationError("deployment package path must name a bounded subdirectory")
+    project = project_root.resolve(strict=True)
+    package = project
+    for part in PurePosixPath(normalized).parts:
+        package = package / part
+        if _is_link_or_junction(package):
+            raise ValidationError("deployment package path cannot traverse a link")
+    try:
+        package = package.resolve(strict=True)
+        package.relative_to(project)
+    except (OSError, ValueError) as error:
+        raise ValidationError("deployment package path is missing or escapes the project") from error
+    if not package.is_dir():
+        raise ValidationError("deployment package path must identify a directory")
+
+    manifest_path = package / "deployment-package.json"
+    if _is_link_or_junction(manifest_path) or not manifest_path.is_file():
+        raise ValidationError("deployment package manifest is missing or is a link")
+    if manifest_path.stat().st_size > MAX_DEPLOYMENT_PACKAGE_BYTES:
+        raise ValidationError("deployment package manifest exceeds its size limit")
+    manifest_sha256 = file_digest(manifest_path)
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise ValidationError(f"deployment package manifest is malformed: {error}") from error
+    if (
+        not isinstance(manifest, dict)
+        or set(manifest) != {
+            "schema_version",
+            "project_path",
+            "head_sha",
+            "profile",
+            "roots",
+        }
+        or manifest.get("schema_version") != 1
+        or manifest.get("project_path") != project_path
+        or manifest.get("head_sha") != head_sha
+        or manifest.get("profile") != profile
+    ):
+        raise ValidationError("deployment package revision, project, profile, or schema differs from the request")
+    if file_digest(manifest_path) != manifest_sha256:
+        raise ValidationError("deployment package manifest changed while being verified")
+    roots = manifest.get("roots")
+    if not isinstance(roots, dict) or set(roots) != {"application", "preferences"}:
+        raise ValidationError("deployment package must declare application and preferences roots")
+
+    verified_roots = {}
+    for role in ("application", "preferences"):
+        declaration = roots[role]
+        if (
+            not isinstance(declaration, dict)
+            or set(declaration) != {"path", "inventory_sha256"}
+            or declaration["path"] != role
+        ):
+            raise ValidationError(f"deployment {role} root declaration is malformed")
+        root = package / role
+        if _is_link_or_junction(root):
+            raise ValidationError(f"deployment {role} root cannot be a link")
+        try:
+            resolved_root = root.resolve(strict=True)
+            resolved_root.relative_to(package)
+        except (OSError, ValueError) as error:
+            raise ValidationError(f"deployment {role} root is missing or escapes the package") from error
+        if not resolved_root.is_dir():
+            raise ValidationError(f"deployment {role} root must be a directory")
+        inventory = _script_root_inventory(resolved_root)
+        if not SHA256_RE.fullmatch(str(declaration["inventory_sha256"])) or (
+            declaration["inventory_sha256"] != inventory["inventory_sha256"]
+        ):
+            raise ValidationError(f"deployment {role} inventory digest differs from its manifest")
+        verified_roots[role] = {
+            **inventory,
+            "path": resolved_root,
+        }
+    return {
+        "path": package,
+        "profile": profile,
+        "manifest_sha256": manifest_sha256,
+        "roots": verified_roots,
+    }
+
+
+def verify_deployment_package_unchanged(package: dict) -> None:
+    manifest_path = package["path"] / "deployment-package.json"
+    if (
+        _is_link_or_junction(manifest_path)
+        or not manifest_path.is_file()
+        or file_digest(manifest_path) != package["manifest_sha256"]
+    ):
+        raise ValidationError("deployment package manifest changed after verification")
+    for role, expected in package["roots"].items():
+        current = _script_root_inventory(expected["path"])
+        if any(
+            current[key] != expected[key]
+            for key in ("status", "inventory_sha256", "script_count", "total_bytes")
+        ):
+            raise ValidationError(f"deployment {role} root changed after verification")
+
+
+def verify_deployment_script_evidence(
+    raw: dict,
+    base_package: dict,
+    candidate_package: dict,
+    profile: dict,
+) -> None:
+    if raw.get("profile") != profile:
+        raise ValidationError("deployment report profile differs from the verified package")
+    verify_deployment_package_unchanged(base_package)
+    if candidate_package is not base_package:
+        verify_deployment_package_unchanged(candidate_package)
+    scripts = raw.get("effective_scripts")
+    if not isinstance(scripts, list) or len(scripts) != 2:
+        raise ValidationError("deployment report omitted base/head effective-script evidence")
+    for side, script, package in (
+        ("base", scripts[0], base_package),
+        ("candidate", scripts[1], candidate_package),
+    ):
+        if not isinstance(script, dict):
+            raise ValidationError(f"{side} effective-script evidence is malformed")
+        evidence = script.get("root_evidence")
+        if not isinstance(evidence, list) or len(evidence) != 2:
+            raise ValidationError(f"{side} script-root inventory evidence is incomplete")
+        by_role = {row.get("role"): row for row in evidence if isinstance(row, dict)}
+        if set(by_role) != {"application", "preferences"}:
+            raise ValidationError(f"{side} script-root roles differ from the package")
+        for role, expected in package["roots"].items():
+            actual = by_role[role]
+            if (
+                actual.get("alias") != role
+                or actual.get("status") != expected["status"]
+                or actual.get("inventory_sha256") != expected["inventory_sha256"]
+                or actual.get("script_count") != expected["script_count"]
+                or actual.get("total_bytes") != expected["total_bytes"]
+            ):
+                raise ValidationError(f"{side} {role} script inventory differs from the package")
+
+        origin = script.get("origin")
+        alias = script.get("root_alias")
+        step = script.get("search_step")
+        relative_file = script.get("relative_file")
+        selected_sha256 = script.get("selected_sha256")
+        selected_bytes = script.get("selected_bytes")
+        allowed_steps = {
+            "application": {
+                "application",
+                "application_user",
+                "application_scripts",
+                "application_tables",
+            },
+            "preferences": {
+                "preferences",
+                "preferences_user",
+                "preferences_scripts",
+            },
+        }
+        if (
+            origin not in {"tablename", "table_name"}
+            or alias not in allowed_steps
+            or step not in allowed_steps[alias]
+            or not isinstance(relative_file, str)
+            or "\\" in relative_file
+            or PurePosixPath(relative_file).is_absolute()
+            or any(part in {"", ".", ".."} for part in PurePosixPath(relative_file).parts)
+        ):
+            raise ValidationError(f"{side} selected script origin is outside the package roots")
+        selected_path = package["roots"][alias]["path"].joinpath(
+            *PurePosixPath(relative_file).parts
+        )
+        if _is_link_or_junction(selected_path) or not selected_path.is_file():
+            raise ValidationError(f"{side} selected script is missing or is a link")
+        if (
+            not SHA256_RE.fullmatch(str(selected_sha256))
+            or isinstance(selected_bytes, bool)
+            or not isinstance(selected_bytes, int)
+            or selected_bytes < 0
+            or selected_path.stat().st_size != selected_bytes
+            or file_digest(selected_path) != selected_sha256
+        ):
+            raise ValidationError(f"{side} selected script bytes differ from the package")
+
+
 def _safe_setting(change: object) -> dict:
     if not isinstance(change, dict):
         raise ValidationError("setting comparison entry is malformed")
@@ -740,7 +1001,7 @@ def sanitize_report(
         detail = evidence.get("detail")
         if not isinstance(evidence_id, str) or len(evidence_id) > 128:
             raise ValidationError("mandatory evidence identity is malformed")
-        if status not in {"observed", "missing"}:
+        if status not in {"observed", "observed_empty", "missing", "unavailable"}:
             raise ValidationError("mandatory evidence status is malformed")
         if not isinstance(detail, str) or len(detail) > 1024:
             raise ValidationError("mandatory evidence detail is malformed")
@@ -793,8 +1054,106 @@ def sanitize_report(
                 _sha(value, f"effective script {key}", SHA256_RE)
         if not isinstance(script.get("coverage_complete"), bool):
             raise ValidationError("effective-script coverage flag is malformed")
+        selected_bytes = script.get("selected_bytes")
+        if selected_bytes is not None:
+            _integer(selected_bytes, "effective script byte count")
+        if (script.get("selected_sha256") is None) != (selected_bytes is None):
+            raise ValidationError("effective-script digest and byte count are inconsistent")
+        origin = script.get("origin")
+        if origin is not None and (
+            not isinstance(origin, str)
+            or origin not in {"embedded", "tablename", "foldername", "table_name", "folder_name"}
+        ):
+            raise ValidationError("effective-script origin is unsupported")
+        root_alias = script.get("root_alias")
+        if root_alias is not None and (
+            not isinstance(root_alias, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", root_alias)
+        ):
+            raise ValidationError("effective-script root alias is unsupported")
+        safe_root_alias = root_alias
+        safe_origin = {
+            "tablename": "table_name",
+            "foldername": "folder_name",
+        }.get(origin, origin)
+        search_step = script.get("search_step")
+        if search_step is not None and (
+            not isinstance(search_step, str)
+            or search_step not in {
+            None,
+            "table_directory",
+            "table_user",
+            "table_scripts",
+            "folder_name",
+            "application",
+            "application_user",
+            "application_scripts",
+            "application_tables",
+            "preferences",
+            "preferences_user",
+            "preferences_scripts",
+            }
+        ):
+            raise ValidationError("effective-script search step is unsupported")
+        root_evidence = script.get("root_evidence")
+        if not isinstance(root_evidence, list) or len(root_evidence) != 2:
+            raise ValidationError("effective-script root evidence is malformed")
+        safe_roots = []
+        for root in root_evidence:
+            if not isinstance(root, dict):
+                raise ValidationError("effective-script root evidence entry is malformed")
+            role = root.get("role")
+            alias = root.get("alias")
+            status = root.get("status")
+            if (
+                not isinstance(role, str)
+                or role not in {"application", "preferences"}
+                or (
+                    alias is not None
+                    and (
+                not isinstance(alias, str)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", alias)
+                    )
+                )
+                or not isinstance(status, str)
+                or status
+                not in {
+                    "observed",
+                    "observed_empty",
+                    "unconfigured",
+                    "missing",
+                    "unavailable",
+                    "limit_exceeded",
+                }
+            ):
+                raise ValidationError("effective-script root identity or status is unsupported")
+            root_sha = root.get("inventory_sha256")
+            script_count = root.get("script_count")
+            total_bytes = root.get("total_bytes")
+            if status in {"observed", "observed_empty"}:
+                _sha(root_sha, "script-root inventory digest", SHA256_RE)
+                _integer(script_count, "script-root script count")
+                _integer(total_bytes, "script-root byte count")
+                if (status == "observed_empty") != (script_count == 0):
+                    raise ValidationError("script-root status conflicts with its script count")
+            elif root_sha is not None or script_count is not None or total_bytes is not None:
+                raise ValidationError("unobserved script root contains inventory values")
+            safe_roots.append({
+                "role": role,
+                "alias": alias,
+                "status": status,
+                "inventory_sha256": root_sha,
+                "script_count": script_count,
+                "total_bytes": total_bytes,
+            })
+        if {root["role"] for root in safe_roots} != {"application", "preferences"}:
+            raise ValidationError("effective-script root roles are duplicated or incomplete")
         safe_scripts.append({
             "selected_sha256": script.get("selected_sha256"),
+            "selected_bytes": selected_bytes,
+            "origin": safe_origin,
+            "root_alias": safe_root_alias,
+            "search_step": search_step,
             "embedded_sha256": script.get("embedded_sha256"),
             "search_policy_sha256": _sha(
                 script.get("search_policy_sha256"), "script search policy digest", SHA256_RE
@@ -803,6 +1162,7 @@ def sanitize_report(
                 script.get("inventory_sha256"), "script inventory digest", SHA256_RE
             ),
             "coverage_complete": script["coverage_complete"],
+            "root_evidence": safe_roots,
         })
 
     field_summary = []
@@ -839,6 +1199,52 @@ def sanitize_report(
         asset_changes += len(assets["rows"])
     if not isinstance(raw.get("evidence_truncated"), bool):
         raise ValidationError("evidence truncation flag is malformed")
+
+    mandatory_missing = any(item["status"] != "observed" for item in safe_mandatory)
+    expected_authorization = (
+        outcome == "review_ready"
+        and context["package_profile_complete"] is True
+        and context_id in {"deployment", "release"}
+    )
+    if context["candidate_authorized"] is not expected_authorization:
+        raise ValidationError("candidate authorization conflicts with policy and context evidence")
+    if context_id == "release" and context["candidate_authorized"]:
+        release_evidence = {item["id"]: item["status"] for item in safe_mandatory}
+        if any(
+            release_evidence.get(name) != "observed"
+            for name in ("release-metadata", "maintainer-approval")
+        ):
+            raise ValidationError(
+                "release authorization lacks complete approval evidence"
+            )
+    if outcome == "review_ready" and any(
+        not script["coverage_complete"] for script in safe_scripts
+    ):
+        raise ValidationError(
+            "review_ready conflicts with incomplete effective-script coverage"
+        )
+    if outcome == "review_ready" and {
+        item["id"]: item["status"] for item in safe_mandatory
+    }.get("comparison-evidence") != "observed":
+        raise ValidationError(
+            "review_ready conflicts with incomplete comparison evidence"
+        )
+    if outcome == "review_ready" and (
+        mandatory_missing or raw["evidence_truncated"] or scope_drift
+        or safe_counts["new"] != 0 or not context["package_profile_complete"]
+    ):
+        raise ValidationError("review_ready conflicts with incomplete, truncated, or changed evidence")
+    if outcome == "review_ready" and context_id in {"deployment", "release"}:
+        for script in safe_scripts:
+            if (
+                not script["coverage_complete"]
+                or script["origin"] != "table_name"
+                or script["root_alias"] not in {"application", "preferences"}
+                or any(root["status"] != "observed" for root in script["root_evidence"])
+            ):
+                raise ValidationError(
+                    "deployment readiness conflicts with effective-script root evidence"
+                )
 
     dependency_changes = dependencies.get("changes")
     if not isinstance(dependency_changes, list):
@@ -987,7 +1393,7 @@ def render_summary(report: dict) -> str:
             missing_evidence = [
                 html.escape(item["id"]).replace("|", "&#124;")
                 for item in project["context"]["mandatory_evidence"]
-                if item["status"] == "missing"
+                if item["status"] != "observed"
             ]
             missing_text = ", ".join(f"`{item}`" for item in missing_evidence) or "none"
             project_findings = project["compatibility"]
@@ -1057,6 +1463,33 @@ def render_summary(report: dict) -> str:
             f"- Candidate context: `{selected['context_id']}`; target `{selected['target']}`; "
             f"profile `{selected['profile']['id']}` / build "
             f"`{selected['profile']['player_build']}` / `{selected['profile']['platform']}`.",
+        ])
+        deployment_project = next(
+            (
+                project
+                for project in report["projects"]
+                if project["project_path"] == selected["project_path"]
+            ),
+            None,
+        )
+        deployment_package = (
+            deployment_project.get("deployment_package")
+            if deployment_project is not None
+            else None
+        )
+        if deployment_package is not None:
+            lines.extend([
+                f"- Deployment manifest SHA-256: `{deployment_package['manifest_sha256']}` "
+                f"bound to head `{deployment_package['head_sha']}`.",
+                "- Deployment roots: "
+                + "; ".join(
+                    f"`{role}` `{root['status']}` `{root['inventory_sha256']}` "
+                    f"({root['script_count']} scripts)"
+                    for role, root in deployment_package["roots"].items()
+                )
+                + ".",
+            ])
+        lines.extend([
             "",
             "Only sanitized metadata is shown; private paths, raw scripts, dependency names, "
             "and asset/object names are omitted. The JSON report is the machine-readable evidence.",
@@ -1675,6 +2108,32 @@ def command_review() -> None:
     if project_target(head_root) != target or project_target(base_root) != target:
         raise ValidationError("configured target differs from the project's verified manifest")
     scopes = _review_scope(os.environ.get("INPUT_EXPECTED_SCOPE", ""))
+    review_context = os.environ.get("INPUT_REVIEW_CONTEXT", "source")
+    if review_context not in {"source", "build", "deployment", "release"}:
+        raise ValidationError("review context must be source, build, deployment, or release")
+    package_path = os.environ.get("INPUT_DEPLOYMENT_PACKAGE_PATH", "").strip()
+    deployment_package = None
+    if review_context in {"deployment", "release"}:
+        if not package_path:
+            raise ValidationError("deployment and release reviews require a verified package")
+        if (
+            os.environ.get("INPUT_APPLICATION_ROOT_DECLARED", "").strip()
+            or os.environ.get("INPUT_PREFERENCES_ROOT_DECLARED", "").strip()
+        ):
+            raise ValidationError(
+                "deployment package roots cannot be combined with generic root aliases"
+            )
+        deployment_package = load_deployment_package(
+            head_root,
+            package_path,
+            profile,
+            configured_project_path,
+            resolutions["head_sha"],
+        )
+    elif package_path:
+        raise ValidationError(
+            "deployment package path is only valid for deployment or release"
+        )
     revisions = Revisions(
         event_name=resolutions["event_name"],
         base_sha=resolutions["base_sha"],
@@ -1721,16 +2180,31 @@ def command_review() -> None:
             ]
             for scope in scopes:
                 command.extend(["--scope", scope])
-            command.extend([
-                "--context",
-                os.environ.get("INPUT_REVIEW_CONTEXT", "source"),
-            ])
-            application_root = os.environ.get("INPUT_APPLICATION_ROOT_DECLARED", "").strip()
-            preferences_root = os.environ.get("INPUT_PREFERENCES_ROOT_DECLARED", "").strip()
-            if application_root:
-                command.extend(["--application-root", application_root])
-            if preferences_root:
-                command.extend(["--preferences-root", preferences_root])
+            project_context = (
+                review_context
+                if project_path == configured_project_path
+                else "source"
+            )
+            command.extend(["--context", project_context])
+            if deployment_package is not None and project_path == configured_project_path:
+                for side in ("base", "candidate"):
+                    command.extend([
+                        f"--{side}-application-root",
+                        str(deployment_package["roots"]["application"]["path"]),
+                        f"--{side}-preferences-root",
+                        str(deployment_package["roots"]["preferences"]["path"]),
+                    ])
+            else:
+                application_root = os.environ.get(
+                    "INPUT_APPLICATION_ROOT_DECLARED", ""
+                ).strip()
+                preferences_root = os.environ.get(
+                    "INPUT_PREFERENCES_ROOT_DECLARED", ""
+                ).strip()
+                if application_root:
+                    command.extend(["--application-root", application_root])
+                if preferences_root:
+                    command.extend(["--preferences-root", preferences_root])
             if os.environ.get("INPUT_RELEASE_MANIFEST_DECLARED", "false").lower() == "true":
                 command.extend(["--release-manifest", "declared"])
             if os.environ.get("INPUT_MAINTAINER_APPROVAL_DECLARED", "false").lower() == "true":
@@ -1761,6 +2235,10 @@ def command_review() -> None:
                 raise ValidationError(
                     f"P1 process exit code differs from its report for {project_path}"
                 )
+            if deployment_package is not None and project_path == configured_project_path:
+                verify_deployment_script_evidence(
+                    raw, deployment_package, deployment_package, profile
+                )
             raw_reports.append(raw)
 
         report = aggregate_project_reports(
@@ -1777,10 +2255,30 @@ def command_review() -> None:
         report["trust"]["workflow_sha"] = os.environ["REUSABLE_WORKFLOW_SHA"]
         for project in report["projects"]:
             project["trust"]["workflow_sha"] = os.environ["REUSABLE_WORKFLOW_SHA"]
-        markdown = render_summary(report)
         selected_project = select_candidate_project(
             report, configured_project_path, resolutions["head_sha"]
         )
+        if deployment_package is not None:
+            selected_project["deployment_package"] = {
+                "schema_version": 1,
+                "manifest_sha256": deployment_package["manifest_sha256"],
+                "project_path": configured_project_path,
+                "head_sha": resolutions["head_sha"],
+                "profile": profile,
+                "roots": {
+                    role: {
+                        key: root[key]
+                        for key in (
+                            "status",
+                            "inventory_sha256",
+                            "script_count",
+                            "total_bytes",
+                        )
+                    }
+                    for role, root in deployment_package["roots"].items()
+                },
+            }
+        markdown = render_summary(report)
         candidate_output = _candidate_output(
             head_root,
             selected_project["builds"]["candidate"]["output_sha256"],

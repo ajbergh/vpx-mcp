@@ -22,6 +22,11 @@ on:
         required: false
         default: ""
         type: string
+      deployment-package-path:
+        description: Relative path in the configured project to a verified deployment package manifest.
+        required: false
+        default: ""
+        type: string
       release-manifest-declared:
         description: Whether bounded release metadata and rights evidence are declared.
         required: false
@@ -223,6 +228,7 @@ jobs:
           INPUT_REVIEW_CONTEXT: ${{ inputs['review-context'] }}
           INPUT_APPLICATION_ROOT_DECLARED: ${{ inputs['application-root-declared'] }}
           INPUT_PREFERENCES_ROOT_DECLARED: ${{ inputs['preferences-root-declared'] }}
+          INPUT_DEPLOYMENT_PACKAGE_PATH: ${{ inputs['deployment-package-path'] }}
           INPUT_RELEASE_MANIFEST_DECLARED: ${{ inputs['release-manifest-declared'] }}
           INPUT_MAINTAINER_APPROVAL_DECLARED: ${{ inputs['maintainer-approval-declared'] }}
           INPUT_EXPECTED_SCOPE: ${{ inputs['expected-scope'] }}

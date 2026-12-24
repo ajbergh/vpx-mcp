@@ -19,6 +19,9 @@ use std::{
 const MAX_SCRIPT: u64 = 8 * 1024 * 1024;
 const MAX_GAMEDATA: u64 = 32 * 1024 * 1024;
 const MAX_ENTRIES: usize = 10_000;
+const MAX_ROOT_DEPTH: usize = 16;
+const MAX_ROOT_SCRIPTS: usize = 2_048;
+const MAX_ROOT_SCRIPT_BYTES: u64 = 64 * 1024 * 1024;
 const RULESET: &str = "vpx-script-locator-v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -87,6 +90,7 @@ pub struct ScriptLocation {
 enum ProbeStatus {
     Present,
     Missing,
+    ObservedEmpty,
     UnconfiguredRoot,
     MissingRoot,
     Inaccessible,
@@ -120,6 +124,7 @@ pub struct ScriptReport {
     pub inventory_sha256: String,
     pub embedded: Option<Identity>,
     pub candidates: Vec<Candidate>,
+    pub root_evidence: Vec<ScriptRootEvidence>,
     pub selected: Option<SelectedScript>,
     pub coverage_complete: bool,
     pub issues: Vec<String>,
@@ -130,6 +135,28 @@ pub struct ScriptReport {
     pub shared_folder_override: bool,
     pub comparison: Option<ScriptComparison>,
     pub runtime_tested: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RootStatus {
+    Observed,
+    ObservedEmpty,
+    Unconfigured,
+    Missing,
+    Unavailable,
+    LimitExceeded,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptRootEvidence {
+    pub role: String,
+    pub alias: Option<String>,
+    pub status: RootStatus,
+    pub inventory_sha256: Option<String>,
+    pub script_count: Option<usize>,
+    pub total_bytes: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -434,6 +461,13 @@ fn inspect_sources(
     let rules = Rules::for_profile(&profile);
 
     let steps = search_steps(parent, &profile, roots, rules);
+    let root_evidence = [
+        ("application", profile.application_root.as_deref()),
+        ("preferences", profile.preferences_root.as_deref()),
+    ]
+    .into_iter()
+    .map(|(role, alias)| root_snapshot(roots, role, alias))
+    .collect::<Vec<_>>();
     let policy: Vec<_> = steps
         .iter()
         .map(|step| (step.kind, step.alias, step.subdir, step.eligible))
@@ -466,7 +500,7 @@ fn inspect_sources(
                 issues.insert("case_collision");
             }
             match candidate.status {
-                ProbeStatus::Missing | ProbeStatus::Present => {}
+                ProbeStatus::Missing | ProbeStatus::ObservedEmpty | ProbeStatus::Present => {}
                 status => {
                     issues.insert(match status {
                         ProbeStatus::Ambiguous => "case_collision",
@@ -540,9 +574,18 @@ fn inspect_sources(
     // Only a folder override can affect other tables. Bind potential recipients
     // by name, so even a same-count replacement invalidates reviewed scope.
     let inventory_sha256 = if folder_override {
-        sha(&serde_json::to_vec(&(&embedded, &candidates, &siblings))?)
+        sha(&serde_json::to_vec(&(
+            &embedded,
+            &candidates,
+            &siblings,
+            &root_evidence,
+        ))?)
     } else {
-        sha(&serde_json::to_vec(&(&embedded, &candidates))?)
+        sha(&serde_json::to_vec(&(
+            &embedded,
+            &candidates,
+            &root_evidence,
+        ))?)
     };
     Ok(Resolution {
         report: ScriptReport {
@@ -555,6 +598,7 @@ fn inspect_sources(
             inventory_sha256,
             embedded,
             candidates,
+            root_evidence,
             selected,
             coverage_complete: issues.is_empty(),
             issues: issues.into_iter().map(str::to_owned).collect(),
@@ -568,6 +612,132 @@ fn inspect_sources(
         },
         selected_bytes,
     })
+}
+
+fn root_snapshot(roots: &ScriptRoots, role: &str, alias: Option<&str>) -> ScriptRootEvidence {
+    let mut evidence = ScriptRootEvidence {
+        role: role.into(),
+        alias: alias.map(str::to_owned),
+        status: RootStatus::Unconfigured,
+        inventory_sha256: None,
+        script_count: None,
+        total_bytes: None,
+    };
+    let Some(alias) = alias else {
+        return evidence;
+    };
+    let Some(root) = roots.0.get(alias) else {
+        return evidence;
+    };
+    match inventory_root_scripts(root) {
+        Ok((inventory_sha256, script_count, total_bytes)) => {
+            evidence.status = if script_count == 0 {
+                RootStatus::ObservedEmpty
+            } else {
+                RootStatus::Observed
+            };
+            evidence.inventory_sha256 = Some(inventory_sha256);
+            evidence.script_count = Some(script_count);
+            evidence.total_bytes = Some(total_bytes);
+        }
+        Err(status) => {
+            evidence.status = status;
+        }
+    }
+    evidence
+}
+
+fn inventory_root_scripts(root: &Path) -> std::result::Result<(String, usize, u64), RootStatus> {
+    let metadata = fs::symlink_metadata(root).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            RootStatus::Missing
+        } else {
+            RootStatus::Unavailable
+        }
+    })?;
+    if is_reparse(&metadata) || !metadata.is_dir() || check_path(root, true).is_err() {
+        return Err(RootStatus::Unavailable);
+    }
+    let mut rows = Vec::new();
+    let mut entries_seen = 0usize;
+    let mut total_bytes = 0u64;
+    collect_root_scripts(
+        root,
+        root,
+        0,
+        &mut entries_seen,
+        &mut total_bytes,
+        &mut rows,
+    )?;
+    rows.sort_unstable_by(|left: &(String, usize, String), right| left.0.cmp(&right.0));
+    let mut encoded = Vec::new();
+    for (relative, bytes, digest) in &rows {
+        encoded.extend_from_slice(relative.as_bytes());
+        encoded.push(0);
+        encoded.extend_from_slice(bytes.to_string().as_bytes());
+        encoded.push(0);
+        encoded.extend_from_slice(digest.as_bytes());
+        encoded.push(b'\n');
+    }
+    Ok((sha(&encoded), rows.len(), total_bytes))
+}
+
+fn collect_root_scripts(
+    root: &Path,
+    directory: &Path,
+    depth: usize,
+    entries_seen: &mut usize,
+    total_bytes: &mut u64,
+    rows: &mut Vec<(String, usize, String)>,
+) -> std::result::Result<(), RootStatus> {
+    if depth > MAX_ROOT_DEPTH || check_path(directory, true).is_err() {
+        return Err(if depth > MAX_ROOT_DEPTH {
+            RootStatus::LimitExceeded
+        } else {
+            RootStatus::Unavailable
+        });
+    }
+    let entries = fs::read_dir(directory).map_err(|_| RootStatus::Unavailable)?;
+    for entry in entries {
+        *entries_seen = entries_seen
+            .checked_add(1)
+            .ok_or(RootStatus::LimitExceeded)?;
+        if *entries_seen > MAX_ENTRIES {
+            return Err(RootStatus::LimitExceeded);
+        }
+        let entry = entry.map_err(|_| RootStatus::Unavailable)?;
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path).map_err(|_| RootStatus::Unavailable)?;
+        if is_reparse(&metadata) {
+            return Err(RootStatus::Unavailable);
+        }
+        if metadata.is_dir() {
+            collect_root_scripts(root, &path, depth + 1, entries_seen, total_bytes, rows)?;
+        } else if metadata.is_file()
+            && path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("vbs"))
+        {
+            if metadata.len() > MAX_SCRIPT || rows.len() >= MAX_ROOT_SCRIPTS {
+                return Err(RootStatus::LimitExceeded);
+            }
+            *total_bytes = total_bytes
+                .checked_add(metadata.len())
+                .ok_or(RootStatus::LimitExceeded)?;
+            if *total_bytes > MAX_ROOT_SCRIPT_BYTES {
+                return Err(RootStatus::LimitExceeded);
+            }
+            let bytes = read_regular(&path, MAX_SCRIPT).map_err(|_| RootStatus::Unavailable)?;
+            let relative = path
+                .strip_prefix(root)
+                .map_err(|_| RootStatus::Unavailable)?
+                .to_str()
+                .ok_or(RootStatus::Unavailable)?
+                .replace('\\', "/");
+            rows.push((relative, bytes.len(), sha(&bytes)));
+        }
+    }
+    Ok(())
 }
 
 fn search_steps<'a>(
@@ -730,6 +900,20 @@ fn load_candidate(
         }
     })?;
     let names = matching_names(&directory, requested, platform)?;
+    if names.is_empty() {
+        let mut entries = fs::read_dir(&directory).map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                ProbeStatus::Missing
+            } else {
+                ProbeStatus::Inaccessible
+            }
+        })?;
+        match entries.next() {
+            None => return Err(ProbeStatus::ObservedEmpty),
+            Some(Ok(_)) => {}
+            Some(Err(_)) => return Err(ProbeStatus::Inaccessible),
+        }
+    }
     let name = choose_name(names, requested, platform, row)?;
     row.matched_filename = name.clone().into_string().ok();
     let path = directory.join(name);
@@ -1048,6 +1232,41 @@ mod tests {
                 .any(|code| code == "inaccessible_candidate")
         );
         assert!(blocked.selected.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn empty_script_roots_are_distinct_from_unconfigured_roots() -> Result<()> {
+        let fixture = Fixture::new()?;
+        let observed_empty = fixture.resolve(7328, Platform::Windows)?;
+        let application = observed_empty
+            .candidates
+            .iter()
+            .find(|candidate| candidate.search_step == "application")
+            .context("application search step is missing")?;
+        assert_eq!(application.status, ProbeStatus::ObservedEmpty);
+        assert!(observed_empty.coverage_complete);
+
+        let unconfigured = resolve(
+            &fixture.table,
+            "Variants/Example.vpx",
+            Profile {
+                id: "fixture".into(),
+                player_build: 7328,
+                platform: Platform::Windows,
+                application_root: Some("app".into()),
+                preferences_root: Some("preferences".into()),
+            },
+            &ScriptRoots::default(),
+        )?
+        .report;
+        assert!(!unconfigured.coverage_complete);
+        assert!(
+            unconfigured
+                .issues
+                .iter()
+                .any(|issue| issue == "unconfigured_search_root")
+        );
         Ok(())
     }
 

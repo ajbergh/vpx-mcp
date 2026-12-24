@@ -32,6 +32,10 @@ on:
         required: false
         default: release/table-release.json
         type: string
+      deployment-package-path:
+        description: Relative path inside the project to the revision-bound effective-script package.
+        required: true
+        type: string
       default-branch:
         description: Protected default branch name used to verify merged commit ancestry.
         required: false
@@ -183,6 +187,7 @@ jobs:
           INPUT_PLAYER_BUILD: ${{ inputs['player-build'] }}
           INPUT_PLATFORM: ${{ inputs.platform }}
           INPUT_RELEASE_MANIFEST: ${{ inputs['release-manifest'] }}
+          INPUT_DEPLOYMENT_PACKAGE_PATH: ${{ inputs['deployment-package-path'] }}
           RELEASE_POLICY_VAR: ${{ vars.VPX_TABLE_RELEASE_POLICY || 'deny' }}
           RELEASE_APPROVAL_JSON: ${{ vars.VPX_TABLE_RELEASE_APPROVAL || '' }}
         run: python _trusted-workflow/scripts/vpx_table_release.py build-and-package

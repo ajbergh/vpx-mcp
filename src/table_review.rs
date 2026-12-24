@@ -5,6 +5,7 @@ use crate::{
     project::{self, ProjectArtifactReport, ProjectCheckReport, ProjectWorkspace},
     project_provenance::{self, BuildEvidence, StructuralVerification, ToolIdentity},
     references,
+    script_sources::RootStatus,
 };
 use anyhow::{Context, Result, bail};
 use rmcp::schemars::JsonSchema;
@@ -242,11 +243,16 @@ pub struct DependencyReview {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct EffectiveScriptIdentity {
     pub selected_sha256: Option<String>,
+    pub selected_bytes: Option<usize>,
     pub embedded_sha256: Option<String>,
     pub origin: Option<String>,
+    pub root_alias: Option<String>,
+    pub search_step: Option<String>,
+    pub relative_file: Option<String>,
     pub search_policy_sha256: String,
     pub inventory_sha256: String,
     pub coverage_complete: bool,
+    pub root_evidence: Vec<crate::script_sources::ScriptRootEvidence>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -299,6 +305,8 @@ pub struct CompareOptions<'a> {
     pub context: &'a str,
     pub application_root: Option<&'a str>,
     pub preferences_root: Option<&'a str>,
+    pub base_roots: &'a crate::script_sources::ScriptRoots,
+    pub candidate_roots: &'a crate::script_sources::ScriptRoots,
     pub release_metadata_declared: bool,
     pub maintainer_approval_declared: bool,
 }
@@ -377,12 +385,14 @@ pub fn compare_tables(
         &options.profile,
         options.application_root,
         options.preferences_root,
+        options.base_roots,
     )?;
     let candidate_analysis = compatibility_analysis(
         candidate,
         &options.profile,
         options.application_root,
         options.preferences_root,
+        options.candidate_roots,
     )?;
     let base_analysis_complete = base_analysis.complete;
     let candidate_analysis_complete = candidate_analysis.complete;
@@ -563,13 +573,47 @@ pub fn compare_tables(
         && candidate_identity.source_sha256.len() == 64
         && base_identity.manifest_sha256.len() == 64
         && candidate_identity.manifest_sha256.len() == 64;
-    let build_complete = base_identity.receipt_sha256.len() == 64
-        && candidate_identity.receipt_sha256.len() == 64
-        && !mandatory_incomplete;
-    let deployment_complete = base_profile.scripts.coverage_complete
+    let build_receipts_complete =
+        base_identity.receipt_sha256.len() == 64 && candidate_identity.receipt_sha256.len() == 64;
+    let build_complete = build_receipts_complete && !mandatory_incomplete;
+    let roots_observed = |analysis: &compatibility::Analysis| {
+        ["application", "preferences"].into_iter().all(|role| {
+            analysis.scripts.root_evidence.iter().any(|root| {
+                root.role == role
+                    && root.status == RootStatus::Observed
+                    && root.script_count.is_some_and(|count| count > 0)
+            })
+        })
+    };
+    let selected_from_package_root = |analysis: &compatibility::Analysis| {
+        analysis
+            .scripts
+            .selected
+            .as_ref()
+            .and_then(|selected| selected.location.as_ref())
+            .is_some_and(|location| {
+                location.root_alias.is_some()
+                    && matches!(
+                        location.search_step.as_str(),
+                        "application"
+                            | "application_user"
+                            | "application_scripts"
+                            | "application_tables"
+                            | "preferences"
+                            | "preferences_user"
+                            | "preferences_scripts"
+                    )
+            })
+    };
+    let effective_script_complete = base_profile.scripts.coverage_complete
         && candidate_profile.scripts.coverage_complete
-        && options.application_root.is_some()
-        && options.preferences_root.is_some()
+        && roots_observed(&base_profile)
+        && roots_observed(&candidate_profile)
+        && selected_from_package_root(&base_profile)
+        && selected_from_package_root(&candidate_profile);
+    let deployment_complete = source_complete
+        && build_receipts_complete
+        && effective_script_complete
         && !mandatory_incomplete;
     let release_complete = deployment_complete
         && options.release_metadata_declared
@@ -595,21 +639,43 @@ pub fn compare_tables(
         "source" => vec![
             evidence_status("source-tree", source_complete),
             evidence_status("manifest", source_complete),
+            evidence_status("comparison-evidence", !mandatory_incomplete),
         ],
         "build" => vec![
             evidence_status("source-tree", source_complete),
-            evidence_status("clean-build", build_complete),
-            evidence_status("build-receipt", build_complete),
+            evidence_status("clean-build", build_receipts_complete),
+            evidence_status("build-receipt", build_receipts_complete),
+            evidence_status("comparison-evidence", !mandatory_incomplete),
         ],
         "deployment" => vec![
             evidence_status("source-tree", source_complete),
-            evidence_status("clean-build", build_complete),
-            evidence_status("effective-script-search", deployment_complete),
-            evidence_status("application-root", options.application_root.is_some()),
-            evidence_status("preferences-root", options.preferences_root.is_some()),
+            evidence_status("clean-build", build_receipts_complete),
+            evidence_status("comparison-evidence", !mandatory_incomplete),
+            evidence_status("effective-script-search", effective_script_complete),
+            root_context_evidence(
+                "application-root-base",
+                &base_profile.scripts,
+                "application",
+            ),
+            root_context_evidence(
+                "preferences-root-base",
+                &base_profile.scripts,
+                "preferences",
+            ),
+            root_context_evidence(
+                "application-root-candidate",
+                &candidate_profile.scripts,
+                "application",
+            ),
+            root_context_evidence(
+                "preferences-root-candidate",
+                &candidate_profile.scripts,
+                "preferences",
+            ),
         ],
         "release" => vec![
             evidence_status("deployment", deployment_complete),
+            evidence_status("comparison-evidence", !mandatory_incomplete),
             evidence_status("release-metadata", options.release_metadata_declared),
             evidence_status("maintainer-approval", options.maintainer_approval_declared),
         ],
@@ -739,25 +805,55 @@ fn percent_change(before: &Value, after: &Value) -> (Option<f64>, bool) {
 }
 
 fn effective_script(analysis: &compatibility::Analysis) -> EffectiveScriptIdentity {
+    let selected = analysis.scripts.selected.as_ref();
+    let location = selected.and_then(|script| script.location.as_ref());
     EffectiveScriptIdentity {
-        selected_sha256: analysis
-            .scripts
-            .selected
-            .as_ref()
-            .map(|selected| selected.identity.sha256.clone()),
+        selected_sha256: selected.map(|script| script.identity.sha256.clone()),
+        selected_bytes: selected.map(|script| script.identity.bytes),
         embedded_sha256: analysis
             .scripts
             .embedded
             .as_ref()
             .map(|identity| identity.sha256.clone()),
-        origin: analysis
-            .scripts
-            .selected
-            .as_ref()
-            .map(|selected| format!("{:?}", selected.origin).to_ascii_lowercase()),
+        origin: selected.map(|script| format!("{:?}", script.origin).to_ascii_lowercase()),
+        root_alias: location.and_then(|location| location.root_alias.clone()),
+        search_step: location.map(|location| location.search_step.clone()),
+        relative_file: location.map(|location| location.relative_file.clone()),
         search_policy_sha256: analysis.scripts.search_policy_sha256.clone(),
         inventory_sha256: analysis.scripts.inventory_sha256.clone(),
         coverage_complete: analysis.scripts.coverage_complete,
+        root_evidence: analysis.scripts.root_evidence.clone(),
+    }
+}
+
+fn root_context_evidence(
+    id: &str,
+    scripts: &crate::script_sources::ScriptReport,
+    role: &str,
+) -> ContextEvidence {
+    let root = scripts.root_evidence.iter().find(|root| root.role == role);
+    let (status, detail) = match root.map(|root| &root.status) {
+        Some(RootStatus::Observed) => ("observed", "Bounded script inventory was inspected."),
+        Some(RootStatus::ObservedEmpty) => (
+            "observed_empty",
+            "The bounded search root was inspected and contains no scripts.",
+        ),
+        Some(RootStatus::Unconfigured) => ("missing", "No search-root alias was configured."),
+        Some(RootStatus::Missing) => ("missing", "The configured search root does not exist."),
+        Some(RootStatus::Unavailable) => (
+            "unavailable",
+            "The configured search root could not be inspected.",
+        ),
+        Some(RootStatus::LimitExceeded) => (
+            "unavailable",
+            "The configured search root exceeds inspection limits.",
+        ),
+        None => ("missing", "No search-root evidence was produced."),
+    };
+    ContextEvidence {
+        id: id.into(),
+        status: status.into(),
+        detail: detail.into(),
     }
 }
 
@@ -766,12 +862,13 @@ fn compatibility_analysis(
     profile: &TargetProfile,
     application_root: Option<&str>,
     preferences_root: Option<&str>,
+    roots: &crate::script_sources::ScriptRoots,
 ) -> Result<compatibility::Report> {
     let name = table
         .file_name()
         .and_then(|name| name.to_str())
         .context("Candidate table must have a Unicode filename")?;
-    compatibility::analyze(
+    compatibility::analyze_with_roots(
         table,
         compatibility::Request {
             schema_version: 1,
@@ -789,6 +886,7 @@ fn compatibility_analysis(
             offset: 0,
             limit: Some(40),
         },
+        roots,
     )
 }
 
@@ -1358,6 +1456,50 @@ async fn run_cli(args: Vec<std::ffi::OsString>) -> std::result::Result<u8, CliEr
                 .get("preferences-root")
                 .and_then(|values| values.first())
                 .map(String::as_str);
+            let base_application_path = values
+                .get("base-application-root")
+                .and_then(|values| values.first())
+                .map(PathBuf::from);
+            let base_preferences_path = values
+                .get("base-preferences-root")
+                .and_then(|values| values.first())
+                .map(PathBuf::from);
+            let candidate_application_path = values
+                .get("candidate-application-root")
+                .and_then(|values| values.first())
+                .map(PathBuf::from);
+            let candidate_preferences_path = values
+                .get("candidate-preferences-root")
+                .and_then(|values| values.first())
+                .map(PathBuf::from);
+            let bounded_roots = base_application_path.is_some()
+                || base_preferences_path.is_some()
+                || candidate_application_path.is_some()
+                || candidate_preferences_path.is_some();
+            if bounded_roots && (application_root.is_some() || preferences_root.is_some()) {
+                return Err(CliError::Invalid(
+                    "generic search-root aliases cannot be combined with bounded roots".into(),
+                ));
+            }
+            let application_root = if bounded_roots {
+                (base_application_path.is_some() || candidate_application_path.is_some())
+                    .then_some("application")
+            } else {
+                application_root
+            };
+            let preferences_root = if bounded_roots {
+                (base_preferences_path.is_some() || candidate_preferences_path.is_some())
+                    .then_some("preferences")
+            } else {
+                preferences_root
+            };
+            let base_roots =
+                compare_script_roots(bounded_roots, base_application_path, base_preferences_path)?;
+            let candidate_roots = compare_script_roots(
+                bounded_roots,
+                candidate_application_path,
+                candidate_preferences_path,
+            )?;
             let release_metadata_declared = values.contains_key("release-manifest");
             let maintainer_approval_declared = values.contains_key("release-approved");
             let _base_artifact = assemble_project(
@@ -1424,6 +1566,8 @@ async fn run_cli(args: Vec<std::ffi::OsString>) -> std::result::Result<u8, CliEr
                     context,
                     application_root,
                     preferences_root,
+                    base_roots: &base_roots,
+                    candidate_roots: &candidate_roots,
                     release_metadata_declared,
                     maintainer_approval_declared,
                 },
@@ -1500,6 +1644,10 @@ fn parse_args(
             "context",
             "application-root",
             "preferences-root",
+            "base-application-root",
+            "base-preferences-root",
+            "candidate-application-root",
+            "candidate-preferences-root",
             "release-manifest",
             "release-approved",
         ],
@@ -1509,6 +1657,27 @@ fn parse_args(
         return Err(CliError::Invalid(format!("unknown option --{key}")));
     }
     Ok((command, values))
+}
+
+fn compare_script_roots(
+    bounded: bool,
+    application: Option<PathBuf>,
+    preferences: Option<PathBuf>,
+) -> std::result::Result<crate::script_sources::ScriptRoots, CliError> {
+    if bounded {
+        let mut roots = BTreeMap::new();
+        if let Some(path) = application {
+            roots.insert("application".into(), path);
+        }
+        if let Some(path) = preferences {
+            roots.insert("preferences".into(), path);
+        }
+        crate::script_sources::ScriptRoots::from_map(roots)
+            .map_err(|error| CliError::Invalid(error.to_string()))
+    } else {
+        crate::script_sources::ScriptRoots::from_env()
+            .map_err(|error| CliError::Invalid(error.to_string()))
+    }
 }
 
 fn required<'a>(
@@ -1744,6 +1913,8 @@ mod tests {
                 context: "source",
                 application_root: None,
                 preferences_root: None,
+                base_roots: &crate::script_sources::ScriptRoots::default(),
+                candidate_roots: &crate::script_sources::ScriptRoots::default(),
                 release_metadata_declared: false,
                 maintainer_approval_declared: false,
             },
@@ -1778,6 +1949,8 @@ mod tests {
                 context: "source",
                 application_root: None,
                 preferences_root: None,
+                base_roots: &crate::script_sources::ScriptRoots::default(),
+                candidate_roots: &crate::script_sources::ScriptRoots::default(),
                 release_metadata_declared: false,
                 maintainer_approval_declared: false,
             },
@@ -1836,6 +2009,8 @@ mod tests {
                 context: "source",
                 application_root: None,
                 preferences_root: None,
+                base_roots: &crate::script_sources::ScriptRoots::default(),
+                candidate_roots: &crate::script_sources::ScriptRoots::default(),
                 release_metadata_declared: false,
                 maintainer_approval_declared: false,
             },

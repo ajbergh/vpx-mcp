@@ -1219,6 +1219,13 @@
           ],
           "pattern": "^[0-9a-f]{64}$"
         },
+        "selected_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
         "embedded_sha256": {
           "type": [
             "string",
@@ -1227,6 +1234,24 @@
           "pattern": "^[0-9a-f]{64}$"
         },
         "origin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "root_alias": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "search_step": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "relative_file": {
           "type": [
             "string",
             "null"
@@ -1242,12 +1267,57 @@
         },
         "coverage_complete": {
           "type": "boolean"
+        },
+        "root_evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "role": { "enum": ["application", "preferences"] },
+              "alias": { "type": ["string", "null"] },
+              "status": {
+                "enum": [
+                  "observed",
+                  "observed_empty",
+                  "unconfigured",
+                  "missing",
+                  "unavailable",
+                  "limit_exceeded"
+                ]
+              },
+              "inventory_sha256": {
+                "type": ["string", "null"],
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "script_count": { "type": ["integer", "null"], "minimum": 0 },
+              "total_bytes": { "type": ["integer", "null"], "minimum": 0 }
+            },
+            "required": [
+              "role",
+              "alias",
+              "status",
+              "inventory_sha256",
+              "script_count",
+              "total_bytes"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 2,
+          "maxItems": 2
         }
       },
       "required": [
+        "selected_sha256",
+        "selected_bytes",
+        "embedded_sha256",
+        "origin",
+        "root_alias",
+        "search_step",
+        "relative_file",
         "search_policy_sha256",
         "inventory_sha256",
-        "coverage_complete"
+        "coverage_complete",
+        "root_evidence"
       ],
       "additionalProperties": false
     },
