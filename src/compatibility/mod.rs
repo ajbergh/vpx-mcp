@@ -305,6 +305,11 @@ impl ContextData<'_> {
 }
 
 pub fn analyze(path: &Path, req: Request) -> Result<Report> {
+    let roots = ScriptRoots::from_env()?;
+    analyze_with_roots(path, req, &roots)
+}
+
+pub(crate) fn analyze_with_roots(path: &Path, req: Request, roots: &ScriptRoots) -> Result<Report> {
     let data = catalog()?;
     let mut seen = BTreeSet::new();
     ensure!(
@@ -327,7 +332,6 @@ pub fn analyze(path: &Path, req: Request) -> Result<Report> {
             "unknown domain or conflicting detector selection"
         );
     }
-    let roots = ScriptRoots::from_env()?;
     let ctx = ContextData {
         req: &req,
         catalog: &data,
@@ -356,7 +360,7 @@ pub fn analyze(path: &Path, req: Request) -> Result<Report> {
                 && names.insert(&profile.id),
             "invalid or repeated snapshot profile"
         );
-        let res = source.resolve(&req.path, profile.clone(), &roots)?;
+        let res = source.resolve(&req.path, profile.clone(), roots)?;
         let key = serde_json::to_vec(&(
             &res.report.selected,
             res.report.coverage_complete,
@@ -367,7 +371,7 @@ pub fn analyze(path: &Path, req: Request) -> Result<Report> {
     }
     for a in &profiles {
         let current = source
-            .resolve(&req.path, a.scripts.profile.clone(), &roots)?
+            .resolve(&req.path, a.scripts.profile.clone(), roots)?
             .report;
         ensure!(
             current.inventory_sha256 == a.scripts.inventory_sha256

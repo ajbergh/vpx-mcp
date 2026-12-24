@@ -223,6 +223,46 @@ def _is_link(path: Path) -> bool:
     return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
 
 
+def require_effective_script_coverage(
+    scripts: object, publish_requested: bool
+) -> None:
+    complete = isinstance(scripts, dict) and scripts.get("coverage_complete") is True
+    if publish_requested and not complete:
+        raise ReleaseError(
+            "publication requires complete effective-script coverage"
+        )
+
+
+def require_complete_release_compatibility(
+    report: object, publish_requested: bool
+) -> None:
+    complete = isinstance(report, dict) and report.get("complete") is True
+    profiles = report.get("profiles") if isinstance(report, dict) else None
+    if not isinstance(profiles, list) or not profiles:
+        complete = False
+    else:
+        for profile in profiles:
+            snapshot = profile.get("snapshot") if isinstance(profile, dict) else None
+            checks = snapshot.get("checks") if isinstance(snapshot, dict) else None
+            scripts = profile.get("scripts") if isinstance(profile, dict) else None
+            if (
+                not isinstance(checks, list)
+                or not checks
+                or any(
+                    not isinstance(check, dict)
+                    or check.get("status") != "complete"
+                    for check in checks
+                )
+                or not isinstance(scripts, dict)
+                or scripts.get("coverage_complete") is not True
+            ):
+                complete = False
+    if publish_requested and not complete:
+        raise ReleaseError(
+            "publication requires complete static compatibility evidence"
+        )
+
+
 def _require_exact_keys(obj: dict, required: set[str], optional: set[str], label: str) -> None:
     missing = required - set(obj)
     extra = set(obj) - (required | optional)
@@ -824,6 +864,16 @@ def command_build_and_package() -> None:
     project_root = table_ci.verify_checkout(checkout, ctx["commit_sha"], project_rel)
     if (project_root / "build").exists():
         raise ReleaseError("clean release build requires no pre-existing build directory")
+    package_path = os.environ.get("INPUT_DEPLOYMENT_PACKAGE_PATH", "").strip()
+    if not package_path:
+        raise ReleaseError("release requires a revision-bound deployment package")
+    deployment_package = table_ci.load_deployment_package(
+        project_root,
+        package_path,
+        profile,
+        project_rel,
+        ctx["commit_sha"],
+    )
 
     pins = table_ci.load_pins(Path(os.environ["TRUSTED_WORKFLOW_ROOT"]) / "scripts" / "vpx-table-ci-pins.json")
     tools = table_ci.configured_tools(pins)
@@ -887,12 +937,20 @@ def command_build_and_package() -> None:
         compat_req = json.dumps({
             "schema_version": 1,
             "path": candidate_vpx.name,
-            "profiles": [{**profile, "application_root": None, "preferences_root": None}],
+            "profiles": [{
+                **profile,
+                "application_root": "application",
+                "preferences_root": "preferences",
+            }],
             "detectors": [],
             "limit": 40,
         })
         compat_env = {k: v for k, v in os.environ.items() if not k.startswith("VPX")}
         compat_env["VPX_TABLES_ROOT"] = str(candidate_vpx.parent)
+        compat_env["VPX_SCRIPT_ROOTS"] = json.dumps({
+            "application": str(deployment_package["roots"]["application"]["path"]),
+            "preferences": str(deployment_package["roots"]["preferences"]["path"]),
+        })
         compat_res = subprocess.run(
             [str(tools.engine), "--analyze-compatibility"],
             input=compat_req.encode("utf-8"),
@@ -905,9 +963,62 @@ def command_build_and_package() -> None:
             raise ReleaseError(f"compatibility analysis failed: {compat_res.stderr.decode('utf-8', errors='replace')}")
         compat_raw = json.loads(compat_res.stdout)
         prof_analysis = compat_raw["profiles"][0]
+        require_complete_release_compatibility(
+            compat_raw, ctx["publish_requested"]
+        )
         checks = prof_analysis["snapshot"]["checks"]
         gaps = sum(1 for c in checks if c["status"] != "complete")
         scripts_info = prof_analysis["scripts"]
+        try:
+            table_ci.verify_deployment_package_unchanged(deployment_package)
+        except table_ci.ValidationError as error:
+            raise ReleaseError(
+                f"release deployment package changed during review: {error}"
+            ) from error
+        require_effective_script_coverage(
+            scripts_info, ctx["publish_requested"]
+        )
+        selected = scripts_info.get("selected")
+        selected_identity = selected.get("identity") if isinstance(selected, dict) else None
+        selected_location = (
+            selected.get("location")
+            if isinstance(selected, dict) and isinstance(selected.get("location"), dict)
+            else None
+        )
+        root_evidence = scripts_info.get("root_evidence")
+        if not isinstance(root_evidence, list) or len(root_evidence) != 2 or not all(
+            isinstance(root, dict) for root in root_evidence
+        ):
+            raise ReleaseError("release effective-script root evidence is incomplete")
+        if ctx["publish_requested"]:
+            if not isinstance(selected_identity, dict) or not isinstance(selected_location, dict):
+                raise ReleaseError(
+                    "publication requires a selected, package-bound effective script"
+                )
+            effective_script = {
+                "origin": selected.get("origin"),
+                "root_alias": selected_location.get("root_alias"),
+                "search_step": selected_location.get("search_step"),
+                "relative_file": selected_location.get("relative_file"),
+                "selected_sha256": selected_identity.get("sha256"),
+                "selected_bytes": selected_identity.get("bytes"),
+                "coverage_complete": scripts_info["coverage_complete"],
+                "root_evidence": root_evidence,
+            }
+            try:
+                table_ci.verify_deployment_script_evidence(
+                    {
+                        "profile": profile,
+                        "effective_scripts": [effective_script, effective_script],
+                    },
+                    deployment_package,
+                    deployment_package,
+                    profile,
+                )
+            except table_ci.ValidationError as error:
+                raise ReleaseError(
+                    f"publication requires package-bound effective-script evidence: {error}"
+                ) from error
 
         approval = evaluate_publication_approval(
             os.environ.get("RELEASE_POLICY_VAR", "deny"),
@@ -929,7 +1040,6 @@ def command_build_and_package() -> None:
             approval["equivalence_used"],
         )
 
-        selected = scripts_info.get("selected")
         release_manifest = {
             "schema_version": 1,
             "release_version": ctx["release_version"],
@@ -976,11 +1086,41 @@ def command_build_and_package() -> None:
             "effective_script": {
                 "profile": profile,
                 "embedded_sha256": scripts_info.get("embedded", {}).get("sha256") if scripts_info.get("embedded") else None,
-                "selected_sha256": selected["identity"]["sha256"] if selected else None,
+                "selected_sha256": selected_identity.get("sha256") if selected_identity else None,
+                "selected_bytes": selected_identity.get("bytes") if selected_identity else None,
                 "origin": selected["origin"] if selected else None,
+                "root_alias": selected_location.get("root_alias") if selected_location else None,
+                "search_step": selected_location.get("search_step") if selected_location else None,
                 "search_policy_sha256": scripts_info["search_policy_sha256"],
                 "inventory_sha256": scripts_info["inventory_sha256"],
                 "coverage_complete": scripts_info["coverage_complete"],
+                "deployment_manifest_sha256": deployment_package["manifest_sha256"],
+                "root_evidence": [
+                    {
+                        key: root[key]
+                        for key in (
+                            "role",
+                            "alias",
+                            "status",
+                            "inventory_sha256",
+                            "script_count",
+                            "total_bytes",
+                        )
+                    }
+                    for root in root_evidence
+                ],
+                "deployment_roots": {
+                    role: {
+                        key: root[key]
+                        for key in (
+                            "status",
+                            "inventory_sha256",
+                            "script_count",
+                            "total_bytes",
+                        )
+                    }
+                    for role, root in deployment_package["roots"].items()
+                },
             },
             "credits": metadata["credits"],
             "rights": metadata["rights"],

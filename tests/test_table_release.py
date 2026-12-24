@@ -280,6 +280,43 @@ class TableReleaseTests(unittest.TestCase):
         self.assertTrue(equiv["authorized"])
         self.assertTrue(equiv["equivalence_used"])
 
+    def test_release_publication_requires_complete_effective_script_evidence(self):
+        table_release.require_effective_script_coverage(
+            {"coverage_complete": False},
+            publish_requested=False,
+        )
+        with self.assertRaisesRegex(table_release.ReleaseError, "effective-script coverage"):
+            table_release.require_effective_script_coverage(
+                {"coverage_complete": False},
+                publish_requested=True,
+            )
+
+    def test_release_publication_requires_every_compatibility_check(self):
+        incomplete = {
+            "complete": False,
+            "profiles": [{
+                "snapshot": {"checks": [{"status": "incomplete"}]},
+                "scripts": {"coverage_complete": True},
+            }],
+        }
+        table_release.require_complete_release_compatibility(
+            incomplete, publish_requested=False
+        )
+        with self.assertRaisesRegex(table_release.ReleaseError, "static compatibility"):
+            table_release.require_complete_release_compatibility(
+                incomplete, publish_requested=True
+            )
+        complete = {
+            "complete": True,
+            "profiles": [{
+                "snapshot": {"checks": [{"status": "complete"}]},
+                "scripts": {"coverage_complete": True},
+            }],
+        }
+        table_release.require_complete_release_compatibility(
+            complete, publish_requested=True
+        )
+
     def test_dry_run_package_allowlist_checksums_and_extraction_verification(self):
         with tempfile.TemporaryDirectory() as temp:
             tmp = Path(temp)
@@ -329,10 +366,34 @@ class TableReleaseTests(unittest.TestCase):
                     "profile": {"id": "windows-7328", "player_build": 7328, "platform": "windows"},
                     "embedded_sha256": HASH_C,
                     "selected_sha256": HASH_C,
+                    "selected_bytes": 12,
                     "origin": "embedded",
+                    "root_alias": None,
+                    "search_step": None,
                     "search_policy_sha256": HASH_A,
                     "inventory_sha256": HASH_B,
                     "coverage_complete": True,
+                    "deployment_manifest_sha256": HASH_D,
+                    "root_evidence": [
+                        {
+                            "role": "application", "alias": "application", "status": "observed",
+                            "inventory_sha256": HASH_A, "script_count": 1, "total_bytes": 12,
+                        },
+                        {
+                            "role": "preferences", "alias": "preferences", "status": "observed",
+                            "inventory_sha256": HASH_B, "script_count": 1, "total_bytes": 12,
+                        },
+                    ],
+                    "deployment_roots": {
+                        "application": {
+                            "status": "observed", "inventory_sha256": HASH_A,
+                            "script_count": 1, "total_bytes": 12,
+                        },
+                        "preferences": {
+                            "status": "observed", "inventory_sha256": HASH_B,
+                            "script_count": 1, "total_bytes": 12,
+                        },
+                    },
                 },
                 "credits": loaded["credits"],
                 "rights": loaded["rights"],
