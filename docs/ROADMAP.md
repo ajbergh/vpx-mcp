@@ -66,6 +66,14 @@ Phase 1 regression tests reproduced both defects before production changes. `tes
 - Latest local checks: workflow/release helper tests (37), full Python discovery (57), Rust tests with `--locked` (255 passed, 8 ignored), locked release build, `cargo fmt --all -- --check`, `actionlint` on both changed workflows, Python compilation, schema JSON parsing, and the generated four-context CLI smoke all passed. No hosted caller run, real upload, human approval or gameplay test occurred; a JSON Schema semantic validator was unavailable in this environment.
 - The repository's [Build and smoke test](https://github.com/ajbergh/vpx-mcp/actions/runs/51537893980) passed on implementation commit `ba995963ba2f16fe6b8a14969410eb3971314c21`, including locked Rust checks, release build, companion pipeline rehearsals and the headless review/release smokes. This is repository CI evidence, not a promoted caller run or a real candidate upload; no human approval or gameplay result is claimed.
 
+### Phase 3 implementation evidence — local MCP branch; downstream promotion pending
+
+- The candidate v4 bundle pins workflow source `879e53b3b46943261065155a52dde620e1638c0b` separately from merged engine `474fa586d427daefc10017d04de59c21765e6e56`. Its normalized `Cargo.lock` digest is `6b918d401829de9d86efab4720e00bffe099a445eaecd645591e7f403ea30c94`; embedded VPXTool 0.40.6 source identity is `e2f628b7f3cc645802a0c0b5843966ed9ac654c42f6ed3e694e54f9f8a4fd448`. A clean detached worktree passed the bundle promotion verifier and release-binary provenance check. The manifest now pins hashes for the runtime review/release helpers and trusted pin files as well as workflows, rules and schemas. Rollback validation preserves v3's embedded backend and v2's external executable/archive digests.
+- Candidate packaging rechecks the verified head SHA, candidate output and manifest digests, selected project, workspace and project decisions, profile, context, and authorization before creating package files. It includes both build receipts, the project-provided `PLAYTEST.md`, checksum instructions, a run-linked tester handoff and recovery guidance. Generated negative tests confirm mismatched workspace identities and stale report revisions are denied before package output. These are generated fixtures, not a real upload.
+- The promotion helper now verifies the clean bundle checkout and embedded binary before it can prepare or write either consumer's pin update. Read-only plans for the current template and example pins were generated; automatic approval, merge and publication remain disabled. Do not promote either consumer until the MCP change is merged and the exact immutable workflow source SHA is reverified; retarget the bundle if the merge strategy changes or omits that source commit.
+- Local checks: 33 focused table-CI and bundle tests and all 60 Python tests passed. Generated source/build/deployment/release review smoke, release dry-run smoke, and template/example pipeline smoke passed. The companion smoke used temporary project copies pinned to the candidate source and an isolated `%LOCALAPPDATA%` cache; it did not change global settings or the consumer worktrees. `cargo fmt --all -- --check`, locked Rust check/tests/release build and `actionlint` passed. No smoke executed table scripts or uploaded an artifact.
+- No hosted promoted-caller run, candidate download, independent checksum verification, or human playtest has occurred. RC-10 remains open; no artifact link or human result is claimed.
+
 ## RC ledger
 
 **Delivered** means the specified engineering capability has implementation and test evidence. **Partial** means a remaining acceptance condition is listed. **Open** includes work without sufficient proof. No numerical readiness estimate substitutes for acceptance.
@@ -78,9 +86,9 @@ Phase 1 regression tests reproduced both defects before production changes. `tes
 | RC-04 | Delivered | Source, build, deployment and release contexts exist. Preserve their distinct evidence requirements. |
 | RC-05 | Partial | A generated, complete deployment package now reaches review_ready in the actual CLI smoke; demonstrate it on the Lab through the promoted hosted caller. |
 | RC-06 | Partial | Local generated denials cover missing/empty roots, stale or mismatched package evidence, advisory structural failures, fork and release gates. Demonstrate mandatory failures and advisory warnings separately in hosted consumer checks. |
-| RC-07 | Delivered | Versioned v3 engine, workflows, catalog, schema identities and rollback record are in place. |
-| RC-08 | Partial | The [promotion helper](../scripts/promote_table_bundle.py) verifies a checkout and emits a receipt. Prove repeatable downstream update PRs and rollback, including the external-to-embedded transition. |
-| RC-09 | Partial | Local candidate selection binds the configured Lab path, exact head, manifest, output digest, report and package; generated denials cover invalid identities. A hosted authorized package remains unproven and no upload is claimed. |
+| RC-07 | Partial | The v3 bundle remains current on consumers. A v4 successor is locally verified against merged engine `474fa586` and embedded VPXTool provenance; merge and immutable consumer promotion remain pending. |
+| RC-08 | Partial | The [promotion helper](../scripts/promote_table_bundle.py) verifies runtime files, tracked workflows/schemas, engine lock/catalog, clean checkout and embedded binary before read-only consumer pin plans. Hosted template bootstrap, populated-consumer verification and downstream PRs remain pending. |
+| RC-09 | Partial | Local selection and package creation bind the configured Lab path, exact head, manifest/output digests, workspace/project decisions and deployment context. Generated package handoff is tested; hosted authorization and upload remain unproven. |
 | RC-10 | Open | Independent download, file list, checksum and tester record. |
 | RC-11 | Open | Hosted release workflow dispatch against an approved merged Lab revision, publication disabled. |
 | RC-12 | Open | Versioned prerelease rehearsal, duplicate-tag refusal and demonstrated rollback. |
@@ -88,7 +96,7 @@ Phase 1 regression tests reproduced both defects before production changes. `tes
 | RC-14 | Partial | The engine has headless review. Deliver one local command matching hosted scope, profile and output. |
 | RC-15 | Open | Record a fresh GitHub Desktop contribution with an actual editor save and review. |
 | RC-16 | Partial | Sanitized Markdown and schema-v2 JSON now include per-project decisions, exact settings, per-profile and workspace totals, unknowns, truncation and lost coverage. Hosted caller evidence remains pending. |
-| RC-17 | Partial | Tester guidance exists. Validate it on a downloaded candidate and record recovery steps. |
+| RC-17 | Partial | The generated package includes run/artifact identity, checksum and recovery guidance. Validate it on an actual downloaded candidate and record recovery steps with an independent tester. |
 | RC-18 | Open | Evidence-linked project dashboard. Distinguish build, review, artifact, gameplay and release states. |
 | RC-19 | Open | Manual Lab playtest on a digest-bound candidate. Structural tests are insufficient. |
 | RC-20 | Open | Lab physics contribution. The earlier root friction change is a control only. |
