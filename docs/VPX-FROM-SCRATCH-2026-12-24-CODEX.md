@@ -45,8 +45,8 @@ Update rows as evidence arrives. A merged PR is verified through GitHub. Use pen
 | 03 · VPW starter and blank compiler | 01 | Active | [#47](https://github.com/ajbergh/vpx-mcp/pull/47) · design compiler `--design-compile` with schema v1, 1072/1080 bootstrap, ownership manifest and profile diagnostics. Real VPW package staging validated with synthetic fixtures only. |
 | 04 · Playable strip with nFozzy and Fleep | 03 | Active | [#49](https://github.com/ajbergh/vpx-mcp/pull/49) · typed strip devices, generated ball-lifecycle/scoring/input handlers, named collections and script audit. Structural assertions only: no player launched, VPW physics/sound host pending a licensed package. |
 | 05 · Runtime receipts | 02, 04 | Pending | — |
-| 06 · Evidence intake | 01 | Active | [#48](https://github.com/ajbergh/vpx-mcp/pull/48) · `--evidence-check` planar registration with swapped-landmark, wrong-scale and ambiguous-switch detection plus measurement requests. VPW table ranking and catalog index deferred to phase 09. |
-| 07 · Layout and clearance | 04, 06 | Pending | — |
+| 06 · Evidence intake | 01 | Accepted | [#48](https://github.com/ajbergh/vpx-mcp/pull/48) · `--evidence-check` planar registration with swapped-landmark, wrong-scale and ambiguous-switch detection plus measurement requests. VPW table ranking and catalog index deferred to phase 09. |
+| 07 · Layout and clearance | 04, 06 | Active | [#50](https://github.com/ajbergh/vpx-mcp/pull/50) · `--layout-check` clearance, elevation-aware crossings, reversed gates, shot graph and SVG overlay. No 2D-versus-VPX trace, nFozzy zone recomputation, ramps or wireforms yet. |
 | 08 · Controller adapter | 05, 06 | Pending | — |
 | 09 · VPW component reuse and Blender | 06, 07 | Pending | — |
 | 10 · Automated repair | 05, 07, 08 | Pending | — |

@@ -40,6 +40,7 @@ mod item_create;
 mod item_patch;
 mod item_remove;
 mod item_rename;
+mod layout_check;
 mod lighting_analysis;
 mod material_create;
 mod merge_analysis;
@@ -270,6 +271,13 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--design-compile" {
             let exit_code = design::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--layout-check" {
+            let exit_code = layout_check::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }
