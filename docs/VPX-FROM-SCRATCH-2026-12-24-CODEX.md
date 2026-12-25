@@ -19,6 +19,10 @@ one phase is blocked. Stop only when all evidence is complete or no authorized
 work can advance. Report merged PRs, observed results and precise blockers.
 ```
 
+## VPW build defaults
+
+Read the roadmap sections “Start with local VPW resources” and “Default physics and mechanical sound” before every phase. Prefer the local VPW Basic example and compatible same-manufacturer VPW components. Include nFozzy physics and Fleep mechanical effects from the supplied resources. Keep the full example as a feature reference and blank as an explicit control. Do not change source tables, publish private content or run donor scripts while indexing. When local packs are missing, continue with synthetic tests and other independent work. Keep real VPW acceptance pending.
+
 ## Execution contract
 
 1. **Recover state.** Read applicable AGENTS.md, both roadmaps, active workflows and project instructions. Fetch origin/main. Check local changes, existing branches, open and merged PRs, and the progress table below. Preserve unrelated work using a clean worktree. If these prompts only exist on a docs branch, read them there and branch implementation from current main. Do not merge the docs PR as part of this loop.
@@ -38,13 +42,13 @@ Update rows as evidence arrives. A merged PR is verified through GitHub. Use pen
 |---|---|---|---|
 | 01 · Capability baseline | Existing repository | Pending | — |
 | 02 · Known-good runtime control | Existing Lab | Pending | — |
-| 03 · Blank project compiler | 01 | Pending | — |
-| 04 · Playable strip | 03 | Pending | — |
+| 03 · VPW starter and blank compiler | 01 | Pending | — |
+| 04 · Playable strip with nFozzy and Fleep | 03 | Pending | — |
 | 05 · Runtime receipts | 02, 04 | Pending | — |
 | 06 · Evidence intake | 01 | Pending | — |
 | 07 · Layout and clearance | 04, 06 | Pending | — |
 | 08 · Controller adapter | 05, 06 | Pending | — |
-| 09 · Blender and parts | 06, 07 | Pending | — |
+| 09 · VPW component reuse and Blender | 06, 07 | Pending | — |
 | 10 · Automated repair | 05, 07, 08 | Pending | — |
 | 11 · Art and optimization | 09, 10 | Pending | — |
 | 12 · Blind pilot and release | 10, 11 | Pending | — |
@@ -62,7 +66,7 @@ Prerequisites — Existing repository
 Suggested branch — feat/scratch-01-baseline
 
 Objective
-Compare both locked VPin paths on root, Lab and generated 1080. Record item names, counts, dimensions, drag points, asset hashes, materials, collections, effective script and integrity. Reconcile README. Add missing-field and unsupported-version tests.
+Compare both locked VPin paths on root, Lab and generated 1080. Record item names, counts, dimensions, drag points, asset hashes, materials, collections, effective script and integrity. Reconcile README. Add missing-field and unsupported-version tests. Inventory local VPW resources with a read-only doctor command. Test absent, renamed and incompatible Basic variants using synthetic fixtures.
 
 Implementation
 Trace Cargo.lock, Cargo.toml, vendor/vpxtool, src/project.rs and the live MCP handshake. Build a differential test harness using native reads and the embedded tool. Compare semantic fields before and after assembly.
@@ -82,7 +86,7 @@ Prerequisites — Existing Lab
 Suggested branch — feat/scratch-02-runtime-control
 
 Objective
-Complete deployment-context candidate retrieval and manual checklist under RC-05/06/09/17/19. Try VPX Editor MCP against a copy, capture boot errors on a deliberately failing original fixture and verify no mutation. If Lab fails, preserve the failure as a regression.
+Complete deployment-context candidate retrieval and manual checklist under RC-05/06/09/17/19. Try VPX Editor MCP against a copy, capture boot errors on a deliberately failing original fixture and verify no mutation. If Lab fails, preserve the failure as a regression. Capture a separate VPW Basic boot and dependency baseline on an authorized copy. Keep Lab results independent.
 
 Implementation
 Read docs/RUNTIME_VALIDATION.md and the Engineering Lab PLAYTEST.md in ajbergh/vpx-example-table. Bind the deployment receipt to the downloaded Lab candidate. Use an approved disposable Windows environment and a separate editor copy.
@@ -93,7 +97,7 @@ Record the actual editor/player versions, boot outcome, launch and drain observa
 Run the commit, PR, CI and automatic merge loop. Continue to the next eligible phase.
 ```
 
-### 03 · Blank project compiler
+### 03 · VPW starter and blank compiler
 
 ```text
 Read docs/VPX-FROM-SCRATCH-2026-12-24-CODEX.md and its companion roadmap.
@@ -102,7 +106,7 @@ Prerequisites — 01
 Suggested branch — feat/scratch-03-compiler
 
 Objective
-Add schema, manifest ownership and validated empty 1072 bootstrap, then a tested 1080 constructor. Use fresh run directories. Compile, assemble and reopen twice with stable semantic output. No donor file, no overwrites. Reject unsupported format combinations.
+Add schema, manifest ownership and validated empty 1072 bootstrap, then a tested 1080 constructor. Use fresh run directories. Compile, assemble and reopen twice with stable semantic output. No donor file for blank builds. Never overwrite sources. Reject unsupported format combinations. Implement vpw-basic by default, vpw-modules on explicit selection and blank for controls. Apply the no-donor requirement only to blank builds. Verify offline staging, source immutability, changed hashes and missing-resource diagnostics.
 
 Implementation
 Extend src/table_create.rs and src/project.rs with a versioned machine model, stable IDs, deterministic ordering, ownership checks and a new output per attempt. Keep src/sequence_plan.rs and script patch limits intact.
@@ -113,7 +117,7 @@ Test repeated builds from a clean directory, a malformed design, unsupported fie
 Run the commit, PR, CI and automatic merge loop. Continue to the next eligible phase.
 ```
 
-### 04 · Playable strip
+### 04 · Playable strip with nFozzy and Fleep
 
 ```text
 Read docs/VPX-FROM-SCRATCH-2026-12-24-CODEX.md and its companion roadmap.
@@ -122,7 +126,7 @@ Prerequisites — 03
 Suggested branch — feat/scratch-04-playable-strip
 
 Objective
-Add table bounds, slope, glass, flipper geometry, power, rubber, plunger, gate, trigger, drain, ball release, one scoring target and standalone script. Generate named collections and events. Test 400 items and a 250 KiB synthetic script separately for throughput.
+Add table bounds, slope, glass, flipper geometry, power, rubber, plunger, gate, trigger, drain, ball release, one scoring target and standalone script. Generate named collections and events. Test 400 items and a 250 KiB synthetic script separately for throughput. Wire the supplied nFozzy physics and Fleep mechanical events into a second VPW build of the strip. Retain a standalone blank control. Reject duplicate handlers and stale demo references.
 
 Implementation
 Generate an original ROM-free layout using the compiler. Separate the ball lifecycle, scoring and input handlers. Trace each generated object back to its design ID.
@@ -142,7 +146,7 @@ Prerequisites — 02, 04
 Suggested branch — feat/scratch-05-runtime-receipts
 
 Objective
-Convert the Lab checklist into scenario data. Capture logs, timed inputs and screenshots in a disposable Windows worker. Reject stale hashes, crashes and missing observations. Prove a complete game cycle on the newly generated strip.
+Convert the Lab checklist into scenario data. Capture logs, timed inputs and screenshots in a disposable Windows worker. Reject stale hashes, crashes and missing observations. Prove a complete game cycle on the newly generated strip. Compare flipper center/tip trajectories, catches and rebounds. Verify positional sound dispatch, simultaneous balls and loop termination on the VPW candidate.
 
 Implementation
 Build a separate runner and a read-only receipt importer. Model input, observation, deadline and result explicitly. Bind player, includes, effective script, scenario and candidate hashes. Keep process launch out of the MCP server.
@@ -162,7 +166,7 @@ Prerequisites — 01
 Suggested branch — feat/scratch-06-intake
 
 Objective
-Manual OCR and BOM, photo registration, timestamps, confidence overlays and measurement requests. Use a known synthetic board photographed at angles. Detect a swapped landmark, wrong scale and a deliberately ambiguous switch.
+Manual OCR and BOM, photo registration, timestamps, confidence overlays and measurement requests. Use a known synthetic board photographed at angles. Detect a swapped landmark, wrong scale and a deliberately ambiguous switch. Index supplied VPW tables by manufacturer, platform, era, BOM aliases and geometry. Produce ranked reusable components with source hashes, permissions and rejected alternatives.
 
 Implementation
 Normalize Docling output, FFmpeg source timestamps and OpenCV transforms into evidence records. Support manual entry without those tools. Preserve original bytes, page/crop provenance and confidence.
@@ -182,7 +186,7 @@ Prerequisites — 04, 06
 Suggested branch — feat/scratch-07-geometry
 
 Objective
-Implement SVG and readback overlays, clearance and shot graph. Add walls, rubber, posts, slings, gates, targets, ramp profiles and wireforms. Catch narrow lanes, impossible underpasses and double collisions. Compare one offscreen 2D trace with VPX.
+Implement SVG and readback overlays, clearance and shot graph. Add walls, rubber, posts, slings, gates, targets, ramp profiles and wireforms. Catch narrow lanes, impossible underpasses and double collisions. Compare one offscreen 2D trace with VPX. Recompute nFozzy correction zones, rubber collections and sling endpoints after layout changes. Reject incorrect pivots and overlapping colliders.
 
 Implementation
 Generate collision and visual overlays independently from design and reopened output. Evaluate ball radius, uncertainty, height under ramps, moving envelopes and directed gates.
@@ -202,7 +206,7 @@ Prerequisites — 05, 06
 Suggested branch — feat/scratch-08-controller
 
 Objective
-Implement hardware schema, private PinMAME probe, standalone mock and first VPM template. Reproduce credit → start → eject → shooter → scoring switch → drain → next ball. Wrong polarity, missing ROM and disabled coil must produce distinct failures.
+Implement hardware schema, private PinMAME probe, standalone mock and first VPM template. Reproduce credit → start → eject → shooter → scoring switch → drain → next ball. Wrong polarity, missing ROM and disabled coil must produce distinct failures. Merge the target controller bindings with starter events exactly once. Test that donor ROM identity, rules and output callbacks cannot leak into the generated project.
 
 Implementation
 Model electrical polarity, logical switch state, emulator numbering, coils, lamps and ball inventory. Generate validated callbacks. Run an explicit mock in CI and a separate private probe against an authorized set.
@@ -213,7 +217,7 @@ Test a startup fault, missing include, inverted opto, jammed trough and duplicat
 Run the commit, PR, CI and automatic merge loop. Continue to the next eligible phase.
 ```
 
-### 09 · Blender and parts
+### 09 · VPW component reuse and Blender
 
 ```text
 Read docs/VPX-FROM-SCRATCH-2026-12-24-CODEX.md and its companion roadmap.
@@ -222,7 +226,7 @@ Prerequisites — 06, 07
 Suggested branch — feat/scratch-09-parts
 
 Objective
-Build catalog index, aliases, part placement, plastic extrusion, wire sweep and mesh validator. Test a post, flipper, ramp and custom sculpt proxy. Confirm that enabling visuals leaves the collision and hardware manifests unchanged.
+Build catalog index, aliases, part placement, plastic extrusion, wire sweep and mesh validator. Test a post, flipper, ramp and custom sculpt proxy. Confirm that enabling visuals leaves the collision and hardware manifests unchanged. Prefer matching same-manufacturer VPW parts before Blender generation. Resolve complete dependency sets. Test duplicate names, missing textures, incompatible dimensions, deduplication, credit tracking and original hash preservation.
 
 Implementation
 Implement typed background Blender jobs with a pinned catalog and asset receipts. Resolve aliases, pivots, units, handedness, material dependencies and attribution. Support interactive MCP previews independently.
@@ -242,7 +246,7 @@ Prerequisites — 05, 07, 08
 Suggested branch — feat/scratch-10-repair
 
 Objective
-Classify failures, edit only relevant typed fields, regenerate downstream stages, rerun affected scenarios and full final suite. Stop on repeated signatures, lack of improvement or budget exhaustion. Never change expected test outcomes to pass.
+Classify failures, edit only relevant typed fields, regenerate downstream stages, rerun affected scenarios and full final suite. Stop on repeated signatures, lack of improvement or budget exhaustion. Never change expected test outcomes to pass. Repair broken bindings locally. Keep locked donors immutable. A changed donor digest requires fresh selection and validation. Never disable physics or sound assertions to achieve a pass.
 
 Implementation
 Implement the coordinator with versioned stage inputs, replayable attempts, rollback and an explicit allowlist of editable fields. Start with a pinched lane, disconnected sensor and absent drain binding.
@@ -262,7 +266,7 @@ Prerequisites — 09, 10
 Suggested branch — feat/scratch-11-art
 
 Objective
-Add PhotoCraft recipes, permitted mechanical sound assets, materials, POV, optional lightmap export, texture budgets and performance measurements. Compare all lamps off/on, single lamp, GI and flasher states. Confirm final uninstrumented behavior again.
+Add PhotoCraft recipes, permitted mechanical sound assets, materials, POV, optional lightmap export, texture budgets and performance measurements. Compare all lamps off/on, single lamp, GI and flasher states. Confirm final uninstrumented behavior again. Verify Fleep coverage and routing with a listening checklist. Report reused versus generated assemblies, attribution and assets excluded from distribution.
 
 Implementation
 Create a derived visual build from an immutable unbaked master. Scope PhotoCraft jobs to private roots. Compare optional Lightmapper exports for geometry, script and asset drift. Use only authorized media.
@@ -282,7 +286,7 @@ Prerequisites — 10, 11
 Suggested branch — feat/scratch-12-pilot
 
 Objective
-Freeze compiler, adapters and tests. Run a second unseen supported input pack with no manual project edits. Publish sanitized metrics and documented limitations. Keep independent approval and rollback under the existing release process.
+Freeze compiler, adapters and tests. Run a second unseen supported input pack with no manual project edits. Publish sanitized metrics and documented limitations. Keep independent approval and rollback under the existing release process. Run a held-out VPW Basic build offline with pinned same-manufacturer resources and a separate blank control. Report physics, sound, reuse and unresolved evidence independently.
 
 Implementation
 Freeze tool versions, acceptance thresholds and required scenarios before opening the held-out pack. Run the coordinator from an empty output directory. Record first-pass and repaired outcomes separately.
