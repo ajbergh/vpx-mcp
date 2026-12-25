@@ -369,11 +369,22 @@ Real local package: the published VPW Example & Resource Table package
 two `reference` variants, format 1080, with both `nFozzy` and `Fleep` markers and
 `controller.vbs` reported as an unresolved dependency. A `vpw-basic` bootstrap
 stages a byte-identical private copy of the Basic table (digest
-`8e6019ea…`) and produces a new 20 KiB 1080 candidate with a valid MAC. A strip
-built on the real Basic donor is **refused**: the donor script already defines
-`Table1_Init`, `Table1_KeyDown` and `Table1_KeyUp`, so the duplicate-handler
-audit stops the compile. Hooking the generated strip into the donor's lifecycle
-instead of redefining it is the next phase-04/09 work.
+`8e6019ea…`) and produces a new 20 KiB 1080 candidate with a valid MAC.
+
+Donor lifecycle hook: when the staged donor owns `Table1_Init`,
+`Table1_KeyDown` or `Table1_KeyUp`, the strip emits `StripInit`,
+`StripKeyDown(ByVal KeyCode)` and `StripKeyUp(ByVal KeyCode)` and inserts one
+forwarding call (with the donor's own parameter name) right after the donor's
+`Sub` line in the **new candidate**. The staged donor file and the source table
+stay byte identical. `lifecycle.mode` reports `donor_hooked` with the hooked
+handlers, or `standalone` for the blank control. With the real Basic table a
+`vpw-basic` strip now compiles: 10 items, three collections, 88,413 donor bytes
+plus the generated part (90,226 script bytes in total), `mac_verified: true`, and
+a clean audit — no duplicate handlers or declarations, no unknown-object handlers
+and no stale demonstration names. Global-scope rules make that possible: class
+methods and procedure-local variables inside the donor's `Class` blocks and
+`Sub`/`Function` bodies are scoped to their own block and do not collide with the
+generated names.
 
 Scale: `tests/design_compile.rs` compiles a 400-item strip and reports the
 elapsed time and candidate size; the unit test audits a synthetic 250 KiB script
