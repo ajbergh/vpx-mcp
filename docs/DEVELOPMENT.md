@@ -253,6 +253,42 @@ boot baseline, no downloaded Engineering Lab release bundle exists locally
 human tester has supplied checklist observations. Those items stay pending in
 the roadmap ledger.
 
+## Evidence intake (phase 06)
+
+`src/evidence.rs` implements `--evidence-check`, a read-only stdin CLI that turns
+manual entry, OCR/BOM values and photo traces into one validated evidence record
+and one planar registration. The request lists the source records (id, kind,
+digest, optional local copy, optional page and crop, confidence) and the
+landmarks with their raw pixel positions, optional known VPU positions and
+confidence, plus the ball diameter measured in the same photo. No Docling,
+FFmpeg or OpenCV installation is required: the tools that produced the numbers
+stay outside, and this step normalizes and validates their output. None of the
+listed tools is claimed to be installed.
+
+The report contains the fitted homography, per-landmark residuals in VPU, the
+95th-percentile and maximum residual with the 2 VPU tolerance, the fitted scale
+against the declared 1-1/16 inch (50 VPU, about 47.06 VPU per inch) ball, the
+source summaries and an explicit measurement request for every critical unknown.
+Issues: `suspected_swapped_landmark` (a held-out landmark beyond tolerance, or a
+fitted landmark exposed by a leave-one-out refit), `scale_mismatch` (fitted and
+ball-implied scale more than 15% apart), `ambiguous_switch` (switch confidence
+below 0.6), `ambiguous_switch_pair` (two switches closer than one ball
+diameter), `registration_residual_out_of_tolerance`,
+`insufficient_correspondences`, `degenerate_correspondences` and
+`source_digest_mismatch` when a supplied local original no longer matches its
+recorded digest. `status` is `needs_evidence` whenever any issue exists, so the
+pipeline never fills a critical unknown silently. Exit codes: `0` report written,
+`2` invalid request, `3` stdin failure, `4` output failure.
+
+`tests/evidence_intake.rs` uses a synthetic board photographed at an angle: the
+pixel and VPU positions come from one projective transform, so a consistent board
+registers with residuals near zero. A swapped held-out landmark and a swapped
+fitted pair are both detected and named; a wrong ball scale and an ambiguous
+switch pair produce measurement requests; too few correspondences and a stale
+source digest are reported. Ranking supplied VPW tables by manufacturer,
+platform, era, BOM alias and geometry, and the VPW catalog index, remain open in
+phase 09 where the component catalog is built.
+
 ## Design compiler (phase 03)
 
 `src/design.rs` implements `--design-compile --design <machine.json> --run-root <fresh dir> [--json <fresh report>]`.
