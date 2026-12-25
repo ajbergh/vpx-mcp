@@ -491,7 +491,7 @@ fn compile_attempt(
                 }
                 let candidate = candidate_report(&candidate_path);
                 let snapshot = semantic_snapshot(&candidate_path).ok();
-                return Ok(report_for(
+                let mut report = report_for(
                     machine,
                     design,
                     "already_compiled",
@@ -500,7 +500,13 @@ fn compile_attempt(
                     Some(manifest),
                     resources,
                     snapshot,
-                ));
+                );
+                if !machine.devices.is_empty() {
+                    report.strip = vpx::read(&candidate_path).ok().and_then(|table| {
+                        crate::strip::report_existing(&table, &machine.devices, machine.balls).ok()
+                    });
+                }
+                return Ok(report);
             }
             (Some(_), None) => {
                 issues.push(issue(

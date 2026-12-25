@@ -84,6 +84,9 @@ pub struct Report {
     pub scenario_id: String,
     pub issues: Vec<&'static str>,
     pub steps: Vec<StepResult>,
+    /// Input steps the worker never recorded sending.
+    pub missing_inputs: Vec<String>,
+    /// Observation steps the receipt never reported.
     pub missing_observations: Vec<String>,
     pub runtime_tested: bool,
     pub injected_diagnostics: bool,
@@ -198,7 +201,8 @@ pub fn evaluate(request: &Request) -> Result<Report> {
         _ => {}
     }
     let mut steps = Vec::new();
-    let mut missing = Vec::new();
+    let mut missing_inputs = Vec::new();
+    let mut missing_observations = Vec::new();
     for step in &scenario.steps {
         let matched = receipt
             .events
@@ -208,7 +212,11 @@ pub fn evaluate(request: &Request) -> Result<Report> {
             .min();
         let within_deadline = matched.is_some_and(|t| t <= step.deadline_ms);
         if matched.is_none() {
-            missing.push(step.id.clone());
+            if step.kind == "input" {
+                missing_inputs.push(step.id.clone());
+            } else {
+                missing_observations.push(step.id.clone());
+            }
         }
         steps.push(StepResult {
             id: step.id.clone(),
@@ -219,7 +227,10 @@ pub fn evaluate(request: &Request) -> Result<Report> {
             within_deadline,
         });
     }
-    if !missing.is_empty() {
+    if !missing_inputs.is_empty() {
+        issues.push("missing_input");
+    }
+    if !missing_observations.is_empty() {
         issues.push("missing_observation");
     }
     if steps
@@ -242,7 +253,8 @@ pub fn evaluate(request: &Request) -> Result<Report> {
         scenario_id: scenario.id.clone(),
         issues,
         steps,
-        missing_observations: missing,
+        missing_inputs,
+        missing_observations,
         runtime_tested: verdict == "replay_verified",
         injected_diagnostics: receipt.injected_diagnostics,
         note: "A replay is verified only from an unmodified session. A diagnostic replay with injected balls or scripted probes is recorded separately and does not certify the candidate.",

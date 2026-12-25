@@ -101,29 +101,58 @@ fn point_distance(a: [f64; 2], b: [f64; 2]) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
 }
 
-/// Shortest distance between two segments.
+/// Shortest distance from a point to a closed segment.
+fn point_segment_distance(point: [f64; 2], from: [f64; 2], to: [f64; 2]) -> f64 {
+    let direction = subtract(to, from);
+    let length_squared = direction[0] * direction[0] + direction[1] * direction[1];
+    if length_squared < 1e-18 {
+        return point_distance(point, from);
+    }
+    let offset = subtract(point, from);
+    let t =
+        ((offset[0] * direction[0] + offset[1] * direction[1]) / length_squared).clamp(0.0, 1.0);
+    let projection = [from[0] + t * direction[0], from[1] + t * direction[1]];
+    point_distance(point, projection)
+}
+
+fn orientation(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+/// True when two segments share at least one point, including touching ends.
+fn segments_intersect(a1: [f64; 2], a2: [f64; 2], b1: [f64; 2], b2: [f64; 2]) -> bool {
+    let d1 = orientation(a1, a2, b1);
+    let d2 = orientation(a1, a2, b2);
+    let d3 = orientation(b1, b2, a1);
+    let d4 = orientation(b1, b2, a2);
+    if ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0))
+        && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
+    {
+        return true;
+    }
+    let on_segment = |p: [f64; 2], q: [f64; 2], r: [f64; 2]| {
+        q[0] <= p[0].max(r[0])
+            && q[0] >= p[0].min(r[0])
+            && q[1] <= p[1].max(r[1])
+            && q[1] >= p[1].min(r[1])
+    };
+    (d1.abs() < 1e-9 && on_segment(a1, b1, a2))
+        || (d2.abs() < 1e-9 && on_segment(a1, b2, a2))
+        || (d3.abs() < 1e-9 && on_segment(b1, a1, b2))
+        || (d4.abs() < 1e-9 && on_segment(b1, a2, b2))
+}
+
+/// Shortest distance between two segments: zero when they intersect or touch,
+/// otherwise the closest endpoint-to-segment distance.
 fn segment_distance(a: Segment, b: Segment) -> f64 {
     let (p1, q1, p2, q2) = (a.from, a.to, b.from, b.to);
-    let r = [q1[0] - p1[0], q1[1] - p1[1]];
-    let s = [q2[0] - p2[0], q2[1] - p2[1]];
-    let denominator = r[0] * s[1] - r[1] * s[0];
-    if denominator.abs() < 1e-9 {
-        // Parallel: the closest pair touches one of the endpoints.
-        return point_distance(p1, p2)
-            .min(point_distance(p1, q2))
-            .min(point_distance(q1, p2))
-            .min(point_distance(q1, q2));
-    }
-    let qp = [p2[0] - p1[0], p2[1] - p1[1]];
-    let t = (qp[0] * s[1] - qp[1] * s[0]) / denominator;
-    let u = (qp[0] * r[1] - qp[1] * r[0]) / denominator;
-    if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) {
+    if segments_intersect(p1, q1, p2, q2) {
         return 0.0;
     }
-    point_distance(p1, p2)
-        .min(point_distance(p1, q2))
-        .min(point_distance(q1, p2))
-        .min(point_distance(q1, q2))
+    point_segment_distance(p1, p2, q2)
+        .min(point_segment_distance(q1, p2, q2))
+        .min(point_segment_distance(p2, p1, q1))
+        .min(point_segment_distance(q2, p1, q1))
 }
 
 fn cross(a: [f64; 2], b: [f64; 2]) -> f64 {
@@ -610,6 +639,107 @@ fn finish(
         svg_bytes: svg.len(),
         note: "Clearance is computed from the design geometry only. It is not a physics trace, and a 2D offscreen comparison with Visual Pinball is still required.",
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn segment(from: [f64; 2], to: [f64; 2], radius: f64) -> Segment {
+        Segment { from, to, radius }
+    }
+
+    #[test]
+    fn segment_distance_measures_the_closest_point_not_only_the_endpoints() {
+        // A long horizontal wall and a short obstacle hanging 10 VPU above its
+        // middle: the closest pair is not an endpoint pair.
+        let wall = segment([0.0, 0.0], [100.0, 0.0], 0.0);
+        let obstacle = segment([50.0, 10.0], [50.0, 20.0], 0.0);
+        assert!((segment_distance(wall, obstacle) - 10.0).abs() < 1e-9);
+        assert!((segment_distance(obstacle, wall) - 10.0).abs() < 1e-9);
+
+        // Parallel walls keep their perpendicular gap.
+        let left = segment([0.0, 0.0], [100.0, 0.0], 0.0);
+        let right = segment([0.0, 20.0], [100.0, 20.0], 0.0);
+        assert!((segment_distance(left, right) - 20.0).abs() < 1e-9);
+
+        // Crossing and touching segments are zero apart.
+        let crossing = segment([50.0, -10.0], [50.0, 10.0], 0.0);
+        assert_eq!(segment_distance(left, crossing), 0.0);
+        let touching = segment([100.0, 0.0], [100.0, 30.0], 0.0);
+        assert_eq!(segment_distance(left, touching), 0.0);
+
+        // A degenerate segment behaves like a circle centre.
+        let centre = segment([30.0, 25.0], [30.0, 25.0], 0.0);
+        assert!((segment_distance(left, centre) - 25.0).abs() < 1e-9);
+
+        // Radii are subtracted by the caller, not here.
+        let capsule = segment([50.0, 30.0], [50.0, 40.0], 21.5);
+        let gap = segment_distance(wall, capsule) - capsule.radius;
+        assert!((gap - 8.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_short_obstacle_near_a_long_wall_is_a_narrow_lane_not_a_pass() {
+        let devices = vec![
+            Device::Wall {
+                id: "wall.long".into(),
+                points: vec![[0.0, 500.0], [400.0, 500.0], [400.0, 520.0], [0.0, 520.0]],
+                height: 50.0,
+                bottom: None,
+            },
+            Device::Wall {
+                id: "wall.stub".into(),
+                points: vec![
+                    [200.0, 470.0],
+                    [240.0, 470.0],
+                    [240.0, 492.0],
+                    [200.0, 492.0],
+                ],
+                height: 50.0,
+                bottom: None,
+            },
+        ];
+        let machine = Machine {
+            schema_version: 1,
+            profile: crate::design::Profile::Blank,
+            format_version: 1080,
+            table: crate::design::TableInfo {
+                name: "Stub check".into(),
+                author: "VPX MCP".into(),
+                version: None,
+            },
+            bounds: crate::design::Bounds {
+                left: 0.0,
+                top: 0.0,
+                right: 953.0,
+                bottom: 1976.0,
+            },
+            balls: 3,
+            assumptions: Vec::new(),
+            modules: Vec::new(),
+            slope_degrees: None,
+            glass_top_height: None,
+            glass_bottom_height: None,
+            devices,
+        };
+        let report = analyse(&machine, None).expect("analysis");
+        let narrow = report
+            .issues
+            .iter()
+            .find(|issue| {
+                issue.code == "narrow_lane" && issue.ids.contains(&"wall.stub".to_owned())
+            })
+            .expect("the 8 VPU stub gap must be reported");
+        assert!(narrow.ids.contains(&"wall.long".to_owned()), "{narrow:?}");
+        assert!(
+            report
+                .min_gap_vpu
+                .is_some_and(|gap| (gap - 8.0).abs() < 1e-6),
+            "{:?}",
+            report.min_gap_vpu
+        );
+    }
 }
 
 /// SVG overlay with the playfield, a ball-scale grid, the obstacles and the

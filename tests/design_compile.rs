@@ -440,17 +440,28 @@ fn the_playable_strip_emits_one_ball_path_handlers_and_collections() -> Result<(
     }
 
     // The standalone script keeps the ball lifecycle, scoring and input
-    // handlers separate and releases exactly one ball per ball.
+    // handlers separate and releases exactly one ball per ball. Its globals
+    // carry the Strip prefix so a donor script cannot collide with them.
     let script = table.gamedata.code.string.clone();
     assert_eq!(script.matches("CreateBall()").count(), 1, "{script}");
-    assert_eq!(script.matches("Score = Score + 100").count(), 1);
+    assert_eq!(script.matches("StripScore = StripScore + 100").count(), 1);
     assert_eq!(
         script
-            .matches("BallsRemaining = BallsRemaining - 1")
+            .matches("StripBallsRemaining = StripBallsRemaining - 1")
             .count(),
         1
     );
     assert_eq!(script.matches("Sub Table1_Init()").count(), 1);
+    assert_eq!(script.matches("Option Explicit").count(), 1, "{script}");
+    for declared in [
+        "Dim StripScore",
+        "Dim StripBallsRemaining",
+        "Dim StripBallActive",
+        "Dim StripCurrentBall",
+        "Dim StripGameActive",
+    ] {
+        assert!(script.contains(declared), "{declared}");
+    }
     assert!(script.contains("Sub KickerDrain_Hit()"));
     assert!(script.contains("KickerDrain.DestroyBall"));
     assert!(script.contains("Sub Table1_KeyDown(ByVal KeyCode)"));
@@ -459,6 +470,31 @@ fn the_playable_strip_emits_one_ball_path_handlers_and_collections() -> Result<(
         assert!(!script.contains(stale), "{stale}");
     }
     assert_eq!(verify(&candidate)?[0]["valid"], true);
+    Ok(())
+}
+
+#[test]
+fn a_second_device_claiming_one_role_is_refused() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut machine: Value = serde_json::from_slice(&strip_design(0))?;
+    let mut devices = machine["devices"].as_array().cloned().context("devices")?;
+    devices.push(json!({"kind": "target", "id": "target.bonus", "x": 200.0, "y": 900.0, "width": 25.0, "height": 60.0, "points": 250}));
+    machine["devices"] = json!(devices);
+    let design = write_design(dir.path(), &serde_json::to_vec(&machine)?)?;
+    let (code, _, stderr) = run(&design, &dir.path().join("runs/job/a1"), None)?;
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("accepts one scoring target"), "{stderr}");
+    assert!(stderr.contains("target.score") && stderr.contains("target.bonus"));
+
+    // A second left flipper claims the same role.
+    let mut machine: Value = serde_json::from_slice(&strip_design(0))?;
+    let mut devices = machine["devices"].as_array().cloned().context("devices")?;
+    devices.push(json!({"kind": "flipper", "id": "flipper.extra_left", "side": "left", "x": 200.0, "y": 1500.0, "length": 90.0, "strength": 2000.0}));
+    machine["devices"] = json!(devices);
+    let design = write_design(dir.path(), &serde_json::to_vec(&machine)?)?;
+    let (code, _, stderr) = run(&design, &dir.path().join("runs/job/a2"), None)?;
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("accepts one left flipper"), "{stderr}");
     Ok(())
 }
 
@@ -531,6 +567,85 @@ fn a_donor_script_with_a_duplicate_handler_is_rejected() -> Result<()> {
         .clone();
     assert!(script.contains("Sub UpdatePhysics()"));
     assert!(script.contains("Sub ReleaseBall()"));
+    Ok(())
+}
+
+#[test]
+fn a_donor_script_declaring_a_strip_global_is_rejected() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let resources = dir.path().join("resources");
+    fs::create_dir_all(&resources)?;
+    let variant = resources.join("VPW Basic.vpx");
+    vpx::new_minimal_vpx(&variant)?;
+    let mut table = vpx::read(&variant)?;
+    table.info.table_name = Some("VPW Basic".into());
+    // The donor declares one of the strip globals itself.
+    table.set_script(
+        "' nFozzy physics\r\n' Fleep sounds\r\nDim StripScore\r\nSub UpdatePhysics()\r\nEnd Sub\r\n"
+            .into(),
+    );
+    vpx::write(&variant, &table)?;
+    let mut machine: Value = serde_json::from_slice(&strip_design(0))?;
+    machine["profile"] = json!("vpw-basic");
+    let design = write_design(dir.path(), &serde_json::to_vec(&machine)?)?;
+    let (code, _, stderr) = run(&design, &dir.path().join("runs/job/a1"), Some(&resources))?;
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("duplicate declarations"), "{stderr}");
+    assert!(stderr.contains("StripScore"), "{stderr}");
+
+    // A donor with its own Option Explicit merges without a second declaration.
+    let mut table = vpx::read(&variant)?;
+    table.set_script(
+        "Option Explicit\r\n' nFozzy physics\r\n' Fleep sounds\r\nSub UpdatePhysics()\r\nEnd Sub\r\n"
+            .into(),
+    );
+    vpx::write(&variant, &table)?;
+    let (code, report, stderr) = run(&design, &dir.path().join("runs/job/a2"), Some(&resources))?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(report["status"], "compiled");
+    let script = vpx::read(&dir.path().join("runs/job/a2/candidate.vpx"))?
+        .gamedata
+        .code
+        .string
+        .clone();
+    assert_eq!(script.matches("Option Explicit").count(), 1, "{script}");
+    assert!(report["strip"]["donor_script_bytes"].as_u64().unwrap_or(0) > 0);
+    Ok(())
+}
+
+#[test]
+fn an_idempotent_strip_recompile_reports_the_strip_again() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let design = write_design(dir.path(), &strip_design(0))?;
+    let root = dir.path().join("runs/job/attempt-1");
+    let (code, first, stderr) = run(&design, &root, None)?;
+    assert_eq!(code, 0, "{stderr}");
+    let (code, again, stderr) = run(&design, &root, None)?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(again["status"], "already_compiled");
+    assert_eq!(again["candidate"]["sha256"], first["candidate"]["sha256"]);
+    assert_eq!(
+        again["strip"]["audit"]["missing_handlers"],
+        json!([]),
+        "{again}"
+    );
+    assert_eq!(
+        again["strip"]["script_sha256"],
+        first["strip"]["script_sha256"]
+    );
+    assert_eq!(
+        again["strip"]["collections"],
+        json!(["Flippers", "Switches", "Mechanisms"])
+    );
+    assert_eq!(again["strip"]["devices"].as_array().map(Vec::len), Some(10));
+    let indices: Vec<u64> = again["strip"]["devices"]
+        .as_array()
+        .expect("devices")
+        .iter()
+        .map(|device| device["native_index"].as_u64().unwrap_or(u64::MAX))
+        .collect();
+    assert_eq!(indices, (0..10).collect::<Vec<u64>>());
+    assert_eq!(again["strip"]["donor_script_bytes"], 0);
     Ok(())
 }
 
