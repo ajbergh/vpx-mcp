@@ -360,6 +360,34 @@ and reports its elapsed time. Both are throughput measurements only, not
 runtime certification: no player was launched, so gameplay expectations are
 structural and phase 05 owns runtime receipts.
 
+## Runtime receipts (phase 05)
+
+`src/runtime_receipt.rs` implements `--runtime-receipt`, a read-only stdin CLI
+that compares one scenario with one receipt captured by a separate worker. The
+scenario carries the candidate digest, the effective script digest, the player
+build and platform and an ordered list of input and observation steps, each with
+a deadline in milliseconds. The receipt carries the same identities, the session
+result (`completed`, `timeout` or `crash`), the include list, the events and the
+`injected_diagnostics` flag. Process launch stays outside the server: this
+command never starts Visual Pinball.
+
+Issues: `stale_candidate`, `stale_script`, `player_profile_mismatch`,
+`crash_observed`, `timeout`, `missing_observation` and
+`observation_after_deadline`. `score_at_least` compares with `>=`; every other
+observation compares equality. The report lists each step with the matched
+timestamp and whether it met its deadline, the missing observations, and a
+verdict: `rejected`, `diagnostic_replay` (all steps matched but the worker
+injected balls or scripted probes) or `replay_verified`. `runtime_tested` is
+true only for `replay_verified`, so an injected diagnostic session is recorded
+separately and never certifies the candidate.
+
+`tests/runtime_receipt.rs` covers a complete unmodified cycle (launch, flipper
+input, score at least 100, drain, second ball), the injected-diagnostic
+distinction, stale script and candidate digests, a crash, a timeout with every
+observation missing, an observation after its deadline, and invalid requests.
+Every receipt in this repository is a fixture: no player was launched, so no
+real launch, flipper response, drain or second ball has been recorded.
+
 ## Layout clearance and shot graph (phase 07)
 
 `src/layout_check.rs` implements `--layout-check --design <machine.json> [--svg <fresh.svg>]`.
