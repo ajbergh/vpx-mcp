@@ -289,6 +289,41 @@ design, an unsupported field, an unsupported format, an existing destination, a
 conflicting manual edit, a changed design and both VPW profiles with and without
 a local synthetic package.
 
+## Playable strip (phase 04)
+
+`src/strip.rs` turns typed device recipes in `design/machine.json` into one
+original, ROM-free strip. Each device carries a stable ID; the native object
+name is derived deterministically from it (`flipper.left` -> `FlipperLeft`) and
+duplicate IDs or colliding names are refused. The strip requires the complete
+ball path before anything is generated: left and right flipper (geometry and
+power), plunger, one-way gate, lane trigger, ball release kicker, drain kicker,
+one scoring target with its point value, a rubber and at least one wall. The
+design also stores the playfield slope (`slope_degrees` -> both stored slope
+limits) and the glass heights.
+
+Named collections are emitted (`Flippers`, `Switches` with events enabled,
+`Mechanisms`) and the standalone script keeps three concerns separate: the ball
+lifecycle (`Table1_Init`, `ReleaseBall` with a single-ball guard and exactly one
+`CreateBall()`, and the drain handler that destroys the ball and releases the
+next one), the scoring handler (one handler and one `Score = Score + <points>`
+per target) and the input handlers (`Table1_KeyDown`/`Table1_KeyUp` for both
+flippers and the plunger). The compiler audits its own output: duplicate
+handlers, handlers for objects that are not part of the strip, stale
+demonstration names (`TargetLab1`, `BumperTopLeft`, ...) and missing handlers all
+stop the compile.
+
+A `vpw-basic` or `vpw-modules` build keeps the staged donor script in front of
+the generated handlers as the physics and sound module host. A donor that
+already owns a generated handler is rejected as a duplicate instead of being
+silently overridden. With the package absent, the same build is `blocked` with
+the missing-resource diagnostic; the blank build remains the standalone control.
+
+Scale: `tests/design_compile.rs` compiles a 400-item strip and reports the
+elapsed time and candidate size; the unit test audits a synthetic 250 KiB script
+and reports its elapsed time. Both are throughput measurements only, not
+runtime certification: no player was launched, so gameplay expectations are
+structural and phase 05 owns runtime receipts.
+
 ## Compatibility rules and evidence
 
 The versioned, data-only rule catalog is at `data/compatibility-rules-v2.json`;
