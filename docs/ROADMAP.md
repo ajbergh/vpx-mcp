@@ -78,6 +78,12 @@ Phase 1 regression tests reproduced both defects before production changes. `tes
 - MCP PR #40's [Build and smoke check](https://github.com/ajbergh/vpx-mcp/actions/runs/51627037982) passed on reviewed head `f6fea979f8783e8408617fdaaf92fa5c97668a6e`; PR #40 is merged at `ed521f7`. This is repository CI evidence, not a promoted consumer caller run, candidate upload, or tester verification.
 - No hosted promoted-caller run, candidate download, independent checksum verification, or human playtest has occurred. RC-10 remains open; no artifact link or human result is claimed.
 
+### Phase 4 editor workflow evidence
+
+- Template PR [#9](https://github.com/ajbergh/vpx-table-template/pull/9) implemented the P4 thin wrapper flow and merged at `c8187086ee9acfd0adbc2ad132bd01aeb6619927`. Example PR [#10](https://github.com/ajbergh/vpx-example-table/pull/10) ports the wrappers with explicit root, Engineering Lab and 1080 project/profile handling. The native P1 `--editor-import` CLI remains the source of working-copy creation, planning, changeset export, application and independent verification; setup uses only the embedded VPXTool.
+- Local and hosted generated evidence is structural only: 12 template tests, clean setup rebuild, `actionlint`, 13 example tests, setup retry, reference rehearsal and hosted PR/push checks passed. No real VPX Editor save, GI-only/friction-exclusion human edit, gameplay test or independent walkthrough was performed.
+- RC-13–18 remain partially or fully evidenced according to the ledger below. RC-15 and RC-19-style manual evidence remain open until a real authored walkthrough and playtest are recorded.
+
 ## RC ledger
 
 **Delivered** means the specified engineering capability has implementation and test evidence. **Partial** means a remaining acceptance condition is listed. **Open** includes work without sufficient proof. No numerical readiness estimate substitutes for acceptance.
@@ -96,8 +102,8 @@ Phase 1 regression tests reproduced both defects before production changes. `tes
 | RC-10 | Open | Independent download, file list, checksum and tester record. |
 | RC-11 | Open | Hosted release workflow dispatch against an approved merged Lab revision, publication disabled. |
 | RC-12 | Open | Versioned prerelease rehearsal, duplicate-tag refusal and demonstrated rollback. |
-| RC-13 | Open | Finish P5a editor preparation, selective import and verification wrappers in the starter. |
-| RC-14 | Partial | The engine has headless review. Deliver one local command matching hosted scope, profile and output. |
+| RC-13 | Partial | P5a prepare/plan/export/apply/verify/status wrappers exist in template PR #9 and example PR #10, using the native embedded VPXTool CLI. Merge and a real human editor save remain outstanding. |
+| RC-14 | Delivered | The P1 engine has headless review and editor-import services; template/example `review` wrappers match project, target, profile, scope and result inputs in local/hosted generated checks. |
 | RC-15 | Open | Record a fresh GitHub Desktop contribution with an actual editor save and review. |
 | RC-16 | Delivered | Sanitized Markdown and schema-v2 JSON include per-project decisions, exact settings, per-profile/workspace totals, unknowns, truncation and lost coverage; hosted shared and Lab-only caller runs preserve machine-readable evidence. |
 | RC-17 | Partial | The generated package includes run/artifact identity, checksum and recovery guidance. Validate it on an actual downloaded candidate and record recovery steps with an independent tester. |
