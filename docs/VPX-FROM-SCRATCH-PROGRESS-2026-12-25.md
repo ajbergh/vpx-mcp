@@ -11,11 +11,16 @@ does not claim runtime or gameplay certification anywhere.
 |---|---|---|---|
 | 01 · Capability baseline | [#45](https://github.com/ajbergh/vpx-mcp/pull/45) | `c4526c9` | Accepted |
 | 02 · Known-good runtime control | [#46](https://github.com/ajbergh/vpx-mcp/pull/46) | `193196e` | Accepted for the static gate; runtime evidence pending |
-| 03 · VPW starter and blank compiler | [#47](https://github.com/ajbergh/vpx-mcp/pull/47) | `a6600ed` | Accepted; real VPW staging pending |
+| 03 · VPW starter and blank compiler | [#47](https://github.com/ajbergh/vpx-mcp/pull/47) | `a6600ed` | Accepted; real VPW staging validated |
 | 04 · Playable strip with nFozzy and Fleep | [#49](https://github.com/ajbergh/vpx-mcp/pull/49) | `18b5415` | Accepted for generation; runtime pending |
-| 06 · Evidence intake | [#48](https://github.com/ajbergh/vpx-mcp/pull/48) | `e89d56e` | Accepted; catalog ranking deferred to 09 |
+| 06 · Evidence intake | [#48](https://github.com/ajbergh/vpx-mcp/pull/48) | `e89d56e` | Accepted; catalog ranking delivered in 09 |
 | 07 · Layout and clearance | [#50](https://github.com/ajbergh/vpx-mcp/pull/50) | `9af8a51` | Accepted for the static geometry gate |
-| 05 · Runtime receipts | [#51](https://github.com/ajbergh/vpx-mcp/pull/51) | see main | Accepted for the importer; no real session recorded |
+| 05 · Runtime receipts | [#51](https://github.com/ajbergh/vpx-mcp/pull/51) | `2829ebf` | Accepted for the importer; no real session recorded |
+| Defect review of 01–07 | [#54](https://github.com/ajbergh/vpx-mcp/pull/54) | `fe47bf8` | Fixed clearance distance, strip roles/globals/audit scope, receipt missing inputs |
+| 04 follow-up · donor lifecycle hook | [#55](https://github.com/ajbergh/vpx-mcp/pull/55) | `fd275d1` | Real VPW Basic strip compiles; no player run |
+| 09 · VPW component reuse (non-Blender) | [#56](https://github.com/ajbergh/vpx-mcp/pull/56) | `681486e` | Accepted for the catalog/validation/placement gate |
+| 08 · Controller adapter (static gate) | [#57](https://github.com/ajbergh/vpx-mcp/pull/57) | `2cb73d0` | Accepted for manifest checks and mock trace; probe/player pending |
+| 10 · Automated repair (static gate) | [#58](https://github.com/ajbergh/vpx-mcp/pull/58) | `00f4b64` | Accepted for the design-field coordinator; runtime repair pending |
 
 ## What each phase added
 
@@ -48,6 +53,15 @@ does not claim runtime or gameplay certification anywhere.
   scoring and input handlers. The compiler audits duplicate handlers, unknown
   object handlers, stale demonstration names and missing handlers. A staged donor
   script stays in front as the physics and sound module host.
+- **04 follow-up** (after the defect review) the strip no longer redefines the
+  table lifecycle when the staged donor owns it: it emits `StripInit`,
+  `StripKeyDown` and `StripKeyUp` and inserts one forwarding call (with the
+  donor's own parameter name) after the donor's `Sub` line in the new candidate
+  only. Globals are `Strip`-prefixed, `Option Explicit` is emitted once, and the
+  audit is block-scoped (procedure bodies, `Public`/`Private`/`Static`, `Class`
+  blocks, comments): only global names can collide, duplicate declarations are
+  reported across donor and generated code, and unknown-object handlers and stale
+  demonstration names are only inspected in the generated part.
 - **05** `--runtime-receipt` compares a scenario (input and observation steps with
   deadlines, candidate, effective script, player profile) with a receipt and
   reports `stale_candidate`, `stale_script`, `crash_observed`, `timeout`,
@@ -62,17 +76,40 @@ does not claim runtime or gameplay certification anywhere.
   the surface-to-surface gap against the 50 VPU ball, reports narrow lanes,
   overlaps, crossings at separate elevations, reversed gates, invalid pivots and a
   disconnected shot path, and writes an SVG overlay with a ball-scale grid and
-  highlighted offenders.
+  highlighted offenders. The distance now uses the closest points of both shapes
+  (not only endpoints), so a stub next to the middle of a long wall is measured at
+  its true gap.
+- **08 (static gate)** `--controller-adapter` validates a hardware manifest and
+  reports `missing_rom`, `missing_platform`, `missing_include`,
+  `duplicate_switch_number`/`_event`, `duplicate_coil_number`,
+  `duplicate_lamp_number`, out-of-range numbers, `inverted_opto`, `jammed_trough`,
+  `trough_binding_mismatch`, `unknown_binding_target`, `disabled_coil_referenced`,
+  `duplicate_callback`, `unbound_switch`/`unbound_input` and
+  `missing_drain_binding`, and replays declared mock inputs into a trace flagged
+  `synthetic`. `--runtime-receipt` now rejects any receipt whose `source` is not
+  `player` with `synthetic_source`, so a mock trace can never reach
+  `replay_verified`.
+- **09 (non-Blender slice)** `--vpw-parts` resolves placements from a pinned
+  catalog: alias lookup with VPW preference and `ambiguous_alias`, original
+  digest check (`hash_mismatch`), mesh bounds and triangle validation through the
+  mesh asset loader, dependency and attribution checks, `deduplicated` shared
+  digests, one collision owner per `surface`; it opens no table, so collision and
+  hardware manifests stay unchanged.
+- **10 (static gate)** `--repair-plan` repairs allowlisted numeric device fields
+  from the layout check (narrow lane, overlap, reversed gate, invalid pivot) with a
+  three-repair budget, a signature-improvement check, rollback on no improvement,
+  repeated-signature and unrepairable stops, a protected-field comparison and a
+  non-overwriting destination.
 
 ## Test evidence observed locally (Windows)
 
 - `cargo fmt --all -- --check` clean for every phase.
-- `cargo test --locked`: 279 unit tests plus the integration suites
-  (`baseline` 3, `vpw_doctor` 3, `runtime_control` 5, `design_compile` 10,
-  `evidence_intake` 6, `layout_check` 4, `runtime_receipt` 4, `differential` 1,
-  `compatibility_scan` 2) passed; 8 long-running tests remain `#[ignore]`d as
-  before.
-- `python -m unittest discover -s tests -p 'test_*.py'` passed.
+- `cargo test --locked` at the last closeout: 284 unit tests plus the integration
+  suites (`baseline` 3, `vpw_doctor` 4, `runtime_control` 5, `design_compile` 14,
+  `evidence_intake` 6, `layout_check` 4, `runtime_receipt` 4, `vpw_parts` 5,
+  `controller_adapter` 5, `repair` 7, `differential` 1, `compatibility_scan` 2)
+  passed; 6 long-running tests remain `#[ignore]`d as before.
+- `python -m unittest discover -s tests -p 'test_*.py'` passed (65 tests).
 - Phase 01 additionally ran the release smoke suites locally: `tests/smoke.py`
   (144 tools), `tests/table_release_smoke.py` and `tests/editor_import_smoke.py`.
   Later phases rely on CI for the release build and smoke rehearsal.
@@ -109,26 +146,46 @@ all three digests are unchanged, so nothing modified the originals.
   produced a new 20,480-byte 1080 bootstrap candidate with a valid MAC.
 - A strip built on that donor is **refused** with
   `duplicate handlers between the donor script and the generated strip:
-  ["Table1_Init", "Table1_KeyDown", "Table1_KeyUp"]`. That is the intended
-  audit: the real donor owns the table lifecycle, so the generated strip must
-  hook into it (or run under its own init call) instead of redefining it. This
-  is the next concrete phase-04/09 work.
+  ["Table1_Init", "Table1_KeyDown", "Table1_KeyUp"]`. That audit is correct: the
+  real donor owns the table lifecycle.
+- **Now resolved by the donor hook (#55).** With the strip emitting
+  `StripInit`/`StripKeyDown`/`StripKeyUp` and the candidate carrying one
+  forwarding call inside the donor's own `Table1_*` handlers, a real `vpw-basic`
+  strip compiles: candidate 118,784 bytes, format 1080, `mac_verified: true`, 10
+  reopened items, collections `Flippers`/`Switches`/`Mechanisms`,
+  `lifecycle.mode: donor_hooked`, `hooked: [Table1_Init, Table1_KeyDown,
+  Table1_KeyUp]`, script 90,226 bytes (88,413 donor bytes + the generated part)
+  and a clean audit (no duplicate handlers or declarations, no unknown-object
+  handlers, no missing handlers, no stale demonstration names). The produced
+  script contains `Sub Table1_Init` → `StripInit`, `StripKeyDown keycode`,
+  `StripKeyUp keycode`, `Sub StripInit()`, `Sub ReleaseBall()` and
+  `StripScore = StripScore + 100`. All three package digests are unchanged.
+  Three real-world defects were found and fixed on the way: procedure-local `Dim`
+  treated as global, `Public`/`Private`/`Static` modifiers breaking scope
+  tracking, and class-scoped method names repeated across `Class` blocks flagged
+  as duplicate handlers.
 
 ## Precise blockers
 
-- **Licensed VPW Example & Resource Table package**: now present and read. The
-  real nFozzy physics and Fleep sound modules are detected by content markers,
-  but they were still never wired into a generated strip (the duplicate-handler
-  audit stops that) and never executed: no player was launched.
-- **`vpw-modules` with real selection**: the profile resolves the `reference`
-  variant from the same package, but a module-level selection against the real
-  238 KB reference script has not been attempted.
-- **Player launch**: no VPinball build was launched. Two installations exist on
-  the workstation (`D:\visual pinball\VPinballX64.exe`,
-  `D:\VPinballX-10.9.0\VPinballX_BGFX64.exe`) but their build number is
-  unverified against the Lab checklist target (10.9 build 7328), and no approved
-  disposable worker session was used. No boot, launch, flipper, drain or
-  second-ball observation exists.
+Verified on the workstation on 26 December 2026 without launching a player, an
+editor or any emulator:
+
+- **Player build does not match the pinned profile.** `D:\VPinballX-10.9.0\VPinballX_BGFX64.exe`
+  reports file version **10.9.0.7441** (`10.9.0.7441.2336c6b1b`), while the
+  repository's explicit profile and its pinned resolver source are **10.9 Beta 2,
+  build 7328** (`docs/COMPATIBILITY.md`, `docs/COMMUNITY_PIPELINE.md`). A receipt
+  from a 7441 session would carry `player_build: 7441` and fail the profile match
+  unless a 7441 profile is added and validated against that build's own source.
+  So runtime evidence needs either a 7328 executable or a deliberate decision to
+  pin 7441.
+- **PinMAME is installed, its use is not authorised.** `D:\VPinballX-10.9.0\PinMAME`
+  contains `cfg`, `nvram` and `roms`. No ROM was listed, loaded or executed and no
+  emulator session was started; a licensed ROM name and permission to run it are
+  still required for the phase-08 probe.
+- **Player launch**: still never done. No approved disposable worker session, no
+  boot, launch, flipper, drain or second-ball observation exists. Every receipt in
+  the repository is a fixture, and the receipt importer now rejects anything whose
+  `source` is not `player`.
 - **VPX Editor MCP** (`jsm174/vpx-editor`): not installed, so no editor-session
   attempt against a disposable copy was possible.
 - **Downloaded Engineering Lab candidate**: the local `vpx-example-table` checkout
@@ -136,26 +193,37 @@ all three digests are unchanged, so nothing modified the originals.
   was no packaged candidate to retrieve and validate.
 - **Independent human tester**: none, so RC-19 manual playtest sign-off and the
   Lab checklist remain pending. Automation never fills that gap.
-- **External art and media tools**: Blender, PhotoCraft, OpenCV, Docling, FFmpeg
-  and the pinball-parts library were not used; only their numeric output would be
-  normalized, and no such tool is claimed to be installed.
+- **Blender**: installed at `C:\Program Files\Blender Foundation\Blender 5.3`
+  (5.3.1, build 2026-12-08) and `Blender 5.2`, with `uv`/`uvx` available at
+  `C:\Users\ajbergh\.local\bin`. No Blender MCP server is configured and no addon
+  is installed; the addon shipped with the common Blender MCP bridge targets
+  Blender 3.x–4.x, so 5.3 compatibility is unverified. No Blender job was run and
+  no media asset was generated. The pinball-parts library, PhotoCraft, OpenCV,
+  Docling and FFmpeg were likewise never used.
 
-## Not implemented yet (phases 08 to 12)
+## What remains per phase
 
-- **08 · Controller adapter**: hardware schema, private PinMAME probe, standalone
-  mock and first VPM template are not written. Depends on the driver and runtime
-  evidence above.
-- **09 · VPW component reuse and Blender**: catalog index, alias resolution,
-  component ranking by manufacturer/platform/era/BOM aliases/geometry, part
-  placement, plastic extrusion, wire sweep and the mesh validator are not written.
-  The catalog ranking deferred from phase 06 belongs here.
-- **10 · Automated repair**: the coordinator with versioned stage inputs,
-  allowlist of editable fields, three-repair budget and rollback is not written.
-- **11 · Art and optimization**: PhotoCraft recipes, materials, POV, optional
-  lightmap export, texture budgets and the listening checklist are not written.
-- **12 · Blind pilot and release**: no second unseen input pack was run, and no
-  release report or rollback rehearsal exists.
+- **05 · Runtime receipts**: importer and the synthetic-source guard are merged;
+  no real session exists. Needs an authorised launch on a matched player build.
+- **08 · Controller adapter**: the static gate is merged (hardware manifest
+  checks, synthetic mock trace, per-switch/coil/lamp numbering, inverted opto,
+  jammed trough, duplicate callback, disabled coil, drain binding). Outstanding:
+  the private PinMAME probe, a licensed ROM run, the first VPM template and the
+  generated-controller versus player trace comparison.
+- **09 · VPW component reuse and Blender**: the non-Blender slice is merged
+  (pinned catalog, aliases with VPW preference, digest preservation, mesh bounds
+  and triangle validation, dependencies, attribution, deduplication, one collision
+  owner per surface). Outstanding: Blender background jobs, plastic extrusion,
+  wire sweeps, and the catalog itself as a pinned input with licences.
+- **10 · Automated repair**: the design-field coordinator is merged (allowlist,
+  three-repair budget, improvement check, rollback, protected fields,
+  non-overwriting output). Outstanding: repair driven by runtime receipts or
+  controller findings, which cannot exist before a real session.
+- **11 · Art and optimization**: not implemented. Needs authorised media, the
+  external art tooling and the listening checklist.
+- **12 · Blind pilot and release**: not implemented. Needs a held-out input pack,
+  an independent approval and a rollback rehearsal.
 
-These phases are pending rather than proven impossible: their static parts can be
+These phases are pending rather than proven impossible: their static parts are
 implemented against generated fixtures, but their acceptance evidence (player
 sessions, licensed resources, independent review) is unavailable here.
