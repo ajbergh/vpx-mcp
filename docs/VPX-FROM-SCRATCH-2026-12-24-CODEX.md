@@ -40,7 +40,7 @@ Update rows as evidence arrives. A merged PR is verified through GitHub. Use pen
 
 | Phase | Dependency | State | PR and evidence |
 |---|---|---|---|
-| 01 · Capability baseline | Existing repository | Pending | — |
+| 01 · Capability baseline | Existing repository | Active | Differential harness `--vpin-differential` (VPin 0.42.0 vs VPXTool 0.40.6 / VPin 0.43.1), read-only `--vpw-resources-doctor`, live tool inventory reconciliation; evidence in the phase 01 PR body. |
 | 02 · Known-good runtime control | Existing Lab | Pending | — |
 | 03 · VPW starter and blank compiler | 01 | Pending | — |
 | 04 · Playable strip with nFozzy and Fleep | 03 | Pending | — |
