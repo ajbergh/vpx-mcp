@@ -15,6 +15,7 @@ The [release candidate roadmap](ROADMAP.md) records the post-PR #36 assessment. 
 | Check exact field and format support | [Capabilities](CAPABILITIES.md) |
 | Find an MCP tool by name | [Tool reference](TOOL_REFERENCE.md) |
 | Develop, test or contribute | [Development](DEVELOPMENT.md) |
+| Build a playable table from scratch | [Engineering roadmap](VPX-FROM-SCRATCH-2026-12-24.md) · [Autonomous Codex prompts](VPX-FROM-SCRATCH-2026-12-24-CODEX.md) |
 | Start a release candidate phase | [Codex prompts](ROADMAP_PROMPTS.md) |
 | Review the prior RC cycle | [Archived roadmap](ROADMAP-PR24-36.md) · [Archived prompts](ROADMAP_PROMPTS-PR24-36.md) |
 | Look up earlier engineering evidence | [Roadmap archive through PR #23](ROADMAP-PR1-23.md) |

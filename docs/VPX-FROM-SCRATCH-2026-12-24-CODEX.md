@@ -1,0 +1,294 @@
+# Codex prompts for building VPX tables from scratch
+
+[Engineering roadmap](VPX-FROM-SCRATCH-2026-12-24.md) · [Existing release roadmap](ROADMAP.md) · [Runtime protocol](RUNTIME_VALIDATION.md)
+
+## Start or resume the entire roadmap
+
+Paste this block into Codex from the ajbergh/vpx-mcp checkout. The phase numbers are local identifiers, independent of GitHub PR numbers.
+
+```text
+Work autonomously through all twelve phases in docs/VPX-FROM-SCRATCH-2026-12-24.md.
+Read docs/VPX-FROM-SCRATCH-2026-12-24-CODEX.md in full and follow its execution contract.
+Start at the first unfinished phase whose dependencies are satisfied. Implement,
+test, commit, push, open the PR, monitor CI, repair failures and automatically
+squash-merge each eligible implementation PR. Verify the merge, update your
+checkout and immediately continue to the next eligible phase in the same run.
+Do not wait for routine confirmation or stop after a plan, commit, PR or merge.
+Resume existing work before creating branches. Continue independent work when
+one phase is blocked. Stop only when all evidence is complete or no authorized
+work can advance. Report merged PRs, observed results and precise blockers.
+```
+
+## Execution contract
+
+1. **Recover state.** Read applicable AGENTS.md, both roadmaps, active workflows and project instructions. Fetch origin/main. Check local changes, existing branches, open and merged PRs, and the progress table below. Preserve unrelated work using a clean worktree. If these prompts only exist on a docs branch, read them there and branch implementation from current main. Do not merge the docs PR as part of this loop.
+2. **Choose work.** Use the lowest eligible phase number. A phase depends on evidence for its prerequisites. If a dependency is blocked, continue other eligible phases. Track partial implementations separately from accepted work. Use the proposed branch names below or resume the matching existing PR. Only merge implementation PRs you own for this roadmap in ajbergh/vpx-mcp. Keep companion repositories read-only unless separately authorized.
+3. **Implement.** Inspect the current code before editing. Write a failing regression or acceptance test, implement the smallest coherent change and update user docs, examples and tool schemas. Preserve reviewed writes, non-overwrite semantics and existing release gates. Use original or authorized fixtures. Keep private assets and execution off public CI. Use the existing development guide and workflow as the command source.
+4. **Validate.** Run targeted tests, cargo fmt --check, cargo test --locked, cargo build --release --locked and the relevant release-binary smoke tests from docs/DEVELOPMENT.md. Run applicable workflow lint and platform tests. Record exact commands, outcomes and unavailable dependencies. A mock, skipped job or parser pass cannot prove runtime behavior.
+5. **Commit and open.** Make focused commits, stage only intended files, push the feature branch and open a non-draft PR against main. Include phase ID, dependencies, acceptance evidence, remaining risks and rollback. Update this table in the implementation PR with the PR link and evidence. If the prompts are pending review, keep progress in the PR body until the file lands. Preserve the separately maintained RC ledger.
+6. **Monitor and merge.** Inspect checks for the current PR head, required reviews, unresolved requests and mergeability. Read failure logs, fix the root cause, push and recheck. Refresh against main when necessary. Never weaken tests, bypass protections, self-approve, force-push or merge unrelated changes. Check that expected workflows actually ran. When acceptance evidence and required checks are green and GitHub permits the merge, squash-merge automatically with the verified head SHA. If the repo requires a merge queue, enqueue and monitor the result.
+7. **Continue.** Verify the merged state and resulting commit on origin/main. Check post-merge CI, address regressions and immediately start the next eligible phase. If a review, external worker, private input or human playtest is unavailable, record exactly what is missing, keep the affected PR open and advance independent phases. Avoid repeating identical failed operations. The next run must reconcile the ledger with GitHub before resuming.
+8. **Finish.** Close out with a tested documentation PR recording merged SHAs, scenario evidence and remaining limitations. Do not declare completion while mandatory evidence is missing. A release tag, public binary release or distribution of third-party assets requires separate authorization.
+
+## Progress
+
+Update rows as evidence arrives. A merged PR is verified through GitHub. Use pending, active, blocked or accepted with a link to the PR and its evidence.
+
+| Phase | Dependency | State | PR and evidence |
+|---|---|---|---|
+| 01 · Capability baseline | Existing repository | Pending | — |
+| 02 · Known-good runtime control | Existing Lab | Pending | — |
+| 03 · Blank project compiler | 01 | Pending | — |
+| 04 · Playable strip | 03 | Pending | — |
+| 05 · Runtime receipts | 02, 04 | Pending | — |
+| 06 · Evidence intake | 01 | Pending | — |
+| 07 · Layout and clearance | 04, 06 | Pending | — |
+| 08 · Controller adapter | 05, 06 | Pending | — |
+| 09 · Blender and parts | 06, 07 | Pending | — |
+| 10 · Automated repair | 05, 07, 08 | Pending | — |
+| 11 · Art and optimization | 09, 10 | Pending | — |
+| 12 · Blind pilot and release | 10, 11 | Pending | — |
+
+## Individual phase prompts
+
+Each block can start or resume the workflow. Follow the execution contract above through subsequent phases.
+
+### 01 · Capability baseline
+
+```text
+Read docs/VPX-FROM-SCRATCH-2026-12-24-CODEX.md and its companion roadmap.
+Apply the execution contract, starting with phase 01.
+Prerequisites — Existing repository
+Suggested branch — feat/scratch-01-baseline
+
+Objective
+Compare both locked VPin paths on root, Lab and generated 1080. Record item names, counts, dimensions, drag points, asset hashes, materials, collections, effective script and integrity. Reconcile README. Add missing-field and unsupported-version tests.
+
+Implementation
+Trace Cargo.lock, Cargo.toml, vendor/vpxtool, src/project.rs and the live MCP handshake. Build a differential test harness using native reads and the embedded tool. Compare semantic fields before and after assembly.
+
+Acceptance evidence
+Report the first field-level mismatch with fixture and reader versions. Preserve unknown fields. Pin a regression before any dependency change. Generate the README tool count from the verified inventory.
+
+Run the commit, PR, CI and automatic merge loop. Continue to the next eligible phase.
+```
+
+### 02 · Known-good runtime control
+
+```text
+Read docs/VPX-FROM-SCRATCH-2026-12-24-CODEX.md and its companion roadmap.
+Apply the execution contract, starting with phase 02.
+Prerequisites — Existing Lab
+Suggested branch — feat/scratch-02-runtime-control
+
+Objective
+Complete deployment-context candidate retrieval and manual checklist under RC-05/06/09/17/19. Try VPX Editor MCP against a copy, capture boot errors on a deliberately failing original fixture and verify no mutation. If Lab fails, preserve the failure as a regression.
+
+Implementation
+Read docs/RUNTIME_VALIDATION.md and the Engineering Lab PLAYTEST.md in ajbergh/vpx-example-table. Bind the deployment receipt to the downloaded Lab candidate. Use an approved disposable Windows environment and a separate editor copy.
+
+Acceptance evidence
+Record the actual editor/player versions, boot outcome, launch and drain observations, input/output digests and independent checklist status. Reject a mismatched download. Leave manual sign-off pending until a tester supplies it.
+
+Run the commit, PR, CI and automatic merge loop. Continue to the next eligible phase.
+```
+
+### 03 · Blank project compiler
+
+```text
+Read docs/VPX-FROM-SCRATCH-2026-12-24-CODEX.md and its companion roadmap.
+Apply the execution contract, starting with phase 03.
+Prerequisites — 01
+Suggested branch — feat/scratch-03-compiler
+
+Objective
+Add schema, manifest ownership and validated empty 1072 bootstrap, then a tested 1080 constructor. Use fresh run directories. Compile, assemble and reopen twice with stable semantic output. No donor file, no overwrites. Reject unsupported format combinations.
+
+Implementation
+Extend src/table_create.rs and src/project.rs with a versioned machine model, stable IDs, deterministic ordering, ownership checks and a new output per attempt. Keep src/sequence_plan.rs and script patch limits intact.
+
+Acceptance evidence
+Test repeated builds from a clean directory, a malformed design, unsupported fields, a conflicting manual edit and an existing destination. Compare semantic snapshots and verify the MAC after reopening.
+
+Run the commit, PR, CI and automatic merge loop. Continue to the next eligible phase.
+```
+
+### 04 · Playable strip
+
+```text
+Read docs/VPX-FROM-SCRATCH-2026-12-24-CODEX.md and its companion roadmap.
+Apply the execution contract, starting with phase 04.
+Prerequisites — 03
+Suggested branch — feat/scratch-04-playable-strip
+
+Objective
+Add table bounds, slope, glass, flipper geometry, power, rubber, plunger, gate, trigger, drain, ball release, one scoring target and standalone script. Generate named collections and events. Test 400 items and a 250 KiB synthetic script separately for throughput.
+
+Implementation
+Generate an original ROM-free layout using the compiler. Separate the ball lifecycle, scoring and input handlers. Trace each generated object back to its design ID.
+
+Acceptance evidence
+Assert a single ball release, scoring once per intended hit and the next ball after drain. Include a missing-handler regression, script audit and measured scale-test output. Reserve runtime certification for phase 05.
+
+Run the commit, PR, CI and automatic merge loop. Continue to the next eligible phase.
+```
+
+### 05 · Runtime receipts
+
+```text
+Read docs/VPX-FROM-SCRATCH-2026-12-24-CODEX.md and its companion roadmap.
+Apply the execution contract, starting with phase 05.
+Prerequisites — 02, 04
+Suggested branch — feat/scratch-05-runtime-receipts
+
+Objective
+Convert the Lab checklist into scenario data. Capture logs, timed inputs and screenshots in a disposable Windows worker. Reject stale hashes, crashes and missing observations. Prove a complete game cycle on the newly generated strip.
+
+Implementation
+Build a separate runner and a read-only receipt importer. Model input, observation, deadline and result explicitly. Bind player, includes, effective script, scenario and candidate hashes. Keep process launch out of the MCP server.
+
+Acceptance evidence
+Exercise timeout, stale script, missing observation, crash and successful replay fixtures. Record a real launch, flipper response, score, drain and second ball. Distinguish injected diagnostics from unmodified gameplay.
+
+Run the commit, PR, CI and automatic merge loop. Continue to the next eligible phase.
+```
+
+### 06 · Evidence intake
+
+```text
+Read docs/VPX-FROM-SCRATCH-2026-12-24-CODEX.md and its companion roadmap.
+Apply the execution contract, starting with phase 06.
+Prerequisites — 01
+Suggested branch — feat/scratch-06-intake
+
+Objective
+Manual OCR and BOM, photo registration, timestamps, confidence overlays and measurement requests. Use a known synthetic board photographed at angles. Detect a swapped landmark, wrong scale and a deliberately ambiguous switch.
+
+Implementation
+Normalize Docling output, FFmpeg source timestamps and OpenCV transforms into evidence records. Support manual entry without those tools. Preserve original bytes, page/crop provenance and confidence.
+
+Acceptance evidence
+Test rotated rows, glare, nonuniform frame timing, per-plane height and held-out landmarks. Return an actionable measurement request for a critical unknown instead of silently filling it.
+
+Run the commit, PR, CI and automatic merge loop. Continue to the next eligible phase.
+```
+
+### 07 · Layout and clearance
+
+```text
+Read docs/VPX-FROM-SCRATCH-2026-12-24-CODEX.md and its companion roadmap.
+Apply the execution contract, starting with phase 07.
+Prerequisites — 04, 06
+Suggested branch — feat/scratch-07-geometry
+
+Objective
+Implement SVG and readback overlays, clearance and shot graph. Add walls, rubber, posts, slings, gates, targets, ramp profiles and wireforms. Catch narrow lanes, impossible underpasses and double collisions. Compare one offscreen 2D trace with VPX.
+
+Implementation
+Generate collision and visual overlays independently from design and reopened output. Evaluate ball radius, uncertainty, height under ramps, moving envelopes and directed gates.
+
+Acceptance evidence
+Add a passable lane and a pinched twin, a false crossing at separate elevations and a reversed gate. Report minimum clearance, offending IDs and annotated crops. Record 2D versus VPX discrepancies separately.
+
+Run the commit, PR, CI and automatic merge loop. Continue to the next eligible phase.
+```
+
+### 08 · Controller adapter
+
+```text
+Read docs/VPX-FROM-SCRATCH-2026-12-24-CODEX.md and its companion roadmap.
+Apply the execution contract, starting with phase 08.
+Prerequisites — 05, 06
+Suggested branch — feat/scratch-08-controller
+
+Objective
+Implement hardware schema, private PinMAME probe, standalone mock and first VPM template. Reproduce credit → start → eject → shooter → scoring switch → drain → next ball. Wrong polarity, missing ROM and disabled coil must produce distinct failures.
+
+Implementation
+Model electrical polarity, logical switch state, emulator numbering, coils, lamps and ball inventory. Generate validated callbacks. Run an explicit mock in CI and a separate private probe against an authorized set.
+
+Acceptance evidence
+Test a startup fault, missing include, inverted opto, jammed trough and duplicate callback. Match a time-ordered trace to the actual player session. Exclude private ROM bytes, NVRAM and raw logs from commits.
+
+Run the commit, PR, CI and automatic merge loop. Continue to the next eligible phase.
+```
+
+### 09 · Blender and parts
+
+```text
+Read docs/VPX-FROM-SCRATCH-2026-12-24-CODEX.md and its companion roadmap.
+Apply the execution contract, starting with phase 09.
+Prerequisites — 06, 07
+Suggested branch — feat/scratch-09-parts
+
+Objective
+Build catalog index, aliases, part placement, plastic extrusion, wire sweep and mesh validator. Test a post, flipper, ramp and custom sculpt proxy. Confirm that enabling visuals leaves the collision and hardware manifests unchanged.
+
+Implementation
+Implement typed background Blender jobs with a pinned catalog and asset receipts. Resolve aliases, pivots, units, handedness, material dependencies and attribution. Support interactive MCP previews independently.
+
+Acceptance evidence
+Check mirrored transforms, ambiguous aliases, UV seams, oversized meshes and unavailable optional assets. Compare exported bounds against landmarks and verify exactly one collision owner per physical surface.
+
+Run the commit, PR, CI and automatic merge loop. Continue to the next eligible phase.
+```
+
+### 10 · Automated repair
+
+```text
+Read docs/VPX-FROM-SCRATCH-2026-12-24-CODEX.md and its companion roadmap.
+Apply the execution contract, starting with phase 10.
+Prerequisites — 05, 07, 08
+Suggested branch — feat/scratch-10-repair
+
+Objective
+Classify failures, edit only relevant typed fields, regenerate downstream stages, rerun affected scenarios and full final suite. Stop on repeated signatures, lack of improvement or budget exhaustion. Never change expected test outcomes to pass.
+
+Implementation
+Implement the coordinator with versioned stage inputs, replayable attempts, rollback and an explicit allowlist of editable fields. Start with a pinched lane, disconnected sensor and absent drain binding.
+
+Acceptance evidence
+Allow at most three repairs after the first build. Preserve failing traces, prove unchanged tests and protected fields, and verify that a repeated failure or missing evidence stops safely. Run final scenarios from a clean build.
+
+Run the commit, PR, CI and automatic merge loop. Continue to the next eligible phase.
+```
+
+### 11 · Art and optimization
+
+```text
+Read docs/VPX-FROM-SCRATCH-2026-12-24-CODEX.md and its companion roadmap.
+Apply the execution contract, starting with phase 11.
+Prerequisites — 09, 10
+Suggested branch — feat/scratch-11-art
+
+Objective
+Add PhotoCraft recipes, permitted mechanical sound assets, materials, POV, optional lightmap export, texture budgets and performance measurements. Compare all lamps off/on, single lamp, GI and flasher states. Confirm final uninstrumented behavior again.
+
+Implementation
+Create a derived visual build from an immutable unbaked master. Scope PhotoCraft jobs to private roots. Compare optional Lightmapper exports for geometry, script and asset drift. Use only authorized media.
+
+Acceptance evidence
+Record matched-camera comparisons, frame times, memory and attribution. Reject unintended physics changes and stale receipts. Retest the final candidate after optimization. Report unavailable optional integrations explicitly.
+
+Run the commit, PR, CI and automatic merge loop. Continue to the next eligible phase.
+```
+
+### 12 · Blind pilot and release
+
+```text
+Read docs/VPX-FROM-SCRATCH-2026-12-24-CODEX.md and its companion roadmap.
+Apply the execution contract, starting with phase 12.
+Prerequisites — 10, 11
+Suggested branch — feat/scratch-12-pilot
+
+Objective
+Freeze compiler, adapters and tests. Run a second unseen supported input pack with no manual project edits. Publish sanitized metrics and documented limitations. Keep independent approval and rollback under the existing release process.
+
+Implementation
+Freeze tool versions, acceptance thresholds and required scenarios before opening the held-out pack. Run the coordinator from an empty output directory. Record first-pass and repaired outcomes separately.
+
+Acceptance evidence
+Report every attempted pack, manual intervention, proxy, blocker and failed scenario. Rebuild and compare semantic output. Require independent evidence on the final digest, rehearse rollback and prepare a release report without publishing a release.
+
+Verify every phase and complete the closeout PR under the execution contract.
+```
