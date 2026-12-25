@@ -523,6 +523,49 @@ This compares the single-stage preview against the original copy replay and meas
 
 See [Runtime validation protocol](RUNTIME_VALIDATION.md). This is a separate release evidence gate, never part of MCP tool execution or default CI.
 
+## VPW component reuse (phase 09, non-Blender slice)
+
+`src/vpw_parts.rs` implements `--vpw-parts --request <parts.json> [--assets-root
+<dir>]` (or `VPX_ASSETS_ROOT`). The request carries a pinned catalog snapshot
+(`id`, `pinned_at`, `parts`) and the placements to resolve; nothing is written
+and no table is opened, so enabling visuals cannot change the collision or
+hardware manifests (`collision_unchanged: true` on every report).
+
+Each placement names a part id or alias, a kind, a pivot position, a rotation, an
+optional mirror flag, an optional fit envelope and an optional `surface` key.
+Names are compared with case and separators ignored, so `Left Flipper`,
+`left-flipper` and `left_flipper` are the same lookup. When an alias matches
+several parts of the requested kind, a same-manufacturer `VPW` part wins; if no
+single VPW part remains the placement is an `ambiguous_alias` naming every
+candidate. A catalog that lists an id twice is a `duplicate_part_id`, an unknown
+name is a `missing_part`, and a part of another kind is a `kind_mismatch`.
+
+The resolved mesh below the asset root is read once, its digest compared with the
+pinned `sha256` (`hash_mismatch` when the original hash was not preserved) and
+inspected for bounds and triangle count through the existing mesh asset loader:
+a mesh above `triangle_budget` or the 8 MiB ceiling is an `oversized_mesh`,
+declared dimensions that disagree with the measured extents beyond 1 VPU are a
+`bounds_mismatch`, and a mesh that exceeds the placement envelope is an
+`incompatible_dimensions`. Catalog paths are rooted: traversal and absolute paths
+are refused (`missing_mesh_file`). Every declared texture or material dependency
+is resolved and reported as present or absent (`missing_dependency`), a part
+without attribution or licence is a `missing_attribution`, and a mirror request on
+an asset that is already authored mirrored is a `mirror_on_authored_asset`.
+
+Two placements may not claim the same `surface`: the second one is a
+`duplicate_collision_owner`, so every physical surface has exactly one collision
+owner in the manifest. Placements that share one mesh digest are flagged as
+`deduplicated` on every report and counted once in `unique_meshes`. Exit codes:
+`0` resolved, `2` invalid input, `3` blocked, `4` output error.
+`tests/vpw_parts.rs` covers alias resolution with dependencies and unchanged
+collision, ambiguity and kind mismatch, digest/dimension/deduplication checks,
+a tampered and a missing mesh, duplicate catalog entries, unknown fields and path
+traversal.
+
+Blender jobs, plastic extrusion and wire sweeps are not implemented: they need
+the external art tool and authorized media, which the roadmap keeps behind an
+explicit authorization gate.
+
 ## Implementing new tools
 
 1. Add a typed request and bounded output; favor structured native responses over scraping CLI text.
