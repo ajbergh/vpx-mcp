@@ -46,7 +46,7 @@ Update rows as evidence arrives. A merged PR is verified through GitHub. Use pen
 | 04 · Playable strip with nFozzy and Fleep | 03 | Active | [#49](https://github.com/ajbergh/vpx-mcp/pull/49) · typed strip devices, generated ball-lifecycle/scoring/input handlers, named collections and script audit. Structural assertions only: no player launched, VPW physics/sound host pending a licensed package. |
 | 05 · Runtime receipts | 02, 04 | Active | [#51](https://github.com/ajbergh/vpx-mcp/pull/51) · read-only `--runtime-receipt` scenario/receipt importer (stale hashes, crash, timeout, missing observation, injected diagnostics). No real player session recorded; worker and trajectory/sound checks pending. |
 | 06 · Evidence intake | 01 | Accepted | [#48](https://github.com/ajbergh/vpx-mcp/pull/48) · `--evidence-check` planar registration with swapped-landmark, wrong-scale and ambiguous-switch detection plus measurement requests. VPW table ranking and catalog index deferred to phase 09. |
-| 07 · Layout and clearance | 04, 06 | Pending | — |
+| 07 · Layout and clearance | 04, 06 | Accepted | [#50](https://github.com/ajbergh/vpx-mcp/pull/50) · `--layout-check` clearance, elevation-aware crossings, reversed gates, shot graph and SVG overlay. No 2D-versus-VPX trace, nFozzy zone recomputation, ramps or wireforms yet. |
 | 08 · Controller adapter | 05, 06 | Pending | — |
 | 09 · VPW component reuse and Blender | 06, 07 | Pending | — |
 | 10 · Automated repair | 05, 07, 08 | Pending | — |

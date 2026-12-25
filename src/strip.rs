@@ -68,6 +68,10 @@ pub enum Device {
         length: f32,
         height: f32,
         rotation: f32,
+        /// Direction a ball may pass through the gate. Defaults to `up`,
+        /// the shooter-lane exit direction.
+        #[serde(default)]
+        exit_direction: Option<Direction>,
     },
     Trigger {
         id: String,
@@ -94,12 +98,40 @@ pub enum Device {
         id: String,
         points: Vec<[f32; 2]>,
         height: f32,
+        /// Lower edge of the obstacle in VPU. Defaults to the playfield.
+        #[serde(default)]
+        bottom: Option<f32>,
     },
     Wall {
         id: String,
         points: Vec<[f32; 2]>,
         height: f32,
+        /// Lower edge of the obstacle in VPU. Defaults to the playfield.
+        #[serde(default)]
+        bottom: Option<f32>,
     },
+}
+
+/// Ball travel direction through a one-way gate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl Direction {
+    /// Unit vector in table coordinates, where Y increases toward the player.
+    pub fn vector(self) -> [f64; 2] {
+        match self {
+            Self::Up => [0.0, -1.0],
+            Self::Down => [0.0, 1.0],
+            Self::Left => [-1.0, 0.0],
+            Self::Right => [1.0, 0.0],
+        }
+    }
 }
 
 impl Device {

@@ -388,6 +388,40 @@ observation missing, an observation after its deadline, and invalid requests.
 Every receipt in this repository is a fixture: no player was launched, so no
 real launch, flipper response, drain or second ball has been recorded.
 
+## Layout clearance and shot graph (phase 07)
+
+`src/layout_check.rs` implements `--layout-check --design <machine.json> [--svg <fresh.svg>]`.
+It turns the design geometry into collision shapes: walls and rubbers as
+polygons, kickers and triggers as circles, flippers as capsules from the pivot at
+the rest angle (using vpin's own flipper mesh convention), the plunger as a
+capsule, targets as rectangles and gates as directed segments. Every obstacle
+carries its elevation range, so an elevated wall with `bottom` above the ball
+plane neither collides with a playfield obstacle nor blocks the ball.
+
+Measurements are surface to surface against the 50 VPU ball: a gap below one
+ball diameter is a `narrow_lane`, a real intersection or containment is an
+`overlapping_colliders`, and a plan crossing at separate elevations is reported
+as `crossing_at_separate_elevations` without being counted as a collision. A gate
+whose flap points against its declared `exit_direction` is a `reversed_gate`, a
+flipper pivot outside the bounds or shorter than its base is an `invalid_pivot`,
+and a missing ball-path stage is a `disconnected_shot_path`. The report names the
+minimum gap and its pair, the closest clearances with their relation, the
+flipper sweep envelopes after the current layout, the shot graph steps and the
+SVG byte count.
+
+The SVG overlay draws the playfield, a ball-scale grid (one cell per ball
+diameter), every obstacle with its stable ID, red highlights for the offending
+IDs and dashed flipper sweep envelopes. The SVG destination must not exist, so a
+review artifact is never overwritten. Exit codes: `0` pass, `2` invalid input,
+`3` needs evidence, `4` execution or output error. `tests/layout_check.rs`
+covers a passable lane and its pinched twin, a crossing at separate elevations, a
+reversed gate, an overlap, an out-of-bounds pivot, an incomplete shot path and the
+no-overwrite rule.
+
+Still open for later phases: an offscreen 2D trace compared against the real
+player, the nFozzy correction zone and sling endpoint recomputation on the
+generated script, and ramp profiles and wireforms (which need the rail recipes).
+
 ## Compatibility rules and evidence
 
 The versioned, data-only rule catalog is at `data/compatibility-rules-v2.json`;
