@@ -1,0 +1,71 @@
+{
+  "source": "player",
+  "candidate_sha256": "2b9a94ead1c7fe1b20de2793b21ff987455e54b62d617fcab0ed02e1433d088b",
+  "effective_script_sha256": "cf83652d8c4a6e8a669017f6c36feee38bb78cca6a3013af41308df8c23657f1",
+  "player_build": 7482,
+  "platform": "windows",
+  "result": "completed",
+  "injected_diagnostics": false,
+  "includes": [],
+  "events": [
+    {
+      "t_ms": 104,
+      "kind": "input",
+      "name": "launch_table"
+    },
+    {
+      "t_ms": 1526,
+      "kind": "observation",
+      "name": "player_window_visible",
+      "value": 1
+    },
+    {
+      "t_ms": 8427,
+      "kind": "observation",
+      "name": "script_error_dialog_absent",
+      "value": 1
+    },
+    {
+      "t_ms": 8624,
+      "kind": "observation",
+      "name": "playfield_rendered",
+      "value": 1
+    },
+    {
+      "t_ms": 8625,
+      "kind": "input",
+      "name": "flipper_left_down"
+    },
+    {
+      "t_ms": 8766,
+      "kind": "input",
+      "name": "flipper_left_up"
+    },
+    {
+      "t_ms": 8767,
+      "kind": "input",
+      "name": "flipper_right_down"
+    },
+    {
+      "t_ms": 8891,
+      "kind": "input",
+      "name": "flipper_right_up"
+    },
+    {
+      "t_ms": 8891,
+      "kind": "input",
+      "name": "plunger_key_down"
+    },
+    {
+      "t_ms": 9047,
+      "kind": "input",
+      "name": "plunger_key_up"
+    },
+    {
+      "t_ms": 13053,
+      "kind": "observation",
+      "name": "still_running",
+      "value": 1
+    }
+  ]
+}

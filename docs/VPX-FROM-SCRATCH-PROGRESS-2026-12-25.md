@@ -165,27 +165,61 @@ all three digests are unchanged, so nothing modified the originals.
   tracking, and class-scoped method names repeated across `Class` blocks flagged
   as duplicate handlers.
 
+## First real runtime receipt (26 December 2026)
+
+The maintainer authorised a real Visual Pinball 10.9 launch on the workstation
+and stated the support and dependency rules recorded in
+`docs/COMPATIBILITY.md`: build 7328 is the **minimum** supported 10.9 build and
+every newer 10.9 build is supported; `controller.vbs` always lives in the
+`scripts` folder next to the player executable; a PinMAME game may be run; the
+ROM set for `ROM Example Table VPW 1.7.vpx` is `gnr_300.zip`.
+
+- **Version policy and player scripts landed in [#60](https://github.com/ajbergh/vpx-mcp/pull/60).**
+  `MINIMUM_PLAYER_BUILD = 7328`; a scenario names the minimum it requires, a
+  receipt may report any newer build, and the report exposes
+  `minimum_player_build` / `scenario_player_build` / `receipt_player_build`.
+  `VPX_PLAYER_EXE` makes `--vpw-resources-doctor` resolve `controller.vbs` from
+  `<exe dir>/scripts` (`source: player_scripts`); on the real install that digest
+  is `d3f8bc24…` and the package's unresolved dependency count drops to zero.
+- **First real session.** A blank-profile strip candidate
+  (`2b9a94ea…3d088b`, 24,576 bytes, 10 items, MAC verified, script 1,771 bytes
+  `cf83652d…3657f1`) was compiled and played with
+  `VPinballX_BGFX64.exe -Play <candidate>`. The player reports itself as
+  `Visual Pinball v10.9.0 Beta (Rev. 7482 (60138bc76), windows BGFX 64bits)` —
+  its file version resource says 10.9.0.7441, so the receipt records the build
+  the player reports (7482), which is above the 7328 floor.
+- **Result.** `--runtime-receipt` returned `replay_verified` with no issues:
+  launch input, window visible at 1,526 ms, no script-error dialog at 8,427 ms,
+  playfield rendered (capture with more than 50 distinct sampled colours, and the
+  capture was inspected: playfield, both flippers, target and shooter wall
+  visible), left/right flipper and plunger key presses delivered, process still
+  running at 13,053 ms. The scenario, receipt and importer report are committed
+  under `examples/runtime/strip-boot-and-input/` with a README that states
+  exactly what the steps mean and what is not claimed.
+- **Not claimed.** No score, drain, trough, second-ball, physics or sound
+  observation; no compatibility claim beyond this build and OS; the licensed VPW
+  tables were hashed before and after (unchanged) and were not played in this
+  session.
+
 ## Precise blockers
 
-Verified on the workstation on 26 December 2026 without launching a player, an
-editor or any emulator:
+Verified on the workstation on 26 December 2026:
 
-- **Player build does not match the pinned profile.** `D:\VPinballX-10.9.0\VPinballX_BGFX64.exe`
-  reports file version **10.9.0.7441** (`10.9.0.7441.2336c6b1b`), while the
-  repository's explicit profile and its pinned resolver source are **10.9 Beta 2,
-  build 7328** (`docs/COMPATIBILITY.md`, `docs/COMMUNITY_PIPELINE.md`). A receipt
-  from a 7441 session would carry `player_build: 7441` and fail the profile match
-  unless a 7441 profile is added and validated against that build's own source.
-  So runtime evidence needs either a 7328 executable or a deliberate decision to
-  pin 7441.
-- **PinMAME is installed, its use is not authorised.** `D:\VPinballX-10.9.0\PinMAME`
-  contains `cfg`, `nvram` and `roms`. No ROM was listed, loaded or executed and no
-  emulator session was started; a licensed ROM name and permission to run it are
-  still required for the phase-08 probe.
-- **Player launch**: still never done. No approved disposable worker session, no
-  boot, launch, flipper, drain or second-ball observation exists. Every receipt in
-  the repository is a fixture, and the receipt importer now rejects anything whose
-  `source` is not `player`.
+- **Player build is above the floor.** `D:\VPinballX-10.9.0\VPinballX_BGFX64.exe`
+  reports `Visual Pinball v10.9.0 Beta (Rev. 7482 (60138bc76), windows BGFX 64bits)`
+  with `-v` (its file version resource says 10.9.0.7441). Build 7328 is the
+  minimum supported build, so 7482 is supported without a new profile; the receipt
+  records 7482 and the report shows `minimum_player_build: 7328`.
+- **Player launch is authorised and now done.** One real session exists
+  (`examples/runtime/strip-boot-and-input`): a blank-profile strip candidate loaded,
+  rendered, showed no script-error dialog, received flipper and plunger key input
+  and stayed alive; `--runtime-receipt` returned `replay_verified`. Still missing:
+  a score, drain, trough or second-ball observation, any physics or sound
+  verification, any session on a licensed VPW table, and a worker inside CI.
+- **PinMAME: authorised, not yet run.** `D:\VPinballX-10.9.0\PinMAME` has `cfg`,
+  `nvram` and `roms`; the maintainer named `gnr_300.zip` as the ROM set for
+  `ROM Example Table VPW 1.7.vpx`. The probe, a licensed ROM run and the
+  controller-versus-player trace comparison have not been attempted yet.
 - **VPX Editor MCP** (`jsm174/vpx-editor`): not installed, so no editor-session
   attempt against a disposable copy was possible.
 - **Downloaded Engineering Lab candidate**: the local `vpx-example-table` checkout
@@ -195,26 +229,33 @@ editor or any emulator:
   Lab checklist remain pending. Automation never fills that gap.
 - **Blender**: installed at `C:\Program Files\Blender Foundation\Blender 5.3`
   (5.3.1, build 2026-12-08) and `Blender 5.2`, with `uv`/`uvx` available at
-  `C:\Users\ajbergh\.local\bin`. No Blender MCP server is configured and no addon
-  is installed; the addon shipped with the common Blender MCP bridge targets
-  Blender 3.x–4.x, so 5.3 compatibility is unverified. No Blender job was run and
-  no media asset was generated. The pinball-parts library, PhotoCraft, OpenCV,
-  Docling and FFmpeg were likewise never used.
+  `C:\Users\ajbergh\.local\bin`. The maintainer standardised on
+  [sandraschi/blender-mcp](https://github.com/sandraschi/blender-mcp) (5.x and
+  headless support) and authorised installing and configuring it; it is **not
+  installed yet**, no Blender job was run and no media asset was generated. The
+  pinball-parts library, PhotoCraft, OpenCV, Docling and FFmpeg were likewise
+  never used.
 
 ## What remains per phase
 
-- **05 · Runtime receipts**: importer and the synthetic-source guard are merged;
-  no real session exists. Needs an authorised launch on a matched player build.
+- **05 · Runtime receipts**: importer, the `source: player` guard and the
+  minimum-build policy are merged, and the first real receipt is verified
+  (`examples/runtime/strip-boot-and-input`). Outstanding: a session with score,
+  drain and second-ball observations (needs a candidate that exposes them, for
+  example the donor-hooked VPW strip with `controller.vbs` from the player's
+  scripts folder), and a worker that can run inside CI or a disposable VM.
 - **08 · Controller adapter**: the static gate is merged (hardware manifest
   checks, synthetic mock trace, per-switch/coil/lamp numbering, inverted opto,
   jammed trough, duplicate callback, disabled coil, drain binding). Outstanding:
-  the private PinMAME probe, a licensed ROM run, the first VPM template and the
+  the private PinMAME probe, a licensed ROM run (`gnr_300.zip` authorised for
+  `ROM Example Table VPW 1.7.vpx`), the first VPM template and the
   generated-controller versus player trace comparison.
 - **09 · VPW component reuse and Blender**: the non-Blender slice is merged
   (pinned catalog, aliases with VPW preference, digest preservation, mesh bounds
   and triangle validation, dependencies, attribution, deduplication, one collision
-  owner per surface). Outstanding: Blender background jobs, plastic extrusion,
-  wire sweeps, and the catalog itself as a pinned input with licences.
+  owner per surface). Outstanding: installing and configuring
+  `sandraschi/blender-mcp`, Blender background jobs, plastic extrusion, wire
+  sweeps, and the catalog itself as a pinned input with licences.
 - **10 · Automated repair**: the design-field coordinator is merged (allowlist,
   three-repair budget, improvement check, rollback, protected fields,
   non-overwriting output). Outstanding: repair driven by runtime receipts or

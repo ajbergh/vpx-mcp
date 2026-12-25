@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "verdict": "replay_verified",
+  "scenario_id": "strip.boot_and_input",
+  "issues": [],
+  "steps": [
+    {
+      "id": "launch",
+      "kind": "input",
+      "name": "launch_table",
+      "matched": 104,
+      "deadline_ms": 5000,
+      "within_deadline": true
+    },
+    {
+      "id": "window",
+      "kind": "observation",
+      "name": "player_window_visible",
+      "matched": 1526,
+      "deadline_ms": 20000,
+      "within_deadline": true
+    },
+    {
+      "id": "no_error_dialog",
+      "kind": "observation",
+      "name": "script_error_dialog_absent",
+      "matched": 8427,
+      "deadline_ms": 30000,
+      "within_deadline": true
+    },
+    {
+      "id": "rendered",
+      "kind": "observation",
+      "name": "playfield_rendered",
+      "matched": 8624,
+      "deadline_ms": 40000,
+      "within_deadline": true
+    },
+    {
+      "id": "left_down",
+      "kind": "input",
+      "name": "flipper_left_down",
+      "matched": 8625,
+      "deadline_ms": 45000,
+      "within_deadline": true
+    },
+    {
+      "id": "left_up",
+      "kind": "input",
+      "name": "flipper_left_up",
+      "matched": 8766,
+      "deadline_ms": 46000,
+      "within_deadline": true
+    },
+    {
+      "id": "right_down",
+      "kind": "input",
+      "name": "flipper_right_down",
+      "matched": 8767,
+      "deadline_ms": 47000,
+      "within_deadline": true
+    },
+    {
+      "id": "right_up",
+      "kind": "input",
+      "name": "flipper_right_up",
+      "matched": 8891,
+      "deadline_ms": 48000,
+      "within_deadline": true
+    },
+    {
+      "id": "plunger_down",
+      "kind": "input",
+      "name": "plunger_key_down",
+      "matched": 8891,
+      "deadline_ms": 49000,
+      "within_deadline": true
+    },
+    {
+      "id": "plunger_up",
+      "kind": "input",
+      "name": "plunger_key_up",
+      "matched": 9047,
+      "deadline_ms": 50000,
+      "within_deadline": true
+    },
+    {
+      "id": "alive",
+      "kind": "observation",
+      "name": "still_running",
+      "matched": 13053,
+      "deadline_ms": 60000,
+      "within_deadline": true
+    }
+  ],
+  "missing_inputs": [],
+  "missing_observations": [],
+  "runtime_tested": true,
+  "injected_diagnostics": false,
+  "minimum_player_build": 7328,
+  "scenario_player_build": 7328,
+  "receipt_player_build": 7482,
+  "note": "A replay is verified only from an unmodified session. A diagnostic replay with injected balls or scripted probes is recorded separately and does not certify the candidate. Visual Pinball 10.9 build 7328 is the minimum supported build; a receipt from a newer 10.9 build is accepted and its build is reported verbatim."
+}
+

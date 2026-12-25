@@ -1,0 +1,126 @@
+{
+  "format_version": 1080,
+  "profile": "blank",
+  "schema_version": 1,
+  "slope_degrees": 6.5,
+  "balls": 3,
+  "glass_bottom_height": 240.0,
+  "glass_top_height": 260.0,
+  "table": {
+    "name": "From Scratch Runtime Control",
+    "author": "VPX MCP",
+    "version": "0.1"
+  },
+  "bounds": {
+    "top": 0.0,
+    "left": 0.0,
+    "bottom": 1976.0,
+    "right": 953.0
+  },
+  "devices": [
+    {
+      "kind": "flipper",
+      "strength": 2200.0,
+      "length": 100.0,
+      "x": 260.0,
+      "id": "flipper.left",
+      "side": "left",
+      "y": 1600.0
+    },
+    {
+      "kind": "flipper",
+      "strength": 2200.0,
+      "length": 100.0,
+      "x": 700.0,
+      "id": "flipper.right",
+      "side": "right",
+      "y": 1600.0
+    },
+    {
+      "x": 890.0,
+      "kind": "plunger",
+      "id": "plunger.main",
+      "y": 1780.0,
+      "stroke": 45.0
+    },
+    {
+      "rotation": -90.0,
+      "kind": "gate",
+      "height": 40.0,
+      "length": 50.0,
+      "x": 860.0,
+      "id": "gate.shooter_exit",
+      "y": 520.0
+    },
+    {
+      "x": 890.0,
+      "kind": "trigger",
+      "id": "trigger.shooter_lane",
+      "y": 1620.0,
+      "radius": 25.0
+    },
+    {
+      "role": "release",
+      "kind": "kicker",
+      "x": 890.0,
+      "id": "kicker.release",
+      "radius": 20.0,
+      "y": 1950.0
+    },
+    {
+      "role": "drain",
+      "kind": "kicker",
+      "x": 480.0,
+      "id": "kicker.drain",
+      "radius": 25.0,
+      "y": 1900.0
+    },
+    {
+      "kind": "target",
+      "height": 60.0,
+      "x": 150.0,
+      "id": "target.score",
+      "width": 25.0,
+      "y": 600.0,
+      "points": 100
+    },
+    {
+      "points": [
+        [
+          100.0,
+          1300.0
+        ],
+        [
+          120.0,
+          1300.0
+        ],
+        [
+          120.0,
+          1400.0
+        ]
+      ],
+      "kind": "rubber",
+      "id": "rubber.left",
+      "height": 22.0
+    },
+    {
+      "points": [
+        [
+          820.0,
+          400.0
+        ],
+        [
+          860.0,
+          400.0
+        ],
+        [
+          860.0,
+          1900.0
+        ]
+      ],
+      "kind": "wall",
+      "id": "wall.shooter_inner",
+      "height": 50.0
+    }
+  ]
+}
