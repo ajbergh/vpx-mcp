@@ -61,6 +61,7 @@ mod project_provenance;
 mod property_plan;
 mod reference_edit;
 mod references;
+mod repair;
 mod runtime_control;
 mod runtime_receipt;
 mod script_analysis;
@@ -313,6 +314,13 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--controller-adapter" {
             let exit_code = controller_adapter::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--repair-plan" {
+            let exit_code = repair::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }

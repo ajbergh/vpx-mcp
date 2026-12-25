@@ -601,6 +601,37 @@ Blender jobs, plastic extrusion and wire sweeps are not implemented: they need
 the external art tool and authorized media, which the roadmap keeps behind an
 explicit authorization gate.
 
+## Automated repair (phase 10)
+
+`src/repair.rs` implements `--repair-plan --design <machine.json> --out
+<fresh.json> [--budget 1..3]`. The coordinator analyses the design with the
+phase-07 layout check, repairs at most three times (one allowlisted field set per
+attempt) and writes the settled design only to a destination that does not
+exist. Edits are limited to numeric device fields: a `narrow_lane` or
+`overlapping_colliders` nudges the more movable device away from its neighbour
+(`trigger`, `target`, `rubber`, `kicker`, `plunger`, `gate`, `flipper`, then
+`wall`), a `reversed_gate` rotates the gate half a turn and an `invalid_pivot`
+clamps the flipper pivot inside the playfield and lifts its length above the
+base radius. Polygon movers are left alone, and a pair of walls is an
+`unrepairable_issue`.
+
+Every attempt records the issue, the exact paths, old and new values and the
+failure signature before and after. A repair is kept only when the new signature
+is smaller and introduces no new failure code; otherwise it is rolled back
+(`no_improvement`). The loop also stops on a repeated signature
+(`repeated_signature`), on an issue outside the allowlist (`unrepairable_issue`)
+and when the budget runs out (`budget_exhausted`); only `clean` and `repaired`
+write a file. Top-level `schema_version`, `profile`, `format_version`, `table`,
+`bounds`, `balls`, `assumptions`, `modules`, `slope_degrees` and the glass
+heights are compared before and after and must stay byte identical
+(`protected_unchanged`). Expected outcomes, tests and donor sources are never
+edited: a changed donor digest still requires fresh selection and validation.
+Exit codes: `0` clean or repaired, `2` invalid input (including a budget above
+three and an existing destination), `3` not settled, `4` execution or output
+error. `tests/repair.rs` covers a lane next to a wall, a reversed gate, a clean
+design, a rolled-back repair, an unrepairable wall-to-wall lane, a destination
+that is never overwritten, the budget cap and an invalid design.
+
 ## Implementing new tools
 
 1. Add a typed request and bounded output; favor structured native responses over scraping CLI text.
