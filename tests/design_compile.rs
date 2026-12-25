@@ -571,6 +571,83 @@ fn a_donor_script_with_a_duplicate_handler_is_rejected() -> Result<()> {
 }
 
 #[test]
+fn a_donor_that_owns_the_lifecycle_is_hooked_not_overridden() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let resources = dir.path().join("resources");
+    fs::create_dir_all(&resources)?;
+    let variant = resources.join("VPW Basic.vpx");
+    vpx::new_minimal_vpx(&variant)?;
+    let mut table = vpx::read(&variant)?;
+    table.info.table_name = Some("VPW Basic".into());
+    // A donor with its own lifecycle, its own object handler and physics/sound.
+    table.set_script(
+        "Option Explicit\r\n' nFozzy physics\r\n' Fleep sounds\r\n\
+         Dim BallsActive\r\n\
+         Sub Table1_Init()\r\n    vpmInit Me\r\nEnd Sub\r\n\
+         Sub Table1_KeyDown(ByVal KeyCode)\r\n    vpmUpdateKeyDown KeyCode\r\nEnd Sub\r\n\
+         Sub Table1_KeyUp(ByVal KeyCode)\r\n    vpmUpdateKeyUp KeyCode\r\nEnd Sub\r\n\
+         Sub DonorBumper_Hit()\r\nEnd Sub\r\n"
+            .into(),
+    );
+    vpx::write(&variant, &table)?;
+    let donor_bytes = fs::read(&variant)?;
+
+    let mut machine: Value = serde_json::from_slice(&strip_design(0))?;
+    machine["profile"] = json!("vpw-basic");
+    let design = write_design(dir.path(), &serde_json::to_vec(&machine)?)?;
+    let root = dir.path().join("runs/job/a1");
+    let (code, report, stderr) = run(&design, &root, Some(&resources))?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(report["status"], "compiled");
+    assert_eq!(report["strip"]["lifecycle"]["mode"], "donor_hooked");
+    assert_eq!(report["strip"]["lifecycle"]["init"], "StripInit");
+    assert_eq!(
+        report["strip"]["lifecycle"]["hooked"],
+        json!(["Table1_Init", "Table1_KeyDown", "Table1_KeyUp"])
+    );
+    assert_eq!(report["strip"]["audit"]["duplicate_handlers"], json!([]));
+    assert_eq!(report["strip"]["audit"]["missing_handlers"], json!([]));
+    assert_eq!(
+        report["strip"]["audit"]["unknown_object_handlers"],
+        json!([])
+    );
+    assert!(report["strip"]["donor_script_bytes"].as_u64().unwrap_or(0) > 0);
+
+    let script = vpx::read(&root.join("candidate.vpx"))?
+        .gamedata
+        .code
+        .string
+        .clone();
+    // The donor keeps its body and gains one forwarding call per lifecycle hook.
+    assert!(script.contains("Sub Table1_Init()\r\n    StripInit\r\n    vpmInit Me\r\n"));
+    assert!(script.contains("Sub Table1_KeyDown(ByVal KeyCode)\r\n    StripKeyDown KeyCode\r\n"));
+    assert!(script.contains("Sub Table1_KeyUp(ByVal KeyCode)\r\n    StripKeyUp KeyCode\r\n"));
+    assert!(script.contains("Sub StripInit()\r\n"));
+    assert!(script.contains("Sub StripKeyDown(ByVal KeyCode)\r\n"));
+    assert!(script.contains("Sub DonorBumper_Hit()\r\n"));
+    // The strip owns its lifecycle names, so the donor's stay unique.
+    assert_eq!(script.matches("Sub Table1_Init()").count(), 1, "{script}");
+    assert_eq!(script.matches("Sub StripInit()").count(), 1, "{script}");
+    assert_eq!(script.matches("Option Explicit").count(), 1, "{script}");
+    // The staged donor copy and its source are byte identical to the original.
+    assert_eq!(fs::read(root.join("donor/vpw-variant.vpx"))?, donor_bytes);
+    assert_eq!(fs::read(&variant)?, donor_bytes);
+
+    // A donor that does not own the lifecycle still gets a standalone init.
+    let mut table = vpx::read(&variant)?;
+    table.set_script(
+        "' nFozzy physics\r\n' Fleep sounds\r\nSub DonorBumper_Hit()\r\nEnd Sub\r\n".into(),
+    );
+    vpx::write(&variant, &table)?;
+    let (code, report, stderr) = run(&design, &dir.path().join("runs/job/a2"), Some(&resources))?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(report["strip"]["lifecycle"]["mode"], "donor_hooked");
+    assert_eq!(report["strip"]["lifecycle"]["init"], "Table1_Init");
+    assert_eq!(report["strip"]["lifecycle"]["hooked"], json!([]));
+    Ok(())
+}
+
+#[test]
 fn a_donor_script_declaring_a_strip_global_is_rejected() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let resources = dir.path().join("resources");

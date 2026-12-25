@@ -6,7 +6,7 @@
 //! lifecycle, the scoring handler and the input handlers. A donor script may
 //! host nFozzy physics and Fleep mechanical events; the audit rejects
 //! duplicate handlers and references to objects that were never generated.
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use vpin::vpx::{
@@ -243,6 +243,109 @@ pub struct StripReport {
     pub script_sha256: String,
     pub donor_script_bytes: usize,
     pub audit: Audit,
+    pub lifecycle: Lifecycle,
+}
+
+/// How the generated strip attaches to the table lifecycle.
+#[derive(Debug, Clone, Serialize)]
+pub struct Lifecycle {
+    /// `standalone` when the strip owns `Table1_*`, `donor_hooked` when it
+    /// injects its entry points into a staged donor script.
+    pub mode: &'static str,
+    pub init: String,
+    pub key_down: String,
+    pub key_up: String,
+    /// Donor handlers that now call into the strip.
+    pub hooked: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct LifecycleNames {
+    init: String,
+    key_down: String,
+    key_up: String,
+}
+
+impl LifecycleNames {
+    fn standalone() -> Self {
+        Self {
+            init: "Table1_Init".into(),
+            key_down: "Table1_KeyDown".into(),
+            key_up: "Table1_KeyUp".into(),
+        }
+    }
+}
+
+/// True when a script defines this handler (case-insensitive).
+fn defines_handler(script: &str, name: &str) -> bool {
+    handler_names(script)
+        .iter()
+        .any(|handler| handler.eq_ignore_ascii_case(name))
+}
+
+/// First parameter name of a `Sub Name(ByVal Param)` declaration line.
+fn first_parameter(line: &str) -> Option<String> {
+    let open = line.find('(')?;
+    let close = line[open..].find(')')? + open;
+    let inner = &line[open + 1..close];
+    let first = inner.split(',').next()?.trim();
+    let name = first
+        .split_whitespace()
+        .last()?
+        .trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_');
+    if name.is_empty() {
+        None
+    } else {
+        Some(name.to_owned())
+    }
+}
+
+/// Injects forwarding calls into a donor script's own lifecycle handlers.
+///
+/// The donor text is modified only inside the new candidate; the staged donor
+/// file stays byte identical. Forwards `Table1_Init` -> `StripInit` and passes
+/// the donor's key parameter through for `Table1_KeyDown` / `Table1_KeyUp`.
+fn hook_donor(donor: &str, names: &LifecycleNames) -> Result<(String, Vec<String>)> {
+    let mut out = String::with_capacity(donor.len() + 128);
+    let mut hooked = Vec::new();
+    let mut done_init = false;
+    let mut done_down = false;
+    let mut done_up = false;
+    for line in donor.split_inclusive('\n') {
+        out.push_str(line);
+        let trimmed = line.trim().to_ascii_lowercase();
+        let (target, call, done) = if trimmed.starts_with("sub table1_init") {
+            ("Table1_Init", names.init.clone(), &mut done_init)
+        } else if trimmed.starts_with("sub table1_keydown") {
+            let parameter = first_parameter(line)
+                .context("the donor Table1_KeyDown has no parameter to forward to the strip")?;
+            (
+                "Table1_KeyDown",
+                format!("{} {parameter}", names.key_down),
+                &mut done_down,
+            )
+        } else if trimmed.starts_with("sub table1_keyup") {
+            let parameter = first_parameter(line)
+                .context("the donor Table1_KeyUp has no parameter to forward to the strip")?;
+            (
+                "Table1_KeyUp",
+                format!("{} {parameter}", names.key_up),
+                &mut done_up,
+            )
+        } else {
+            continue;
+        };
+        if *done {
+            continue;
+        }
+        *done = true;
+        if !line.ends_with('\n') {
+            out.push_str("\r\n");
+        }
+        out.push_str(&format!("    {call}\r\n"));
+        hooked.push(target.to_owned());
+    }
+    Ok((out, hooked))
 }
 
 /// Retired demonstration names that must never reappear in a generated strip.
@@ -255,17 +358,57 @@ const STALE_DEMO_NAMES: [&str; 6] = [
     "RampLeft",
 ];
 
+/// Strips leading visibility modifiers (`Public`, `Private`, `Static`).
+fn without_access_modifier(line: &str) -> (usize, String) {
+    let mut offset = 0;
+    let trimmed = line.trim_start();
+    offset += line.len() - trimmed.len();
+    let mut rest = trimmed;
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        let Some(length) = ["public ", "private ", "static "]
+            .iter()
+            .find_map(|modifier| lower.starts_with(modifier).then_some(modifier.len()))
+        else {
+            break;
+        };
+        let remainder = rest[length..].trim_start();
+        offset += rest.len() - remainder.len();
+        rest = remainder;
+    }
+    (offset, rest.to_owned())
+}
+
+/// Global-scope handlers of a script. Methods inside `Class ... End Class` are
+/// class-scoped and may legitimately repeat across classes, so they are skipped.
 fn handler_names(script: &str) -> Vec<String> {
     let mut names = Vec::new();
+    let mut class_depth: usize = 0;
     for line in script.lines() {
-        let trimmed = line.trim();
-        let lower = trimmed.to_ascii_lowercase();
+        let code = match line.find('\'') {
+            Some(index) => &line[..index],
+            None => line,
+        };
+        let (offset, rest) = without_access_modifier(code);
+        let lower = rest.to_ascii_lowercase();
+        if lower.starts_with("class ") {
+            class_depth += 1;
+            continue;
+        }
+        if lower.starts_with("end class") {
+            class_depth = class_depth.saturating_sub(1);
+            continue;
+        }
+        if class_depth > 0 {
+            continue;
+        }
         for keyword in ["sub ", "function "] {
             if !lower.starts_with(keyword) {
                 continue;
             }
-            let rest = &trimmed[keyword.len()..];
-            let name: String = rest
+            let after = &code[offset + keyword.len()..];
+            let name: String = after
+                .trim_start()
                 .chars()
                 .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
                 .collect();
@@ -277,12 +420,84 @@ fn handler_names(script: &str) -> Vec<String> {
     names
 }
 
+/// Names present in both lists, compared case-insensitively, reported with the
+/// spelling from the first list.
+fn shared_names(first: &[String], second: &[String]) -> Vec<String> {
+    let other: BTreeSet<String> = second
+        .iter()
+        .map(|name| name.to_ascii_lowercase())
+        .collect();
+    let mut seen = BTreeSet::new();
+    let mut shared = Vec::new();
+    for name in first {
+        let lower = name.to_ascii_lowercase();
+        if other.contains(&lower) && seen.insert(lower) {
+            shared.push(name.clone());
+        }
+    }
+    shared
+}
+
+/// Names that occur more than once in one list.
+fn repeated_names(names: &[String]) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let mut repeated: Vec<String> = Vec::new();
+    for name in names {
+        let lower = name.to_ascii_lowercase();
+        if !seen.insert(lower.clone())
+            && !repeated
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(name))
+        {
+            repeated.push(name.clone());
+        }
+    }
+    repeated
+}
+
 /// Names declared with `Dim` or `Const` at the global scope of one script.
+///
+/// Procedure-local declarations are skipped: two procedures may both use `Dim i`
+/// without colliding, and a donor script legitimately does so. Trailing
+/// comments are ignored.
 fn declaration_names(script: &str) -> Vec<String> {
     let mut names = Vec::new();
+    let mut depth: usize = 0;
+    let mut class_depth: usize = 0;
     for line in script.lines() {
-        let trimmed = line.trim();
+        let code = match line.find('\'') {
+            Some(index) => &line[..index],
+            None => line,
+        };
+        let trimmed = code.trim();
         let lower = trimmed.to_ascii_lowercase();
+        let (_, unprefixed) = without_access_modifier(trimmed);
+        let signature = unprefixed.to_ascii_lowercase();
+        if signature.starts_with("class ") {
+            class_depth += 1;
+            continue;
+        }
+        if lower.starts_with("end class") {
+            class_depth = class_depth.saturating_sub(1);
+            continue;
+        }
+        let closes = lower.starts_with("end sub") || lower.starts_with("end function");
+        let opens =
+            (signature.starts_with("sub ") || signature.starts_with("function ")) && !closes;
+        if opens {
+            // A single-line procedure opens and closes on the same line.
+            if !signature.contains("end sub") && !signature.contains("end function") {
+                depth += 1;
+            }
+            continue;
+        }
+        if closes {
+            depth = depth.saturating_sub(1);
+            continue;
+        }
+        if depth > 0 || class_depth > 0 {
+            continue;
+        }
         let rest_length = if lower.starts_with("dim ") {
             4
         } else if lower.starts_with("const ") {
@@ -306,33 +521,36 @@ fn declaration_names(script: &str) -> Vec<String> {
 
 /// Audits one generated script against the objects the compiler emitted.
 ///
-/// `generated` is the part this compiler emitted; `full` is the whole stored
-/// script, which may start with a donor script. Duplicate handlers, duplicate
-/// declarations and missing handlers are checked across the whole script, while
-/// unknown-object handlers are only suspicious inside the generated part: a
-/// donor script legitimately handles its own objects.
-pub fn audit(object_names: &[String], required: &[String], generated: &str, full: &str) -> Audit {
-    let handlers = handler_names(full);
-    let mut seen = BTreeSet::new();
-    let mut duplicate = BTreeSet::new();
-    for handler in &handlers {
-        if !seen.insert(handler.to_ascii_lowercase()) {
-            duplicate.insert(handler.clone());
-        }
-    }
-    let mut declared = BTreeSet::new();
-    let mut duplicate_declarations = BTreeSet::new();
-    for name in declaration_names(full) {
-        if !declared.insert(name.to_ascii_lowercase()) {
-            duplicate_declarations.insert(name);
-        }
-    }
+/// `generated` is the part this compiler emitted; `donor` is the staged donor
+/// script in front of it, if any. Only global-scope names count: class methods
+/// and procedure-local variables are scoped to their own block and may repeat.
+/// Duplicate handlers and declarations mean a name that this compiler emitted
+/// and that also exists in the donor (or that this compiler emitted twice).
+/// Unknown-object handlers and stale demonstration names are only suspicious
+/// inside the generated part: a donor script legitimately handles its own
+/// objects.
+pub fn audit(object_names: &[String], required: &[String], generated: &str, donor: &str) -> Audit {
+    let generated_handlers = handler_names(generated);
+    let donor_handlers = handler_names(donor);
+    let mut duplicate: BTreeSet<String> = repeated_names(&generated_handlers).into_iter().collect();
+    duplicate.extend(shared_names(&generated_handlers, &donor_handlers));
+    let generated_declarations = declaration_names(generated);
+    let donor_declarations = declaration_names(donor);
+    let mut duplicate_declarations: BTreeSet<String> = repeated_names(&generated_declarations)
+        .into_iter()
+        .collect();
+    duplicate_declarations.extend(shared_names(&generated_declarations, &donor_declarations));
+    let handlers: Vec<String> = generated_handlers
+        .iter()
+        .cloned()
+        .chain(donor_handlers.iter().cloned())
+        .collect();
     let objects: BTreeSet<String> = object_names
         .iter()
         .map(|name| name.to_ascii_lowercase())
         .collect();
     let mut unknown = BTreeSet::new();
-    for handler in handler_names(generated) {
+    for handler in &generated_handlers {
         if matches!(
             handler.as_str(),
             "Table1_Init" | "Table1_KeyDown" | "Table1_KeyUp" | "StripInit"
@@ -343,10 +561,10 @@ pub fn audit(object_names: &[String], required: &[String], generated: &str, full
             continue;
         };
         if !objects.contains(&object.to_ascii_lowercase()) {
-            unknown.insert(handler);
+            unknown.insert(handler.clone());
         }
     }
-    let present: BTreeSet<String> = handler_names(generated)
+    let present: BTreeSet<String> = generated_handlers
         .iter()
         .map(|name| name.to_ascii_lowercase())
         .collect();
@@ -355,12 +573,12 @@ pub fn audit(object_names: &[String], required: &[String], generated: &str, full
         .filter(|name| !present.contains(&name.to_ascii_lowercase()))
         .cloned()
         .collect();
+    // Stale demonstration names are only suspicious in the part this compiler
+    // emitted; a donor may legitimately use a similar object name.
+    let generated_lower = generated.to_ascii_lowercase();
     let stale: Vec<String> = STALE_DEMO_NAMES
         .iter()
-        .filter(|name| {
-            full.to_ascii_lowercase()
-                .contains(&name.to_ascii_lowercase())
-        })
+        .filter(|name| generated_lower.contains(&name.to_ascii_lowercase()))
         .map(|name| (*name).to_owned())
         .collect();
     Audit {
@@ -564,7 +782,7 @@ fn resolve_roles(devices: &[Device]) -> Result<Roles> {
         Claim,
     ) = (None, None, None, None, None, None);
     let (mut target, mut points): (Claim, Option<u32>) = (None, None);
-    let mut claim = |slot: &mut Claim, role: &str, device: &Device| -> Result<()> {
+    let claim = |slot: &mut Claim, role: &str, device: &Device| -> Result<()> {
         if let Some((_, first)) = slot {
             bail!(
                 "the strip accepts one {role}; '{first}' and '{}' both claim it",
@@ -651,11 +869,11 @@ const GLOBALS: [&str; 5] = [
     "StripGameActive",
 ];
 
-fn required_handlers(roles: &Roles) -> Vec<String> {
+fn required_handlers(roles: &Roles, names: &LifecycleNames) -> Vec<String> {
     vec![
-        "Table1_Init".to_owned(),
-        "Table1_KeyDown".to_owned(),
-        "Table1_KeyUp".to_owned(),
+        names.init.clone(),
+        names.key_down.clone(),
+        names.key_up.clone(),
         "ReleaseBall".to_owned(),
         format!("{}_Hit", roles.release),
         format!("{}_Hit", roles.drain),
@@ -664,7 +882,12 @@ fn required_handlers(roles: &Roles) -> Vec<String> {
     ]
 }
 
-fn generate_script(roles: &Roles, balls: u32, donor_present: bool) -> String {
+fn generate_script(
+    roles: &Roles,
+    balls: u32,
+    names: &LifecycleNames,
+    donor_present: bool,
+) -> String {
     let mut script = String::new();
     script.push_str(
         "' Generated by vpx-mcp design compiler. Original, ROM-free strip control.\r\n\
@@ -677,10 +900,11 @@ fn generate_script(roles: &Roles, balls: u32, donor_present: bool) -> String {
     for name in GLOBALS {
         script.push_str(&format!("Dim {name}\r\n"));
     }
-    script.push_str(
-        "\r\nSub Table1_Init()\r\n\
+    script.push_str(&format!(
+        "\r\nSub {}()\r\n\
          \x20   StripScore = 0\r\n",
-    );
+        names.init
+    ));
     script.push_str(&format!("    StripBallsRemaining = {balls}\r\n"));
     script.push_str(
         "    StripBallActive = False\r\n\
@@ -731,17 +955,24 @@ fn generate_script(roles: &Roles, balls: u32, donor_present: bool) -> String {
         roles.trigger
     ));
     script.push_str(&format!(
-        "Sub Table1_KeyDown(ByVal KeyCode)\r\n\
+        "Sub {}(ByVal KeyCode)\r\n\
          \x20   If KeyCode = LeftFlipperKey Then {}.RotateToEnd\r\n\
          \x20   If KeyCode = RightFlipperKey Then {}.RotateToEnd\r\n\
          \x20   If KeyCode = PlungerKey Then {}.PullBack\r\n\
          End Sub\r\n\r\n\
-         Sub Table1_KeyUp(ByVal KeyCode)\r\n\
+         Sub {}(ByVal KeyCode)\r\n\
          \x20   If KeyCode = LeftFlipperKey Then {}.RotateToStart\r\n\
          \x20   If KeyCode = RightFlipperKey Then {}.RotateToStart\r\n\
          \x20   If KeyCode = PlungerKey Then {}.Fire\r\n\
          End Sub\r\n",
-        roles.left, roles.right, roles.plunger, roles.left, roles.right, roles.plunger
+        names.key_down,
+        roles.left,
+        roles.right,
+        roles.plunger,
+        names.key_up,
+        roles.left,
+        roles.right,
+        roles.plunger
     ));
     script
 }
@@ -776,15 +1007,55 @@ pub fn apply(
         items.push(build_item(device)?);
     }
     let donor = donor_script.unwrap_or_default();
-    let generated = generate_script(&roles, balls, !donor.trim().is_empty());
-    let script = if donor.trim().is_empty() {
-        generated.clone()
+    let donor_present = !donor.trim().is_empty();
+    // A donor that owns the table lifecycle keeps it: the strip then exposes
+    // its own entry points and the donor handlers forward to them.
+    let names = if donor_present {
+        LifecycleNames {
+            init: if defines_handler(donor, "Table1_Init") {
+                "StripInit".into()
+            } else {
+                "Table1_Init".into()
+            },
+            key_down: if defines_handler(donor, "Table1_KeyDown") {
+                "StripKeyDown".into()
+            } else {
+                "Table1_KeyDown".into()
+            },
+            key_up: if defines_handler(donor, "Table1_KeyUp") {
+                "StripKeyUp".into()
+            } else {
+                "Table1_KeyUp".into()
+            },
+        }
     } else {
-        format!("{}\r\n\r\n{}", donor.trim_end(), generated)
+        LifecycleNames::standalone()
+    };
+    let generated = generate_script(&roles, balls, &names, donor_present);
+    let (donor_text, hooked) = if donor_present {
+        hook_donor(donor.trim_end(), &names)?
+    } else {
+        (String::new(), Vec::new())
+    };
+    let script = if donor_present {
+        format!("{donor_text}\r\n\r\n{generated}")
+    } else {
+        generated.clone()
+    };
+    let lifecycle = Lifecycle {
+        mode: if donor_present {
+            "donor_hooked"
+        } else {
+            "standalone"
+        },
+        init: names.init.clone(),
+        key_down: names.key_down.clone(),
+        key_up: names.key_up.clone(),
+        hooked,
     };
     let object_names: Vec<String> = items.iter().map(|item| item.name().to_owned()).collect();
-    let required = required_handlers(&roles);
-    let audit = audit(&object_names, &required, &generated, &script);
+    let required = required_handlers(&roles, &names);
+    let audit = audit(&object_names, &required, &generated, &donor_text);
     if !audit.duplicate_handlers.is_empty() {
         bail!(
             "duplicate handlers between the donor script and the generated strip: {:?}",
@@ -874,6 +1145,7 @@ pub fn apply(
         script_sha256: crate::change_plan::sha(script.as_bytes()),
         donor_script_bytes: donor.len(),
         audit,
+        lifecycle,
     })
 }
 
@@ -885,20 +1157,57 @@ pub fn apply(
 pub fn report_existing(table: &VPX, devices: &[Device], balls: u32) -> Result<StripReport> {
     let roles = resolve_roles(devices)?;
     let script = table.gamedata.code.string.clone();
-    let names: Vec<String> = table
+    let lower = script.to_ascii_lowercase();
+    let hardware_names: Vec<String> = table
         .gameitems
         .iter()
         .map(|item| item.name().to_owned())
         .collect();
-    let required = required_handlers(&roles);
-    let without_donor = generate_script(&roles, balls, false);
-    let with_donor = generate_script(&roles, balls, true);
-    let generated: &str = if script.ends_with(&with_donor) {
-        &script[script.len() - with_donor.len()..]
+    // The stored script tells which lifecycle shape the run used.
+    let (names, mode) = if lower.contains("sub stripinit") {
+        (
+            LifecycleNames {
+                init: "StripInit".into(),
+                key_down: "StripKeyDown".into(),
+                key_up: "StripKeyUp".into(),
+            },
+            "donor_hooked",
+        )
     } else {
-        &script
+        (LifecycleNames::standalone(), "standalone")
     };
-    let audit = audit(&names, &required, generated, &script);
+    let required = required_handlers(&roles, &names);
+    let standalone = generate_script(&roles, balls, &LifecycleNames::standalone(), false);
+    let hooked = generate_script(&roles, balls, &names, true);
+    let (generated, donor_script_bytes) = if script == standalone {
+        (script.as_str(), 0)
+    } else if script.ends_with(&hooked) {
+        (
+            &script[script.len() - hooked.len()..],
+            script.len().saturating_sub(hooked.len()).saturating_sub(4),
+        )
+    } else {
+        (script.as_str(), 0)
+    };
+    let donor_text = if donor_script_bytes > 0 {
+        &script[..script.len() - generated.len()]
+    } else {
+        ""
+    };
+    let audit = audit(&hardware_names, &required, generated, donor_text);
+    let mut hooked_handlers = Vec::new();
+    for handler in ["Table1_Init", "Table1_KeyDown", "Table1_KeyUp"] {
+        let forwarding = if handler == "Table1_Init" {
+            names.init.as_str()
+        } else {
+            names.key_down.as_str()
+        };
+        if lower.contains(&format!("    {}", forwarding.to_ascii_lowercase()))
+            && !forwarding.eq_ignore_ascii_case(handler)
+        {
+            hooked_handlers.push(handler.to_owned());
+        }
+    }
     let mut devices_report = Vec::new();
     for device in devices {
         let name = native_name(device.id());
@@ -926,16 +1235,6 @@ pub fn report_existing(table: &VPX, devices: &[Device], balls: u32) -> Result<St
         .iter()
         .map(|collection| collection.name.clone())
         .collect();
-    let donor_script_bytes = if script == without_donor {
-        0
-    } else if script.ends_with(&with_donor) {
-        script
-            .len()
-            .saturating_sub(with_donor.len())
-            .saturating_sub(4)
-    } else {
-        0
-    };
     Ok(StripReport {
         devices: devices_report,
         collections,
@@ -943,6 +1242,13 @@ pub fn report_existing(table: &VPX, devices: &[Device], balls: u32) -> Result<St
         script_sha256: crate::change_plan::sha(script.as_bytes()),
         donor_script_bytes,
         audit,
+        lifecycle: Lifecycle {
+            mode,
+            init: names.init,
+            key_down: names.key_down,
+            key_up: names.key_up,
+            hooked: hooked_handlers,
+        },
     })
 }
 
@@ -969,26 +1275,62 @@ mod tests {
         ];
         let good = "Sub Table1_Init()\r\nEnd Sub\r\nSub KickerDrain_Hit()\r\nEnd Sub\r\n\
                     Sub TargetScore_Hit()\r\nEnd Sub\r\n";
-        let clean = audit(&objects, &required, good, good);
+        let clean = audit(&objects, &required, good, "");
         assert!(clean.clean(), "{clean:?}");
         assert_eq!(clean.handlers.len(), 3);
 
         let duplicated = format!("{good}Sub TargetScore_Hit()\r\nEnd Sub\r\n");
-        let found = audit(&objects, &required, &duplicated, &duplicated);
+        let found = audit(&objects, &required, &duplicated, "");
         assert_eq!(found.duplicate_handlers, ["TargetScore_Hit"]);
         assert!(!found.clean());
 
         let stale = format!("{good}Sub TargetLab1_Hit()\r\nEnd Sub\r\n");
-        let found = audit(&objects, &required, &stale, &stale);
+        let found = audit(&objects, &required, &stale, "");
         assert_eq!(found.unknown_object_handlers, ["TargetLab1_Hit"]);
         assert_eq!(found.stale_demo_references, ["TargetLab1"]);
 
         let missing = "Sub Table1_Init()\r\nEnd Sub\r\n";
-        let found = audit(&objects, &required, missing, missing);
+        let found = audit(&objects, &required, missing, "");
         assert_eq!(
             found.missing_handlers,
             ["KickerDrain_Hit", "TargetScore_Hit"]
         );
+    }
+
+    #[test]
+    fn a_donor_lifecycle_is_hooked_with_its_own_parameter_name() {
+        let donor = "Option Explicit\r\nDim VpmActive\r\n\
+                     Sub Table1_Init()\r\n    vpmInit Me\r\nEnd Sub\r\n\
+                     Sub Table1_KeyDown(ByVal KeyCode)\r\n    vpmUpdateKeyDown KeyCode\r\nEnd Sub\r\n\
+                     Sub Table1_KeyUp(ByRef KeyCode)\r\nEnd Sub\r\n";
+        let names = LifecycleNames {
+            init: "StripInit".into(),
+            key_down: "StripKeyDown".into(),
+            key_up: "StripKeyUp".into(),
+        };
+        let (hooked, list) = hook_donor(donor, &names).expect("hook");
+        assert_eq!(list, ["Table1_Init", "Table1_KeyDown", "Table1_KeyUp"]);
+        assert!(hooked.contains("Sub Table1_Init()\r\n    StripInit\r\n"));
+        assert!(
+            hooked.contains("Sub Table1_KeyDown(ByVal KeyCode)\r\n    StripKeyDown KeyCode\r\n")
+        );
+        assert!(hooked.contains("Sub Table1_KeyUp(ByRef KeyCode)\r\n    StripKeyUp KeyCode\r\n"));
+        // The donor body is otherwise untouched.
+        assert!(hooked.contains("    vpmInit Me\r\n"));
+        assert!(hooked.contains("    vpmUpdateKeyDown KeyCode\r\n"));
+        // Each handler is hooked once, even when the name appears twice.
+        let doubled = format!("{donor}Sub Table1_Init()\r\nEnd Sub\r\n");
+        let (_, list) = hook_donor(&doubled, &names).expect("hook");
+        assert_eq!(list, ["Table1_Init", "Table1_KeyDown", "Table1_KeyUp"]);
+
+        // A key handler without a parameter cannot be forwarded.
+        let broken = "Sub Table1_KeyDown()\r\nEnd Sub\r\n";
+        assert!(hook_donor(broken, &names).is_err());
+        assert_eq!(
+            first_parameter("Sub Table1_KeyDown(ByVal KeyCode)"),
+            Some("KeyCode".to_owned())
+        );
+        assert_eq!(first_parameter("Sub Table1_Init()"), None);
     }
 
     #[test]
@@ -997,23 +1339,22 @@ mod tests {
         // generated part is checked for unknown-object handlers.
         let donor = "Option Explicit\r\nDim DonorScore\r\nSub FlipperDonor_Hit()\r\nEnd Sub\r\n";
         let generated = "Dim StripScore\r\nSub Table1_Init()\r\nEnd Sub\r\n";
-        let full = format!("{donor}\r\n\r\n{generated}");
         let found = audit(
             &["TargetScore".to_owned()],
             &["Table1_Init".to_owned()],
             generated,
-            &full,
+            donor,
         );
         assert!(found.clean(), "{found:?}");
         assert!(found.handlers.contains(&"FlipperDonor_Hit".to_owned()));
 
         // The same declaration in both parts is a duplicate.
-        let colliding = format!("{donor}\r\n\r\nDim DonorScore\r\n{generated}");
+        let colliding = "Dim DonorScore\r\nDim StripScore\r\nSub Table1_Init()\r\nEnd Sub\r\n";
         let found = audit(
             &["TargetScore".to_owned()],
             &["Table1_Init".to_owned()],
-            generated,
-            &colliding,
+            colliding,
+            donor,
         );
         assert_eq!(found.duplicate_declarations, ["DonorScore"]);
         assert!(!found.clean());
@@ -1021,6 +1362,25 @@ mod tests {
         // Multiple names on one Dim line are all declared.
         let multi = "Dim First, Second\r\nDim second\r\n";
         assert_eq!(declaration_names(multi), ["First", "Second", "second"]);
+
+        // Procedure-local and class-scoped Dims, comments, type suffixes and
+        // access modifiers are handled, and a donor's own object names do not
+        // look like stale demonstration names.
+        let donor_with_locals = "Dim GlobalA\r\n\
+             Sub LoopOne()\r\n    Dim i, x, y ' counters, loop 1, 2\r\nEnd Sub\r\n\
+             Sub LoopTwo()\r\n    Dim i\r\nEnd Sub\r\n\
+             Function Count()\r\n    Dim s As String, arr(3)\r\n    Count = 0\r\nEnd Function\r\n\
+             Class Dampener\r\n    Private Sub Class_Initialize\r\n        Dim BallPos\r\n    End Sub\r\n\
+             Public Sub AddPoint(aIdx, aX, aY)\r\n        Dim coef\r\n    End Sub\r\nEnd Class\r\n\
+             Class Tracker\r\n    Private Sub Class_Initialize\r\n        Dim BallPos\r\n    End Sub\r\n\
+             Public Sub AddPoint(aIdx, aX, aY)\r\n        Dim coef\r\n    End Sub\r\nEnd Class\r\n\
+             Sub RampLeft_Hit()\r\nEnd Sub\r\n";
+        assert_eq!(declaration_names(donor_with_locals), ["GlobalA"]);
+        let clean_generated = "Dim StripScore\r\nSub StripInit()\r\nEnd Sub\r\n";
+        let found = audit(&[], &[], clean_generated, donor_with_locals);
+        assert!(found.clean(), "{found:?}");
+        assert!(found.stale_demo_references.is_empty());
+        assert_eq!(found.duplicate_handlers, Vec::<String>::new());
     }
 
     #[test]
@@ -1036,7 +1396,7 @@ mod tests {
         }
         assert!(script.len() >= 250 * 1024);
         let started = std::time::Instant::now();
-        let found = audit(&[], &["Table1_Init".to_owned()], &script, &script);
+        let found = audit(&[], &["Table1_Init".to_owned()], &script, "");
         let elapsed = started.elapsed();
         assert!(found.clean(), "{found:?}");
         println!(
