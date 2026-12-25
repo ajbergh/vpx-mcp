@@ -78,6 +78,42 @@ fn run(request: &Value) -> Result<(i32, Value, String)> {
 }
 
 #[test]
+fn a_newer_10_9_build_is_accepted_and_an_older_one_is_rejected() -> Result<()> {
+    // Build 7328 is the minimum supported 10.9 build: a newer 10.9 build is
+    // accepted for a scenario that only requires 7328.
+    let mut newer = request();
+    newer["receipt"]["player_build"] = json!(7441);
+    let (code, report, stderr) = run(&newer)?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(report["verdict"], "replay_verified", "{report}");
+    assert_eq!(report["runtime_tested"], true);
+    assert_eq!(report["minimum_player_build"], 7328);
+    assert_eq!(report["scenario_player_build"], 7328);
+    assert_eq!(report["receipt_player_build"], 7441);
+
+    // An older receipt build is a profile mismatch.
+    let mut older = request();
+    older["receipt"]["player_build"] = json!(7200);
+    let (code, report, _) = run(&older)?;
+    assert_eq!(code, 0);
+    assert_eq!(report["verdict"], "rejected", "{report}");
+    assert_eq!(report["issues"], json!(["player_profile_mismatch"]));
+    assert_eq!(report["runtime_tested"], false);
+
+    // A scenario below the minimum supported build is invalid input.
+    let mut below = request();
+    below["scenario"]["player_build"] = json!(7000);
+    let (code, _, stderr) = run(&below)?;
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("VPX_RECEIPT_INVALID_INPUT"), "{stderr}");
+    assert!(
+        stderr.contains("minimum supported 10.9 build 7328"),
+        "{stderr}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_complete_unmodified_replay_is_verified() -> Result<()> {
     let (code, report, stderr) = run(&request())?;
     assert_eq!(code, 0, "{stderr}");

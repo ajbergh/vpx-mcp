@@ -80,6 +80,11 @@ pub struct Event {
     pub value: Option<i64>,
 }
 
+/// Lowest Visual Pinball 10.9 build this project supports. Build 7328 is the
+/// floor; every newer 10.9 build is supported too, so a scenario names the
+/// minimum it requires and a receipt may report a newer build.
+pub const MINIMUM_PLAYER_BUILD: u32 = 7328;
+
 #[derive(Debug, Serialize)]
 pub struct Report {
     pub schema_version: u32,
@@ -94,6 +99,9 @@ pub struct Report {
     pub missing_observations: Vec<String>,
     pub runtime_tested: bool,
     pub injected_diagnostics: bool,
+    pub minimum_player_build: u32,
+    pub scenario_player_build: u32,
+    pub receipt_player_build: u32,
     pub note: &'static str,
 }
 
@@ -136,6 +144,15 @@ fn validate(request: &Request) -> Result<()> {
     }
     if request.scenario.steps.len() > MAX_STEPS {
         bail!("scenario exceeds the {MAX_STEPS}-step limit");
+    }
+    if request.scenario.player_build < MINIMUM_PLAYER_BUILD {
+        bail!(
+            "scenario player_build {} is below the minimum supported 10.9 build {MINIMUM_PLAYER_BUILD}",
+            request.scenario.player_build
+        );
+    }
+    if request.receipt.player_build == 0 {
+        bail!("receipt player_build is required");
     }
     if request.receipt.events.len() > MAX_EVENTS {
         bail!("receipt exceeds the {MAX_EVENTS}-event limit");
@@ -203,7 +220,10 @@ pub fn evaluate(request: &Request) -> Result<Report> {
     if scenario.effective_script_sha256 != receipt.effective_script_sha256 {
         issues.push("stale_script");
     }
-    if scenario.player_build != receipt.player_build || scenario.platform != receipt.platform {
+    if scenario.platform != receipt.platform
+        || receipt.player_build < scenario.player_build
+        || receipt.player_build < MINIMUM_PLAYER_BUILD
+    {
         issues.push("player_profile_mismatch");
     }
     match receipt.result.as_str() {
@@ -268,7 +288,10 @@ pub fn evaluate(request: &Request) -> Result<Report> {
         missing_observations,
         runtime_tested: verdict == "replay_verified",
         injected_diagnostics: receipt.injected_diagnostics,
-        note: "A replay is verified only from an unmodified session. A diagnostic replay with injected balls or scripted probes is recorded separately and does not certify the candidate.",
+        minimum_player_build: MINIMUM_PLAYER_BUILD,
+        scenario_player_build: scenario.player_build,
+        receipt_player_build: receipt.player_build,
+        note: "A replay is verified only from an unmodified session. A diagnostic replay with injected balls or scripted probes is recorded separately and does not certify the candidate. Visual Pinball 10.9 build 7328 is the minimum supported build; a receipt from a newer 10.9 build is accepted and its build is reported verbatim.",
     })
 }
 

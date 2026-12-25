@@ -164,6 +164,13 @@ fn validate(request: &Request) -> Result<()> {
     if request.player.build == 0 || request.player.platform.trim().is_empty() {
         bail!("player.build and player.platform are required");
     }
+    if request.player.build < crate::runtime_receipt::MINIMUM_PLAYER_BUILD {
+        bail!(
+            "player.build {} is below the minimum supported 10.9 build {}",
+            request.player.build,
+            crate::runtime_receipt::MINIMUM_PLAYER_BUILD
+        );
+    }
     if request
         .player
         .executable_sha256

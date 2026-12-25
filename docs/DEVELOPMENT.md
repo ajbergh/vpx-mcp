@@ -367,9 +367,14 @@ Real local package: the published VPW Example & Resource Table package
 (`Basic Example Table VPW 1.7.1.vpx`, `Example Table VPW 1.7.vpx`,
 `ROM Example Table VPW 1.7.vpx`) is classified by the doctor as one `basic` and
 two `reference` variants, format 1080, with both `nFozzy` and `Fleep` markers and
-`controller.vbs` reported as an unresolved dependency. A `vpw-basic` bootstrap
-stages a byte-identical private copy of the Basic table (digest
-`8e6019ea…`) and produces a new 20 KiB 1080 candidate with a valid MAC.
+`controller.vbs` reported as an unresolved dependency unless the player is
+configured. `VPX_PLAYER_EXE` names the Visual Pinball 10.9 executable and the
+doctor resolves `controller.vbs` from the `scripts` folder next to it
+(`player: { configured, exe, scripts_dir, controller_vbs_present,
+controller_vbs_sha256 }`, dependency `source: "player_scripts"`); without it the
+pending line says where the script comes from instead of only that it is missing.
+A `vpw-basic` bootstrap stages a byte-identical private copy of the Basic table
+(digest `8e6019ea…`) and produces a new 20 KiB 1080 candidate with a valid MAC.
 
 Donor lifecycle hook: when the staged donor owns `Table1_Init`,
 `Table1_KeyDown` or `Table1_KeyUp`, the strip emits `StripInit`,
@@ -415,8 +420,16 @@ injected balls or scripted probes) or `replay_verified`. `runtime_tested` is
 true only for `replay_verified`, so an injected diagnostic session is recorded
 separately and never certifies the candidate.
 
+Build policy: Visual Pinball **10.9 build 7328 is the minimum supported build**;
+every newer 10.9 build is supported too. The scenario's `player_build` is the
+minimum its steps require, a receipt may report any build at or above it, and
+the report exposes `minimum_player_build` (7328), `scenario_player_build` and
+`receipt_player_build`. A receipt older than the scenario's build, or older than
+7328, is a `player_profile_mismatch`; a scenario below 7328 is invalid input.
+
 `tests/runtime_receipt.rs` covers a complete unmodified cycle (launch, flipper
-input, score at least 100, drain, second ball), the injected-diagnostic
+input, score at least 100, drain, second ball), a newer 10.9 receipt build
+accepted for a 7328 scenario with an older build rejected, the injected-diagnostic
 distinction, stale script and candidate digests, a crash, a timeout with every
 observation missing, an observation after its deadline, and invalid requests.
 Every receipt in this repository is a fixture: no player was launched, so no
