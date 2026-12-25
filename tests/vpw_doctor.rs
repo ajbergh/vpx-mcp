@@ -19,15 +19,27 @@ fn table(path: &Path, name: &str, script: &str) -> Result<()> {
 }
 
 fn doctor(resources: Option<&Path>, tables: Option<&Path>) -> Result<Value> {
+    doctor_with_player(resources, tables, None)
+}
+
+fn doctor_with_player(
+    resources: Option<&Path>,
+    tables: Option<&Path>,
+    player: Option<&Path>,
+) -> Result<Value> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"));
     command.arg("--vpw-resources-doctor");
     command.env_remove("VPX_VPW_RESOURCES_ROOT");
     command.env_remove("VPX_VPW_TABLES_ROOT");
+    command.env_remove("VPX_PLAYER_EXE");
     if let Some(path) = resources {
         command.env("VPX_VPW_RESOURCES_ROOT", path);
     }
     if let Some(path) = tables {
         command.env("VPX_VPW_TABLES_ROOT", path);
+    }
+    if let Some(path) = player {
+        command.env("VPX_PLAYER_EXE", path);
     }
     let output = command.output()?;
     assert!(
@@ -118,6 +130,108 @@ fn the_published_package_naming_classifies_the_basic_variant_as_basic() -> Resul
             .context("pending")?
             .iter()
             .any(|line| line.as_str().is_some_and(|l| l.contains("No VPW Basic"))),
+        "{report}"
+    );
+    Ok(())
+}
+
+#[test]
+fn controller_vbs_is_resolved_from_the_player_scripts_folder() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let resources = dir.path().join("resources");
+    fs::create_dir_all(&resources)?;
+    let script = format!(
+        "{PHYSICS}{SOUND}Sub Table1_Init()\r\n    ExecuteGlobal GetTextFile(\"controller.vbs\")\r\nEnd Sub\r\n"
+    );
+    table(
+        &resources.join("Basic Example Table VPW 1.7.1.vpx"),
+        "Basic VPW Example Table",
+        &script,
+    )?;
+
+    // Without the player the dependency stays unresolved and the doctor says
+    // where controller.vbs comes from.
+    let report = doctor(Some(&resources), None)?;
+    assert_eq!(report["player"]["configured"], false);
+    let basic = find(&report, "Basic Example Table VPW 1.7.1.vpx");
+    let controller = basic["dependencies"]
+        .as_array()
+        .context("dependencies")?
+        .iter()
+        .find(|dependency| dependency["name"] == "controller.vbs")
+        .context("controller.vbs dependency")?;
+    assert_eq!(controller["resolved"], false);
+    assert_eq!(controller["source"], "unresolved");
+    assert_eq!(report["summary"]["unresolved_dependencies"], 1);
+    assert!(
+        report["pending"]
+            .as_array()
+            .context("pending")?
+            .iter()
+            .any(|line| line
+                .as_str()
+                .is_some_and(|l| l.contains("controller.vbs") && l.contains("VPX_PLAYER_EXE"))),
+        "{report}"
+    );
+
+    // A configured player resolves it through <exe dir>/scripts.
+    let player = dir.path().join("VPinball 10.9");
+    fs::create_dir_all(player.join("scripts"))?;
+    let exe = player.join("VPinballX_BGFX64.exe");
+    fs::write(&exe, b"synthetic player placeholder")?;
+    fs::write(
+        player.join("scripts/controller.vbs"),
+        b"' synthetic controller placeholder\r\n",
+    )?;
+    let report = doctor_with_player(Some(&resources), None, Some(&exe))?;
+    assert_eq!(report["player"]["configured"], true);
+    assert_eq!(report["player"]["controller_vbs_present"], true);
+    assert!(
+        report["player"]["controller_vbs_sha256"].is_string(),
+        "{report}"
+    );
+    assert!(
+        report["player"]["scripts_dir"]
+            .as_str()
+            .is_some_and(|path| path.ends_with("scripts")),
+        "{report}"
+    );
+    let basic = find(&report, "Basic Example Table VPW 1.7.1.vpx");
+    let controller = basic["dependencies"]
+        .as_array()
+        .context("dependencies")?
+        .iter()
+        .find(|dependency| dependency["name"] == "controller.vbs")
+        .context("controller.vbs dependency")?;
+    assert_eq!(controller["resolved"], true);
+    assert_eq!(controller["source"], "player_scripts");
+    assert_eq!(report["summary"]["unresolved_dependencies"], 0);
+    assert!(
+        !report["pending"]
+            .as_array()
+            .context("pending")?
+            .iter()
+            .any(|line| line.as_str().is_some_and(|l| l.contains("controller.vbs"))),
+        "{report}"
+    );
+
+    // A player without its bundled scripts leaves the dependency unresolved but
+    // the pending line names the scripts folder instead of the env variable.
+    let bare = dir.path().join("bare player");
+    fs::create_dir_all(&bare)?;
+    let bare_exe = bare.join("VPinballX_BGFX64.exe");
+    fs::write(&bare_exe, b"synthetic player placeholder")?;
+    let report = doctor_with_player(Some(&resources), None, Some(&bare_exe))?;
+    assert_eq!(report["player"]["configured"], true);
+    assert_eq!(report["player"]["controller_vbs_present"], false);
+    assert!(
+        report["pending"]
+            .as_array()
+            .context("pending")?
+            .iter()
+            .any(|line| line
+                .as_str()
+                .is_some_and(|l| l.contains("controller.vbs") && l.contains("scripts folder"))),
         "{report}"
     );
     Ok(())

@@ -13,21 +13,71 @@ use std::{collections::BTreeSet, env, fs, path::Path};
 pub const RESOURCES_ROOT_ENV: &str = "VPX_VPW_RESOURCES_ROOT";
 /// Reusable local VPW tables, grouped by the intended manufacturer.
 pub const TABLES_ROOT_ENV: &str = "VPX_VPW_TABLES_ROOT";
+/// Visual Pinball 10.9 executable. Its `scripts` folder holds `controller.vbs`.
+pub const PLAYER_EXE_ENV: &str = "VPX_PLAYER_EXE";
 /// Lowest table format this project constructs and supports as a starter.
 pub const MINIMUM_FORMAT_VERSION: u32 = 1072;
 const MAX_DEPTH: usize = 8;
 const MAX_FILES: usize = 4096;
 const MAX_VPX_BYTES: u64 = 512 * 1024 * 1024;
 const BUILTIN_SCRIPTS: [&str; 3] = ["core.vbs", "vpmkeys.vbs", "wpc.vbs"];
+/// Script that ships with the player (and VPinMAME), never with a table.
+const PLAYER_SCRIPT: &str = "controller.vbs";
 
 #[derive(Debug, Serialize)]
 pub struct Doctor {
     pub schema_version: u32,
     pub read_only: bool,
     pub roots: Vec<RootReport>,
+    /// Player-side script resolution: `controller.vbs` lives in the `scripts`
+    /// folder next to the Visual Pinball executable.
+    pub player: PlayerReport,
     pub variants: Vec<Variant>,
     pub summary: Summary,
     pub pending: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PlayerReport {
+    pub configured: bool,
+    pub exe: Option<String>,
+    pub scripts_dir: Option<String>,
+    pub controller_vbs_present: bool,
+    pub controller_vbs_sha256: Option<String>,
+}
+
+impl PlayerReport {
+    fn absent() -> Self {
+        Self {
+            configured: false,
+            exe: None,
+            scripts_dir: None,
+            controller_vbs_present: false,
+            controller_vbs_sha256: None,
+        }
+    }
+}
+
+/// Resolves `controller.vbs` from the `scripts` folder next to the player exe.
+fn player_report() -> PlayerReport {
+    let Some(exe) = env::var_os(PLAYER_EXE_ENV).map(std::path::PathBuf::from) else {
+        return PlayerReport::absent();
+    };
+    let Some(directory) = exe.parent().map(std::path::Path::to_path_buf) else {
+        return PlayerReport::absent();
+    };
+    let scripts = directory.join("scripts");
+    let controller = scripts.join(PLAYER_SCRIPT);
+    let digest = fs::read(&controller).ok().map(|bytes| sha256(&bytes));
+    PlayerReport {
+        configured: true,
+        exe: Some(exe.to_string_lossy().into_owned()),
+        scripts_dir: scripts
+            .is_dir()
+            .then(|| scripts.to_string_lossy().into_owned()),
+        controller_vbs_present: digest.is_some(),
+        controller_vbs_sha256: digest,
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -261,6 +311,19 @@ pub fn doctor(roots: &[(&'static str, Option<std::path::PathBuf>)]) -> Doctor {
         reports.push(report);
     }
     variants.sort_by(|a, b| (a.env, &a.relative_path).cmp(&(b.env, &b.relative_path)));
+    let player = player_report();
+    // `controller.vbs` ships with the player, so a configured player resolves it
+    // for every table that includes it.
+    if player.controller_vbs_present {
+        for variant in &mut variants {
+            for dependency in &mut variant.dependencies {
+                if dependency.name == PLAYER_SCRIPT && !dependency.resolved {
+                    dependency.resolved = true;
+                    dependency.source = "player_scripts";
+                }
+            }
+        }
+    }
     let count = |classification: &str| {
         variants
             .iter()
@@ -298,10 +361,32 @@ pub fn doctor(roots: &[(&'static str, Option<std::path::PathBuf>)]) -> Doctor {
             "No VPW Basic variant was found. Download the VPW Example & Resource Table package from VPUniverse, unpack it outside the repository and point VPX_VPW_RESOURCES_ROOT at it.".to_owned(),
         );
     }
+    if summary.unresolved_dependencies > 0 {
+        let unresolved: BTreeSet<&str> = variants
+            .iter()
+            .flat_map(|variant| variant.dependencies.iter())
+            .filter(|dependency| !dependency.resolved)
+            .map(|dependency| dependency.name.as_str())
+            .collect();
+        if unresolved.contains(PLAYER_SCRIPT) {
+            if !player.configured {
+                pending.push(format!(
+                    "{} is unresolved: set {PLAYER_EXE_ENV} to the Visual Pinball 10.9 executable; the player keeps {PLAYER_SCRIPT} in its scripts folder.",
+                    PLAYER_SCRIPT
+                ));
+            } else if !player.controller_vbs_present {
+                pending.push(format!(
+                    "{} was not found under the scripts folder next to {PLAYER_EXE_ENV}; install the player with its bundled scripts.",
+                    PLAYER_SCRIPT
+                ));
+            }
+        }
+    }
     Doctor {
         schema_version: 1,
         read_only: true,
         roots: reports,
+        player,
         variants,
         summary,
         pending,

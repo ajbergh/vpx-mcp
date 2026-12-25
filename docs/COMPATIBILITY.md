@@ -2,6 +2,8 @@
 
 [VPXCompat refactor tracker](VPXCOMPAT_REFACTOR.md) · [Engineering roadmap](ROADMAP.md) · [GitHub pipeline](GITHUB_PIPELINE.md) · [Table engineering](TABLE_ENGINEERING.md)
 
+**Supported player builds.** Visual Pinball **10.9 build 7328 is the minimum supported build**. Every newer 10.9 build is supported as well, so a runtime scenario names the minimum build it requires, a receipt may report any newer 10.9 build, and the receipt importer records the build that actually ran (`minimum_player_build`, `scenario_player_build`, `receipt_player_build`). A receipt below the scenario's build, or below 7328, is a `player_profile_mismatch`; a scenario that asks for less than 7328 is invalid input. The `VPX_PLAYER_EXE` environment variable names the player executable; the `scripts` folder next to it is where `controller.vbs` lives, so the resource doctor resolves that dependency from the player instead of treating it as missing.
+
 **Decision, 19 December 2026.** Build compatibility analysis into the Rust server and preserve the GT-01–34 delivery sequence and R09–26 safety requirements. CI-01–04 cover script identity and deployment. CI-05–24 track subsequent compatibility work.
 
 ## Origin and scope
