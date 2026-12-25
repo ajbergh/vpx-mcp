@@ -41,7 +41,7 @@ Update rows as evidence arrives. A merged PR is verified through GitHub. Use pen
 | Phase | Dependency | State | PR and evidence |
 |---|---|---|---|
 | 01 · Capability baseline | Existing repository | Active | [#45](https://github.com/ajbergh/vpx-mcp/pull/45) · `--vpin-differential` (VPin 0.42.0 vs VPXTool 0.40.6 / VPin 0.43.1) reports no field-level mismatch on generated 1072/1080 fixtures, read-only `--vpw-resources-doctor` with synthetic absent/renamed/incompatible variants, live tool inventory 144/134/10 reconciled in README and CAPABILITIES. Real VPW package acceptance pending. |
-| 02 · Known-good runtime control | Existing Lab | Pending | — |
+| 02 · Known-good runtime control | Existing Lab | Active | `--runtime-control` digest-bound candidate retrieval + manual checklist gate for RC-05/06/09/17/19 with synthetic fixtures. Runtime blockers recorded: no VPX Editor MCP, no approved disposable worker launch, no licensed VPW package, no downloaded Lab bundle, no independent human tester. |
 | 03 · VPW starter and blank compiler | 01 | Pending | — |
 | 04 · Playable strip with nFozzy and Fleep | 03 | Pending | — |
 | 05 · Runtime receipts | 02, 04 | Pending | — |

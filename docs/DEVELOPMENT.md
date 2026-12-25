@@ -223,6 +223,36 @@ The current inventory is 144 tools: 134 read-only and ten write-capable.
 `format_version_supported` so an unsupported format is visible instead of being
 claimed as supported.
 
+## Runtime control record (phase 02)
+
+`src/runtime_control.rs` implements `--runtime-control`, a read-only stdin CLI
+that binds a *retrieved* candidate and the manual checklist to exact digests. The
+request carries the candidate path and expected digest, an optional
+`SHA256SUMS.txt` path, the player build/platform, the checklist observations and
+any recorded boot failures. The report names the candidate digest, whether it
+matched the expected digest and the checksum list, the stored format version,
+whether the candidate digest is a recorded failure, the accepted checklist items
+and the still-pending roadmap items `RC-05`, `RC-06`, `RC-09`, `RC-17` and
+`RC-19`. Exit codes: `0` report written, `2` invalid request, `3` stdin failure,
+`4` output failure.
+
+Rules: a mismatched digest, an unlisted checksum or a digest recorded as a
+failing fixture always yields `rejected`; a manual checklist item is accepted
+only from an `independent_human` observation with an observed result, so
+`automation` and `author` observations and `skipped` items leave
+`needs_evidence`; `control_verified` requires every roadmap item plus an
+independent observation for each. `runtime_tested` and `manual_sign_off` are only
+true for `control_verified`; no observation is invented and the command never
+launches Visual Pinball or writes to any file it reads.
+
+Pending inputs that this control cannot supply: the VPX Editor MCP is not
+available in this workspace, no approved disposable Windows worker session was
+used to launch a player, no licensed VPW Basic package is present for a separate
+boot baseline, no downloaded Engineering Lab release bundle exists locally
+(`fixtures/engineering-lab/release` holds metadata only), and no independent
+human tester has supplied checklist observations. Those items stay pending in
+the roadmap ledger.
+
 ## Compatibility rules and evidence
 
 The versioned, data-only rule catalog is at `data/compatibility-rules-v2.json`;

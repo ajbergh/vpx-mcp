@@ -57,6 +57,7 @@ mod project_provenance;
 mod property_plan;
 mod reference_edit;
 mod references;
+mod runtime_control;
 mod script_analysis;
 mod script_sources;
 mod semantic_diff;
@@ -237,6 +238,17 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--vpin-differential" {
             let exit_code = baseline::cli(args.collect()).await;
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--runtime-control" {
+            if args.next().is_some() {
+                eprintln!("VPX_RUNTIME_CONTROL_INVALID_INPUT: option takes no arguments");
+                std::process::exit(2);
+            }
+            let exit_code = runtime_control::cli();
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }
