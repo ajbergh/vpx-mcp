@@ -289,6 +289,42 @@ source digest are reported. Ranking supplied VPW tables by manufacturer,
 platform, era, BOM alias and geometry, and the VPW catalog index, remain open in
 phase 09 where the component catalog is built.
 
+## Design compiler (phase 03)
+
+`src/design.rs` implements `--design-compile --design <machine.json> --run-root <fresh dir> [--json <fresh report>]`.
+One versioned machine model (`schemas/design-machine-v1.schema.json`, example at
+`examples/design/machine.json`) compiles into a fresh run directory that belongs
+to one attempt. Phase 03 compiles the bootstrap only: stored table metadata,
+measured playfield bounds and an empty script into a new 1072 or 1080 candidate,
+plus an `ownership.json` manifest naming every generated file, its role and its
+SHA-256 and binding the attempt to the design digest, profile and format. Device
+recipes arrive in later phases; unknown design fields are rejected rather than
+ignored.
+
+Profiles: `blank` is the explicit no-donor regression control and needs no
+resource; `vpw-basic` (the default) stages a private copy of the locally pinned
+Basic variant into `<run>/donor/vpw-variant.vpx`; `vpw-modules` additionally
+requires a non-empty `modules` selection and the reference variant. Both VPW
+profiles read the variant through `VPX_VPW_RESOURCES_ROOT`, verify the digest
+reported by the doctor, never modify the source and never fall back to `blank`.
+When the package is missing the report is `blocked` with
+`missing_vpw_basic_resource` or `missing_vpw_reference_resource`, the setup link
+and no candidate file.
+
+Ownership rules: a run directory that already holds a valid manifest for the same
+design returns `already_compiled` without writing; a candidate that differs from
+its manifest stops regeneration with `conflicting_manual_edit`; a changed design,
+profile or format needs a fresh attempt (`design_changed_needs_fresh_run`); a
+non-empty directory without a manifest is refused
+(`existing_destination_contents`). Exit codes: `0` compiled or already compiled,
+`2` invalid design or arguments, `3` blocked, `4` output error. Repeated compiles
+produce an identical semantic snapshot and a valid MAC after reopening; byte
+equality is not claimed because the compound-file container keeps its own
+timestamps. `tests/design_compile.rs` covers the 1072/1080 controls, a malformed
+design, an unsupported field, an unsupported format, an existing destination, a
+conflicting manual edit, a changed design and both VPW profiles with and without
+a local synthetic package.
+
 ## Compatibility rules and evidence
 
 The versioned, data-only rule catalog is at `data/compatibility-rules-v2.json`;

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "profile": "blank",
+  "format_version": 1080,
+  "table": {
+    "name": "From Scratch Control",
+    "author": "VPX MCP",
+    "version": "0.1"
+  },
+  "bounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 953.0,
+    "bottom": 1976.0
+  },
+  "balls": 3,
+  "assumptions": [
+    "Playfield bounds rounded from the measured 20.25 x 42 inch rectangle at 47.06 VPU per inch",
+    "No donor table is used by the blank control"
+  ]
+}
