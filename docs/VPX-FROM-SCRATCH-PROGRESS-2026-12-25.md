@@ -84,13 +84,45 @@ does not claim runtime or gameplay certification anywhere.
   60 s bound and a 250 KiB synthetic script is audited within the 5 s bound; the
   exact millisecond values are printed by `cargo test -- --nocapture`.
 
+## Real local VPW package (found after the first closeout)
+
+The licensed VPW Example & Resource Table package is installed at
+`D:\VPinballX-10.9.0\Tables\Example_Tables` and was read with
+`VPX_VPW_RESOURCES_ROOT` pointing at it. Sources were hashed before and after;
+all three digests are unchanged, so nothing modified the originals.
+
+| Table | Digest | Variant | Format | Script |
+|---|---|---|---|---|
+| Basic Example Table VPW 1.7.1.vpx | `8e6019ea…f9ea` | `basic` | 1080 | 88,413 bytes |
+| Example Table VPW 1.7.vpx | `b208a900…6829` | `reference` | 1080 | 238,044 bytes |
+| ROM Example Table VPW 1.7.vpx | `48d93fba…c047` | `reference` | 1080 | 189,516 bytes |
+
+- All three carry both the `nFozzy` physics and the `Fleep` mechanical sound
+  markers. Each declares `controller.vbs` (unresolved: it ships with VPinMAME)
+  and the two non-ROM tables also declare `core.vbs`, which is a built-in.
+- **Real bug found and fixed.** The first doctor run classified the Basic table
+  as `reference` because its name also contains "Example", so a real `vpw-basic`
+  build would have been wrongly blocked. The classifier now prefers an explicit
+  Basic hint; unit and doctor fixtures cover the published naming.
+- A real `vpw-basic` compile then staged a byte-identical private copy of the
+  Basic table into the run directory (`staged_donor` digest `8e6019ea…`) and
+  produced a new 20,480-byte 1080 bootstrap candidate with a valid MAC.
+- A strip built on that donor is **refused** with
+  `duplicate handlers between the donor script and the generated strip:
+  ["Table1_Init", "Table1_KeyDown", "Table1_KeyUp"]`. That is the intended
+  audit: the real donor owns the table lifecycle, so the generated strip must
+  hook into it (or run under its own init call) instead of redefining it. This
+  is the next concrete phase-04/09 work.
+
 ## Precise blockers
 
-- **Licensed VPW Example & Resource Table package**: absent. `vpw-basic` and
-  `vpw-modules` are validated only against synthetic fixtures; the real nFozzy
-  physics and Fleep mechanical sound modules were never inspected, wired or
-  exercised. `--vpw-resources-doctor` reports the missing package and the setup
-  link.
+- **Licensed VPW Example & Resource Table package**: now present and read. The
+  real nFozzy physics and Fleep sound modules are detected by content markers,
+  but they were still never wired into a generated strip (the duplicate-handler
+  audit stops that) and never executed: no player was launched.
+- **`vpw-modules` with real selection**: the profile resolves the `reference`
+  variant from the same package, but a module-level selection against the real
+  238 KB reference script has not been attempted.
 - **Player launch**: no VPinball build was launched. Two installations exist on
   the workstation (`D:\visual pinball\VPinballX64.exe`,
   `D:\VPinballX-10.9.0\VPinballX_BGFX64.exe`) but their build number is
