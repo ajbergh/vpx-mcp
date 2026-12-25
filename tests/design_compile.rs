@@ -57,6 +57,39 @@ fn run(design: &Path, run_root: &Path, resources: Option<&Path>) -> Result<(i32,
     Ok((code, report, stderr))
 }
 
+fn strip_devices(extra_walls: u32) -> Vec<Value> {
+    let mut devices = vec![
+        json!({"kind": "flipper", "id": "flipper.left", "side": "left", "x": 260.0, "y": 1600.0, "length": 100.0, "strength": 2200.0}),
+        json!({"kind": "flipper", "id": "flipper.right", "side": "right", "x": 700.0, "y": 1600.0, "length": 100.0, "strength": 2200.0}),
+        json!({"kind": "plunger", "id": "plunger.main", "x": 890.0, "y": 1900.0, "stroke": 45.0}),
+        json!({"kind": "gate", "id": "gate.shooter_exit", "x": 860.0, "y": 520.0, "length": 50.0, "height": 40.0, "rotation": -90.0}),
+        json!({"kind": "trigger", "id": "trigger.shooter_lane", "x": 890.0, "y": 1700.0, "radius": 25.0}),
+        json!({"kind": "kicker", "id": "kicker.release", "role": "release", "x": 890.0, "y": 1950.0, "radius": 20.0}),
+        json!({"kind": "kicker", "id": "kicker.drain", "role": "drain", "x": 480.0, "y": 1900.0, "radius": 25.0}),
+        json!({"kind": "target", "id": "target.score", "x": 150.0, "y": 600.0, "width": 25.0, "height": 60.0, "points": 100}),
+        json!({"kind": "rubber", "id": "rubber.left", "points": [[100.0, 1300.0], [120.0, 1300.0], [120.0, 1400.0]], "height": 22.0}),
+        json!({"kind": "wall", "id": "wall.shooter_inner", "points": [[820.0, 400.0], [860.0, 400.0], [860.0, 1900.0]], "height": 50.0}),
+    ];
+    for index in 0..extra_walls {
+        devices.push(json!({
+            "kind": "wall",
+            "id": format!("wall.extra_{index}"),
+            "points": [[10.0, 10.0], [20.0, 10.0], [20.0, 20.0]],
+            "height": 40.0
+        }));
+    }
+    devices
+}
+
+fn strip_design(extra_walls: u32) -> Vec<u8> {
+    let mut machine: Value = serde_json::from_slice(&design_bytes("blank", 1080)).expect("design");
+    machine["slope_degrees"] = json!(6.0);
+    machine["glass_top_height"] = json!(260.0);
+    machine["glass_bottom_height"] = json!(240.0);
+    machine["devices"] = json!(strip_devices(extra_walls));
+    serde_json::to_vec_pretty(&machine).expect("design")
+}
+
 fn verify(path: &Path) -> Result<Value> {
     let output = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
         .args(["--internal-vpxtool", "verify", "--json"])
@@ -331,5 +364,196 @@ fn a_local_basic_variant_is_staged_privately_and_its_source_stays_unchanged() ->
         .collect();
     entries.sort();
     assert_eq!(entries, ["machine.json", "resources", "runs"]);
+    Ok(())
+}
+
+#[test]
+fn the_playable_strip_emits_one_ball_path_handlers_and_collections() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let design = write_design(dir.path(), &strip_design(0))?;
+    let root = dir.path().join("runs/job/attempt-1");
+    let (code, report, stderr) = run(&design, &root, None)?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(report["status"], "compiled");
+    assert_eq!(
+        report["strip"]["collections"],
+        json!(["Flippers", "Switches", "Mechanisms"])
+    );
+    assert_eq!(
+        report["strip"]["devices"].as_array().map(Vec::len),
+        Some(10)
+    );
+    assert_eq!(report["strip"]["audit"]["duplicate_handlers"], json!([]));
+    assert_eq!(report["strip"]["audit"]["missing_handlers"], json!([]));
+    assert_eq!(
+        report["strip"]["audit"]["unknown_object_handlers"],
+        json!([])
+    );
+    assert_eq!(report["strip"]["audit"]["stale_demo_references"], json!([]));
+    assert_eq!(report["candidate"]["reopened_game_items"], 10);
+    assert!(report["candidate"]["script_bytes"].as_u64().unwrap_or(0) > 1000);
+
+    let candidate = root.join("candidate.vpx");
+    let table = vpx::read(&candidate)?;
+    assert_eq!(table.gameitems.len(), 10);
+    assert_eq!(table.gamedata.angle_tilt_max, 6.0);
+    assert_eq!(table.gamedata.angle_tilt_min, 6.0);
+    assert_eq!(table.gamedata.glass_top_height, 260.0);
+    assert_eq!(table.gamedata.glass_bottom_height, Some(240.0));
+    let collections: Vec<_> = table
+        .collections
+        .iter()
+        .map(|collection| {
+            (
+                collection.name.clone(),
+                collection.items.len(),
+                collection.fire_events,
+            )
+        })
+        .collect();
+    assert_eq!(
+        collections,
+        [
+            ("Flippers".to_owned(), 2, false),
+            ("Switches".to_owned(), 4, true),
+            ("Mechanisms".to_owned(), 4, false),
+        ]
+    );
+    let names: Vec<_> = table
+        .gameitems
+        .iter()
+        .map(|item| item.name().to_owned())
+        .collect();
+    for expected in [
+        "FlipperLeft",
+        "FlipperRight",
+        "PlungerMain",
+        "GateShooterExit",
+        "TriggerShooterLane",
+        "KickerRelease",
+        "KickerDrain",
+        "TargetScore",
+        "RubberLeft",
+        "WallShooterInner",
+    ] {
+        assert!(names.iter().any(|name| name == expected), "{expected}");
+    }
+
+    // The standalone script keeps the ball lifecycle, scoring and input
+    // handlers separate and releases exactly one ball per ball.
+    let script = table.gamedata.code.string.clone();
+    assert_eq!(script.matches("CreateBall()").count(), 1, "{script}");
+    assert_eq!(script.matches("Score = Score + 100").count(), 1);
+    assert_eq!(
+        script
+            .matches("BallsRemaining = BallsRemaining - 1")
+            .count(),
+        1
+    );
+    assert_eq!(script.matches("Sub Table1_Init()").count(), 1);
+    assert!(script.contains("Sub KickerDrain_Hit()"));
+    assert!(script.contains("KickerDrain.DestroyBall"));
+    assert!(script.contains("Sub Table1_KeyDown(ByVal KeyCode)"));
+    assert!(script.contains("LeftFlipperKey"));
+    for stale in ["TargetLab1", "BumperTopLeft", "RampLeft"] {
+        assert!(!script.contains(stale), "{stale}");
+    }
+    assert_eq!(verify(&candidate)?[0]["valid"], true);
+    Ok(())
+}
+
+#[test]
+fn an_incomplete_strip_and_duplicate_ids_are_refused() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut machine: Value = serde_json::from_slice(&strip_design(0))?;
+    let devices = machine["devices"].as_array().cloned().context("devices")?;
+    machine["devices"] = json!(
+        devices
+            .iter()
+            .filter(|device| device["id"] != "kicker.drain")
+            .cloned()
+            .collect::<Vec<_>>()
+    );
+    let missing = write_design(dir.path(), &serde_json::to_vec(&machine)?)?;
+    let (code, _, stderr) = run(&missing, &dir.path().join("runs/job/a1"), None)?;
+    assert_eq!(code, 2);
+    assert!(stderr.contains("drain kicker"), "{stderr}");
+
+    let mut machine: Value = serde_json::from_slice(&strip_design(0))?;
+    let mut devices = machine["devices"].as_array().cloned().context("devices")?;
+    let duplicate = devices[0].clone();
+    devices.push(duplicate);
+    machine["devices"] = json!(devices);
+    let doubled = write_design(dir.path(), &serde_json::to_vec(&machine)?)?;
+    let (code, _, stderr) = run(&doubled, &dir.path().join("runs/job/a2"), None)?;
+    assert_eq!(code, 2);
+    assert!(stderr.contains("duplicate device id"), "{stderr}");
+    Ok(())
+}
+
+#[test]
+fn a_donor_script_with_a_duplicate_handler_is_rejected() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let resources = dir.path().join("resources");
+    fs::create_dir_all(&resources)?;
+    let variant = resources.join("VPW Basic.vpx");
+    vpx::new_minimal_vpx(&variant)?;
+    let mut table = vpx::read(&variant)?;
+    table.info.table_name = Some("VPW Basic".into());
+    // The donor already owns the ball release handler.
+    table.set_script(
+        "' nFozzy physics\r\n' Fleep sounds\r\nSub ReleaseBall()\r\nEnd Sub\r\n".into(),
+    );
+    vpx::write(&variant, &table)?;
+
+    let mut machine: Value = serde_json::from_slice(&strip_design(0))?;
+    machine["profile"] = json!("vpw-basic");
+    let design = write_design(dir.path(), &serde_json::to_vec(&machine)?)?;
+    let (code, _, stderr) = run(&design, &dir.path().join("runs/job/a1"), Some(&resources))?;
+    assert_eq!(code, 2);
+    assert!(stderr.contains("duplicate handlers"), "{stderr}");
+    assert!(stderr.contains("ReleaseBall"), "{stderr}");
+
+    // A donor that keeps its physics and sound modules merges cleanly.
+    let mut table = vpx::read(&variant)?;
+    table.set_script(
+        "' nFozzy physics\r\n' Fleep sounds\r\nSub UpdatePhysics()\r\nEnd Sub\r\n".into(),
+    );
+    vpx::write(&variant, &table)?;
+    let (code, report, stderr) = run(&design, &dir.path().join("runs/job/a2"), Some(&resources))?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(report["status"], "compiled");
+    assert!(report["strip"]["donor_script_bytes"].as_u64().unwrap_or(0) > 0);
+    let script = vpx::read(&dir.path().join("runs/job/a2/candidate.vpx"))?
+        .gamedata
+        .code
+        .string
+        .clone();
+    assert!(script.contains("Sub UpdatePhysics()"));
+    assert!(script.contains("Sub ReleaseBall()"));
+    Ok(())
+}
+
+#[test]
+fn four_hundred_items_compile_within_a_bounded_time() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    // 10 base devices plus 390 extra walls = 400 emitted items.
+    let design = write_design(dir.path(), &strip_design(390))?;
+    let root = dir.path().join("runs/job/attempt-1");
+    let started = std::time::Instant::now();
+    let (code, report, stderr) = run(&design, &root, None)?;
+    let elapsed = started.elapsed();
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(report["candidate"]["reopened_game_items"], 400);
+    assert_eq!(report["strip"]["audit"]["missing_handlers"], json!([]));
+    println!(
+        "strip_items=400 elapsed_ms={} candidate_bytes={}",
+        elapsed.as_millis(),
+        report["candidate"]["bytes"]
+    );
+    assert!(
+        elapsed.as_secs() < 60,
+        "compiling 400 items took {elapsed:?}"
+    );
     Ok(())
 }
