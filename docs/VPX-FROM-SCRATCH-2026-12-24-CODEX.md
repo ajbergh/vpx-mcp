@@ -40,18 +40,21 @@ Update rows as evidence arrives. A merged PR is verified through GitHub. Use pen
 
 | Phase | Dependency | State | PR and evidence |
 |---|---|---|---|
-| 01 · Capability baseline | Existing repository | Active | [#45](https://github.com/ajbergh/vpx-mcp/pull/45) · `--vpin-differential` (VPin 0.42.0 vs VPXTool 0.40.6 / VPin 0.43.1) reports no field-level mismatch on generated 1072/1080 fixtures, read-only `--vpw-resources-doctor` with synthetic absent/renamed/incompatible variants, live tool inventory 144/134/10 reconciled in README and CAPABILITIES. Real VPW package acceptance pending. |
-| 02 · Known-good runtime control | Existing Lab | Active | [#46](https://github.com/ajbergh/vpx-mcp/pull/46) · `--runtime-control` digest-bound candidate retrieval and manual checklist gate for RC-05/06/09/17/19, validated with generated fixtures. Runtime evidence pending: no VPX Editor MCP, no approved disposable worker launch, no licensed VPW package, no downloaded Lab bundle, no independent human tester. |
-| 03 · VPW starter and blank compiler | 01 | Active | [#47](https://github.com/ajbergh/vpx-mcp/pull/47) · design compiler `--design-compile` with schema v1, 1072/1080 bootstrap, ownership manifest and profile diagnostics. Real VPW package staging validated with synthetic fixtures only. |
-| 04 · Playable strip with nFozzy and Fleep | 03 | Active | [#49](https://github.com/ajbergh/vpx-mcp/pull/49) · typed strip devices, generated ball-lifecycle/scoring/input handlers, named collections and script audit. Structural assertions only: no player launched, VPW physics/sound host pending a licensed package. |
-| 05 · Runtime receipts | 02, 04 | Active | [#51](https://github.com/ajbergh/vpx-mcp/pull/51) · read-only `--runtime-receipt` scenario/receipt importer (stale hashes, crash, timeout, missing observation, injected diagnostics). No real player session recorded; worker and trajectory/sound checks pending. |
-| 06 · Evidence intake | 01 | Accepted | [#48](https://github.com/ajbergh/vpx-mcp/pull/48) · `--evidence-check` planar registration with swapped-landmark, wrong-scale and ambiguous-switch detection plus measurement requests. VPW table ranking and catalog index deferred to phase 09. |
-| 07 · Layout and clearance | 04, 06 | Accepted | [#50](https://github.com/ajbergh/vpx-mcp/pull/50) · `--layout-check` clearance, elevation-aware crossings, reversed gates, shot graph and SVG overlay. No 2D-versus-VPX trace, nFozzy zone recomputation, ramps or wireforms yet. |
-| 08 · Controller adapter | 05, 06 | Pending | — |
-| 09 · VPW component reuse and Blender | 06, 07 | Pending | — |
-| 10 · Automated repair | 05, 07, 08 | Pending | — |
-| 11 · Art and optimization | 09, 10 | Pending | — |
-| 12 · Blind pilot and release | 10, 11 | Pending | — |
+| 01 · Capability baseline | Existing repository | Accepted | [#45](https://github.com/ajbergh/vpx-mcp/pull/45) (`c4526c9`) · `--vpin-differential` (VPin 0.42.0 vs VPXTool 0.40.6 / VPin 0.43.1) reports no field-level mismatch on generated 1072/1080 fixtures, read-only `--vpw-resources-doctor` with synthetic absent/renamed/incompatible variants, live tool inventory 144/134/10 reconciled in README and CAPABILITIES. Real VPW package acceptance pending. |
+| 02 · Known-good runtime control | Existing Lab | Accepted (static gate) | [#46](https://github.com/ajbergh/vpx-mcp/pull/46) (`193196e`) · `--runtime-control` digest-bound candidate retrieval and manual checklist gate for RC-05/06/09/17/19, validated with generated fixtures. Runtime evidence pending: no VPX Editor MCP, no approved disposable worker launch, no licensed VPW package, no downloaded Lab bundle, no independent human tester. |
+| 03 · VPW starter and blank compiler | 01 | Accepted | [#47](https://github.com/ajbergh/vpx-mcp/pull/47) (`a6600ed`) · design compiler `--design-compile` with schema v1, 1072/1080 bootstrap, ownership manifest and profile diagnostics. Real VPW package staging validated with synthetic fixtures only. |
+| 04 · Playable strip with nFozzy and Fleep | 03 | Accepted (generation) | [#49](https://github.com/ajbergh/vpx-mcp/pull/49) (`18b5415`) · typed strip devices, generated ball-lifecycle/scoring/input handlers, named collections and script audit. Structural assertions only: no player launched, VPW physics/sound host pending a licensed package. |
+| 05 · Runtime receipts | 02, 04 | Accepted (importer) | [#51](https://github.com/ajbergh/vpx-mcp/pull/51) (`2829ebf`) · read-only `--runtime-receipt` scenario/receipt importer (stale hashes, crash, timeout, missing observation, injected diagnostics). No real player session recorded; worker and trajectory/sound checks pending. |
+| 06 · Evidence intake | 01 | Accepted | [#48](https://github.com/ajbergh/vpx-mcp/pull/48) (`e89d56e`) · `--evidence-check` planar registration with swapped-landmark, wrong-scale and ambiguous-switch detection plus measurement requests. VPW table ranking and catalog index deferred to phase 09. |
+| 07 · Layout and clearance | 04, 06 | Accepted (static gate) | [#50](https://github.com/ajbergh/vpx-mcp/pull/50) (`9af8a51`) · `--layout-check` clearance, elevation-aware crossings, reversed gates, shot graph and SVG overlay. No 2D-versus-VPX trace, nFozzy zone recomputation, ramps or wireforms yet. |
+| 08 · Controller adapter | 05, 06 | Pending | Not implemented. Blocked on the private PinMAME probe and a player session; see the progress report. |
+| 09 · VPW component reuse and Blender | 06, 07 | Pending | Not implemented. Owns the catalog index and component ranking deferred from phase 06. |
+| 10 · Automated repair | 05, 07, 08 | Pending | Not implemented; needs phase 08 first. |
+| 11 · Art and optimization | 09, 10 | Pending | Not implemented; needs authorized media and the external art tools. |
+| 12 · Blind pilot and release | 10, 11 | Pending | Not implemented; needs a held-out input pack and independent approval. |
+
+Progress detail, merged commits, observed test evidence and the exact blockers are
+recorded in [VPX-FROM-SCRATCH-PROGRESS-2026-12-25.md](VPX-FROM-SCRATCH-PROGRESS-2026-12-25.md).
 
 ## Individual phase prompts
 
