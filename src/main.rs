@@ -66,6 +66,7 @@ mod sequence_plan;
 mod sequence_stage;
 mod server;
 mod source_write;
+mod strip;
 mod structured_audit;
 mod table_create;
 mod table_plan;

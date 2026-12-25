@@ -63,6 +63,18 @@ pub struct Machine {
     /// Explicit system selection for `vpw-modules`. Empty for other profiles.
     #[serde(default)]
     pub modules: Vec<String>,
+    /// Playfield slope in degrees, stored as both the minimum and maximum.
+    #[serde(default)]
+    pub slope_degrees: Option<f32>,
+    /// Glass height above the playfield at the top of the table, in VPU.
+    #[serde(default)]
+    pub glass_top_height: Option<f32>,
+    /// Glass height above the playfield at the bottom of the table, in VPU.
+    #[serde(default)]
+    pub glass_bottom_height: Option<f32>,
+    /// Typed device recipes for the playable strip. Empty builds a bootstrap.
+    #[serde(default)]
+    pub devices: Vec<crate::strip::Device>,
 }
 
 fn default_profile() -> Profile {
@@ -124,6 +136,8 @@ pub struct CompileReport {
     pub ownership: Option<OwnershipReport>,
     pub resources: Option<ResourceReport>,
     pub semantic_snapshot_sha256: Option<String>,
+    /// Present when the design carried device recipes for the playable strip.
+    pub strip: Option<crate::strip::StripReport>,
     pub note: &'static str,
 }
 
@@ -214,6 +228,23 @@ pub fn parse(bytes: &[u8]) -> Result<Machine> {
         bail!("vpw-modules requires an explicit non-empty modules selection");
     }
     machine.bounds.validate()?;
+    if machine
+        .slope_degrees
+        .is_some_and(|slope| !(0.0..=15.0).contains(&slope))
+    {
+        bail!("slope_degrees must be between 0 and 15");
+    }
+    for (label, value) in [
+        ("glass_top_height", machine.glass_top_height),
+        ("glass_bottom_height", machine.glass_bottom_height),
+    ] {
+        if value.is_some_and(|height| !(0.0..=1000.0).contains(&height)) {
+            bail!("{label} must be between 0 and 1000 VPU");
+        }
+    }
+    if machine.devices.len() > 1024 {
+        bail!("devices are limited to 1024 entries");
+    }
     Ok(machine)
 }
 
@@ -309,6 +340,7 @@ fn report_for(
         ownership,
         resources,
         semantic_snapshot_sha256: snapshot,
+        strip: None,
         note: "A compiled candidate is a deterministic bootstrap. It has not been launched in Visual Pinball and no gameplay is claimed.",
     }
 }
@@ -557,7 +589,37 @@ fn build_candidate(
     table.gamedata.top = machine.bounds.top;
     table.gamedata.right = machine.bounds.right;
     table.gamedata.bottom = machine.bounds.bottom;
+    if let Some(slope) = machine.slope_degrees {
+        table.gamedata.angle_tilt_max = slope;
+        table.gamedata.angle_tilt_min = slope;
+    }
+    if let Some(height) = machine.glass_top_height {
+        table.gamedata.glass_top_height = height;
+    }
+    if let Some(height) = machine.glass_bottom_height {
+        table.gamedata.glass_bottom_height = Some(height);
+    }
     table.set_script(String::new());
+    let mut strip = None;
+    if !machine.devices.is_empty() {
+        let donor_path = run_root.join("donor/vpw-variant.vpx");
+        let donor_script = if donor_path.exists() {
+            vpx::open(&donor_path)
+                .ok()
+                .and_then(|mut file| file.read_gamedata().ok())
+                .map(|gamedata| gamedata.code.string)
+        } else {
+            None
+        };
+        let report = crate::strip::apply(
+            &mut table,
+            &machine.devices,
+            machine.balls,
+            donor_script.as_deref(),
+        )
+        .map_err(|error| anyhow::anyhow!("strip generation failed: {error}"))?;
+        strip = Some(report);
+    }
     vpx::write(&generated_path, &table)
         .map_err(|error| anyhow::anyhow!("Write failed: {error}"))?;
     drop(table);
@@ -586,8 +648,9 @@ fn build_candidate(
         }
     };
     if reopened.format_version != machine.format_version
-        || reopened.reopened_game_items != 0
-        || reopened.script_bytes != 0
+        || reopened.reopened_game_items != machine.devices.len() as u32
+        || (machine.devices.is_empty() && reopened.script_bytes != 0)
+        || (!machine.devices.is_empty() && reopened.script_bytes == 0)
         || reopened.bounds != machine.bounds
         || !reopened.mac_verified
     {
@@ -616,7 +679,7 @@ fn build_candidate(
     } else {
         "blocked"
     };
-    Ok(report_for(
+    let mut report = report_for(
         machine,
         design,
         status,
@@ -625,7 +688,9 @@ fn build_candidate(
         Some(manifest),
         resources,
         snapshot,
-    ))
+    );
+    report.strip = strip;
+    Ok(report)
 }
 
 struct Options {
