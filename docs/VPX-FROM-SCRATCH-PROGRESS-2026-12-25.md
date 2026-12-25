@@ -54,6 +54,12 @@ does not claim runtime or gameplay certification anywhere.
   scoring and input handlers. The compiler audits duplicate handlers, unknown
   object handlers, stale demonstration names and missing handlers. A staged donor
   script stays in front as the physics and sound module host.
+- **04 runtime findings (not yet fixed)** the first real sessions showed that the
+  generated strip is loadable but not playable: `speed_pull`/`speed_fire` are
+  written as `0.5` instead of vpinball's `5.0`/`80.0`, the release kicker
+  recaptures the ball after the kick, the example design releases the ball below
+  the plunger, and the shooter lane has no exit into the playfield. See "What the
+  probes after the receipt established" above.
 - **04 follow-up** (after the defect review) the strip no longer redefines the
   table lifecycle when the staged donor owns it: it emits `StripInit`,
   `StripKeyDown` and `StripKeyUp` and inserts one forwarding call (with the
@@ -193,18 +199,71 @@ ROM set for `ROM Example Table VPW 1.7.vpx` is `gnr_300.zip`.
   `Visual Pinball v10.9.0 Beta (Rev. 7482 (60138bc76), windows BGFX 64bits)` —
   its file version resource says 10.9.0.7441, so the receipt records the build
   the player reports (7482), which is above the 7328 floor.
-- **Result.** `--runtime-receipt` returned `replay_verified` with no issues:
-  launch input, window visible at 1,526 ms, no script-error dialog at 8,427 ms,
-  playfield rendered (capture with more than 50 distinct sampled colours, and the
-  capture was inspected: playfield, both flippers, target and shooter wall
-  visible), left/right flipper and plunger key presses delivered, process still
-  running at 13,053 ms. The scenario, receipt and importer report are committed
-  under `examples/runtime/strip-boot-and-input/` with a README that states
-  exactly what the steps mean and what is not claimed.
+- **Result, read carefully.** `--runtime-receipt` returned `replay_verified` with
+  no issues: launch input, window visible at 1,526 ms, no script-error dialog at
+  8,427 ms, process still running at 13,053 ms. The scenario, receipt, replay
+  request and importer report are committed under
+  `examples/runtime/strip-boot-and-input/`. The README now records the limits of
+  each step: the receipt's own screen capture showed the desktop rather than the
+  player, so its `playfield_rendered` colour count measures the desktop, and the
+  key presses were injected while the player was not the foreground window, with
+  no script trace to prove delivery. A separate probe capture from the same
+  session (12 s and 20 s after launch) does show the rendered playfield, both
+  flippers, the target, the shooter wall and a ball resting near the bottom.
 - **Not claimed.** No score, drain, trough, second-ball, physics or sound
   observation; no compatibility claim beyond this build and OS; the licensed VPW
   tables were hashed before and after (unchanged) and were not played in this
   session.
+
+### What the probes after the receipt established
+
+Scratch copies only; no licensed bytes involved. These findings are the reason
+the receipt above is worded so narrowly.
+
+- **The player does not take focus by itself.** `Start-Process` left the previous
+  foreground application in front, `WScript.Shell.AppActivate` returned `True`
+  without changing the foreground window, and `SetForegroundWindow` alone did
+  nothing. An ALT tap followed by `SetForegroundWindow` brought
+  `candidate.vpx - Visual Pinball` to the front; only then did screen captures
+  show the playfield, and only then did injected keys reach the table.
+- **10.9 key codes are `0x10000 | actionId`.** The script constants print
+  `LeftFlipperKey = 65536`, `RightFlipperKey = 65537`, `PlungerKey = 65546`.
+  Measured with a script trace: Left Shift (scan `0x2A`) delivers `65536`;
+  Right Shift needs its explicit scan code `0x36` (without it the player
+  delivered `65536` again instead of `65537`); **Enter (`0x0D`/`0x1C`) delivers
+  `65546`**, because vpinball 10.9 maps the `LaunchBall` action to
+  `SDL_SCANCODE_RETURN`; Space delivers `65549`, the centre-nudge action, and
+  never matches `PlungerKey`.
+- **The script host is observable.** `CreateObject("Scripting.FileSystemObject")`
+  and `GetCustomParam(1)` (the value of the player's `-c1` argument) both work, so
+  a candidate can emit a timed trace to a worker-chosen path and stay silent when
+  `-c1` is absent. Ball positions and velocities are readable from script
+  (`GetBalls()`), which is what the defects below were found with.
+- **Strip defect 1 — plunger strength.** `src/strip.rs` writes `speed_pull: 0.5`
+  and `speed_fire: 0.5`. vpinball's defaults are `PullSpeed = 5.0` and
+  `ReleaseSpeed = 80.0`, and the release speed is proportional to
+  `speed_fire / 100`. With `0.5` the plunger barely moves the ball.
+- **Strip defect 2 — the release kicker recaptures the ball.** A kicker captures
+  every ball entering it (`legacy_mode`, the default). `KickerRelease.Kick 0, 25`
+  lifts the ball about 110 VPU and it rolls straight back into the kicker, where
+  it is held again and stays for the rest of the session.
+- **Strip defect 3 — the release position.** The example design puts
+  `kicker.release` at `(890, 1950)`, below the plunger (`890, 1780`) and 26 VPU
+  from the bottom edge of the table: `CreateBall` plus `Kick 0, 25` leaves the
+  ball resting against the bottom edge of the playfield at `(890, 1950)` where
+  the plunger can never reach it. With the kicker moved above the plunger
+  (`890, 1700`) and disabled after the kick, the ball rolls down and rests
+  against the plunger tip at `(890, 1718)`.
+- **Strip defect 4 — the lane has no exit.** With `ReleaseSpeed` raised to `400`
+  as a scratch experiment the ball leaves the lane (it reached `y = 238`) and
+  falls straight back down the lane: the lane wall ends at `y = 400`, the gate at
+  `(860, 520)` sits inside the wall line where the ball never touches it, and
+  nothing carries the ball left into the playfield. A plunge with the nominal
+  strength reaches the lane exit but there is no path from the lane to the
+  target or the drain.
+- **Consequence.** The generated strip loads, renders and reacts to the flipper
+  and plunger keys, but it is not yet a playable game cycle; defects 1-3 are
+  generator fixes, defect 4 is layout work in the example design.
 
 ## Precise blockers
 
@@ -244,11 +303,13 @@ Verified on the workstation on 26 December 2026:
 ## What remains per phase
 
 - **05 · Runtime receipts**: importer, the `source: player` guard and the
-  minimum-build policy are merged, and the first real receipt is verified
-  (`examples/runtime/strip-boot-and-input`). Outstanding: a session with score,
-  drain and second-ball observations (needs a candidate that exposes them, for
-  example the donor-hooked VPW strip with `controller.vbs` from the player's
-  scripts folder), and a worker that can run inside CI or a disposable VM.
+  minimum-build policy are merged, and the first real receipt is recorded with its
+  limits (`examples/runtime/strip-boot-and-input`). Outstanding: the strip fixes
+  (plunger strengths, kicker release, release position, lane exit) before a
+  session can observe a ball cycle; then score, drain and second-ball
+  observations (a candidate that exposes them, for example the donor-hooked VPW
+  strip with `controller.vbs` from the player's scripts folder); and a worker that
+  can run inside CI or a disposable VM.
 - **08 · Controller adapter**: the static gate is merged (hardware manifest
   checks, synthetic mock trace, per-switch/coil/lamp numbering, inverted opto,
   jammed trough, duplicate callback, disabled coil, drain binding). Outstanding:
