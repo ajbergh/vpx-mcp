@@ -30,6 +30,7 @@ mod design;
 mod doctor;
 mod editor_import;
 mod editor_review;
+mod evidence;
 mod field_diff;
 mod gamedata_records;
 mod geometry;
@@ -252,6 +253,17 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
                 std::process::exit(2);
             }
             let exit_code = runtime_receipt::cli();
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--evidence-check" {
+            if args.next().is_some() {
+                eprintln!("VPX_EVIDENCE_INVALID_INPUT: option takes no arguments");
+                std::process::exit(2);
+            }
+            let exit_code = evidence::cli();
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }
