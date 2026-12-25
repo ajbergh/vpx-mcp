@@ -21,6 +21,7 @@ does not claim runtime or gameplay certification anywhere.
 | 09 · VPW component reuse (non-Blender) | [#56](https://github.com/ajbergh/vpx-mcp/pull/56) | `681486e` | Accepted for the catalog/validation/placement gate |
 | 08 · Controller adapter (static gate) | [#57](https://github.com/ajbergh/vpx-mcp/pull/57) | `2cb73d0` | Accepted for manifest checks and mock trace; probe/player pending |
 | 10 · Automated repair (static gate) | [#58](https://github.com/ajbergh/vpx-mcp/pull/58) | `00f4b64` | Accepted for the design-field coordinator; runtime repair pending |
+| Player support policy | [#60](https://github.com/ajbergh/vpx-mcp/pull/60) | `ff21390` | 10.9 build 7328 minimum, newer builds accepted; `controller.vbs` resolved from the player scripts folder |
 
 ## What each phase added
 
@@ -53,6 +54,12 @@ does not claim runtime or gameplay certification anywhere.
   scoring and input handlers. The compiler audits duplicate handlers, unknown
   object handlers, stale demonstration names and missing handlers. A staged donor
   script stays in front as the physics and sound module host.
+- **04 runtime findings (not yet fixed)** the first real sessions showed that the
+  generated strip is loadable but not playable: `speed_pull`/`speed_fire` are
+  written as `0.5` instead of vpinball's `5.0`/`80.0`, the release kicker
+  recaptures the ball after the kick, the example design releases the ball below
+  the plunger, and the shooter lane has no exit into the playfield. See "What the
+  probes after the receipt established" above.
 - **04 follow-up** (after the defect review) the strip no longer redefines the
   table lifecycle when the staged donor owns it: it emits `StripInit`,
   `StripKeyDown` and `StripKeyUp` and inserts one forwarding call (with the
@@ -105,10 +112,14 @@ does not claim runtime or gameplay certification anywhere.
 
 - `cargo fmt --all -- --check` clean for every phase.
 - `cargo test --locked` at the last closeout: 284 unit tests plus the integration
-  suites (`baseline` 3, `vpw_doctor` 4, `runtime_control` 5, `design_compile` 14,
-  `evidence_intake` 6, `layout_check` 4, `runtime_receipt` 4, `vpw_parts` 5,
+  suites (`baseline` 3, `vpw_doctor` 5, `runtime_control` 5, `design_compile` 14,
+  `evidence_intake` 6, `layout_check` 4, `runtime_receipt` 5, `vpw_parts` 5,
   `controller_adapter` 5, `repair` 7, `differential` 1, `compatibility_scan` 2)
-  passed; 6 long-running tests remain `#[ignore]`d as before.
+  passed; 6 long-running tests remain `#[ignore]`d as before. The `runtime_receipt`
+  and `vpw_doctor` counts include the build-policy and player-scripts cases added
+  in [#60](https://github.com/ajbergh/vpx-mcp/pull/60) (verified locally:
+  `a_newer_10_9_build_is_accepted_and_an_older_one_is_rejected`,
+  `controller_vbs_is_resolved_from_the_player_scripts_folder`).
 - `python -m unittest discover -s tests -p 'test_*.py'` passed (65 tests).
 - Phase 01 additionally ran the release smoke suites locally: `tests/smoke.py`
   (144 tools), `tests/table_release_smoke.py` and `tests/editor_import_smoke.py`.
@@ -165,27 +176,114 @@ all three digests are unchanged, so nothing modified the originals.
   tracking, and class-scoped method names repeated across `Class` blocks flagged
   as duplicate handlers.
 
+## First real runtime receipt (26 December 2026)
+
+The maintainer authorised a real Visual Pinball 10.9 launch on the workstation
+and stated the support and dependency rules recorded in
+`docs/COMPATIBILITY.md`: build 7328 is the **minimum** supported 10.9 build and
+every newer 10.9 build is supported; `controller.vbs` always lives in the
+`scripts` folder next to the player executable; a PinMAME game may be run; the
+ROM set for `ROM Example Table VPW 1.7.vpx` is `gnr_300.zip`.
+
+- **Version policy and player scripts landed in [#60](https://github.com/ajbergh/vpx-mcp/pull/60).**
+  `MINIMUM_PLAYER_BUILD = 7328`; a scenario names the minimum it requires, a
+  receipt may report any newer build, and the report exposes
+  `minimum_player_build` / `scenario_player_build` / `receipt_player_build`.
+  `VPX_PLAYER_EXE` makes `--vpw-resources-doctor` resolve `controller.vbs` from
+  `<exe dir>/scripts` (`source: player_scripts`); on the real install that digest
+  is `d3f8bc24…` and the package's unresolved dependency count drops to zero.
+- **First real session.** A blank-profile strip candidate
+  (`2b9a94ea…3d088b`, 24,576 bytes, 10 items, MAC verified, script 1,771 bytes
+  `cf83652d…3657f1`) was compiled and played with
+  `VPinballX_BGFX64.exe -Play <candidate>`. The player reports itself as
+  `Visual Pinball v10.9.0 Beta (Rev. 7482 (60138bc76), windows BGFX 64bits)` —
+  its file version resource says 10.9.0.7441, so the receipt records the build
+  the player reports (7482), which is above the 7328 floor.
+- **Result, read carefully.** `--runtime-receipt` returned `replay_verified` with
+  no issues: launch input, window visible at 1,526 ms, no script-error dialog at
+  8,427 ms, process still running at 13,053 ms. The scenario, receipt, replay
+  request and importer report are committed under
+  `examples/runtime/strip-boot-and-input/`. The README now records the limits of
+  each step: the receipt's own screen capture showed the desktop rather than the
+  player, so its `playfield_rendered` colour count measures the desktop, and the
+  key presses were injected while the player was not the foreground window, with
+  no script trace to prove delivery. A separate probe capture from the same
+  session (12 s and 20 s after launch) does show the rendered playfield, both
+  flippers, the target, the shooter wall and a ball resting near the bottom.
+- **Not claimed.** No score, drain, trough, second-ball, physics or sound
+  observation; no compatibility claim beyond this build and OS; the licensed VPW
+  tables were hashed before and after (unchanged) and were not played in this
+  session.
+
+### What the probes after the receipt established
+
+Scratch copies only; no licensed bytes involved. These findings are the reason
+the receipt above is worded so narrowly.
+
+- **The player does not take focus by itself.** `Start-Process` left the previous
+  foreground application in front, `WScript.Shell.AppActivate` returned `True`
+  without changing the foreground window, and `SetForegroundWindow` alone did
+  nothing. An ALT tap followed by `SetForegroundWindow` brought
+  `candidate.vpx - Visual Pinball` to the front; only then did screen captures
+  show the playfield, and only then did injected keys reach the table.
+- **10.9 key codes are `0x10000 | actionId`.** The script constants print
+  `LeftFlipperKey = 65536`, `RightFlipperKey = 65537`, `PlungerKey = 65546`.
+  Measured with a script trace: Left Shift (scan `0x2A`) delivers `65536`;
+  Right Shift needs its explicit scan code `0x36` (without it the player
+  delivered `65536` again instead of `65537`); **Enter (`0x0D`/`0x1C`) delivers
+  `65546`**, because vpinball 10.9 maps the `LaunchBall` action to
+  `SDL_SCANCODE_RETURN`; Space delivers `65549`, the centre-nudge action, and
+  never matches `PlungerKey`.
+- **The script host is observable.** `CreateObject("Scripting.FileSystemObject")`
+  and `GetCustomParam(1)` (the value of the player's `-c1` argument) both work, so
+  a candidate can emit a timed trace to a worker-chosen path and stay silent when
+  `-c1` is absent. Ball positions and velocities are readable from script
+  (`GetBalls()`), which is what the defects below were found with.
+- **Strip defect 1 — plunger strength.** `src/strip.rs` writes `speed_pull: 0.5`
+  and `speed_fire: 0.5`. vpinball's defaults are `PullSpeed = 5.0` and
+  `ReleaseSpeed = 80.0`, and the release speed is proportional to
+  `speed_fire / 100`. With `0.5` the plunger barely moves the ball.
+- **Strip defect 2 — the release kicker recaptures the ball.** A kicker captures
+  every ball entering it (`legacy_mode`, the default). `KickerRelease.Kick 0, 25`
+  lifts the ball about 110 VPU and it rolls straight back into the kicker, where
+  it is held again and stays for the rest of the session.
+- **Strip defect 3 — the release position.** The example design puts
+  `kicker.release` at `(890, 1950)`, below the plunger (`890, 1780`) and 26 VPU
+  from the bottom edge of the table: `CreateBall` plus `Kick 0, 25` leaves the
+  ball resting against the bottom edge of the playfield at `(890, 1950)` where
+  the plunger can never reach it. With the kicker moved above the plunger
+  (`890, 1700`) and disabled after the kick, the ball rolls down and rests
+  against the plunger tip at `(890, 1718)`.
+- **Strip defect 4 — the lane has no exit.** With `ReleaseSpeed` raised to `400`
+  as a scratch experiment the ball leaves the lane (it reached `y = 238`) and
+  falls straight back down the lane: the lane wall ends at `y = 400`, the gate at
+  `(860, 520)` sits inside the wall line where the ball never touches it, and
+  nothing carries the ball left into the playfield. A plunge with the nominal
+  strength reaches the lane exit but there is no path from the lane to the
+  target or the drain.
+- **Consequence.** The generated strip loads, renders and reacts to the flipper
+  and plunger keys, but it is not yet a playable game cycle; defects 1-3 are
+  generator fixes, defect 4 is layout work in the example design.
+
 ## Precise blockers
 
-Verified on the workstation on 26 December 2026 without launching a player, an
-editor or any emulator:
+Verified on the workstation on 26 December 2026:
 
-- **Player build does not match the pinned profile.** `D:\VPinballX-10.9.0\VPinballX_BGFX64.exe`
-  reports file version **10.9.0.7441** (`10.9.0.7441.2336c6b1b`), while the
-  repository's explicit profile and its pinned resolver source are **10.9 Beta 2,
-  build 7328** (`docs/COMPATIBILITY.md`, `docs/COMMUNITY_PIPELINE.md`). A receipt
-  from a 7441 session would carry `player_build: 7441` and fail the profile match
-  unless a 7441 profile is added and validated against that build's own source.
-  So runtime evidence needs either a 7328 executable or a deliberate decision to
-  pin 7441.
-- **PinMAME is installed, its use is not authorised.** `D:\VPinballX-10.9.0\PinMAME`
-  contains `cfg`, `nvram` and `roms`. No ROM was listed, loaded or executed and no
-  emulator session was started; a licensed ROM name and permission to run it are
-  still required for the phase-08 probe.
-- **Player launch**: still never done. No approved disposable worker session, no
-  boot, launch, flipper, drain or second-ball observation exists. Every receipt in
-  the repository is a fixture, and the receipt importer now rejects anything whose
-  `source` is not `player`.
+- **Player build is above the floor.** `D:\VPinballX-10.9.0\VPinballX_BGFX64.exe`
+  reports `Visual Pinball v10.9.0 Beta (Rev. 7482 (60138bc76), windows BGFX 64bits)`
+  with `-v` (its file version resource says 10.9.0.7441). Build 7328 is the
+  minimum supported build, so 7482 is supported without a new profile; the receipt
+  records 7482 and the report shows `minimum_player_build: 7328`.
+- **Player launch is authorised and now done.** One real session exists
+  (`examples/runtime/strip-boot-and-input`): a blank-profile strip candidate loaded,
+  rendered, showed no script-error dialog, received flipper and plunger key input
+  and stayed alive; `--runtime-receipt` returned `replay_verified`. Still missing:
+  a score, drain, trough or second-ball observation, any physics or sound
+  verification, any session on a licensed VPW table, and a worker inside CI.
+- **PinMAME: authorised, not yet run.** `D:\VPinballX-10.9.0\PinMAME` has `cfg`,
+  `nvram` and `roms`; the maintainer named `gnr_300.zip` as the ROM set for
+  `ROM Example Table VPW 1.7.vpx`. The probe, a licensed ROM run and the
+  controller-versus-player trace comparison have not been attempted yet.
 - **VPX Editor MCP** (`jsm174/vpx-editor`): not installed, so no editor-session
   attempt against a disposable copy was possible.
 - **Downloaded Engineering Lab candidate**: the local `vpx-example-table` checkout
@@ -195,26 +293,35 @@ editor or any emulator:
   Lab checklist remain pending. Automation never fills that gap.
 - **Blender**: installed at `C:\Program Files\Blender Foundation\Blender 5.3`
   (5.3.1, build 2026-12-08) and `Blender 5.2`, with `uv`/`uvx` available at
-  `C:\Users\ajbergh\.local\bin`. No Blender MCP server is configured and no addon
-  is installed; the addon shipped with the common Blender MCP bridge targets
-  Blender 3.x–4.x, so 5.3 compatibility is unverified. No Blender job was run and
-  no media asset was generated. The pinball-parts library, PhotoCraft, OpenCV,
-  Docling and FFmpeg were likewise never used.
+  `C:\Users\ajbergh\.local\bin`. The maintainer standardised on
+  [sandraschi/blender-mcp](https://github.com/sandraschi/blender-mcp) (5.x and
+  headless support) and authorised installing and configuring it; it is **not
+  installed yet**, no Blender job was run and no media asset was generated. The
+  pinball-parts library, PhotoCraft, OpenCV, Docling and FFmpeg were likewise
+  never used.
 
 ## What remains per phase
 
-- **05 · Runtime receipts**: importer and the synthetic-source guard are merged;
-  no real session exists. Needs an authorised launch on a matched player build.
+- **05 · Runtime receipts**: importer, the `source: player` guard and the
+  minimum-build policy are merged, and the first real receipt is recorded with its
+  limits (`examples/runtime/strip-boot-and-input`). Outstanding: the strip fixes
+  (plunger strengths, kicker release, release position, lane exit) before a
+  session can observe a ball cycle; then score, drain and second-ball
+  observations (a candidate that exposes them, for example the donor-hooked VPW
+  strip with `controller.vbs` from the player's scripts folder); and a worker that
+  can run inside CI or a disposable VM.
 - **08 · Controller adapter**: the static gate is merged (hardware manifest
   checks, synthetic mock trace, per-switch/coil/lamp numbering, inverted opto,
   jammed trough, duplicate callback, disabled coil, drain binding). Outstanding:
-  the private PinMAME probe, a licensed ROM run, the first VPM template and the
+  the private PinMAME probe, a licensed ROM run (`gnr_300.zip` authorised for
+  `ROM Example Table VPW 1.7.vpx`), the first VPM template and the
   generated-controller versus player trace comparison.
 - **09 · VPW component reuse and Blender**: the non-Blender slice is merged
   (pinned catalog, aliases with VPW preference, digest preservation, mesh bounds
   and triangle validation, dependencies, attribution, deduplication, one collision
-  owner per surface). Outstanding: Blender background jobs, plastic extrusion,
-  wire sweeps, and the catalog itself as a pinned input with licences.
+  owner per surface). Outstanding: installing and configuring
+  `sandraschi/blender-mcp`, Blender background jobs, plastic extrusion, wire
+  sweeps, and the catalog itself as a pinned input with licences.
 - **10 · Automated repair**: the design-field coordinator is merged (allowlist,
   three-repair budget, improvement check, rollback, protected fields,
   non-overwriting output). Outstanding: repair driven by runtime receipts or
