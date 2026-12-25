@@ -1,0 +1,783 @@
+//! Phase 07: layout clearance, elevation awareness, shot graph and SVG overlay.
+//!
+//! One design is analysed without compiling a table: walls, rubbers, posts,
+//! targets, flippers, the plunger and the gates become collision shapes with
+//! their elevation range. Every pair is measured surface to surface; a gap
+//! smaller than the ball diameter is a narrow lane, a penetration is an
+//! overlapping collider, and a crossing at separate elevations is reported
+//! separately instead of being counted as a collision. The same shapes are
+//! written to an SVG overlay for review.
+use crate::{
+    design::{Machine, parse},
+    strip::{Device, Direction},
+};
+use anyhow::{Context, Result, bail};
+use serde::Serialize;
+use std::{fs, path::Path};
+
+/// A ball is 1-1/16 inch: 50 VPU across, 25 VPU in radius.
+pub const BALL_DIAMETER_VPU: f64 = 50.0;
+pub const BALL_RADIUS_VPU: f64 = 25.0;
+const FLIPPER_BASE_RADIUS: f64 = 21.5;
+const PLUNGER_RADIUS: f64 = 12.5;
+const TOUCH_EPSILON: f64 = 0.5;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShapeKind {
+    Polygon,
+    Circle,
+    Capsule,
+    Segment,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Segment {
+    from: [f64; 2],
+    to: [f64; 2],
+    radius: f64,
+}
+
+#[derive(Debug, Clone)]
+struct Obstacle {
+    id: String,
+    kind: &'static str,
+    shape: ShapeKind,
+    outline: Vec<[f64; 2]>,
+    radius: f64,
+    segments: Vec<Segment>,
+    z_bottom: f64,
+    z_top: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Report {
+    pub schema_version: u32,
+    /// `pass` when no issue was found, otherwise `needs_evidence`.
+    pub status: &'static str,
+    pub ball_diameter_vpu: f64,
+    pub min_gap_vpu: Option<f64>,
+    pub min_gap_pair: Option<[String; 2]>,
+    pub issues: Vec<Issue>,
+    pub clearances: Vec<Clearance>,
+    pub flipper_sweeps: Vec<Sweep>,
+    pub shot_graph: ShotGraph,
+    pub svg_bytes: usize,
+    pub note: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Issue {
+    pub code: &'static str,
+    pub message: String,
+    pub ids: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Clearance {
+    pub a: String,
+    pub b: String,
+    pub gap_vpu: f64,
+    /// `same_plane`, `separate_elevations` or `overlapping`.
+    pub relation: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Sweep {
+    pub id: String,
+    pub rest_tip: [f64; 2],
+    pub end_tip: [f64; 2],
+    pub envelope: [f64; 4],
+}
+
+#[derive(Debug, Serialize)]
+pub struct ShotGraph {
+    pub steps: Vec<String>,
+    pub cycle: bool,
+    pub complete: bool,
+}
+
+fn point_distance(a: [f64; 2], b: [f64; 2]) -> f64 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+}
+
+/// Shortest distance between two segments.
+fn segment_distance(a: Segment, b: Segment) -> f64 {
+    let (p1, q1, p2, q2) = (a.from, a.to, b.from, b.to);
+    let r = [q1[0] - p1[0], q1[1] - p1[1]];
+    let s = [q2[0] - p2[0], q2[1] - p2[1]];
+    let denominator = r[0] * s[1] - r[1] * s[0];
+    if denominator.abs() < 1e-9 {
+        // Parallel: the closest pair touches one of the endpoints.
+        return point_distance(p1, p2)
+            .min(point_distance(p1, q2))
+            .min(point_distance(q1, p2))
+            .min(point_distance(q1, q2));
+    }
+    let qp = [p2[0] - p1[0], p2[1] - p1[1]];
+    let t = (qp[0] * s[1] - qp[1] * s[0]) / denominator;
+    let u = (qp[0] * r[1] - qp[1] * r[0]) / denominator;
+    if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) {
+        return 0.0;
+    }
+    point_distance(p1, p2)
+        .min(point_distance(p1, q2))
+        .min(point_distance(q1, p2))
+        .min(point_distance(q1, q2))
+}
+
+fn cross(a: [f64; 2], b: [f64; 2]) -> f64 {
+    a[0] * b[1] - a[1] * b[0]
+}
+
+fn subtract(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
+    [a[0] - b[0], a[1] - b[1]]
+}
+
+/// True when two segments cross strictly, ignoring shared endpoints.
+fn segments_cross(a1: [f64; 2], a2: [f64; 2], b1: [f64; 2], b2: [f64; 2]) -> bool {
+    let ab = subtract(a2, a1);
+    let cd = subtract(b2, b1);
+    let d1 = cross(ab, subtract(b1, a1));
+    let d2 = cross(ab, subtract(b2, a1));
+    let d3 = cross(cd, subtract(a1, b1));
+    let d4 = cross(cd, subtract(a2, b1));
+    d1 * d2 < 0.0 && d3 * d4 < 0.0
+}
+
+fn point_in_polygon(point: [f64; 2], polygon: &[[f64; 2]]) -> bool {
+    let mut inside = false;
+    let mut j = polygon.len() - 1;
+    for i in 0..polygon.len() {
+        let (xi, yi) = (polygon[i][0], polygon[i][1]);
+        let (xj, yj) = (polygon[j][0], polygon[j][1]);
+        if (yi > point[1]) != (yj > point[1]) {
+            let x = (xj - xi) * (point[1] - yi) / (yj - yi) + xi;
+            if point[0] < x {
+                inside = !inside;
+            }
+        }
+        j = i;
+    }
+    inside
+}
+
+/// True when two closed polygons intersect or one contains the other.
+fn polygons_overlap(first: &[[f64; 2]], second: &[[f64; 2]]) -> bool {
+    for i in 0..first.len() {
+        let a1 = first[i];
+        let a2 = first[(i + 1) % first.len()];
+        for j in 0..second.len() {
+            let b1 = second[j];
+            let b2 = second[(j + 1) % second.len()];
+            if segments_cross(a1, a2, b1, b2) {
+                return true;
+            }
+        }
+    }
+    point_in_polygon(first[0], second) || point_in_polygon(second[0], first)
+}
+
+fn gap(a: &Obstacle, b: &Obstacle) -> f64 {
+    if a.shape == ShapeKind::Polygon
+        && b.shape == ShapeKind::Polygon
+        && polygons_overlap(&a.outline, &b.outline)
+    {
+        return -1.0;
+    }
+    let mut best = f64::INFINITY;
+    for first in &a.segments {
+        for second in &b.segments {
+            let distance = segment_distance(*first, *second) - first.radius - second.radius;
+            if distance < best {
+                best = distance;
+            }
+        }
+    }
+    best
+}
+
+fn polygon_segments(points: &[[f64; 2]]) -> Vec<Segment> {
+    let mut segments = Vec::with_capacity(points.len());
+    for index in 0..points.len() {
+        let from = points[index];
+        let to = points[(index + 1) % points.len()];
+        segments.push(Segment {
+            from,
+            to,
+            radius: 0.0,
+        });
+    }
+    segments
+}
+
+fn flipper_tip(pivot: [f64; 2], length: f64, angle_degrees: f64) -> [f64; 2] {
+    let radians = angle_degrees.to_radians();
+    // vpin builds the flipper mesh along +X, rotates it by 180 degrees and
+    // then applies the start angle, so the tip runs opposite to (cos, sin).
+    [
+        pivot[0] - length * radians.cos(),
+        pivot[1] - length * radians.sin(),
+    ]
+}
+
+fn flipper_angles(side: crate::strip::Side) -> (f64, f64) {
+    match side {
+        crate::strip::Side::Left => (121.0, 70.0),
+        crate::strip::Side::Right => (59.0, 110.0),
+    }
+}
+
+fn obstacle(device: &Device) -> Option<Obstacle> {
+    let id = device.id().to_owned();
+    let simple = |kind, shape, outline: Vec<[f64; 2]>, radius: f64, z_top| {
+        let segments = if shape == ShapeKind::Polygon {
+            polygon_segments(&outline)
+        } else {
+            vec![Segment {
+                from: outline[0],
+                to: outline[outline.len() - 1],
+                radius,
+            }]
+        };
+        Obstacle {
+            id: id.clone(),
+            kind,
+            shape,
+            outline,
+            radius,
+            segments,
+            z_bottom: 0.0,
+            z_top,
+        }
+    };
+    Some(match device {
+        Device::Wall {
+            points,
+            height,
+            bottom,
+            ..
+        } => {
+            let mut wall = simple(
+                "wall",
+                ShapeKind::Polygon,
+                points.iter().map(|[x, y]| [*x as f64, *y as f64]).collect(),
+                0.0,
+                f64::from(*height),
+            );
+            wall.z_bottom = f64::from(bottom.unwrap_or(0.0));
+            wall
+        }
+        Device::Rubber {
+            points,
+            height,
+            bottom,
+            ..
+        } => {
+            let mut rubber = simple(
+                "rubber",
+                ShapeKind::Polygon,
+                points.iter().map(|[x, y]| [*x as f64, *y as f64]).collect(),
+                0.0,
+                f64::from(*height),
+            );
+            rubber.z_bottom = f64::from(bottom.unwrap_or(0.0));
+            rubber
+        }
+        Device::Kicker { x, y, radius, .. } => simple(
+            "kicker",
+            ShapeKind::Circle,
+            vec![[f64::from(*x), f64::from(*y)]],
+            f64::from(*radius),
+            BALL_DIAMETER_VPU,
+        ),
+        Device::Trigger { x, y, radius, .. } => simple(
+            "trigger",
+            ShapeKind::Circle,
+            vec![[f64::from(*x), f64::from(*y)]],
+            f64::from(*radius),
+            BALL_DIAMETER_VPU,
+        ),
+        Device::Flipper {
+            side, x, y, length, ..
+        } => {
+            let pivot = [f64::from(*x), f64::from(*y)];
+            let (start, _) = flipper_angles(*side);
+            let tip = flipper_tip(pivot, f64::from(*length), start);
+            Obstacle {
+                id: id.clone(),
+                kind: "flipper",
+                shape: ShapeKind::Capsule,
+                outline: vec![pivot, tip],
+                radius: FLIPPER_BASE_RADIUS,
+                segments: vec![Segment {
+                    from: pivot,
+                    to: tip,
+                    radius: FLIPPER_BASE_RADIUS,
+                }],
+                z_bottom: 0.0,
+                z_top: BALL_DIAMETER_VPU,
+            }
+        }
+        Device::Plunger { x, y, stroke, .. } => {
+            let from = [f64::from(*x), f64::from(*y)];
+            let to = [from[0], from[1] + f64::from(*stroke)];
+            Obstacle {
+                id: id.clone(),
+                kind: "plunger",
+                shape: ShapeKind::Capsule,
+                outline: vec![from, to],
+                radius: PLUNGER_RADIUS,
+                segments: vec![Segment {
+                    from,
+                    to,
+                    radius: PLUNGER_RADIUS,
+                }],
+                z_bottom: 0.0,
+                z_top: BALL_DIAMETER_VPU,
+            }
+        }
+        Device::Target {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => {
+            let (x, y) = (f64::from(*x), f64::from(*y));
+            let (width, height) = (f64::from(*width), f64::from(*height));
+            simple(
+                "target",
+                ShapeKind::Polygon,
+                vec![
+                    [x, y],
+                    [x + width, y],
+                    [x + width, y + height],
+                    [x, y + height],
+                ],
+                0.0,
+                BALL_DIAMETER_VPU,
+            )
+        }
+        Device::Gate {
+            x,
+            y,
+            length,
+            height,
+            rotation,
+            ..
+        } => {
+            let centre = [f64::from(*x), f64::from(*y)];
+            let radians = f64::from(*rotation).to_radians();
+            let tip = [
+                centre[0] + f64::from(*length) * radians.cos(),
+                centre[1] + f64::from(*length) * radians.sin(),
+            ];
+            simple(
+                "gate",
+                ShapeKind::Segment,
+                vec![centre, tip],
+                0.0,
+                f64::from(*height),
+            )
+        }
+    })
+}
+
+fn in_ball_plane(obstacle: &Obstacle) -> bool {
+    obstacle.z_bottom < BALL_DIAMETER_VPU && obstacle.z_top > 0.0
+}
+
+fn shot_graph(devices: &[Device]) -> ShotGraph {
+    let (mut release, mut trigger, mut gate, mut target, mut drain) =
+        (None, None, None, None, None);
+    for device in devices {
+        match device {
+            Device::Kicker {
+                role: crate::strip::KickerRole::Release,
+                id,
+                ..
+            } => release = Some(id.clone()),
+            Device::Kicker {
+                role: crate::strip::KickerRole::Drain,
+                id,
+                ..
+            } => drain = Some(id.clone()),
+            Device::Trigger { id, .. } => trigger = Some(id.clone()),
+            Device::Gate { id, .. } => gate = Some(id.clone()),
+            Device::Target { id, .. } => target = Some(id.clone()),
+            _ => {}
+        }
+    }
+    let mut steps = Vec::new();
+    let mut complete = true;
+    for candidate in [&release, &trigger, &gate, &target, &drain] {
+        match candidate {
+            Some(id) => steps.push((*id).clone()),
+            None => complete = false,
+        }
+    }
+    ShotGraph {
+        steps,
+        cycle: complete,
+        complete,
+    }
+}
+
+fn sweeps(devices: &[Device]) -> Vec<Sweep> {
+    let mut sweeps = Vec::new();
+    for device in devices {
+        if let Device::Flipper {
+            id,
+            side,
+            x,
+            y,
+            length,
+            ..
+        } = device
+        {
+            let pivot = [f64::from(*x), f64::from(*y)];
+            let (start, end) = flipper_angles(*side);
+            let rest_tip = flipper_tip(pivot, f64::from(*length), start);
+            let end_tip = flipper_tip(pivot, f64::from(*length), end);
+            let envelope = [
+                pivot[0].min(rest_tip[0]).min(end_tip[0]) - FLIPPER_BASE_RADIUS,
+                pivot[1].min(rest_tip[1]).min(end_tip[1]) - FLIPPER_BASE_RADIUS,
+                pivot[0].max(rest_tip[0]).max(end_tip[0]) + FLIPPER_BASE_RADIUS,
+                pivot[1].max(rest_tip[1]).max(end_tip[1]) + FLIPPER_BASE_RADIUS,
+            ];
+            sweeps.push(Sweep {
+                id: id.clone(),
+                rest_tip,
+                end_tip,
+                envelope,
+            });
+        }
+    }
+    sweeps
+}
+
+/// Evaluates one design. Read-only except for the optional SVG overlay.
+pub fn analyse(machine: &Machine, svg_path: Option<&Path>) -> Result<Report> {
+    if !(machine.bounds.right > machine.bounds.left && machine.bounds.bottom > machine.bounds.top) {
+        bail!("design bounds cannot describe a playfield");
+    }
+    let obstacles: Vec<Obstacle> = machine.devices.iter().filter_map(obstacle).collect();
+    let mut issues: Vec<Issue> = Vec::new();
+    let mut clearances = Vec::new();
+    let mut min_gap: Option<(f64, [String; 2])> = None;
+    for (index, first) in obstacles.iter().enumerate() {
+        for second in obstacles.iter().skip(index + 1) {
+            let distance = gap(first, second);
+            let elevations_overlap = first.z_bottom < second.z_top && second.z_bottom < first.z_top;
+            let relation = if !elevations_overlap {
+                "separate_elevations"
+            } else if distance < -TOUCH_EPSILON {
+                "overlapping"
+            } else {
+                "same_plane"
+            };
+            clearances.push(Clearance {
+                a: first.id.clone(),
+                b: second.id.clone(),
+                gap_vpu: distance,
+                relation,
+            });
+            if elevations_overlap && in_ball_plane(first) && in_ball_plane(second) {
+                if distance < -TOUCH_EPSILON {
+                    issues.push(Issue {
+                        code: "overlapping_colliders",
+                        message: format!(
+                            "colliders '{}' and '{}' overlap by {:.1} VPU; a ball would see two surfaces at once",
+                            first.id,
+                            second.id,
+                            distance.abs()
+                        ),
+                        ids: vec![first.id.clone(), second.id.clone()],
+                    });
+                } else if distance < 2.0 * BALL_RADIUS_VPU {
+                    issues.push(Issue {
+                        code: "narrow_lane",
+                        message: format!(
+                            "gap between '{}' and '{}' is {distance:.1} VPU; a {BALL_DIAMETER_VPU:.0} VPU ball needs clearance",
+                            first.id, second.id
+                        ),
+                        ids: vec![first.id.clone(), second.id.clone()],
+                    });
+                }
+                if min_gap.as_ref().is_none_or(|(best, _)| distance < *best) {
+                    min_gap = Some((distance, [first.id.clone(), second.id.clone()]));
+                }
+            } else if !elevations_overlap && distance <= 0.0 {
+                issues.push(Issue {
+                    code: "crossing_at_separate_elevations",
+                    message: format!(
+                        "'{}' and '{}' cross in plan but are separated in elevation; no collision is counted",
+                        first.id, second.id
+                    ),
+                    ids: vec![first.id.clone(), second.id.clone()],
+                });
+            }
+        }
+    }
+    finish(machine, &obstacles, issues, clearances, min_gap, svg_path)
+}
+
+fn finish(
+    machine: &Machine,
+    obstacles: &[Obstacle],
+    mut issues: Vec<Issue>,
+    mut clearances: Vec<Clearance>,
+    min_gap: Option<(f64, [String; 2])>,
+    svg_path: Option<&Path>,
+) -> Result<Report> {
+    for device in &machine.devices {
+        if let Device::Gate {
+            id,
+            rotation,
+            exit_direction,
+            ..
+        } = device
+        {
+            let radians = f64::from(*rotation).to_radians();
+            let flap = [radians.cos(), radians.sin()];
+            let allowed = exit_direction.unwrap_or(Direction::Up).vector();
+            if flap[0] * allowed[0] + flap[1] * allowed[1] < 0.0 {
+                issues.push(Issue {
+                    code: "reversed_gate",
+                    message: format!(
+                        "gate '{id}' opens against the declared exit direction; a ball would be blocked or trapped"
+                    ),
+                    ids: vec![id.clone()],
+                });
+            }
+        }
+        if let Device::Flipper {
+            id, x, y, length, ..
+        } = device
+        {
+            let bounds = &machine.bounds;
+            let inside = f64::from(*x) >= f64::from(bounds.left)
+                && f64::from(*x) <= f64::from(bounds.right)
+                && f64::from(*y) >= f64::from(bounds.top)
+                && f64::from(*y) <= f64::from(bounds.bottom);
+            if !inside || f64::from(*length) < 2.0 * FLIPPER_BASE_RADIUS {
+                issues.push(Issue {
+                    code: "invalid_pivot",
+                    message: format!(
+                        "flipper '{id}' has a pivot outside the playfield or a length shorter than its base"
+                    ),
+                    ids: vec![id.clone()],
+                });
+            }
+        }
+    }
+    let graph = shot_graph(&machine.devices);
+    if !graph.complete {
+        issues.push(Issue {
+            code: "disconnected_shot_path",
+            message: "the ball path is missing a release, lane, gate, target or drain stage".into(),
+            ids: graph.steps.clone(),
+        });
+    }
+    clearances.sort_by(|a, b| {
+        a.gap_vpu
+            .partial_cmp(&b.gap_vpu)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    clearances.truncate(32);
+    let svg = overlay(machine, obstacles, &issues);
+    if let Some(path) = svg_path {
+        if path.exists() {
+            bail!("the SVG destination {} already exists", path.display());
+        }
+        fs::write(path, &svg).with_context(|| format!("Cannot write {}", path.display()))?;
+    }
+    Ok(Report {
+        schema_version: 1,
+        status: if issues.is_empty() {
+            "pass"
+        } else {
+            "needs_evidence"
+        },
+        ball_diameter_vpu: BALL_DIAMETER_VPU,
+        min_gap_vpu: min_gap.as_ref().map(|(gap, _)| *gap),
+        min_gap_pair: min_gap.map(|(_, pair)| pair),
+        issues,
+        clearances,
+        flipper_sweeps: sweeps(&machine.devices),
+        shot_graph: graph,
+        svg_bytes: svg.len(),
+        note: "Clearance is computed from the design geometry only. It is not a physics trace, and a 2D offscreen comparison with Visual Pinball is still required.",
+    })
+}
+
+/// SVG overlay with the playfield, a ball-scale grid, the obstacles and the
+/// offending IDs highlighted.
+fn overlay(machine: &Machine, obstacles: &[Obstacle], issues: &[Issue]) -> String {
+    let bounds = &machine.bounds;
+    let (width, height) = (
+        f64::from(bounds.right - bounds.left),
+        f64::from(bounds.bottom - bounds.top),
+    );
+    let mut svg = String::new();
+    svg.push_str(&format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{} {} {width} {height}\" width=\"{width}\" height=\"{height}\">\n",
+        bounds.left, bounds.top
+    ));
+    svg.push_str("<rect x=\"0\" y=\"0\" width=\"100%\" height=\"100%\" fill=\"#101418\"/>\n");
+    // Ball-scale grid: one cell is one ball diameter.
+    svg.push_str("<g stroke=\"#1e2a33\" stroke-width=\"1\">\n");
+    let mut x = f64::from(bounds.left);
+    while x <= f64::from(bounds.right) {
+        svg.push_str(&format!(
+            "<line x1=\"{x}\" y1=\"{}\" x2=\"{x}\" y2=\"{}\"/>\n",
+            bounds.top, bounds.bottom
+        ));
+        x += BALL_DIAMETER_VPU;
+    }
+    let mut y = f64::from(bounds.top);
+    while y <= f64::from(bounds.bottom) {
+        svg.push_str(&format!(
+            "<line x1=\"{}\" y1=\"{y}\" x2=\"{}\" y2=\"{y}\"/>\n",
+            bounds.left, bounds.right
+        ));
+        y += BALL_DIAMETER_VPU;
+    }
+    svg.push_str("</g>\n");
+    let offending: Vec<&str> = issues
+        .iter()
+        .flat_map(|issue| issue.ids.iter().map(String::as_str))
+        .collect();
+    for shape in obstacles {
+        let highlighted = offending.contains(&shape.id.as_str());
+        let colour = if highlighted { "#ff5555" } else { "#7fd1ff" };
+        match shape.shape {
+            ShapeKind::Polygon => {
+                let points: Vec<String> = shape
+                    .outline
+                    .iter()
+                    .map(|[px, py]| format!("{px},{py}"))
+                    .collect();
+                svg.push_str(&format!(
+                    "<polygon points=\"{}\" fill=\"none\" stroke=\"{colour}\" stroke-width=\"2\"/>\n",
+                    points.join(" ")
+                ));
+            }
+            ShapeKind::Circle => {
+                let centre = shape.outline[0];
+                svg.push_str(&format!(
+                    "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"none\" stroke=\"{colour}\" stroke-width=\"2\"/>\n",
+                    centre[0], centre[1], shape.radius
+                ));
+            }
+            ShapeKind::Capsule | ShapeKind::Segment => {
+                let from = shape.outline[0];
+                let to = shape.outline[shape.outline.len() - 1];
+                let width = if shape.shape == ShapeKind::Capsule {
+                    shape.radius * 2.0
+                } else {
+                    4.0
+                };
+                svg.push_str(&format!(
+                    "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{colour}\" stroke-width=\"{width}\" stroke-linecap=\"round\"/>\n",
+                    from[0], from[1], to[0], to[1]
+                ));
+            }
+        }
+        let anchor = shape.outline[0];
+        svg.push_str(&format!(
+            "<text x=\"{}\" y=\"{}\" fill=\"{colour}\" font-family=\"monospace\" font-size=\"18\">{} {}</text>\n",
+            anchor[0] + 4.0,
+            anchor[1] - 4.0,
+            shape.id,
+            shape.kind
+        ));
+    }
+    for sweep in sweeps(&machine.devices) {
+        svg.push_str(&format!(
+            "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"none\" stroke=\"#ffb000\" stroke-dasharray=\"6 4\"/>\n",
+            sweep.envelope[0],
+            sweep.envelope[1],
+            sweep.envelope[2] - sweep.envelope[0],
+            sweep.envelope[3] - sweep.envelope[1]
+        ));
+    }
+    svg.push_str("</svg>\n");
+    svg
+}
+
+struct Options {
+    design: std::path::PathBuf,
+    svg: Option<std::path::PathBuf>,
+}
+
+fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Options> {
+    let mut args = args.into_iter();
+    let mut design = None;
+    let mut svg = None;
+    while let Some(value) = args.next() {
+        let text = value
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("arguments must be Unicode"))?;
+        let slot = match text.as_str() {
+            "--design" => &mut design,
+            "--svg" => &mut svg,
+            other => bail!("unknown option {other}"),
+        };
+        let value = args
+            .next()
+            .and_then(|value| value.into_string().ok())
+            .with_context(|| format!("{text} requires a value"))?;
+        if slot.replace(std::path::PathBuf::from(value)).is_some() {
+            bail!("{text} may be supplied once");
+        }
+    }
+    Ok(Options {
+        design: design.context("--design is required")?,
+        svg,
+    })
+}
+
+/// Entry point for `--layout-check`. Exit codes: `0` pass, `2` invalid input,
+/// `3` needs evidence, `4` execution or output error.
+pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
+    let options = match parse_args(args) {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("VPX_LAYOUT_INVALID_INPUT: {error}");
+            return 2;
+        }
+    };
+    let bytes = match fs::read(&options.design) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!("VPX_LAYOUT_INVALID_INPUT: {error}");
+            return 2;
+        }
+    };
+    let machine = match parse(&bytes) {
+        Ok(machine) => machine,
+        Err(error) => {
+            eprintln!("VPX_LAYOUT_INVALID_INPUT: {error:#}");
+            return 2;
+        }
+    };
+    let report = match analyse(&machine, options.svg.as_deref()) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("VPX_LAYOUT_EXECUTION_ERROR: {error:#}");
+            return 4;
+        }
+    };
+    match serde_json::to_string_pretty(&report) {
+        Ok(text) => {
+            println!("{text}");
+            if report.status == "pass" { 0 } else { 3 }
+        }
+        Err(error) => {
+            eprintln!("VPX_LAYOUT_OUTPUT_ERROR: {error}");
+            4
+        }
+    }
+}
