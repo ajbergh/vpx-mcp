@@ -341,12 +341,21 @@ Named collections are emitted (`Flippers`, `Switches` with events enabled,
 `Mechanisms`) and the standalone script keeps three concerns separate: the ball
 lifecycle (`Table1_Init`, `ReleaseBall` with a single-ball guard and exactly one
 `CreateBall()`, and the drain handler that destroys the ball and releases the
-next one), the scoring handler (one handler and one `Score = Score + <points>`
-per target) and the input handlers (`Table1_KeyDown`/`Table1_KeyUp` for both
-flippers and the plunger). The compiler audits its own output: duplicate
-handlers, handlers for objects that are not part of the strip, stale
-demonstration names (`TargetLab1`, `BumperTopLeft`, ...) and missing handlers all
-stop the compile.
+next one), the scoring handler (one handler and one `StripScore = StripScore +
+<points>` per target) and the input handlers (`Table1_KeyDown`/`Table1_KeyUp` for
+both flippers and the plunger). Each single-role device (both flippers, plunger,
+release kicker, drain kicker, trigger, scoring target) is claimed exactly once: a
+second claimant is refused with both IDs named. Globals carry a `Strip` prefix
+(`StripScore`, `StripBallsRemaining`, `StripBallActive`, `StripCurrentBall`,
+`StripGameActive`) so a donor script cannot collide with them, and `Option
+Explicit` is emitted only when the donor does not already declare it. The
+compiler audits its own output: duplicate handlers, duplicate `Dim`/`Const`
+declarations anywhere in the stored script, stale demonstration names
+(`TargetLab1`, `BumperTopLeft`, ...) and missing handlers all stop the compile,
+and handlers for unknown objects are only suspicious inside the generated part —
+a donor script legitimately handles its own objects. An idempotent recompile
+reports the same strip summary (devices, collections, script digest, audit) from
+the reopened candidate.
 
 A `vpw-basic` or `vpw-modules` build keeps the staged donor script in front of
 the generated handlers as the physics and sound module host. A donor that
@@ -384,8 +393,10 @@ result (`completed`, `timeout` or `crash`), the include list, the events and the
 command never starts Visual Pinball.
 
 Issues: `stale_candidate`, `stale_script`, `player_profile_mismatch`,
-`crash_observed`, `timeout`, `missing_observation` and
-`observation_after_deadline`. `score_at_least` compares with `>=`; every other
+`crash_observed`, `timeout`, `missing_input`, `missing_observation` and
+`observation_after_deadline`. `missing_inputs` lists input steps the worker never
+recorded sending and `missing_observations` lists observation steps the receipt
+never reported. `score_at_least` compares with `>=`; every other
 observation compares equality. The report lists each step with the matched
 timestamp and whether it met its deadline, the missing observations, and a
 verdict: `rejected`, `diagnostic_replay` (all steps matched but the worker
@@ -410,7 +421,9 @@ capsule, targets as rectangles and gates as directed segments. Every obstacle
 carries its elevation range, so an elevated wall with `bottom` above the ball
 plane neither collides with a playfield obstacle nor blocks the ball.
 
-Measurements are surface to surface against the 50 VPU ball: a gap below one
+Measurements are surface to surface against the 50 VPU ball and use the closest
+points of the two shapes (not only their endpoints), so a short stub hanging near
+the middle of a long wall is measured at its true gap: a gap below one
 ball diameter is a `narrow_lane`, a real intersection or containment is an
 `overlapping_colliders`, and a plan crossing at separate elevations is reported
 as `crossing_at_separate_elevations` without being counted as a collision. A gate

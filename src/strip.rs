@@ -217,6 +217,9 @@ pub struct DeviceReport {
 pub struct Audit {
     pub handlers: Vec<String>,
     pub duplicate_handlers: Vec<String>,
+    /// Names declared more than once with `Dim` (or `Const`), across the donor
+    /// script and the generated strip.
+    pub duplicate_declarations: Vec<String>,
     pub unknown_object_handlers: Vec<String>,
     pub missing_handlers: Vec<String>,
     pub stale_demo_references: Vec<String>,
@@ -225,6 +228,7 @@ pub struct Audit {
 impl Audit {
     pub fn clean(&self) -> bool {
         self.duplicate_handlers.is_empty()
+            && self.duplicate_declarations.is_empty()
             && self.unknown_object_handlers.is_empty()
             && self.missing_handlers.is_empty()
             && self.stale_demo_references.is_empty()
@@ -273,9 +277,42 @@ fn handler_names(script: &str) -> Vec<String> {
     names
 }
 
+/// Names declared with `Dim` or `Const` at the global scope of one script.
+fn declaration_names(script: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for line in script.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        let rest_length = if lower.starts_with("dim ") {
+            4
+        } else if lower.starts_with("const ") {
+            6
+        } else {
+            continue;
+        };
+        for part in trimmed[rest_length..].split(',') {
+            let name: String = part
+                .trim()
+                .chars()
+                .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                .collect();
+            if !name.is_empty() {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
 /// Audits one generated script against the objects the compiler emitted.
-pub fn audit(object_names: &[String], required: &[String], script: &str) -> Audit {
-    let handlers = handler_names(script);
+///
+/// `generated` is the part this compiler emitted; `full` is the whole stored
+/// script, which may start with a donor script. Duplicate handlers, duplicate
+/// declarations and missing handlers are checked across the whole script, while
+/// unknown-object handlers are only suspicious inside the generated part: a
+/// donor script legitimately handles its own objects.
+pub fn audit(object_names: &[String], required: &[String], generated: &str, full: &str) -> Audit {
+    let handlers = handler_names(full);
     let mut seen = BTreeSet::new();
     let mut duplicate = BTreeSet::new();
     for handler in &handlers {
@@ -283,15 +320,22 @@ pub fn audit(object_names: &[String], required: &[String], script: &str) -> Audi
             duplicate.insert(handler.clone());
         }
     }
+    let mut declared = BTreeSet::new();
+    let mut duplicate_declarations = BTreeSet::new();
+    for name in declaration_names(full) {
+        if !declared.insert(name.to_ascii_lowercase()) {
+            duplicate_declarations.insert(name);
+        }
+    }
     let objects: BTreeSet<String> = object_names
         .iter()
         .map(|name| name.to_ascii_lowercase())
         .collect();
     let mut unknown = BTreeSet::new();
-    for handler in &handlers {
+    for handler in handler_names(generated) {
         if matches!(
             handler.as_str(),
-            "Table1_Init" | "Table1_KeyDown" | "Table1_KeyUp"
+            "Table1_Init" | "Table1_KeyDown" | "Table1_KeyUp" | "StripInit"
         ) {
             continue;
         }
@@ -299,10 +343,10 @@ pub fn audit(object_names: &[String], required: &[String], script: &str) -> Audi
             continue;
         };
         if !objects.contains(&object.to_ascii_lowercase()) {
-            unknown.insert(handler.clone());
+            unknown.insert(handler);
         }
     }
-    let present: BTreeSet<String> = handlers
+    let present: BTreeSet<String> = handler_names(generated)
         .iter()
         .map(|name| name.to_ascii_lowercase())
         .collect();
@@ -314,8 +358,7 @@ pub fn audit(object_names: &[String], required: &[String], script: &str) -> Audi
     let stale: Vec<String> = STALE_DEMO_NAMES
         .iter()
         .filter(|name| {
-            script
-                .to_ascii_lowercase()
+            full.to_ascii_lowercase()
                 .contains(&name.to_ascii_lowercase())
         })
         .map(|name| (*name).to_owned())
@@ -323,6 +366,7 @@ pub fn audit(object_names: &[String], required: &[String], script: &str) -> Audi
     Audit {
         handlers,
         duplicate_handlers: duplicate.into_iter().collect(),
+        duplicate_declarations: duplicate_declarations.into_iter().collect(),
         unknown_object_handlers: unknown.into_iter().collect(),
         missing_handlers: missing,
         stale_demo_references: stale,
@@ -509,23 +553,41 @@ struct Roles {
 }
 
 fn resolve_roles(devices: &[Device]) -> Result<Roles> {
-    let (mut left, mut right, mut plunger, mut release, mut drain, mut trigger) =
-        (None, None, None, None, None, None);
-    let (mut target, mut points) = (None, None);
+    // (native name, device id) for each single-role slot.
+    type Claim = Option<(String, String)>;
+    let (mut left, mut right, mut plunger, mut release, mut drain, mut trigger): (
+        Claim,
+        Claim,
+        Claim,
+        Claim,
+        Claim,
+        Claim,
+    ) = (None, None, None, None, None, None);
+    let (mut target, mut points): (Claim, Option<u32>) = (None, None);
+    let mut claim = |slot: &mut Claim, role: &str, device: &Device| -> Result<()> {
+        if let Some((_, first)) = slot {
+            bail!(
+                "the strip accepts one {role}; '{first}' and '{}' both claim it",
+                device.id()
+            );
+        }
+        *slot = Some((native_name(device.id()), device.id().to_owned()));
+        Ok(())
+    };
     for device in devices {
         match device {
             Device::Flipper { side, .. } => match side {
-                Side::Left => left = Some(native_name(device.id())),
-                Side::Right => right = Some(native_name(device.id())),
+                Side::Left => claim(&mut left, "left flipper", device)?,
+                Side::Right => claim(&mut right, "right flipper", device)?,
             },
-            Device::Plunger { .. } => plunger = Some(native_name(device.id())),
+            Device::Plunger { .. } => claim(&mut plunger, "plunger", device)?,
             Device::Kicker { role, .. } => match role {
-                KickerRole::Release => release = Some(native_name(device.id())),
-                KickerRole::Drain => drain = Some(native_name(device.id())),
+                KickerRole::Release => claim(&mut release, "ball release kicker", device)?,
+                KickerRole::Drain => claim(&mut drain, "drain kicker", device)?,
             },
-            Device::Trigger { .. } => trigger = Some(native_name(device.id())),
+            Device::Trigger { .. } => claim(&mut trigger, "lane trigger", device)?,
             Device::Target { points: value, .. } => {
-                target = Some(native_name(device.id()));
+                claim(&mut target, "scoring target", device)?;
                 points = Some(*value);
             }
             _ => {}
@@ -565,49 +627,77 @@ fn resolve_roles(devices: &[Device]) -> Result<Roles> {
             missing.join(", ")
         );
     }
+    let name = |slot: Claim| slot.map(|(name, _)| name).unwrap_or_default();
     Ok(Roles {
-        left: left.unwrap_or_default(),
-        right: right.unwrap_or_default(),
-        plunger: plunger.unwrap_or_default(),
-        release: release.unwrap_or_default(),
-        drain: drain.unwrap_or_default(),
-        target: target.unwrap_or_default(),
+        left: name(left),
+        right: name(right),
+        plunger: name(plunger),
+        release: name(release),
+        drain: name(drain),
+        target: name(target),
         target_points: points.unwrap_or(0),
-        trigger: trigger.unwrap_or_default(),
+        trigger: name(trigger),
     })
 }
 
-fn generate_script(roles: &Roles, balls: u32) -> String {
+/// Globals used by the generated strip. The `Strip` prefix keeps them clear of
+/// a donor script's own globals, and `Option Explicit` is only emitted when no
+/// donor script already declares it.
+const GLOBALS: [&str; 5] = [
+    "StripScore",
+    "StripBallsRemaining",
+    "StripBallActive",
+    "StripCurrentBall",
+    "StripGameActive",
+];
+
+fn required_handlers(roles: &Roles) -> Vec<String> {
+    vec![
+        "Table1_Init".to_owned(),
+        "Table1_KeyDown".to_owned(),
+        "Table1_KeyUp".to_owned(),
+        "ReleaseBall".to_owned(),
+        format!("{}_Hit", roles.release),
+        format!("{}_Hit", roles.drain),
+        format!("{}_Hit", roles.target),
+        format!("{}_Hit", roles.trigger),
+    ]
+}
+
+fn generate_script(roles: &Roles, balls: u32, donor_present: bool) -> String {
     let mut script = String::new();
     script.push_str(
         "' Generated by vpx-mcp design compiler. Original, ROM-free strip control.\r\n\
-         ' Ball lifecycle, scoring and input handlers are kept separate.\r\n\
-         Option Explicit\r\n\r\n\
-         Dim Score\r\n\
-         Dim BallsRemaining\r\n\
-         Dim BallActive\r\n\
-         Dim CurrentBall\r\n\
-         Dim GameActive\r\n\r\n\
-         Sub Table1_Init()\r\n\
-         \x20   Score = 0\r\n",
+         ' Ball lifecycle, scoring and input handlers are kept separate.\r\n",
     );
-    script.push_str(&format!("    BallsRemaining = {balls}\r\n"));
+    if !donor_present {
+        script.push_str("Option Explicit\r\n");
+    }
+    script.push_str("\r\n");
+    for name in GLOBALS {
+        script.push_str(&format!("Dim {name}\r\n"));
+    }
     script.push_str(
-        "    BallActive = False\r\n\
-         \x20   GameActive = True\r\n\
+        "\r\nSub Table1_Init()\r\n\
+         \x20   StripScore = 0\r\n",
+    );
+    script.push_str(&format!("    StripBallsRemaining = {balls}\r\n"));
+    script.push_str(
+        "    StripBallActive = False\r\n\
+         \x20   StripGameActive = True\r\n\
          \x20   ReleaseBall\r\n\
          End Sub\r\n\r\n\
          ' Ball lifecycle: one release per ball, one next ball after each drain.\r\n\
          Sub ReleaseBall()\r\n\
-         \x20   If BallActive Then Exit Sub\r\n\
-         \x20   If BallsRemaining <= 0 Then\r\n\
-         \x20       GameActive = False\r\n\
+         \x20   If StripBallActive Then Exit Sub\r\n\
+         \x20   If StripBallsRemaining <= 0 Then\r\n\
+         \x20       StripGameActive = False\r\n\
          \x20       Exit Sub\r\n\
          \x20   End If\r\n\
-         \x20   BallActive = True\r\n",
+         \x20   StripBallActive = True\r\n",
     );
     script.push_str(&format!(
-        "    Set CurrentBall = {}.CreateBall()\r\n    {}.Kick 0, 25\r\nEnd Sub\r\n\r\n",
+        "    Set StripCurrentBall = {}.CreateBall()\r\n    {}.Kick 0, 25\r\nEnd Sub\r\n\r\n",
         roles.release, roles.release
     ));
     script.push_str(&format!(
@@ -618,10 +708,10 @@ fn generate_script(roles: &Roles, balls: u32) -> String {
     ));
     script.push_str(&format!(
         "Sub {}_Hit()\r\n\
-         \x20   If Not BallActive Then Exit Sub\r\n\
-         \x20   BallActive = False\r\n\
+         \x20   If Not StripBallActive Then Exit Sub\r\n\
+         \x20   StripBallActive = False\r\n\
          \x20   {}.DestroyBall\r\n\
-         \x20   BallsRemaining = BallsRemaining - 1\r\n\
+         \x20   StripBallsRemaining = StripBallsRemaining - 1\r\n\
          \x20   ReleaseBall\r\n\
          End Sub\r\n\r\n",
         roles.drain, roles.drain
@@ -629,8 +719,8 @@ fn generate_script(roles: &Roles, balls: u32) -> String {
     script.push_str(&format!(
         "' Scoring: exactly one handler per intended hit.\r\n\
          Sub {}_Hit()\r\n\
-         \x20   If Not BallActive Then Exit Sub\r\n\
-         \x20   Score = Score + {}\r\n\
+         \x20   If Not StripBallActive Then Exit Sub\r\n\
+         \x20   StripScore = StripScore + {}\r\n\
          End Sub\r\n\r\n",
         roles.target, roles.target_points
     ));
@@ -665,7 +755,6 @@ pub fn apply(
     balls: u32,
     donor_script: Option<&str>,
 ) -> Result<StripReport> {
-    let roles = resolve_roles(devices)?;
     let mut seen_ids = BTreeSet::new();
     let mut seen_names = BTreeSet::new();
     for device in devices {
@@ -681,33 +770,31 @@ pub fn apply(
             bail!("device id '{id}' collides with another native object name '{name}'");
         }
     }
+    let roles = resolve_roles(devices)?;
     let mut items = Vec::with_capacity(devices.len());
     for device in devices {
         items.push(build_item(device)?);
     }
-    let generated = generate_script(&roles, balls);
     let donor = donor_script.unwrap_or_default();
+    let generated = generate_script(&roles, balls, !donor.trim().is_empty());
     let script = if donor.trim().is_empty() {
         generated.clone()
     } else {
         format!("{}\r\n\r\n{}", donor.trim_end(), generated)
     };
     let object_names: Vec<String> = items.iter().map(|item| item.name().to_owned()).collect();
-    let required = vec![
-        "Table1_Init".to_owned(),
-        "Table1_KeyDown".to_owned(),
-        "Table1_KeyUp".to_owned(),
-        "ReleaseBall".to_owned(),
-        format!("{}_Hit", roles.release),
-        format!("{}_Hit", roles.drain),
-        format!("{}_Hit", roles.target),
-        format!("{}_Hit", roles.trigger),
-    ];
-    let audit = audit(&object_names, &required, &script);
+    let required = required_handlers(&roles);
+    let audit = audit(&object_names, &required, &generated, &script);
     if !audit.duplicate_handlers.is_empty() {
         bail!(
             "duplicate handlers between the donor script and the generated strip: {:?}",
             audit.duplicate_handlers
+        );
+    }
+    if !audit.duplicate_declarations.is_empty() {
+        bail!(
+            "duplicate declarations between the donor script and the generated strip: {:?}",
+            audit.duplicate_declarations
         );
     }
     if !audit.unknown_object_handlers.is_empty() {
@@ -790,6 +877,75 @@ pub fn apply(
     })
 }
 
+/// Rebuilds the strip report from an existing candidate without writing.
+///
+/// Used when a compile is idempotent: the reopened table already carries the
+/// items, collections and script, so the report stays consistent with the run
+/// that produced them.
+pub fn report_existing(table: &VPX, devices: &[Device], balls: u32) -> Result<StripReport> {
+    let roles = resolve_roles(devices)?;
+    let script = table.gamedata.code.string.clone();
+    let names: Vec<String> = table
+        .gameitems
+        .iter()
+        .map(|item| item.name().to_owned())
+        .collect();
+    let required = required_handlers(&roles);
+    let without_donor = generate_script(&roles, balls, false);
+    let with_donor = generate_script(&roles, balls, true);
+    let generated: &str = if script.ends_with(&with_donor) {
+        &script[script.len() - with_donor.len()..]
+    } else {
+        &script
+    };
+    let audit = audit(&names, &required, generated, &script);
+    let mut devices_report = Vec::new();
+    for device in devices {
+        let name = native_name(device.id());
+        let index = table
+            .gameitems
+            .iter()
+            .position(|item| item.name().eq_ignore_ascii_case(&name))
+            .unwrap_or(usize::MAX);
+        let handlers = match device {
+            Device::Trigger { .. } | Device::Kicker { .. } | Device::Target { .. } => {
+                vec![format!("{name}_Hit")]
+            }
+            _ => Vec::new(),
+        };
+        devices_report.push(DeviceReport {
+            id: device.id().to_owned(),
+            native_name: name,
+            kind: device.kind(),
+            native_index: index,
+            handlers,
+        });
+    }
+    let collections: Vec<String> = table
+        .collections
+        .iter()
+        .map(|collection| collection.name.clone())
+        .collect();
+    let donor_script_bytes = if script == without_donor {
+        0
+    } else if script.ends_with(&with_donor) {
+        script
+            .len()
+            .saturating_sub(with_donor.len())
+            .saturating_sub(4)
+    } else {
+        0
+    };
+    Ok(StripReport {
+        devices: devices_report,
+        collections,
+        script_bytes: script.len(),
+        script_sha256: crate::change_plan::sha(script.as_bytes()),
+        donor_script_bytes,
+        audit,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -813,26 +969,58 @@ mod tests {
         ];
         let good = "Sub Table1_Init()\r\nEnd Sub\r\nSub KickerDrain_Hit()\r\nEnd Sub\r\n\
                     Sub TargetScore_Hit()\r\nEnd Sub\r\n";
-        let clean = audit(&objects, &required, good);
+        let clean = audit(&objects, &required, good, good);
         assert!(clean.clean(), "{clean:?}");
         assert_eq!(clean.handlers.len(), 3);
 
         let duplicated = format!("{good}Sub TargetScore_Hit()\r\nEnd Sub\r\n");
-        let found = audit(&objects, &required, &duplicated);
+        let found = audit(&objects, &required, &duplicated, &duplicated);
         assert_eq!(found.duplicate_handlers, ["TargetScore_Hit"]);
         assert!(!found.clean());
 
         let stale = format!("{good}Sub TargetLab1_Hit()\r\nEnd Sub\r\n");
-        let found = audit(&objects, &required, &stale);
+        let found = audit(&objects, &required, &stale, &stale);
         assert_eq!(found.unknown_object_handlers, ["TargetLab1_Hit"]);
         assert_eq!(found.stale_demo_references, ["TargetLab1"]);
 
         let missing = "Sub Table1_Init()\r\nEnd Sub\r\n";
-        let found = audit(&objects, &required, missing);
+        let found = audit(&objects, &required, missing, missing);
         assert_eq!(
             found.missing_handlers,
             ["KickerDrain_Hit", "TargetScore_Hit"]
         );
+    }
+
+    #[test]
+    fn a_donor_script_may_handle_its_own_objects_but_not_duplicate_declarations() {
+        // A donor that handles its own objects is legitimate; only the
+        // generated part is checked for unknown-object handlers.
+        let donor = "Option Explicit\r\nDim DonorScore\r\nSub FlipperDonor_Hit()\r\nEnd Sub\r\n";
+        let generated = "Dim StripScore\r\nSub Table1_Init()\r\nEnd Sub\r\n";
+        let full = format!("{donor}\r\n\r\n{generated}");
+        let found = audit(
+            &["TargetScore".to_owned()],
+            &["Table1_Init".to_owned()],
+            generated,
+            &full,
+        );
+        assert!(found.clean(), "{found:?}");
+        assert!(found.handlers.contains(&"FlipperDonor_Hit".to_owned()));
+
+        // The same declaration in both parts is a duplicate.
+        let colliding = format!("{donor}\r\n\r\nDim DonorScore\r\n{generated}");
+        let found = audit(
+            &["TargetScore".to_owned()],
+            &["Table1_Init".to_owned()],
+            generated,
+            &colliding,
+        );
+        assert_eq!(found.duplicate_declarations, ["DonorScore"]);
+        assert!(!found.clean());
+
+        // Multiple names on one Dim line are all declared.
+        let multi = "Dim First, Second\r\nDim second\r\n";
+        assert_eq!(declaration_names(multi), ["First", "Second", "second"]);
     }
 
     #[test]
@@ -848,7 +1036,7 @@ mod tests {
         }
         assert!(script.len() >= 250 * 1024);
         let started = std::time::Instant::now();
-        let found = audit(&[], &["Table1_Init".to_owned()], &script);
+        let found = audit(&[], &["Table1_Init".to_owned()], &script, &script);
         let elapsed = started.elapsed();
         assert!(found.clean(), "{found:?}");
         println!(

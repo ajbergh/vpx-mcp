@@ -142,9 +142,19 @@ fn stale_hashes_crash_timeout_and_missing_observations_are_rejected() -> Result<
     let issues = report["issues"].as_array().cloned().unwrap_or_default();
     assert!(issues.contains(&json!("timeout")), "{report}");
     assert!(issues.contains(&json!("missing_observation")), "{report}");
+    assert!(issues.contains(&json!("missing_input")), "{report}");
     assert_eq!(
-        report["missing_observations"].as_array().map(Vec::len),
-        Some(6)
+        report["missing_observations"],
+        json!([
+            "launch.clears_lane",
+            "score.target",
+            "drain.first",
+            "next.ball"
+        ])
+    );
+    assert_eq!(
+        report["missing_inputs"],
+        json!(["launch.input", "flipper.left"])
     );
 
     // An observation that arrives after its deadline.
