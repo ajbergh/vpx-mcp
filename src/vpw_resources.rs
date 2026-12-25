@@ -459,6 +459,23 @@ fn inspect(env_name: &'static str, path: &Path, relative_path: String) -> Varian
     }
 }
 
+/// Reads one classified variant again by its reported relative path. The
+/// configured root is resolved through the environment, never stored, and the
+/// bytes must still match the digest the doctor reported.
+pub fn read_variant(variant: &Variant) -> Result<Vec<u8>> {
+    let root = env::var_os(variant.env)
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| anyhow::anyhow!("{} is not configured", variant.env))?;
+    let path = root.join(&variant.relative_path);
+    let bytes = fs::read(&path)
+        .map_err(|error| anyhow::anyhow!("cannot read the local variant: {error}"))?;
+    let digest = sha256(&bytes);
+    if variant.sha256.as_deref() != Some(digest.as_str()) {
+        anyhow::bail!("the local variant changed since it was classified");
+    }
+    Ok(bytes)
+}
+
 /// Entry point for `--vpw-resources-doctor`.
 pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
     if !args.is_empty() {

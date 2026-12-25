@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ajbergh/vpx-mcp/schemas/design-machine-v1.schema.json",
+  "title": "VPX MCP design machine model (schema version 1)",
+  "description": "One versioned machine model compiled by `vpx-mcp --design-compile` into a fresh run directory. Device recipes arrive in later phases; unknown fields are rejected rather than ignored.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "table", "bounds"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "profile": {
+      "description": "Build profile. Defaults to vpw-basic. A requested VPW profile is never silently downgraded to blank.",
+      "enum": ["vpw-basic", "vpw-modules", "blank"],
+      "default": "vpw-basic"
+    },
+    "format_version": {
+      "description": "Stored table format to construct. Only the two supported construct targets are accepted.",
+      "enum": [1072, 1080],
+      "default": 1080
+    },
+    "table": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "author"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "author": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "version": { "type": ["string", "null"], "maxLength": 256 }
+      }
+    },
+    "bounds": {
+      "description": "Measured playfield bounds in VPU. Never stretched to fill a template.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["left", "top", "right", "bottom"],
+      "properties": {
+        "left": { "type": "number" },
+        "top": { "type": "number" },
+        "right": { "type": "number" },
+        "bottom": { "type": "number" }
+      }
+    },
+    "balls": { "type": "integer", "minimum": 1, "maximum": 10, "default": 3 },
+    "assumptions": {
+      "type": "array",
+      "maxItems": 64,
+      "items": { "type": "string" }
+    },
+    "modules": {
+      "description": "Explicit system selection for vpw-modules only. Empty for every other profile.",
+      "type": "array",
+      "maxItems": 64,
+      "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+    }
+  }
+}

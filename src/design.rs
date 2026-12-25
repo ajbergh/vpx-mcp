@@ -1,0 +1,750 @@
+//! Design compiler: one versioned machine model compiled into a fresh run
+//! directory with a generated-file ownership manifest.
+//!
+//! Phase 03 compiles the bootstrap only: stored table metadata, measured
+//! playfield bounds and an empty script into a new 1072 or 1080 candidate.
+//! Device recipes arrive in later phases. The compiler never overwrites a
+//! source, never reuses a run directory that holds another attempt and never
+//! silently replaces a requested VPW profile with the blank control.
+use crate::{
+    baseline::sha256,
+    change_plan::sha,
+    vpw_resources::{self},
+};
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+use vpin::vpx;
+
+pub const SUPPORTED_FORMATS: [u32; 2] = [1072, 1080];
+const MAX_DESIGN_BYTES: u64 = 256 * 1024;
+const SETUP_LINK: &str =
+    "https://vpuniverse.com/files/file/7787-vpin-workshop-example-resource-table/";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Profile {
+    /// Default: stage a private copy of the pinned VPW Basic variant.
+    VpwBasic,
+    /// Clean layout plus explicitly selected systems from the resource examples.
+    VpwModules,
+    /// No VPW dependency; the deterministic regression control.
+    Blank,
+}
+
+impl Profile {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::VpwBasic => "vpw-basic",
+            Self::VpwModules => "vpw-modules",
+            Self::Blank => "blank",
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Machine {
+    pub schema_version: u32,
+    #[serde(default = "default_profile")]
+    pub profile: Profile,
+    #[serde(default = "default_format")]
+    pub format_version: u32,
+    pub table: TableInfo,
+    pub bounds: Bounds,
+    #[serde(default = "default_balls")]
+    pub balls: u32,
+    #[serde(default)]
+    pub assumptions: Vec<String>,
+    /// Explicit system selection for `vpw-modules`. Empty for other profiles.
+    #[serde(default)]
+    pub modules: Vec<String>,
+}
+
+fn default_profile() -> Profile {
+    Profile::VpwBasic
+}
+fn default_format() -> u32 {
+    1080
+}
+fn default_balls() -> u32 {
+    3
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TableInfo {
+    pub name: String,
+    pub author: String,
+    #[serde(default)]
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Bounds {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+impl Bounds {
+    fn validate(&self) -> Result<()> {
+        for (label, value) in [
+            ("left", self.left),
+            ("top", self.top),
+            ("right", self.right),
+            ("bottom", self.bottom),
+        ] {
+            if !value.is_finite() {
+                bail!("bounds.{label} must be finite");
+            }
+        }
+        if self.right <= self.left || self.bottom <= self.top {
+            bail!("bounds must have a positive width and height");
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct CompileReport {
+    pub schema_version: u32,
+    pub status: &'static str,
+    pub issues: Vec<Issue>,
+    pub design: DesignIdentity,
+    pub profile: &'static str,
+    pub format_version: u32,
+    pub candidate: Option<CandidateReport>,
+    pub ownership: Option<OwnershipReport>,
+    pub resources: Option<ResourceReport>,
+    pub semantic_snapshot_sha256: Option<String>,
+    pub note: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Issue {
+    pub code: &'static str,
+    pub message: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DesignIdentity {
+    pub file_name: String,
+    pub sha256: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CandidateReport {
+    pub file_name: String,
+    pub sha256: String,
+    pub bytes: u64,
+    pub format_version: u32,
+    pub mac_verified: bool,
+    pub reopened_game_items: u32,
+    pub script_bytes: usize,
+    pub bounds: Bounds,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+pub struct OwnershipReport {
+    pub schema_version: u32,
+    pub producer: String,
+    pub design_sha256: String,
+    pub profile: String,
+    pub format_version: u32,
+    pub generated: Vec<GeneratedFile>,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+pub struct GeneratedFile {
+    pub path: String,
+    pub sha256: String,
+    pub role: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ResourceReport {
+    pub profile: &'static str,
+    pub detail: String,
+    pub pending: Vec<String>,
+}
+
+fn issue(code: &'static str, message: impl Into<String>) -> Issue {
+    Issue {
+        code,
+        message: message.into(),
+    }
+}
+
+/// Parses one `design/machine.json` document.
+pub fn parse(bytes: &[u8]) -> Result<Machine> {
+    if bytes.len() as u64 > MAX_DESIGN_BYTES {
+        bail!("design exceeds the {MAX_DESIGN_BYTES}-byte limit");
+    }
+    let machine: Machine =
+        serde_json::from_slice(bytes).context("design is not a valid machine document")?;
+    if machine.schema_version != 1 {
+        bail!(
+            "unsupported design schema_version {}",
+            machine.schema_version
+        );
+    }
+    if machine.table.name.trim().is_empty() || machine.table.author.trim().is_empty() {
+        bail!("table.name and table.author are required");
+    }
+    if machine.table.name.len() > 256 || machine.table.author.len() > 256 {
+        bail!("table metadata is limited to 256 bytes per field");
+    }
+    if machine.balls == 0 || machine.balls > 10 {
+        bail!("balls must be between 1 and 10");
+    }
+    if machine.assumptions.len() > 64 {
+        bail!("assumptions are limited to 64 entries");
+    }
+    if machine.profile != Profile::VpwModules && !machine.modules.is_empty() {
+        bail!("modules are only accepted for the vpw-modules profile");
+    }
+    if machine.profile == Profile::VpwModules && machine.modules.is_empty() {
+        bail!("vpw-modules requires an explicit non-empty modules selection");
+    }
+    machine.bounds.validate()?;
+    Ok(machine)
+}
+
+/// Hash of the deterministic semantic expansion of one table.
+pub fn semantic_snapshot(path: &Path) -> Result<String> {
+    let table =
+        vpx::read(path).map_err(|error| anyhow::anyhow!("Cannot read candidate: {error}"))?;
+    let staging = tempfile::tempdir()?;
+    vpx::expanded::write(
+        &table,
+        &staging.path(),
+        &vpx::expanded::ExpandOptions::new(),
+    )
+    .map_err(|error| anyhow::anyhow!("Expansion failed: {error}"))?;
+    let mut entries = Vec::new();
+    for entry in walkdir::WalkDir::new(staging.path()).sort_by_file_name() {
+        let entry = entry?;
+        if entry.file_type().is_file() {
+            let relative = entry
+                .path()
+                .strip_prefix(staging.path())?
+                .to_string_lossy()
+                .replace('\\', "/");
+            entries.push((relative, sha256(&fs::read(entry.path())?)));
+        }
+    }
+    entries.sort();
+    let mut hasher = sha2::Sha256::default();
+    use sha2::Digest;
+    for (relative, digest) in entries {
+        hasher.update(relative.as_bytes());
+        hasher.update([0]);
+        hasher.update(digest.as_bytes());
+        hasher.update([0]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .with_context(|| format!("Cannot create {}", path.display()))?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+fn candidate_report(path: &Path) -> Option<CandidateReport> {
+    let digest = sha(&fs::read(path).ok()?);
+    let mut file = vpx::open(path).ok()?;
+    let version = file.read_version().ok()?.u32();
+    let gamedata = file.read_gamedata().ok()?;
+    Some(CandidateReport {
+        file_name: "candidate.vpx".into(),
+        sha256: digest,
+        bytes: fs::metadata(path).ok()?.len(),
+        format_version: version,
+        mac_verified: crate::apply_plan::require_mac(path).is_ok(),
+        reopened_game_items: gamedata.gameitems_size,
+        script_bytes: gamedata.code.string.len(),
+        bounds: Bounds {
+            left: gamedata.left,
+            top: gamedata.top,
+            right: gamedata.right,
+            bottom: gamedata.bottom,
+        },
+    })
+}
+
+fn report_for(
+    machine: &Machine,
+    design: &DesignIdentity,
+    status: &'static str,
+    issues: Vec<Issue>,
+    candidate: Option<CandidateReport>,
+    ownership: Option<OwnershipReport>,
+    resources: Option<ResourceReport>,
+    snapshot: Option<String>,
+) -> CompileReport {
+    CompileReport {
+        schema_version: 1,
+        status,
+        issues,
+        design: DesignIdentity {
+            file_name: design.file_name.clone(),
+            sha256: design.sha256.clone(),
+        },
+        profile: machine.profile.name(),
+        format_version: machine.format_version,
+        candidate,
+        ownership,
+        resources,
+        semantic_snapshot_sha256: snapshot,
+        note: "A compiled candidate is a deterministic bootstrap. It has not been launched in Visual Pinball and no gameplay is claimed.",
+    }
+}
+
+/// Compiles one design into `run_root`, a directory owned by one attempt.
+pub fn compile(design_path: &Path, run_root: &Path) -> Result<CompileReport> {
+    let design_bytes =
+        fs::read(design_path).with_context(|| format!("Cannot read {}", design_path.display()))?;
+    let design_sha256 = sha(&design_bytes);
+    let machine = parse(&design_bytes)?;
+    let design = DesignIdentity {
+        file_name: design_path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        sha256: design_sha256.clone(),
+    };
+    let mut issues = Vec::new();
+    let blocked = |issues: Vec<Issue>,
+                   resources: Option<ResourceReport>,
+                   machine: &Machine,
+                   design: &DesignIdentity| {
+        report_for(
+            machine, design, "blocked", issues, None, None, resources, None,
+        )
+    };
+
+    if !SUPPORTED_FORMATS.contains(&machine.format_version) {
+        issues.push(issue(
+            "unsupported_format",
+            format!(
+                "format_version {} is not one of the supported construct targets {:?}",
+                machine.format_version, SUPPORTED_FORMATS
+            ),
+        ));
+        return Ok(blocked(issues, None, &machine, &design));
+    }
+
+    // Resource profiles must find their pinned local package before anything
+    // is written. A requested VPW build is never downgraded to blank.
+    let mut staged_donor: Option<Vec<u8>> = None;
+    let mut resources: Option<ResourceReport> = None;
+    if machine.profile != Profile::Blank {
+        let doctor = vpw_resources::doctor_from_env();
+        let wanted = match machine.profile {
+            Profile::VpwBasic => "basic",
+            Profile::VpwModules => "reference",
+            Profile::Blank => unreachable!(),
+        };
+        let found = doctor
+            .variants
+            .iter()
+            .find(|variant| variant.classification == wanted && variant.readable);
+        let Some(variant) = found else {
+            issues.push(issue(
+                if wanted == "basic" {
+                    "missing_vpw_basic_resource"
+                } else {
+                    "missing_vpw_reference_resource"
+                },
+                format!(
+                    "no usable VPW {wanted} variant was found; unpack the local package and set VPX_VPW_RESOURCES_ROOT; see {SETUP_LINK}"
+                ),
+            ));
+            resources = Some(ResourceReport {
+                profile: machine.profile.name(),
+                detail: format!("required classification '{wanted}' not found"),
+                pending: doctor.pending.clone(),
+            });
+            return Ok(blocked(issues, resources, &machine, &design));
+        };
+        let bytes = vpw_resources::read_variant(variant)?;
+        resources = Some(ResourceReport {
+            profile: machine.profile.name(),
+            detail: format!(
+                "staged the local '{wanted}' variant '{}' ({}) by digest",
+                variant.relative_path,
+                variant.sha256.clone().unwrap_or_default()
+            ),
+            pending: doctor.pending.clone(),
+        });
+        staged_donor = Some(bytes);
+    }
+    Ok(compile_attempt(
+        &machine,
+        &design,
+        run_root,
+        issues,
+        resources,
+        staged_donor,
+    )?)
+}
+
+fn compile_attempt(
+    machine: &Machine,
+    design: &DesignIdentity,
+    run_root: &Path,
+    mut issues: Vec<Issue>,
+    resources: Option<ResourceReport>,
+    staged_donor: Option<Vec<u8>>,
+) -> Result<CompileReport> {
+    let manifest_path = run_root.join("ownership.json");
+    let candidate_path = run_root.join("candidate.vpx");
+    if run_root.exists() && !run_root.is_dir() {
+        issues.push(issue(
+            "existing_destination",
+            "the run destination exists and is not a directory",
+        ));
+        return Ok(report_for(
+            machine, design, "blocked", issues, None, None, resources, None,
+        ));
+    }
+    if manifest_path.exists() {
+        let manifest = match fs::read(&manifest_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<OwnershipReport>(&bytes).ok())
+        {
+            Some(manifest) => manifest,
+            None => {
+                issues.push(issue(
+                    "ownership_manifest_invalid",
+                    "the existing ownership manifest cannot be read",
+                ));
+                return Ok(report_for(
+                    machine, design, "blocked", issues, None, None, resources, None,
+                ));
+            }
+        };
+        let recorded = manifest
+            .generated
+            .iter()
+            .find(|file| file.role == "candidate")
+            .map(|file| file.sha256.clone());
+        let current = fs::read(&candidate_path).ok().map(|bytes| sha(&bytes));
+        match (recorded.as_deref(), current.as_deref()) {
+            (Some(recorded), Some(current)) if recorded == current => {
+                let same_attempt = manifest.design_sha256 == design.sha256
+                    && manifest.profile == machine.profile.name()
+                    && manifest.format_version == machine.format_version;
+                if !same_attempt {
+                    issues.push(issue(
+                        "design_changed_needs_fresh_run",
+                        "the run directory holds another design, profile or format; compile into a fresh attempt directory",
+                    ));
+                    return Ok(report_for(
+                        machine, design, "blocked", issues, None, None, resources, None,
+                    ));
+                }
+                let candidate = candidate_report(&candidate_path);
+                let snapshot = semantic_snapshot(&candidate_path).ok();
+                return Ok(report_for(
+                    machine,
+                    design,
+                    "already_compiled",
+                    issues,
+                    candidate,
+                    Some(manifest),
+                    resources,
+                    snapshot,
+                ));
+            }
+            (Some(_), None) => {
+                issues.push(issue(
+                    "generated_file_missing",
+                    "the recorded candidate is missing from the run directory",
+                ));
+                return Ok(report_for(
+                    machine, design, "blocked", issues, None, None, resources, None,
+                ));
+            }
+            _ => {
+                issues.push(issue(
+                    "conflicting_manual_edit",
+                    "the candidate in the run directory differs from its ownership manifest; regeneration stopped",
+                ));
+                return Ok(report_for(
+                    machine, design, "blocked", issues, None, None, resources, None,
+                ));
+            }
+        }
+    }
+    if run_root.exists()
+        && fs::read_dir(run_root)
+            .map(|mut entries| entries.next().is_some())
+            .unwrap_or(true)
+    {
+        issues.push(issue(
+            "existing_destination_contents",
+            "the run destination is not empty and has no ownership manifest",
+        ));
+        return Ok(report_for(
+            machine, design, "blocked", issues, None, None, resources, None,
+        ));
+    }
+    fs::create_dir_all(run_root)
+        .with_context(|| format!("Cannot prepare {}", run_root.display()))?;
+
+    // Offline staging: a private copy of the pinned local variant, byte equal
+    // to its source. The original is only read.
+    let mut files = Vec::new();
+    if let Some(bytes) = &staged_donor {
+        let donor_dir = run_root.join("donor");
+        fs::create_dir_all(&donor_dir)?;
+        write_new(&donor_dir.join("vpw-variant.vpx"), bytes)?;
+        files.push(GeneratedFile {
+            path: "donor/vpw-variant.vpx".into(),
+            sha256: sha(bytes),
+            role: "staged_donor".into(),
+        });
+    }
+    Ok(build_candidate(
+        machine,
+        design,
+        run_root,
+        &manifest_path,
+        &candidate_path,
+        issues,
+        resources,
+        files,
+    )?)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_candidate(
+    machine: &Machine,
+    design: &DesignIdentity,
+    run_root: &Path,
+    manifest_path: &Path,
+    candidate_path: &Path,
+    mut issues: Vec<Issue>,
+    resources: Option<ResourceReport>,
+    mut files: Vec<GeneratedFile>,
+) -> Result<CompileReport> {
+    let scratch = tempfile::Builder::new()
+        .prefix(".vpx-mcp-compile-")
+        .tempdir_in(run_root)?;
+    let generated_path = scratch.path().join("candidate.vpx");
+    vpx::new_minimal_vpx(&generated_path)?;
+    let mut table =
+        vpx::read(&generated_path).map_err(|error| anyhow::anyhow!("Reopen failed: {error}"))?;
+    table.version = vpx::version::Version::new(machine.format_version);
+    table.info.table_name = Some(machine.table.name.clone());
+    table.info.author_name = Some(machine.table.author.clone());
+    table.info.table_version = machine.table.version.clone();
+    table.gamedata.left = machine.bounds.left;
+    table.gamedata.top = machine.bounds.top;
+    table.gamedata.right = machine.bounds.right;
+    table.gamedata.bottom = machine.bounds.bottom;
+    table.set_script(String::new());
+    vpx::write(&generated_path, &table)
+        .map_err(|error| anyhow::anyhow!("Write failed: {error}"))?;
+    drop(table);
+    crate::apply_plan::require_mac(&generated_path)?;
+
+    let mut stage = tempfile::Builder::new()
+        .prefix(".vpx-mcp-compile-")
+        .suffix(".tmp")
+        .tempfile_in(run_root)?;
+    crate::source_write::copy_sync(&generated_path, stage.as_file_mut())?;
+    stage
+        .persist_noclobber(candidate_path)
+        .map_err(|error| error.error)
+        .context("Cannot publish candidate without overwrite")?;
+
+    let reopened = match candidate_report(candidate_path) {
+        Some(report) => report,
+        None => {
+            issues.push(issue(
+                "reopened_candidate_unreadable",
+                "the published candidate cannot be reopened",
+            ));
+            return Ok(report_for(
+                machine, design, "blocked", issues, None, None, resources, None,
+            ));
+        }
+    };
+    if reopened.format_version != machine.format_version
+        || reopened.reopened_game_items != 0
+        || reopened.script_bytes != 0
+        || reopened.bounds != machine.bounds
+        || !reopened.mac_verified
+    {
+        issues.push(issue(
+            "reopened_candidate_mismatch",
+            "the reopened candidate does not match the requested bootstrap",
+        ));
+    }
+    files.push(GeneratedFile {
+        path: "candidate.vpx".into(),
+        sha256: reopened.sha256.clone(),
+        role: "candidate".into(),
+    });
+    let manifest = OwnershipReport {
+        schema_version: 1,
+        producer: "vpx-mcp design-compile 1".into(),
+        design_sha256: design.sha256.clone(),
+        profile: machine.profile.name().into(),
+        format_version: machine.format_version,
+        generated: files,
+    };
+    write_new(manifest_path, &serde_json::to_vec_pretty(&manifest)?)?;
+    let snapshot = semantic_snapshot(candidate_path).ok();
+    let status = if issues.is_empty() {
+        "compiled"
+    } else {
+        "blocked"
+    };
+    Ok(report_for(
+        machine,
+        design,
+        status,
+        issues,
+        Some(reopened),
+        Some(manifest),
+        resources,
+        snapshot,
+    ))
+}
+
+struct Options {
+    design: PathBuf,
+    run_root: PathBuf,
+    json: Option<PathBuf>,
+}
+
+fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Options> {
+    let mut args = args.into_iter();
+    let mut design = None;
+    let mut run_root = None;
+    let mut json = None;
+    while let Some(value) = args.next() {
+        let text = value
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("arguments must be Unicode"))?;
+        let slot = match text.as_str() {
+            "--design" => &mut design,
+            "--run-root" => &mut run_root,
+            "--json" => &mut json,
+            other => bail!("unknown option {other}"),
+        };
+        let value = args
+            .next()
+            .and_then(|value| value.into_string().ok())
+            .with_context(|| format!("{text} requires a value"))?;
+        if slot.replace(PathBuf::from(value)).is_some() {
+            bail!("{text} may be supplied once");
+        }
+    }
+    Ok(Options {
+        design: design.context("--design is required")?,
+        run_root: run_root.context("--run-root is required")?,
+        json,
+    })
+}
+
+/// Entry point for `--design-compile`. Exit codes: `0` compiled or already
+/// compiled, `2` invalid design or arguments, `3` blocked, `4` output error.
+pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
+    let options = match parse_args(args) {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("VPX_DESIGN_INVALID_INPUT: {error}");
+            return 2;
+        }
+    };
+    let report = match compile(&options.design, &options.run_root) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("VPX_DESIGN_INVALID_INPUT: {error:#}");
+            return 2;
+        }
+    };
+    let text = match serde_json::to_string_pretty(&report) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("VPX_DESIGN_OUTPUT_ERROR: {error}");
+            return 4;
+        }
+    };
+    if let Some(path) = &options.json {
+        if path.exists() {
+            eprintln!("VPX_DESIGN_OUTPUT_ERROR: {} already exists", path.display());
+            return 4;
+        }
+        if let Err(error) = write_new(path, text.as_bytes()) {
+            eprintln!("VPX_DESIGN_OUTPUT_ERROR: {error}");
+            return 4;
+        }
+    }
+    println!("{text}");
+    match report.status {
+        "compiled" | "already_compiled" => 0,
+        _ => 3,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_published_example_design_parses() -> Result<()> {
+        let machine = parse(include_str!("../examples/design/machine.json").as_bytes())?;
+        assert_eq!(machine.profile, Profile::Blank);
+        assert_eq!(machine.format_version, 1080);
+        assert_eq!(machine.balls, 3);
+        assert_eq!(machine.bounds.right, 953.0);
+        assert_eq!(machine.bounds.bottom, 1976.0);
+        Ok(())
+    }
+
+    #[test]
+    fn default_profile_is_vpw_basic_and_never_blank() -> Result<()> {
+        let machine = parse(
+            br#"{"schema_version":1,"table":{"name":"N","author":"A"},
+                 "bounds":{"left":0.0,"top":0.0,"right":1.0,"bottom":1.0}}"#,
+        )?;
+        assert_eq!(machine.profile, Profile::VpwBasic);
+        assert_eq!(machine.format_version, 1080);
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_models_are_refused() {
+        let base = r#"{"schema_version":1,"table":{"name":"N","author":"A"},"bounds":{"left":0.0,"top":0.0,"right":953.0,"bottom":1976.0},"format_version":1080,"profile":"blank""#;
+        for extra in [
+            r#","modules":["x"]}"#,
+            r#","balls":0}"#,
+            r#","balls":11}"#,
+            r#","unknown":1}"#,
+        ] {
+            let text = format!("{base}{extra}");
+            assert!(parse(text.as_bytes()).is_err(), "{extra}");
+        }
+        assert!(parse(b"{}").is_err());
+        let wrong_schema = base.replace("\"schema_version\":1", "\"schema_version\":2");
+        assert!(parse(wrong_schema.as_bytes()).is_err());
+    }
+}

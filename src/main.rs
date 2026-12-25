@@ -26,6 +26,7 @@ mod compatibility_finding_diff;
 mod compatibility_rules;
 mod consistency;
 mod coverage_diff;
+mod design;
 mod doctor;
 mod editor_import;
 mod editor_review;
@@ -249,6 +250,13 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
                 std::process::exit(2);
             }
             let exit_code = runtime_control::cli();
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--design-compile" {
+            let exit_code = design::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }
