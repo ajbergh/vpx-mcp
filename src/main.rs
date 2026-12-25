@@ -80,6 +80,7 @@ mod tool_profiles;
 mod transaction;
 mod typed_property;
 mod visual_compare;
+mod vpw_parts;
 mod vpw_resources;
 mod worker;
 mod workspace;
@@ -297,6 +298,13 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--vpw-resources-doctor" {
             let exit_code = vpw_resources::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--vpw-parts" {
+            let exit_code = vpw_parts::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }
