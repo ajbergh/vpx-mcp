@@ -45,7 +45,7 @@ Update rows as evidence arrives. A merged PR is verified through GitHub. Use pen
 | 03 · VPW starter and blank compiler | 01 | Pending | — |
 | 04 · Playable strip with nFozzy and Fleep | 03 | Pending | — |
 | 05 · Runtime receipts | 02, 04 | Pending | — |
-| 06 · Evidence intake | 01 | Pending | — |
+| 06 · Evidence intake | 01 | Active | `--evidence-check` planar registration with swapped-landmark, wrong-scale and ambiguous-switch detection plus measurement requests; evidence in the phase 06 PR body. |
 | 07 · Layout and clearance | 04, 06 | Pending | — |
 | 08 · Controller adapter | 05, 06 | Pending | — |
 | 09 · VPW component reuse and Blender | 06, 07 | Pending | — |
