@@ -354,6 +354,18 @@ already owns a generated handler is rejected as a duplicate instead of being
 silently overridden. With the package absent, the same build is `blocked` with
 the missing-resource diagnostic; the blank build remains the standalone control.
 
+Real local package: the published VPW Example & Resource Table package
+(`Basic Example Table VPW 1.7.1.vpx`, `Example Table VPW 1.7.vpx`,
+`ROM Example Table VPW 1.7.vpx`) is classified by the doctor as one `basic` and
+two `reference` variants, format 1080, with both `nFozzy` and `Fleep` markers and
+`controller.vbs` reported as an unresolved dependency. A `vpw-basic` bootstrap
+stages a byte-identical private copy of the Basic table (digest
+`8e6019ea…`) and produces a new 20 KiB 1080 candidate with a valid MAC. A strip
+built on the real Basic donor is **refused**: the donor script already defines
+`Table1_Init`, `Table1_KeyDown` and `Table1_KeyUp`, so the duplicate-handler
+audit stops the compile. Hooking the generated strip into the donor's lifecycle
+instead of redefining it is the next phase-04/09 work.
+
 Scale: `tests/design_compile.rs` compiles a 400-item strip and reports the
 elapsed time and candidate size; the unit test audits a synthetic 250 KiB script
 and reports its elapsed time. Both are throughput measurements only, not

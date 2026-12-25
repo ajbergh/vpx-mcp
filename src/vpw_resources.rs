@@ -124,10 +124,13 @@ fn classify(
     }
     let format_ok = format_version.is_some_and(|version| version >= MINIMUM_FORMAT_VERSION);
     if contents && format_ok {
-        let (classification, by) = if name_reference {
-            ("reference", "filename_and_contents")
-        } else if name_basic {
+        // An explicit Basic hint wins: the published package ships
+        // "Basic Example Table VPW 1.7.1.vpx", whose name also contains
+        // "Example" yet is the Basic variant.
+        let (classification, by) = if name_basic {
             ("basic", "filename_and_contents")
+        } else if name_reference {
+            ("reference", "filename_and_contents")
         } else {
             ("basic", "contents")
         };
@@ -537,6 +540,31 @@ mod tests {
         let classification = classify("VPW Basic", None, &markers_of(true, true), Some(1000));
         assert_eq!(classification.classification, "incompatible");
         assert!(classification.reasons[0].contains("below the supported minimum"));
+    }
+
+    #[test]
+    fn a_basic_hint_wins_over_a_reference_hint() {
+        // The published package ships "Basic Example Table VPW 1.7.1.vpx".
+        let classification = classify(
+            "Basic Example Table VPW 1.7.1",
+            Some("Basic VPW Example Table"),
+            &markers_of(true, true),
+            Some(1080),
+        );
+        assert_eq!(classification.classification, "basic");
+        assert_eq!(classification.classified_by, "filename_and_contents");
+        // The full example and the ROM demo stay references.
+        for name in [
+            "Example Table VPW 1.7",
+            "ROM Example Table VPW 1.7",
+            "VPW Example & Resource Table",
+        ] {
+            assert_eq!(
+                classify(name, None, &markers_of(true, true), Some(1080)).classification,
+                "reference",
+                "{name}"
+            );
+        }
     }
 
     #[test]

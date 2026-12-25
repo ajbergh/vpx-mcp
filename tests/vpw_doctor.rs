@@ -83,6 +83,47 @@ fn absent_roots_are_reported_without_failing() -> Result<()> {
 }
 
 #[test]
+fn the_published_package_naming_classifies_the_basic_variant_as_basic() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let resources = dir.path().join("resources");
+    fs::create_dir_all(&resources)?;
+    let both = format!("{PHYSICS}{SOUND}");
+    // The published package names its Basic starter "Basic Example Table VPW".
+    table(
+        &resources.join("Basic Example Table VPW 1.7.1.vpx"),
+        "Basic VPW Example Table",
+        &both,
+    )?;
+    table(
+        &resources.join("Example Table VPW 1.7.vpx"),
+        "VPW Example Table",
+        &both,
+    )?;
+    table(
+        &resources.join("ROM Example Table VPW 1.7.vpx"),
+        "Rom Example Table VPW (Original, 2023)",
+        &both,
+    )?;
+    let report = doctor(Some(&resources), None)?;
+    let summary = &report["summary"];
+    assert_eq!(summary["tables_scanned"], 3);
+    assert_eq!(summary["basic"], 1, "{report}");
+    assert_eq!(summary["reference"], 2, "{report}");
+    let basic = find(&report, "Basic Example Table VPW 1.7.1.vpx");
+    assert_eq!(basic["classification"], "basic");
+    assert_eq!(basic["classified_by"], "filename_and_contents");
+    assert!(
+        !report["pending"]
+            .as_array()
+            .context("pending")?
+            .iter()
+            .any(|line| line.as_str().is_some_and(|l| l.contains("No VPW Basic"))),
+        "{report}"
+    );
+    Ok(())
+}
+
+#[test]
 fn missing_directory_is_unavailable_not_empty() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let report = doctor(Some(&dir.path().join("absent")), None)?;
