@@ -646,8 +646,11 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             width: 25.0,
             height: 20.0,
             stroke: finite(*stroke, "plunger stroke")?,
-            speed_pull: 0.5,
-            speed_fire: 0.5,
+            // vpinball's own defaults: PullSpeed 5.0, ReleaseSpeed 80.0. The
+            // release speed is proportional to `speed_fire / 100`, so a value
+            // near zero leaves a pulled plunger unable to launch a ball.
+            speed_pull: 5.0,
+            speed_fire: 80.0,
             plunger_type: PlungerType::Modern,
             mech_strength: 85.0,
             auto_plunger: false,
@@ -845,6 +848,30 @@ fn resolve_roles(devices: &[Device]) -> Result<Roles> {
             missing.join(", ")
         );
     }
+    // A released ball rolls down the shooter lane onto the plunger, so a ball
+    // release below the plunger can never be launched: the ball settles below
+    // the plunger and the plunge does nothing.
+    let plunger_y = devices.iter().find_map(|device| match device {
+        Device::Plunger { y, .. } => Some(*y),
+        _ => None,
+    });
+    let release_y = devices.iter().find_map(|device| match device {
+        Device::Kicker {
+            role: KickerRole::Release,
+            id,
+            y,
+            ..
+        } => Some((id.as_str(), *y)),
+        _ => None,
+    });
+    if let (Some(plunger_y), Some((release_id, release_y))) = (plunger_y, release_y)
+        && release_y >= plunger_y
+    {
+        bail!(
+            "the ball release kicker '{release_id}' sits at y = {release_y}, which is not above the plunger at y = {plunger_y}; \
+             a released ball rolls onto the plunger and can never reach a release below it"
+        );
+    }
     let name = |slot: Claim| slot.map(|(name, _)| name).unwrap_or_default();
     Ok(Roles {
         left: name(left),
@@ -921,8 +948,15 @@ fn generate_script(
          \x20   StripBallActive = True\r\n",
     );
     script.push_str(&format!(
-        "    Set StripCurrentBall = {}.CreateBall()\r\n    {}.Kick 0, 25\r\nEnd Sub\r\n\r\n",
-        roles.release, roles.release
+        "    ' The kicker is switched off right after the kick: a kicker captures any\r\n\
+         \x20   ' ball that enters it, so leaving it on would hold the ball when it rolls\r\n\
+         \x20   ' back down the lane instead of letting it rest against the plunger.\r\n\
+         \x20   {release}.Enabled = True\r\n\
+         \x20   Set StripCurrentBall = {release}.CreateBall()\r\n\
+         \x20   {release}.Kick 0, 25\r\n\
+         \x20   {release}.Enabled = False\r\n\
+         End Sub\r\n\r\n",
+        release = roles.release
     ));
     script.push_str(&format!(
         "Sub {}_Hit()\r\n\

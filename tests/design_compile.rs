@@ -61,10 +61,10 @@ fn strip_devices(extra_walls: u32) -> Vec<Value> {
     let mut devices = vec![
         json!({"kind": "flipper", "id": "flipper.left", "side": "left", "x": 260.0, "y": 1600.0, "length": 100.0, "strength": 2200.0}),
         json!({"kind": "flipper", "id": "flipper.right", "side": "right", "x": 700.0, "y": 1600.0, "length": 100.0, "strength": 2200.0}),
-        json!({"kind": "plunger", "id": "plunger.main", "x": 890.0, "y": 1900.0, "stroke": 45.0}),
+        json!({"kind": "plunger", "id": "plunger.main", "x": 890.0, "y": 1780.0, "stroke": 80.0}),
         json!({"kind": "gate", "id": "gate.shooter_exit", "x": 860.0, "y": 520.0, "length": 50.0, "height": 40.0, "rotation": -90.0}),
-        json!({"kind": "trigger", "id": "trigger.shooter_lane", "x": 890.0, "y": 1700.0, "radius": 25.0}),
-        json!({"kind": "kicker", "id": "kicker.release", "role": "release", "x": 890.0, "y": 1950.0, "radius": 20.0}),
+        json!({"kind": "trigger", "id": "trigger.shooter_lane", "x": 890.0, "y": 1620.0, "radius": 25.0}),
+        json!({"kind": "kicker", "id": "kicker.release", "role": "release", "x": 890.0, "y": 1700.0, "radius": 20.0}),
         json!({"kind": "kicker", "id": "kicker.drain", "role": "drain", "x": 480.0, "y": 1900.0, "radius": 25.0}),
         json!({"kind": "target", "id": "target.score", "x": 150.0, "y": 600.0, "width": 25.0, "height": 60.0, "points": 100}),
         json!({"kind": "rubber", "id": "rubber.left", "points": [[100.0, 1300.0], [120.0, 1300.0], [120.0, 1400.0]], "height": 22.0}),
@@ -442,6 +442,21 @@ fn the_playable_strip_emits_one_ball_path_handlers_and_collections() -> Result<(
     // The standalone script keeps the ball lifecycle, scoring and input
     // handlers separate and releases exactly one ball per ball. Its globals
     // carry the Strip prefix so a donor script cannot collide with them.
+    // The plunger carries vpinball's nominal pull/release strength: a value
+    // near zero leaves a pulled plunger unable to launch the ball (observed in
+    // the first real player sessions).
+    let plunger = table
+        .gameitems
+        .iter()
+        .find_map(|item| match item {
+            vpx::gameitem::GameItemEnum::Plunger(plunger) => Some(plunger),
+            _ => None,
+        })
+        .context("plunger item")?;
+    assert_eq!(plunger.speed_pull, 5.0);
+    assert_eq!(plunger.speed_fire, 80.0);
+    assert_eq!(plunger.stroke, 80.0);
+
     let script = table.gamedata.code.string.clone();
     assert_eq!(script.matches("CreateBall()").count(), 1, "{script}");
     assert_eq!(script.matches("StripScore = StripScore + 100").count(), 1);
@@ -463,6 +478,19 @@ fn the_playable_strip_emits_one_ball_path_handlers_and_collections() -> Result<(
         assert!(script.contains(declared), "{declared}");
     }
     assert!(script.contains("Sub KickerDrain_Hit()"));
+    // The release kicker is switched on for the kick and off straight after it:
+    // a kicker captures any ball entering it, so leaving it enabled makes the
+    // ball stick in the kicker instead of resting against the plunger.
+    assert_eq!(script.matches("KickerRelease.Enabled = True").count(), 1);
+    assert_eq!(script.matches("KickerRelease.Enabled = False").count(), 1);
+    let created = script
+        .find("KickerRelease.CreateBall()")
+        .context("CreateBall")?;
+    let kicked = script.find("KickerRelease.Kick 0, 25").context("Kick")?;
+    let disabled = script
+        .find("KickerRelease.Enabled = False")
+        .context("Enabled")?;
+    assert!(created < kicked && kicked < disabled, "{script}");
     assert!(script.contains("KickerDrain.DestroyBall"));
     assert!(script.contains("Sub Table1_KeyDown(ByVal KeyCode)"));
     assert!(script.contains("LeftFlipperKey"));
@@ -524,6 +552,47 @@ fn an_incomplete_strip_and_duplicate_ids_are_refused() -> Result<()> {
     let (code, _, stderr) = run(&doubled, &dir.path().join("runs/job/a2"), None)?;
     assert_eq!(code, 2);
     assert!(stderr.contains("duplicate device id"), "{stderr}");
+    Ok(())
+}
+
+#[test]
+fn a_ball_release_below_the_plunger_is_refused() -> Result<()> {
+    // The first real player session showed the consequence: a ball released
+    // below the plunger settles against the bottom edge of the playfield and can
+    // never be launched, so the strip refuses the layout instead of generating it.
+    let dir = tempfile::tempdir()?;
+    let mut machine: Value = serde_json::from_slice(&strip_design(0))?;
+    let mut devices = machine["devices"].as_array().cloned().context("devices")?;
+    for device in devices.iter_mut() {
+        if device["id"] == "kicker.release" {
+            device["y"] = json!(1950.0);
+        }
+    }
+    machine["devices"] = json!(devices);
+    let design = write_design(dir.path(), &serde_json::to_vec(&machine)?)?;
+    let (code, _, stderr) = run(&design, &dir.path().join("runs/job/b1"), None)?;
+    assert_eq!(code, 2);
+    assert!(
+        stderr.contains("ball release kicker 'kicker.release'"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("not above the plunger"), "{stderr}");
+
+    // The same design with the release above the plunger compiles.
+    let mut machine: Value = serde_json::from_slice(&strip_design(0))?;
+    let mut devices = machine["devices"].as_array().cloned().context("devices")?;
+    for device in devices.iter_mut() {
+        if device["id"] == "kicker.release" {
+            device["y"] = json!(1699.0);
+        }
+    }
+    machine["devices"] = json!(devices);
+    let design = write_design(dir.path(), &serde_json::to_vec(&machine)?)?;
+    let root = dir.path().join("runs/job/b2");
+    let (code, report, stderr) = run(&design, &root, None)?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(report["status"], "compiled");
+    assert!(root.join("candidate.vpx").exists());
     Ok(())
 }
 
