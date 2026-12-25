@@ -44,7 +44,7 @@ Update rows as evidence arrives. A merged PR is verified through GitHub. Use pen
 | 02 · Known-good runtime control | Existing Lab | Active | [#46](https://github.com/ajbergh/vpx-mcp/pull/46) · `--runtime-control` digest-bound candidate retrieval and manual checklist gate for RC-05/06/09/17/19, validated with generated fixtures. Runtime evidence pending: no VPX Editor MCP, no approved disposable worker launch, no licensed VPW package, no downloaded Lab bundle, no independent human tester. |
 | 03 · VPW starter and blank compiler | 01 | Active | [#47](https://github.com/ajbergh/vpx-mcp/pull/47) · design compiler `--design-compile` with schema v1, 1072/1080 bootstrap, ownership manifest and profile diagnostics. Real VPW package staging validated with synthetic fixtures only. |
 | 04 · Playable strip with nFozzy and Fleep | 03 | Active | [#49](https://github.com/ajbergh/vpx-mcp/pull/49) · typed strip devices, generated ball-lifecycle/scoring/input handlers, named collections and script audit. Structural assertions only: no player launched, VPW physics/sound host pending a licensed package. |
-| 05 · Runtime receipts | 02, 04 | Pending | — |
+| 05 · Runtime receipts | 02, 04 | Active | Read-only `--runtime-receipt` scenario/receipt importer (stale hashes, crash, timeout, missing observation, injected diagnostics). No real player session recorded. |
 | 06 · Evidence intake | 01 | Pending | — |
 | 07 · Layout and clearance | 04, 06 | Pending | — |
 | 08 · Controller adapter | 05, 06 | Pending | — |

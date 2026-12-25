@@ -1,0 +1,298 @@
+//! Phase 05: scenario data and a read-only runtime receipt importer.
+//!
+//! A separate worker captures the player session; this command only reads the
+//! receipt it produced and compares it with the scenario. Nothing here launches
+//! Visual Pinball, and a replay is never certified from injected diagnostics.
+use anyhow::{Result, bail};
+use serde::{Deserialize, Serialize};
+use std::io::{Read, Write};
+
+const MAX_CLI_INPUT_BYTES: usize = 1024 * 1024;
+const MAX_STEPS: usize = 512;
+const MAX_EVENTS: usize = 20_000;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub schema_version: u32,
+    pub scenario: Scenario,
+    pub receipt: Receipt,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scenario {
+    pub id: String,
+    pub candidate_sha256: String,
+    pub effective_script_sha256: String,
+    pub player_build: u32,
+    pub platform: String,
+    pub steps: Vec<Step>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    /// Unique step ID used in the report.
+    pub id: String,
+    /// `input` or `observation`.
+    pub kind: String,
+    /// Input name (`flipper_left_down`, ...) or observation name
+    /// (`score_at_least`, `ball_in_play`, ...).
+    pub name: String,
+    /// Expected numeric value for an observation.
+    #[serde(default)]
+    pub value: Option<i64>,
+    /// Deadline from the start of the session, in milliseconds.
+    pub deadline_ms: u64,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Receipt {
+    pub candidate_sha256: String,
+    pub effective_script_sha256: String,
+    pub player_build: u32,
+    pub platform: String,
+    /// `completed`, `timeout` or `crash`.
+    pub result: String,
+    /// True when the worker injected scripted balls or diagnostics.
+    #[serde(default)]
+    pub injected_diagnostics: bool,
+    #[serde(default)]
+    pub includes: Vec<String>,
+    #[serde(default)]
+    pub events: Vec<Event>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Event {
+    pub t_ms: u64,
+    /// `input`, `observation` or `note`.
+    pub kind: String,
+    pub name: String,
+    #[serde(default)]
+    pub value: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Report {
+    pub schema_version: u32,
+    /// `replay_verified`, `diagnostic_replay` or `rejected`.
+    pub verdict: &'static str,
+    pub scenario_id: String,
+    pub issues: Vec<&'static str>,
+    pub steps: Vec<StepResult>,
+    pub missing_observations: Vec<String>,
+    pub runtime_tested: bool,
+    pub injected_diagnostics: bool,
+    pub note: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct StepResult {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub matched: Option<u64>,
+    pub deadline_ms: u64,
+    pub within_deadline: bool,
+}
+
+fn is_sha256(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn validate(request: &Request) -> Result<()> {
+    if request.schema_version != 1 {
+        bail!("schema_version must be 1");
+    }
+    for (label, digest) in [
+        ("scenario candidate", &request.scenario.candidate_sha256),
+        (
+            "scenario effective script",
+            &request.scenario.effective_script_sha256,
+        ),
+        ("receipt candidate", &request.receipt.candidate_sha256),
+        (
+            "receipt effective script",
+            &request.receipt.effective_script_sha256,
+        ),
+    ] {
+        if !is_sha256(digest) {
+            bail!("{label} digest must be a lowercase SHA-256");
+        }
+    }
+    if request.scenario.steps.len() > MAX_STEPS {
+        bail!("scenario exceeds the {MAX_STEPS}-step limit");
+    }
+    if request.receipt.events.len() > MAX_EVENTS {
+        bail!("receipt exceeds the {MAX_EVENTS}-event limit");
+    }
+    if !matches!(
+        request.receipt.result.as_str(),
+        "completed" | "timeout" | "crash"
+    ) {
+        bail!("unsupported receipt result '{}'", request.receipt.result);
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for step in &request.scenario.steps {
+        if !seen.insert(step.id.as_str()) {
+            bail!("duplicate scenario step id '{}'", step.id);
+        }
+        if !matches!(step.kind.as_str(), "input" | "observation") {
+            bail!("unsupported step kind '{}'", step.kind);
+        }
+        if step.kind == "observation" && step.value.is_none() {
+            bail!("observation step '{}' needs an expected value", step.id);
+        }
+    }
+    for event in &request.receipt.events {
+        if !matches!(event.kind.as_str(), "input" | "observation" | "note") {
+            bail!("unsupported event kind '{}'", event.kind);
+        }
+    }
+    Ok(())
+}
+
+fn matches(step: &Step, event: &Event) -> bool {
+    if step.name != event.name {
+        return false;
+    }
+    if step.kind == "input" {
+        return event.kind == "input";
+    }
+    match (step.value, event.value) {
+        (Some(expected), Some(observed)) if event.kind == "observation" => {
+            match step.name.as_str() {
+                "score_at_least" => observed >= expected,
+                _ => observed == expected,
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Evaluates one scenario against one receipt. Read-only.
+pub fn evaluate(request: &Request) -> Result<Report> {
+    validate(request)?;
+    let mut issues: Vec<&'static str> = Vec::new();
+    let scenario = &request.scenario;
+    let receipt = &request.receipt;
+    if scenario.candidate_sha256 != receipt.candidate_sha256 {
+        issues.push("stale_candidate");
+    }
+    if scenario.effective_script_sha256 != receipt.effective_script_sha256 {
+        issues.push("stale_script");
+    }
+    if scenario.player_build != receipt.player_build || scenario.platform != receipt.platform {
+        issues.push("player_profile_mismatch");
+    }
+    match receipt.result.as_str() {
+        "crash" => issues.push("crash_observed"),
+        "timeout" => issues.push("timeout"),
+        _ => {}
+    }
+    let mut steps = Vec::new();
+    let mut missing = Vec::new();
+    for step in &scenario.steps {
+        let matched = receipt
+            .events
+            .iter()
+            .filter(|event| matches(step, event))
+            .map(|event| event.t_ms)
+            .min();
+        let within_deadline = matched.is_some_and(|t| t <= step.deadline_ms);
+        if matched.is_none() {
+            missing.push(step.id.clone());
+        }
+        steps.push(StepResult {
+            id: step.id.clone(),
+            kind: step.kind.clone(),
+            name: step.name.clone(),
+            matched,
+            deadline_ms: step.deadline_ms,
+            within_deadline,
+        });
+    }
+    if !missing.is_empty() {
+        issues.push("missing_observation");
+    }
+    if steps
+        .iter()
+        .any(|step| step.matched.is_some() && !step.within_deadline)
+    {
+        issues.push("observation_after_deadline");
+    }
+    let verified = issues.is_empty();
+    let verdict = if !verified {
+        "rejected"
+    } else if receipt.injected_diagnostics {
+        "diagnostic_replay"
+    } else {
+        "replay_verified"
+    };
+    Ok(Report {
+        schema_version: 1,
+        verdict,
+        scenario_id: scenario.id.clone(),
+        issues,
+        steps,
+        missing_observations: missing,
+        runtime_tested: verdict == "replay_verified",
+        injected_diagnostics: receipt.injected_diagnostics,
+        note: "A replay is verified only from an unmodified session. A diagnostic replay with injected balls or scripted probes is recorded separately and does not certify the candidate.",
+    })
+}
+
+enum CliFailure {
+    InvalidInput(String),
+    InputIo,
+    OutputIo,
+}
+
+fn run_cli() -> std::result::Result<(), CliFailure> {
+    let mut input = Vec::new();
+    std::io::stdin()
+        .take((MAX_CLI_INPUT_BYTES + 1) as u64)
+        .read_to_end(&mut input)
+        .map_err(|_| CliFailure::InputIo)?;
+    if input.len() > MAX_CLI_INPUT_BYTES {
+        return Err(CliFailure::InvalidInput(format!(
+            "input exceeds the {MAX_CLI_INPUT_BYTES}-byte limit"
+        )));
+    }
+    let request: Request = serde_json::from_slice(&input)
+        .map_err(|error| CliFailure::InvalidInput(format!("invalid request JSON: {error}")))?;
+    let report = evaluate(&request).map_err(|error| CliFailure::InvalidInput(error.to_string()))?;
+    let output = serde_json::to_vec_pretty(&report).map_err(|_| CliFailure::OutputIo)?;
+    let mut stdout = std::io::stdout().lock();
+    stdout
+        .write_all(&output)
+        .and_then(|()| stdout.write_all(b"\n"))
+        .and_then(|()| stdout.flush())
+        .map_err(|_| CliFailure::OutputIo)
+}
+
+/// Entry point for `--runtime-receipt`; the request arrives on stdin.
+pub fn cli() -> u8 {
+    match run_cli() {
+        Ok(()) => 0,
+        Err(CliFailure::InvalidInput(message)) => {
+            eprintln!("VPX_RECEIPT_INVALID_INPUT: {message}");
+            2
+        }
+        Err(CliFailure::InputIo) => {
+            eprintln!("VPX_RECEIPT_INPUT_IO: unable to read stdin");
+            3
+        }
+        Err(CliFailure::OutputIo) => {
+            eprintln!("VPX_RECEIPT_OUTPUT_IO: unable to write report to stdout");
+            4
+        }
+    }
+}
