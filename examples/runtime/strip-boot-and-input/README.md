@@ -43,6 +43,17 @@ matched inside their deadlines, and recorded
 `minimum_player_build: 7328`, `scenario_player_build: 7328`,
 `receipt_player_build: 7482`. The importer output is `report.json`.
 
+`request.json` is the same scenario and receipt combined into the single request
+document the importer reads on stdin, so the whole evaluation re-runs offline
+without a player:
+
+```powershell
+Get-Content examples/runtime/strip-boot-and-input/request.json -Raw |
+  ./target/release/vpx-mcp.exe --runtime-receipt
+```
+
+That command exits `0` and reproduces `report.json` field for field.
+
 ## What is not claimed
 
 - No score, drain, trough, second-ball or physics/sound observation was made:

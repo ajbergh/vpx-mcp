@@ -21,6 +21,7 @@ does not claim runtime or gameplay certification anywhere.
 | 09 · VPW component reuse (non-Blender) | [#56](https://github.com/ajbergh/vpx-mcp/pull/56) | `681486e` | Accepted for the catalog/validation/placement gate |
 | 08 · Controller adapter (static gate) | [#57](https://github.com/ajbergh/vpx-mcp/pull/57) | `2cb73d0` | Accepted for manifest checks and mock trace; probe/player pending |
 | 10 · Automated repair (static gate) | [#58](https://github.com/ajbergh/vpx-mcp/pull/58) | `00f4b64` | Accepted for the design-field coordinator; runtime repair pending |
+| Player support policy | [#60](https://github.com/ajbergh/vpx-mcp/pull/60) | `ff21390` | 10.9 build 7328 minimum, newer builds accepted; `controller.vbs` resolved from the player scripts folder |
 
 ## What each phase added
 
@@ -105,10 +106,14 @@ does not claim runtime or gameplay certification anywhere.
 
 - `cargo fmt --all -- --check` clean for every phase.
 - `cargo test --locked` at the last closeout: 284 unit tests plus the integration
-  suites (`baseline` 3, `vpw_doctor` 4, `runtime_control` 5, `design_compile` 14,
-  `evidence_intake` 6, `layout_check` 4, `runtime_receipt` 4, `vpw_parts` 5,
+  suites (`baseline` 3, `vpw_doctor` 5, `runtime_control` 5, `design_compile` 14,
+  `evidence_intake` 6, `layout_check` 4, `runtime_receipt` 5, `vpw_parts` 5,
   `controller_adapter` 5, `repair` 7, `differential` 1, `compatibility_scan` 2)
-  passed; 6 long-running tests remain `#[ignore]`d as before.
+  passed; 6 long-running tests remain `#[ignore]`d as before. The `runtime_receipt`
+  and `vpw_doctor` counts include the build-policy and player-scripts cases added
+  in [#60](https://github.com/ajbergh/vpx-mcp/pull/60) (verified locally:
+  `a_newer_10_9_build_is_accepted_and_an_older_one_is_rejected`,
+  `controller_vbs_is_resolved_from_the_player_scripts_folder`).
 - `python -m unittest discover -s tests -p 'test_*.py'` passed (65 tests).
 - Phase 01 additionally ran the release smoke suites locally: `tests/smoke.py`
   (144 tools), `tests/table_release_smoke.py` and `tests/editor_import_smoke.py`.
