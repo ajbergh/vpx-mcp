@@ -40,6 +40,10 @@ jobs:
         run: |
           $sha = (Get-FileHash target/release/vpx-mcp.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           "ENGINE_SHA256=$sha" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Reconcile the published tool count with the live inventory
+        run: >-
+          python scripts/tool_inventory.py --server target/release/vpx-mcp.exe
+          --report target/tool-inventory.json
       - name: Protocol smoke test (release binary)
         shell: pwsh
         run: python tests/smoke.py --server target/release/vpx-mcp.exe
@@ -91,6 +95,12 @@ jobs:
         with:
           name: compatibility-evidence
           path: target/compatibility.json
+          if-no-files-found: error
+      - name: Upload the verified tool inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: tool-inventory
+          path: target/tool-inventory.json
           if-no-files-found: error
       - name: Upload validated binary
         uses: actions/upload-artifact@v4

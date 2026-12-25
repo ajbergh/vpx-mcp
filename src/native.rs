@@ -8,6 +8,11 @@ use std::path::Path;
 pub struct Summary {
     pub schema_version: u32,
     pub format_version: String,
+    /// Stored `GameStg/Version` number, for example 1072 or 1080.
+    pub format_version_number: u32,
+    /// True only for the table formats this project constructs and verifies
+    /// (1072 and 1080). Other readable formats are reported but not claimed.
+    pub format_version_supported: bool,
     pub table_name: Option<String>,
     pub author_name: Option<String>,
     pub table_version: Option<String>,
@@ -21,6 +26,9 @@ pub struct Summary {
     pub script_bytes: usize,
     pub script_lines: usize,
 }
+
+/// Formats this project constructs, patches and verifies.
+pub const SUPPORTED_FORMAT_VERSIONS: [u32; 2] = [1072, 1080];
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ScriptLine {
@@ -54,9 +62,12 @@ pub fn summary(path: &Path) -> Result<Summary> {
     let table_name = trim(info.table_name);
     let author_name = trim(info.author_name);
     let table_version = trim(info.table_version);
+    let format_version_number = version.u32();
     Ok(Summary {
         schema_version: 1,
         format_version: version.to_string(),
+        format_version_number,
+        format_version_supported: SUPPORTED_FORMAT_VERSIONS.contains(&format_version_number),
         table_name,
         author_name,
         table_version,
@@ -143,6 +154,68 @@ pub(crate) fn page(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fixture(name: &str, build: impl FnOnce(&mut vpin::vpx::VPX)) -> Result<std::path::PathBuf> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.keep().join(name);
+        vpin::vpx::new_minimal_vpx(&path).context("minimal table")?;
+        let mut table = vpin::vpx::read(&path).context("read minimal table")?;
+        build(&mut table);
+        vpin::vpx::write(&path, &table).context("write fixture")?;
+        Ok(path)
+    }
+
+    #[test]
+    fn missing_metadata_stays_null_instead_of_being_guessed() -> Result<()> {
+        let path = fixture("Blank.vpx", |_| {})?;
+        let summary = summary(&path)?;
+        assert_eq!(summary.table_name, None);
+        assert_eq!(summary.author_name, None);
+        assert_eq!(summary.table_version, None);
+        assert!(!summary.metadata_truncated);
+        assert_eq!(summary.format_version_number, 1072);
+        assert_eq!(summary.format_version, "10.72");
+        assert!(summary.format_version_supported);
+        assert_eq!(summary.stored_game_items, 0);
+        assert_eq!(summary.script_bytes, 0);
+        assert_eq!(summary.script_lines, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn long_metadata_is_truncated_and_flagged() -> Result<()> {
+        let path = fixture("Long.vpx", |table| {
+            table.info.table_name = Some("x".repeat(2000));
+            table.info.author_name = Some("A".repeat(1024));
+            table.info.table_version = Some("1.0".to_owned());
+        })?;
+        let summary = summary(&path)?;
+        assert!(summary.metadata_truncated);
+        assert_eq!(summary.table_name.as_deref().map(str::len), Some(1024));
+        assert_eq!(summary.author_name.as_deref().map(str::len), Some(1024));
+        assert_eq!(summary.table_version.as_deref(), Some("1.0"));
+        Ok(())
+    }
+
+    #[test]
+    fn unsupported_format_version_is_readable_but_not_claimed() -> Result<()> {
+        let path = fixture("Future.vpx", |table| {
+            table.version = vpin::vpx::version::Version::new(1200);
+            table.info.table_name = Some("Future".to_owned());
+        })?;
+        let found = summary(&path)?;
+        assert_eq!(found.format_version_number, 1200);
+        assert!(!found.format_version_supported);
+        assert_eq!(found.format_version, "12");
+        assert_eq!(found.table_name.as_deref(), Some("Future"));
+        for supported in SUPPORTED_FORMAT_VERSIONS {
+            let path = fixture("Supported.vpx", |table| {
+                table.version = vpin::vpx::version::Version::new(supported);
+            })?;
+            assert!(summary(&path)?.format_version_supported, "{supported}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn search_paginates_source_lines() -> Result<()> {

@@ -19,7 +19,7 @@ Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, 
 | --- | --- | --- |
 | `vpx_version` | `{}` | Check the embedded VPXTool version. |
 | `vpx_list_tables` | `max_depth?, limit?` | Discover VPX files in the configured local table root; returns relative paths and file sizes. |
-| `vpx_table_summary` | `path` | Structured native table summary: metadata, stored counts, lock state and script size. No media decoding. |
+| `vpx_table_summary` | `path` | Structured native table summary: metadata, stored counts, lock state, script size and the stored format number with an explicit `format_version_supported` flag for 1072 and 1080. No media decoding. |
 | `vpx_get_table_fingerprint` | `path` | Compute streaming SHA-256 and size of a source VPX for read-only change planning. Does not verify VPX integrity. |
 | `vpx_get_table_info` | `path` | Read embedded table metadata. |
 | `vpx_get_game_data` | `path` | Inspect global table settings. |

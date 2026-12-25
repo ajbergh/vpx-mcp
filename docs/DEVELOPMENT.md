@@ -186,6 +186,43 @@ cargo test --locked --test differential -- --include-ignored
 
 This fixture uses inert sound payloads and synthetic wall, gate and kicker records. The test compares detector IDs and checks that repeated native CLI scans preserve the file and return identical results. It does not test decoding, playback or physics.
 
+## Capability baseline and VPW resource inventory
+
+`src/baseline.rs` compares the two locked VPin readers on one table. The binary
+links VPin 0.42.0 for native reads, while the vendored VPXTool 0.40.6 links VPin
+0.43.1. `--vpin-differential <table.vpx> [--json <fresh-report.json>]` expands the
+table through both readers, compares `version.txt`, `info.json`, `gamedata.json`,
+`collections.json`, `gameitems*.json`, `materials*.json`, `images.json`,
+`sounds.json` and `fonts.json` field by field, compares the stored script
+separately and reports the embedded `verify` MAC. Reader crate versions, the
+fixture digest and the first field-level mismatch are part of the report; nothing
+executes a script and the fixture is never written. Exit codes are `0` identical,
+`1` divergent, `2` invalid arguments and `4` execution or output error. The
+generated 1072/1080 fixtures currently report `identical` with no field-level
+mismatch, so no divergence between the two readers has been demonstrated.
+
+`src/vpw_resources.rs` implements the read-only doctor for locally supplied VPW
+resources. `--vpw-resources-doctor` reads only `VPX_VPW_RESOURCES_ROOT` (the
+unpacked VPW Example & Resource Table package) and `VPX_VPW_TABLES_ROOT`
+(reusable local VPW tables), prints stable JSON and exits `0` even when neither
+root is configured. Per table it reports the digest, size, format version, table
+name, script digest, sibling sidecars, `nFozzy`/`Fleep` content markers, literal
+`GetTextFile` dependencies and a classification of `basic`, `reference`,
+`incompatible` or `unknown`. Contents decide: a renamed package is still found by
+its physics and mechanical sound modules, while a Basic-named file without them,
+or below format 1072, is reported as incompatible with reasons. The doctor never
+executes a donor script, never copies content and never writes to a root. Real
+VPW acceptance stays pending until a licensed local package is available.
+
+`scripts/tool_inventory.py --server <built exe> [--report <fresh.json>]` lists the
+live `tools/list` inventory, checks that every registered tool belongs to a
+discovery profile and reconciles the published counts in README, CAPABILITIES and
+TOOL_REFERENCE. CI runs it against the release binary and uploads the inventory.
+The current inventory is 144 tools: 134 read-only and ten write-capable.
+`vpx_table_summary` additionally reports `format_version_number` and
+`format_version_supported` so an unsupported format is visible instead of being
+claimed as supported.
+
 ## Compatibility rules and evidence
 
 The versioned, data-only rule catalog is at `data/compatibility-rules-v2.json`;

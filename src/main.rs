@@ -13,6 +13,7 @@ mod asset_remove;
 mod assets;
 mod backend;
 mod backup;
+mod baseline;
 mod batch_plan;
 mod cabinet;
 mod catalog;
@@ -73,6 +74,7 @@ mod tool_profiles;
 mod transaction;
 mod typed_property;
 mod visual_compare;
+mod vpw_resources;
 mod worker;
 mod workspace;
 
@@ -232,6 +234,20 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
                 anyhow::bail!("--doctor takes no arguments");
             }
             return doctor::cli().await;
+        }
+        if arg == "--vpin-differential" {
+            let exit_code = baseline::cli(args.collect()).await;
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--vpw-resources-doctor" {
+            let exit_code = vpw_resources::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
         }
         if arg == "--version" && args.next().is_none() {
             println!("vpx-mcp {}", env!("CARGO_PKG_VERSION"));
