@@ -523,6 +523,41 @@ This compares the single-stage preview against the original copy replay and meas
 
 See [Runtime validation protocol](RUNTIME_VALIDATION.md). This is a separate release evidence gate, never part of MCP tool execution or default CI.
 
+## Controller adapter (phase 08, static slice)
+
+`src/controller_adapter.rs` implements `--controller-adapter --request
+<hardware.json>`. The manifest lists the ROM set, the platform, the switches
+(number, function, `button`/`opto`/`rollover`, rest state, script event), the
+coils (number, function, enabled), the lamps, the script bindings between a
+switch event and a handler, the script includes and which of them are present,
+the trough positions, the balls in play and optional mock inputs.
+
+The static checks report numbered faults: `missing_rom`, `missing_platform`,
+`missing_include` (a startup include that is absent), `duplicate_switch_number`,
+`duplicate_switch_event`, `duplicate_coil_number`, `duplicate_lamp_number`, a
+number above 255, `inverted_opto` (an opto that reports closed at rest),
+`jammed_trough` (fewer trough positions than balls in play),
+`trough_binding_mismatch`, `unknown_binding_target`, `disabled_coil_referenced`,
+`duplicate_callback` (one event calling the same handler twice),
+`unbound_switch`, `unbound_input` and `missing_drain_binding` (no drain,
+outhole or outlane switch, or one whose event nothing handles).
+
+Declared mock inputs are replayed through the bindings into a trace whose
+entries carry the binding delay and `synthetic: true`; the report is labelled
+`source: "mock"`. The trace is a manifest self-test, never player evidence. To
+keep that honest, `--runtime-receipt` now requires `source: "player"` on a
+receipt (defaulting to `player` for existing receipts) and rejects any other
+source with `synthetic_source`, so a mock trace cannot reach `replay_verified`.
+Exit codes: `0` pass, `2` invalid input, `3` blocked, `4` output error.
+`tests/controller_adapter.rs` covers a consistent manifest with its synthetic
+trace, a missing ROM and include, an inverted opto, a jammed trough, duplicate
+callbacks and numbers, a disabled coil, an unknown binding target, a missing
+drain binding and the synthetic-receipt rejection.
+
+The PinMAME probe, a real player launch and the generated-controller trace
+comparison are not implemented: they need a licensed PinMAME installation and an
+approved worker session.
+
 ## VPW component reuse (phase 09, non-Blender slice)
 
 `src/vpw_parts.rs` implements `--vpw-parts --request <parts.json> [--assets-root

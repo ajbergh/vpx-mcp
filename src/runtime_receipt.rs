@@ -50,6 +50,10 @@ pub struct Step {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Receipt {
+    /// Origin of the receipt. Only `player` is a real session; a `mock` receipt
+    /// from the controller adapter is rejected as evidence.
+    #[serde(default = "default_source")]
+    pub source: String,
     pub candidate_sha256: String,
     pub effective_script_sha256: String,
     pub player_build: u32,
@@ -162,6 +166,10 @@ fn validate(request: &Request) -> Result<()> {
     Ok(())
 }
 
+fn default_source() -> String {
+    "player".to_owned()
+}
+
 fn matches(step: &Step, event: &Event) -> bool {
     if step.name != event.name {
         return false;
@@ -186,6 +194,9 @@ pub fn evaluate(request: &Request) -> Result<Report> {
     let mut issues: Vec<&'static str> = Vec::new();
     let scenario = &request.scenario;
     let receipt = &request.receipt;
+    if receipt.source != "player" {
+        issues.push("synthetic_source");
+    }
     if scenario.candidate_sha256 != receipt.candidate_sha256 {
         issues.push("stale_candidate");
     }
