@@ -26,6 +26,7 @@ does not claim runtime or gameplay certification anywhere.
 | 04 runtime fixes | [#62](https://github.com/ajbergh/vpx-mcp/pull/62) | `eaed62a` | Nominal plunger strength, release kicker off after its kick, ball release must sit above the plunger |
 | 09 Blender jobs | [#64](https://github.com/ajbergh/vpx-mcp/pull/64) | `cec9818` | Typed background Blender jobs (`plastic_extrusion`, `wire_sweep`) with asset receipts; `sandraschi/blender-mcp` pinned and verified |
 | 09 Blender proxy and UV checks | [#65](https://github.com/ajbergh/vpx-mcp/pull/65) | `854e852` | `neutral_proxy` job kind, UV seam and degenerate-texture checks in the receipt |
+| 11 PhotoCraft recipes | [#66](https://github.com/ajbergh/vpx-mcp/pull/66) | `55e894e` | `--photocraft-recipe` drives `photocraft-cli mcp --headless` for headless playfield and reference photo editing |
 
 ## What each phase added
 
