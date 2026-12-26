@@ -28,6 +28,7 @@ does not claim runtime or gameplay certification anywhere.
 | 09 Blender proxy and UV checks | [#65](https://github.com/ajbergh/vpx-mcp/pull/65) | `854e852` | `neutral_proxy` job kind, UV seam and degenerate-texture checks in the receipt |
 | 11 PhotoCraft recipes | [#66](https://github.com/ajbergh/vpx-mcp/pull/66) | `55e894e` | `--photocraft-recipe` drives `photocraft-cli mcp --headless` for headless playfield and reference photo editing |
 | 11 CinemaGI lighting plans | [#68](https://github.com/ajbergh/vpx-mcp/pull/68) | `11bb08e` | `--cinemagi-plan` generates the deterministic `GcBindAll` block and audits a baked-light plan and its host script against the CinemaGI runtime |
+| Visual Pinball 10.9 reference | [#70](https://github.com/ajbergh/vpx-mcp/pull/70) | `7912237` | `docs/vpinball/` knowledge base from the upstream docs at a pinned commit, served by the read-only `vpx_read_vpinball_reference` tool (145 tools) |
 
 ## What each phase added
 
