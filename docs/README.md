@@ -1,8 +1,11 @@
 # VPX MCP documentation
 
 The public tool schemas exposed by MCP and the Rust implementation are
-authoritative when details change. The [roadmap](ROADMAP.md) records the
-post-PR #36 assessment and remaining release evidence; the
+authoritative when details change. The working tree is the `0.2.0-beta.1`
+public beta candidate; `0.1.0-beta.1` is the published prerelease (see
+[Releasing](RELEASING.md) and the [beta release notes](BETA_RELEASE_NOTES.md)).
+The [roadmap](ROADMAP.md) records the post-PR #36 assessment and remaining
+release evidence; the
 [from-scratch progress record](VPX-FROM-SCRATCH-PROGRESS-2026-12-25.md) tracks
 the latest builder work.
 

@@ -97,6 +97,6 @@ See also the full [documentation index](docs/README.md) and checked-in [client e
 
 ## Status & license
 
-VPX MCP is currently in **public beta** (`v0.1.0-beta.2` on `main`; `v0.1.0-beta.1` on [GitHub Releases](https://github.com/ajbergh/vpx-mcp/releases)). Static checks do not certify runtime gameplay, and source writes remain experimental—always work on trusted disposable copies. See the [Roadmap](docs/ROADMAP.md), [Compatibility matrix](docs/COMPATIBILITY_MATRIX.md), and [Release checklist](docs/RELEASING.md) for current scope and open gates.
+VPX MCP is currently in **public beta** (`v0.2.0-beta.1` on `main`; `v0.1.0-beta.1` on [GitHub Releases](https://github.com/ajbergh/vpx-mcp/releases)). Static checks do not certify runtime gameplay, and source writes remain experimental—always work on trusted disposable copies. See the [Roadmap](docs/ROADMAP.md), [Compatibility matrix](docs/COMPATIBILITY_MATRIX.md), and [Release checklist](docs/RELEASING.md) for current scope and open gates.
 
 VPX MCP is independent of [Visual Pinball](https://github.com/vpinball/vpinball), [VPin](https://github.com/francisdb/vpin), and [VPXTool](https://github.com/francisdb/vpxtool), and builds on the [Rust MCP SDK](https://github.com/modelcontextprotocol/rust-sdk). Released under the [MIT License](LICENSE). Contributions are welcome—see [CONTRIBUTING.md](CONTRIBUTING.md).

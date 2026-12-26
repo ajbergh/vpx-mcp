@@ -1,6 +1,6 @@
-# VPX MCP — Public Beta 2 (0.1.0-beta.2)
+# VPX MCP — Public Beta 3 (0.2.0-beta.1)
 
-VPX MCP is a local Model Context Protocol server for Visual Pinball X. Connect Codex, VS Code or Claude Desktop to inspect trusted tables, diagnose static issues and preview reviewed changes.
+VPX MCP is a local Model Context Protocol server for Visual Pinball X. Connect Codex, VS Code or Claude Desktop to inspect trusted tables, diagnose static issues and preview reviewed changes. This beta rolls up every change since the published `0.1.0-beta.1`; the intermediate `0.1.0-beta.2` version was superseded before publication.
 
 ## Highlights
 
@@ -10,10 +10,11 @@ VPX MCP is a local Model Context Protocol server for Visual Pinball X. Connect C
 - From-scratch authoring command line: typed machine designs compiled into fresh 1072/1080 tables with ownership manifests, layout clearance checks, allowlisted repair, hardware manifest checks, pinned VPW catalog placement, headless Blender asset jobs, PhotoCraft photo recipes and CinemaGI baked-light plans.
 - Native static inspection, script and reference diagnostics, mesh complexity and consistency auditing; reviewed geometry, materials, collections, media, OBJ and restricted glTF/GLB authoring.
 - Dependency-aware sequential changes, verified backups and recovery; versioned project workflows, portable change sets, conservative contribution merges, explicit-reference planar alignment and center-anchor transforms.
+- Documentation: a guided tutorial, task prompts with limits, requirements, companion MCPs, CLI and environment reference, troubleshooting, FAQ, glossary and a rebuilt documentation index, plus a redesigned landing page and SVG banner.
 
 ## Installation
 
-Download the Windows x64 archive `vpx-mcp-0.1.0-beta.2-windows-x64.zip`, compare SHA-256 against SHA256SUMS.txt, and extract. Read docs/BETA_INSTALL.md in the archive. The executable includes the vendored VPXTool 0.40.6 build. This beta currently provides a Windows x64 package only; Linux and macOS are not currently covered by CI or packaged releases. The package is unsigned.
+Download the Windows x64 archive `vpx-mcp-0.2.0-beta.1-windows-x64.zip`, compare SHA-256 against SHA256SUMS.txt, and extract. Read docs/BETA_INSTALL.md in the archive. The executable includes the vendored VPXTool 0.40.6 build. This beta currently provides a Windows x64 package only; Linux and macOS are not currently covered by CI or packaged releases. The package is unsigned. The currently published prerelease is `0.1.0-beta.1` until this version is tagged.
 
 ## Important limitations
 

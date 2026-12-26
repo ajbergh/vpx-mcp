@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 env:
   CARGO_TERM_COLOR: always
-  VERSION: 0.1.0-beta.2
+  VERSION: 0.2.0-beta.1
 jobs:
   compliance:
     runs-on: windows-2025
