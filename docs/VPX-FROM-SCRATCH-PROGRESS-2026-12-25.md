@@ -429,6 +429,55 @@ method, its start values and its pitfalls are recorded in
   comparisons need the table's own media, an RTX card and a human eye; the
   guide's own example bake is not runnable as shipped.
 
+## Visual Pinball 10.9 reference (26 December 2026)
+
+The upstream `vpinball/vpinball` `docs/` folder holds the engine's own
+documentation (flavours, file layout, command line, Live UI, frontend, views,
+lights, stereo, VR, mobile, physics values, nudging/plunger/OPD input notes,
+latency, the VPM core scripts, the script API reference, the VPZ pack format and
+the changelogs). It was read at commit
+`e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779` (25 December 2026; 40 entries — 21
+markdown, 10 text, two PDFs, two `.vpx` calibration tables, four physics preset
+files and the `img/` folder — about 7.2 MB) and turned into an embedded reference
+that agents can query through the MCP server.
+
+- **`docs/vpinball/`** — vpx-mcp's own knowledge base: `overview.md`,
+  `physics.md`, `rendering.md`, `scripting.md`, `formats.md`, `changelog.md`
+  (hand-written summaries citing their upstream sources) plus the generated
+  `api.md` (script API surface: 21 sections, 553 properties with type and
+  access, 75 method signatures) and `upstream.json` (the upstream `docs/`
+  listing at the pin with names, kinds, sizes, git blob ids and URLs).
+  `scripts/vpinball_docs.py --source <docs/> --write|--check` regenerates and
+  checks the two generated files; `tests/test_vpinball_docs.py` covers the
+  parser, the manifest, the write/check round trip and the pin consistency
+  between `docs/vpinball/`, the script and `src/vpinball_docs.rs`.
+- **Licence decision**: the upstream text is not copied. `docs/license.txt`
+  keeps unmarked files under the old MAME-like licence (no commercial
+  redistribution, complete source on modified redistributions) and marks newer
+  sources GPLv3+; vpx-mcp is MIT and ships this reference in its binary, so the
+  chapters are our own summaries of the facts with links to the upstream
+  documents, and the generated files carry only factual data (names, types,
+  parameter lists, sizes, blob ids).
+- **`vpx_read_vpinball_reference`** (`src/vpinball_docs.rs`, read-only,
+  `inspect` profile): reads a chapter by `chapter` and `start_line` (paging with
+  `next_line`) or searches all chapters with `query` (every word on a line,
+  ASCII case-insensitive; hits carry the nearest heading; `total_matches` and
+  `truncated`). The response lists the chapters with line counts, names the
+  pinned commit and its docs URL, and states that the text is our own summary.
+  Chapters are embedded with `include_str!`: no table path, no file access at run
+  time, no network. Tool inventory moves from 144 to 145 tools (135 read-only,
+  ten write-capable); README, CAPABILITIES, TOOL_REFERENCE and HOW_TO were
+  updated and `scripts/tool_inventory.py` reconciles the counts.
+- **Measured** (debug build, stdio): 145 tools listed, the new tool annotated
+  `readOnlyHint: true`, `openWorldHint: false`; reading `physics` reports 244
+  lines, `query: "light radius"` returns three hits with headings (`Lights`,
+  `May need attention…`, `Major features`), an unknown chapter is an invalid
+  request.
+- **Not claimed**: the reference is a summary, not the upstream documents and
+  not a runtime; upstream marks many of its numbers as starting values, and
+  anything table-specific still has to be checked with the table tools and the
+  running player.
+
 ## Precise blockers
 
 Verified on the workstation on 26 December 2026:

@@ -185,6 +185,19 @@ struct SearchRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct VpinballReferenceRequest {
+    /// Chapter id to read: overview, physics, rendering, scripting, api, formats or changelog.
+    chapter: Option<String>,
+    /// Words to search for: ASCII case-insensitive, every word must appear on the line.
+    query: Option<String>,
+    /// First line (1-based) when reading, or the start line within `chapter` when searching.
+    start_line: Option<usize>,
+    /// Maximum returned entries (1–200; default 50).
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ResolveScriptRequest {
     path: String,
     profile: Profile,
@@ -2188,6 +2201,24 @@ impl VpxServer {
             },
         )
         .await
+    }
+
+    #[tool(
+        description = "Read vpx-mcp's own Visual Pinball 10.9 reference (chapters: overview, physics, rendering, scripting, api, formats, changelog), derived from the upstream vpinball/vpinball docs at a pinned commit. Read a chapter with chapter (+ start_line/limit) or search with query (every word must appear on a line). Static reference: no table access, no network.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn vpx_read_vpinball_reference(
+        &self,
+        Parameters(req): Parameters<VpinballReferenceRequest>,
+    ) -> Result<Json<crate::vpinball_docs::ReferencePage>, ErrorData> {
+        crate::vpinball_docs::page(
+            req.chapter.as_deref(),
+            req.query.as_deref(),
+            req.start_line,
+            req.limit,
+        )
+        .map(Json)
+        .map_err(invalid)
     }
 
     #[tool(

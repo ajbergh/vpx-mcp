@@ -1,0 +1,294 @@
+{
+  "schema_version": 1,
+  "upstream_repository": "https://github.com/vpinball/vpinball",
+  "upstream_commit": "e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779",
+  "upstream_commit_date": "2026-12-25",
+  "api_reference": {
+    "file": "docs/Script API Reference.md",
+    "blob_sha": "b4581a3cb8d9edce63b730c0cd50612bcc872d09",
+    "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/Script%20API%20Reference.md"
+  },
+  "files": [
+    {
+      "name": "Accelerometer Velocity Input Tech Note.md",
+      "kind": "markdown",
+      "size": 22926,
+      "blob_sha": "ce68d21a1156386d75085cfb6e887c9a76bea9ad",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/Accelerometer%20Velocity%20Input%20Tech%20Note.md"
+    },
+    {
+      "name": "Accelerometer Velocity Input User Guide.md",
+      "kind": "markdown",
+      "size": 3487,
+      "blob_sha": "8e99c7d07157c3c01b269d0798d30b47add9ab9d",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/Accelerometer%20Velocity%20Input%20User%20Guide.md"
+    },
+    {
+      "name": "Build Differences.md",
+      "kind": "markdown",
+      "size": 3823,
+      "blob_sha": "349c3a6963344dc4f5c222dd5a32da9d27898c6f",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/Build%20Differences.md"
+    },
+    {
+      "name": "Changelog.txt",
+      "kind": "text",
+      "size": 198682,
+      "blob_sha": "2b3ba2a5ef8d0352b2501779a08041fbcd271d87",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/Changelog.txt"
+    },
+    {
+      "name": "Changelog_Scripts.txt",
+      "kind": "text",
+      "size": 28853,
+      "blob_sha": "1be4efc8fcd605f539f9523506cbdb9cf0cd2ef8",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/Changelog_Scripts.txt"
+    },
+    {
+      "name": "Command Line.md",
+      "kind": "markdown",
+      "size": 5193,
+      "blob_sha": "4e9ceb096b349151293dcfa688c567dd8a7a5847",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/Command%20Line.md"
+    },
+    {
+      "name": "CommandLineParameters.txt",
+      "kind": "text",
+      "size": 2256,
+      "blob_sha": "35ae372cef97461228a8b72d44b346eda302288f",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/CommandLineParameters.txt"
+    },
+    {
+      "name": "CommandReference.txt",
+      "kind": "text",
+      "size": 56074,
+      "blob_sha": "f1f7cfbd1b28afb37a07b98b840424069f156abd",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/CommandReference.txt"
+    },
+    {
+      "name": "FileLayout.md",
+      "kind": "markdown",
+      "size": 13807,
+      "blob_sha": "f7160969a967d319fd0a19f255ab2611ee7eb1cb",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/FileLayout.md"
+    },
+    {
+      "name": "Frontend.md",
+      "kind": "markdown",
+      "size": 27612,
+      "blob_sha": "2e7bf5820229ca69c781306c18077a15f740f63f",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/Frontend.md"
+    },
+    {
+      "name": "Hotkeys.txt",
+      "kind": "text",
+      "size": 2334,
+      "blob_sha": "72e261740a68f3fc5da6ebddd08a6108d5dc5a1c",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/Hotkeys.txt"
+    },
+    {
+      "name": "JP's VPX Physics 2026 EM Materials.mat",
+      "kind": "other",
+      "size": 1848,
+      "blob_sha": "d1fb7cacdb1a8a9ac5abce7b15538a360ad24b87",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/JP%27s%20VPX%20Physics%202026%20EM%20Materials.mat"
+    },
+    {
+      "name": "JP's VPX Physics 2026 EM Table physics.vpp",
+      "kind": "other",
+      "size": 913,
+      "blob_sha": "2d38eb24c3aeacd40a302b22717967a0d4a1d480",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/JP%27s%20VPX%20Physics%202026%20EM%20Table%20physics.vpp"
+    },
+    {
+      "name": "JP's VPX Physics 2026 SS Materials.mat",
+      "kind": "other",
+      "size": 1848,
+      "blob_sha": "c8fbdadd24e344fe415e120f44d3ef8ec091cf20",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/JP%27s%20VPX%20Physics%202026%20SS%20Materials.mat"
+    },
+    {
+      "name": "JP's VPX Physics 2026 SS Table physics.vpp",
+      "kind": "other",
+      "size": 913,
+      "blob_sha": "6b5ce5f10ca040d9fb0073b4214487bd26aeeba8",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/JP%27s%20VPX%20Physics%202026%20SS%20Table%20physics.vpp"
+    },
+    {
+      "name": "JP's VPX Physics 2026.pdf",
+      "kind": "pdf",
+      "size": 758158,
+      "blob_sha": "23d57e66f56b8e2a8bdf9ce0447f21c6b260c441",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/JP%27s%20VPX%20Physics%202026.pdf"
+    },
+    {
+      "name": "Latency.md",
+      "kind": "markdown",
+      "size": 9373,
+      "blob_sha": "f473c64f6590825d3fd075cddb9ce26136c4ec28",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/Latency.md"
+    },
+    {
+      "name": "Lights.md",
+      "kind": "markdown",
+      "size": 2474,
+      "blob_sha": "5f3e5c93b86b341132cccba81f9d5cd523d20560",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/Lights.md"
+    },
+    {
+      "name": "LiveUI.md",
+      "kind": "markdown",
+      "size": 12254,
+      "blob_sha": "f284a013f577302c22d6afd86dd4629be45b2e2d",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/LiveUI.md"
+    },
+    {
+      "name": "Mobile.md",
+      "kind": "markdown",
+      "size": 17387,
+      "blob_sha": "dd7940a92e1839854776cae8df55bca5a47f1e0e",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/Mobile.md"
+    },
+    {
+      "name": "New Plunger Documentation.pdf",
+      "kind": "pdf",
+      "size": 555960,
+      "blob_sha": "f908dc6eb4cb71f2c88e4bceda40e633dd02947d",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/New%20Plunger%20Documentation.pdf"
+    },
+    {
+      "name": "Nudge Test and Calibration.vpx",
+      "kind": "table",
+      "size": 4747264,
+      "blob_sha": "ec07fac17618749adc5bb0852b33b39ab42fd705",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/Nudge%20Test%20and%20Calibration.vpx"
+    },
+    {
+      "name": "Open Pinball Device User Guide.md",
+      "kind": "markdown",
+      "size": 5796,
+      "blob_sha": "701929ff58d669497b8b7b9e4d356a6e0cbe82a8",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/Open%20Pinball%20Device%20User%20Guide.md"
+    },
+    {
+      "name": "PhysicValues.txt",
+      "kind": "text",
+      "size": 4234,
+      "blob_sha": "38052c0c0ab10111dcb38b8e2c1a513d13bfc9e1",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/PhysicValues.txt"
+    },
+    {
+      "name": "PhysicsPM5.txt",
+      "kind": "text",
+      "size": 9270,
+      "blob_sha": "fde3f1b5644a354bf4dea9ac73aade7b882e978a",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/PhysicsPM5.txt"
+    },
+    {
+      "name": "Plunger Velocity Input Tech Note.md",
+      "kind": "markdown",
+      "size": 7365,
+      "blob_sha": "c778498d15744d63c8e9322cd57759d15f93f264",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/Plunger%20Velocity%20Input%20Tech%20Note.md"
+    },
+    {
+      "name": "Plunger Velocity Input User Guide.md",
+      "kind": "markdown",
+      "size": 2270,
+      "blob_sha": "447da269a326261412d93a9d5268952539df7592",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/Plunger%20Velocity%20Input%20User%20Guide.md"
+    },
+    {
+      "name": "README.md",
+      "kind": "markdown",
+      "size": 1237,
+      "blob_sha": "e1dd919c61497a50f717c59441ac740167c14fff",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/README.md"
+    },
+    {
+      "name": "RegistryKeys.txt",
+      "kind": "text",
+      "size": 1130,
+      "blob_sha": "8b58e7eb74bbc3c0693add5096ebb56bd333739d",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/RegistryKeys.txt"
+    },
+    {
+      "name": "Screen Size Calibration.vpx",
+      "kind": "table",
+      "size": 512000,
+      "blob_sha": "2a459ef1a67a542e85c72d8ec852d800145c2e12",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/Screen%20Size%20Calibration.vpx"
+    },
+    {
+      "name": "Script API Reference.md",
+      "kind": "markdown",
+      "size": 59959,
+      "blob_sha": "b4581a3cb8d9edce63b730c0cd50612bcc872d09",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/Script%20API%20Reference.md"
+    },
+    {
+      "name": "Scripts.txt",
+      "kind": "text",
+      "size": 19101,
+      "blob_sha": "6a99592e87e529eba958c93dbeb6b1eb8173459a",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/Scripts.txt"
+    },
+    {
+      "name": "Stereo.md",
+      "kind": "markdown",
+      "size": 9144,
+      "blob_sha": "0f7f0d73850a1b6b4bcc4e03b876f06ee747f9a9",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/Stereo.md"
+    },
+    {
+      "name": "Upgrading Table 10.8.md",
+      "kind": "markdown",
+      "size": 8900,
+      "blob_sha": "e7f627e38b8f6bab3964d053d010144978c1ff8f",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/Upgrading%20Table%2010.8.md"
+    },
+    {
+      "name": "Upgrading Table 10.9.0.md",
+      "kind": "markdown",
+      "size": 16279,
+      "blob_sha": "38bf4cb6149d2b2ed18faf348988e96e86106679",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/Upgrading%20Table%2010.9.0.md"
+    },
+    {
+      "name": "VPZ File Format.md",
+      "kind": "markdown",
+      "size": 7162,
+      "blob_sha": "a660694aba6979bbb4a47cb87269119372ba23d7",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/VPZ%20File%20Format.md"
+    },
+    {
+      "name": "VR.md",
+      "kind": "markdown",
+      "size": 11870,
+      "blob_sha": "bdf426f54011188d64afc807dc63453ddaca5c05",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/VR.md"
+    },
+    {
+      "name": "View Setup.md",
+      "kind": "markdown",
+      "size": 3599,
+      "blob_sha": "98929694ed0c59555e2ce9955caf1f0a52276553",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/View%20Setup.md"
+    },
+    {
+      "name": "img",
+      "kind": "directory",
+      "size": 0,
+      "blob_sha": "561f4fca54731402ff57e099ea9546f0533a1a29",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/img"
+    },
+    {
+      "name": "license.txt",
+      "kind": "text",
+      "size": 16039,
+      "blob_sha": "ed9b745ceb312712bce032a6c57b799bdd55e92f",
+      "url": "https://github.com/vpinball/vpinball/blob/e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779/docs/license.txt"
+    }
+  ],
+  "note": "Listing of the upstream docs/ folder at the pinned commit. Only factual metadata is recorded (names, kinds, sizes and git blob ids); the upstream text is not copied, see docs/vpinball/README.md."
+}

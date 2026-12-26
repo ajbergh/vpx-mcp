@@ -14,6 +14,7 @@ The [release candidate roadmap](ROADMAP.md) records the post-PR #36 assessment. 
 | Save a separate edited copy or enable source editing | [Reviewed writes and recovery](WRITES_AND_RECOVERY.md) |
 | Check exact field and format support | [Capabilities](CAPABILITIES.md) |
 | Find an MCP tool by name | [Tool reference](TOOL_REFERENCE.md) |
+| Look up how Visual Pinball 10.9 works | [Visual Pinball 10.9 reference](vpinball/README.md) · [CinemaGI baked light](CINEMAGI.md) |
 | Develop, test or contribute | [Development](DEVELOPMENT.md) |
 | Build from VPW Basic or a blank table | [Engineering roadmap](VPX-FROM-SCRATCH-2026-12-24.md) · [Autonomous Codex prompts](VPX-FROM-SCRATCH-2026-12-24-CODEX.md) |
 | Start a release candidate phase | [Codex prompts](ROADMAP_PROMPTS.md) |
