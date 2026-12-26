@@ -1,6 +1,8 @@
 # VPX MCP changes for emulator-system conversion workflows
 
-**Status:** proposal, not implemented. Source: the 2026-12-26 session that
+
+**Status:** partly implemented — see [§12 Implementation status](#12-implementation-status).
+The proposal was written from the 2026-12-26 session that
 converted *AC/DC LUCI Premium (Stern 2013) v1.3* (Stern SAM via VPinMAME,
 ROM `acd_170h`) to run VPMU's Spike 3 emulation (ROM `acdr_087h`, AC/DC
 Remastered 0.87.0 device numbering). This document lists what VPX MCP must fix
@@ -1165,6 +1167,32 @@ invocation), `vendor/vpxtool/src/indexer.rs` (`get_romname_from_vpx`,
 `docs/vpinball/formats.md` (VPX stream formats available to
 `vpx_read_vpinball_reference`).
 
+---
 
+## 12. Implementation status
 
+Delivered on branch `vpmu/p0-defects` (P0) and `vpmu/p1-conversion-tools` (P1a, P1b), stacked on `main`.
 
+| Item | Status | Where it lives |
+| --- | --- | --- |
+| D1 `GameData` length residual | **implemented** | `vendor/vpxtool/src/gamedata_resilience.rs` (shared reader), tolerant read paths in the embedded VPXTool CLI, worker shim for read-only MCP operations, `warnings` on `vpx_table_summary` / `vpx_read_script_page` and `verify --json`. Repair never drops script bytes; the MAC is compared with the residual counted and with it removed (`mac_basis`). Tests: `src/gamedata_resilience.rs`, `tests/vpmu_conversion_p0.rs`. |
+| D2 `romname` | **implemented** | `indexer::rom_info_from_vpx`, `vendor/vpxtool/src/controller.rs`, `romname [--json]`, `vpx_get_rom_name` returns `{rom, source, controller, pinmame}`. |
+| D3 `verify` output | **implemented** | `[verify] <path> ok mac=valid\|absent\|invalid` (+ `basis=`), `--json` gains `mac_basis` and `warnings`, exit `0/3/4`; new `--verify-table` on vpx-mcp's own CLI; `vpx_verify_table` treats exit `3` as a review output. |
+| D4 non-interactive prompts | **implemented** | `confirm_or_fail` in `vendor/vpxtool/src/cli.rs`; `extract` exits `2` with `output directory exists; pass --force to overwrite`; `assemble`, `convert`, `export vpxz`, `info extract` (new `--force`) fail with the flag named. |
+| D5 lock error | **implemented** | `open_with_retry` in `vendor/vpxtool/src/lib.rs` (3 × 200 ms), `io::ErrorKind::WouldBlock` mapped to exit `2` in `fixprint::safe_main`, lock hazard named in `extractvbs`/`importvbs` help and in [TROUBLESHOOTING.md](TROUBLESHOOTING.md). |
+| D6 help/version header | **implemented** | `capabilities::print_help_header` before the VPXTool help for `--help`, `-h`, bare `help`; `help <command>` unchanged. |
+| C1 controller description | **implemented** | `src/controller_description.rs`, `vpx_describe_controller`, `--describe-controller`. `system_hint` stays `unknown` without a controller profile. |
+| C2 script symbols | **implemented** | `src/script_symbols.rs` with the vocabulary as a data table (`RULES`), profiles `vpm-compatible` and `plain-light`, `vpx_extract_script_symbols`, `--script-symbols`. Every occurrence in a compound statement is counted; expressions are `unresolved`. |
+| C3 object index | **implemented** | `src/object_index.rs` with an explicit position rule per `GameItemEnum` variant, `vpx_export_object_index`, `--object-index`. |
+| C4 device inventory/map | **not implemented** | `vpx_plan_device_map`, `vpx_validate_device_map`, `--device-map`, the two schemas and `data/controller-profiles/` (§6.1–6.3) remain open. `describe` and `audit` already accept a profile's ROM family / report why `device-range` and `device-unmapped` did not run. |
+| C5 image export | **implemented** | `src/image_export.rs`, `vpx_export_image`, `--export-image` (stored bytes, no re-encode, ambiguous and linked images refused). |
+| C6 whole-script replace + structure diff | **not implemented** | `vpx_plan_script_replace`, `vpx_diff_script_structure`, `--script-replace`, `--script-structure-diff` and the `importvbs --dry-run` remain open; `importvbs` now prints `VPX_IMPORTVBS_WARNING` naming the missing backup and plan. |
+| C7 conversion audit rules | **implemented, as a conversion audit** | `src/conversion_audit.rs` (`vpx_audit_conversion`, `--conversion-audit`) reports `conversion-controller-mix`, `handler-target-missing`, `lamp-target-missing`, `rom-constant-unresolved` and says why `device-range`/`device-unmapped` did not run. **Deviation:** the rules are not in the compatibility catalog — that catalog is a pinned, digested data bundle of player-version detectors (`data/compatibility-rules-v2.json`, `compatibility-detectors-v1.json`) and carries neither table objects nor the symbol table; adding rules there would need new detectors in the bundled data. |
+| C8 `--capabilities` | **implemented** | `src/capabilities.rs`, task table with the MCP column read from the live tool registry, `--capabilities [--json]`, header before the VPXTool help. |
+| C9 labelled backup | **implemented** | `src/labelled_backup.rs`, `vpx_create_backup`, `--backup-create`. Restoring a labelled backup is a verified copy back over the table (the record carries both digests). |
+| C10 doctor | **implemented** | `src/conversion_environment.rs` on `--doctor [--deep]`: player, log, script roots, ROM counts, plugins, table sidecars with the ScoreView rectangle, and notes for what is missing. |
+| R1–R4 player session, log, capture, receipt | **not implemented** | CLI-only, opt-in player session worker, log reader, window-scoped capture and receipt hand-off remain open. |
+
+Open items in the order of §11: C4 (device map + profiles), C6 (script replace + structure diff), R1–R4.
+
+---
