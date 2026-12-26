@@ -45,6 +45,7 @@ EXPECTED = {
     'vpx_compare_compatibility_findings', 'vpx_analyze_compatibility', 'vpx_compare_table_compatibility', 'vpx_list_compatibility_rules',
     'vpx_audit_cabinet_dependencies',
     'vpx_describe_controller', 'vpx_extract_script_symbols', 'vpx_export_object_index', 'vpx_export_image',
+    'vpx_audit_conversion', 'vpx_create_backup',
     'vpx_changeset_create', 'vpx_changeset_inspect', 'vpx_changeset_validate',
     'vpx_changeset_reverse', 'vpx_changeset_apply',
     'vpx_merge_analyze', 'vpx_merge_plan', 'vpx_merge_validate',

@@ -101,10 +101,11 @@ const TASKS: &[Task] = &[
         mcp: &[
             "vpx_audit_table",
             "vpx_audit_structured",
+            "vpx_audit_conversion",
             "vpx_analyze_compatibility",
             "vpx_list_compatibility_rules",
         ],
-        cli: "--analyze-compatibility",
+        cli: "--analyze-compatibility, --conversion-audit",
         embedded: "audit",
     },
     Task {
@@ -112,9 +113,10 @@ const TASKS: &[Task] = &[
         mcp: &[
             "vpx_list_backups",
             "vpx_inspect_backup",
+            "vpx_create_backup",
             "vpx_restore_backup",
         ],
-        cli: "—",
+        cli: "--backup-create",
         embedded: "—",
     },
 ];

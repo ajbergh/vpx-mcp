@@ -44,6 +44,15 @@ struct TableRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct CreateBackupRequest {
+    /// Relative .vpx path from vpx_list_tables, including the file extension.
+    path: String,
+    /// Label recorded with the backup, for example `pre-conversion (SAM acd_170h)`.
+    label: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ExportImageRequest {
     /// Relative .vpx path from vpx_list_tables, including the file extension.
     path: String,
@@ -3901,6 +3910,29 @@ impl VpxServer {
         Parameters(req): Parameters<TableRequest>,
     ) -> Result<Json<CommandReport>, ErrorData> {
         self.inspect(Operation::Collections, req.path).await
+    }
+
+    #[tool(
+        description = "Static audit of a converted script: conversion-controller-mix, handler-target-missing, lamp-target-missing and rom-constant-unresolved, with the rules that could not run and why.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_audit_conversion(
+        &self,
+        Parameters(req): Parameters<TableRequest>,
+    ) -> Result<Json<crate::conversion_audit::ConversionAudit>, ErrorData> {
+        self.native_read(req.path, NativeOp::ConversionAudit).await
+    }
+
+    #[tool(
+        description = "Copy a table into a labelled backup under VPX_OUTPUT_ROOT before a conversion. Refuses to clobber and records both SHA-256 digests; the table is only read.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_create_backup(
+        &self,
+        Parameters(req): Parameters<CreateBackupRequest>,
+    ) -> Result<Json<crate::labelled_backup::LabelledBackup>, ErrorData> {
+        self.native_read(req.path, NativeOp::CreateBackup { label: req.label })
+            .await
     }
 
     #[tool(

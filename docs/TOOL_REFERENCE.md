@@ -1,6 +1,6 @@
 # MCP tool reference
 
-The current working tree registers **149 tools**. The live MCP `tools/list` input schemas define exact nested fields and enum values. See [How-to](HOW_TO.md) for requests, [Capabilities](CAPABILITIES.md) for limits, the [tutorial](TUTORIAL.md) for a worked example and [What can I do?](WHAT_CAN_I_DO.md) for tasks. Command-line equivalents and environment variables are in the [CLI and environment reference](CLI_REFERENCE.md).
+The current working tree registers **151 tools**. The live MCP `tools/list` input schemas define exact nested fields and enum values. See [How-to](HOW_TO.md) for requests, [Capabilities](CAPABILITIES.md) for limits, the [tutorial](TUTORIAL.md) for a worked example and [What can I do?](WHAT_CAN_I_DO.md) for tasks. Command-line equivalents and environment variables are in the [CLI and environment reference](CLI_REFERENCE.md).
 
 Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, `author`, `optimize`, `project` and `cabinet` to filter tool discovery and reject calls to hidden tools. Unset or `full` keeps the complete inventory. The `cabinet` profile exposes static dependency evidence only; `runtime` is not currently supported.
 
@@ -28,6 +28,8 @@ Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, 
 | `vpx_extract_script_symbols` | `path`, `profile?`, `offset?`, `limit?` | The script's device-symbol table: `counts` per kind (switch, pulse, driver, lamp, setlamp, gi, event, unresolved), one page of `sites` (integer `argument`, `access`, `line`, enclosing `sub`, `pattern`, `handler`) and `by_argument`. Integer literals only; expressions are `unresolved` and never evaluated. Profiles: `vpm-compatible` (default), `plain-light`. |
 | `vpx_export_object_index` | `path`, `types?`, `include_points?`, `offset?`, `limit?` | One call with `(name, type, x, y)` for every game item, plus type-specific size shorthand, layer, part group, surface and collections. Default page 2,000 rows, maximum 20,000, 8 MB JSON ceiling. |
 | `vpx_export_image` | `path`, `name`, `out` | Write one stored image payload by name to a fresh file under `VPX_OUTPUT_ROOT`; returns the file SHA-256, stored form, size and catalog fields. Ambiguous names are refused; a linked image is reported instead of a placeholder. |
+| `vpx_audit_conversion` | `path` | Static audit of a converted script: `conversion-controller-mix`, `handler-target-missing`, `lamp-target-missing` and `rom-constant-unresolved`, with `rules_run` and the `rules_not_run` reasons (`device-range` needs a controller profile, `device-unmapped` a device map). |
+| `vpx_create_backup` | `path`, `label` | Copy a table into `VPX_OUTPUT_ROOT/labelled-backups/` under a name derived from the label and the source SHA-256. Refuses to clobber, records both digests, and only reads the table. |
 | `vpx_list_contents` | `path` | List paths in the extracted-table representation without extracting files. |
 | `vpx_verify_table` | `path` | Check VPX signature or MAC integrity. Does not prove runtime compatibility. |
 | `vpx_audit_table` | `path` | Report consistency and script findings; inspect exit status and output. |

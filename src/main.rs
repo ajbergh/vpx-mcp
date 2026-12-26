@@ -30,6 +30,8 @@ mod compatibility_rules;
 mod consistency;
 mod controller_adapter;
 mod controller_description;
+mod conversion_audit;
+mod conversion_environment;
 mod coverage_diff;
 mod design;
 mod doctor;
@@ -47,6 +49,7 @@ mod item_create;
 mod item_patch;
 mod item_remove;
 mod item_rename;
+mod labelled_backup;
 mod layout_check;
 mod lighting_analysis;
 mod material_create;
@@ -326,10 +329,13 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
             return Ok(());
         }
         if arg == "--doctor" {
-            if args.next().is_some() {
-                anyhow::bail!("--doctor takes no arguments");
-            }
-            return doctor::cli().await;
+            let rest: Vec<OsString> = args.collect();
+            let deep = match rest.as_slice() {
+                [] => false,
+                [flag] if flag == "--deep" => true,
+                _ => anyhow::bail!("--doctor takes no arguments other than --deep"),
+            };
+            return doctor::cli(deep).await;
         }
         if arg == "--capabilities" {
             return capabilities::cli(&args.collect::<Vec<_>>());
@@ -411,6 +417,20 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--export-image" {
             let exit_code = image_export::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--backup-create" {
+            let exit_code = labelled_backup::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--conversion-audit" {
+            let exit_code = conversion_audit::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }
