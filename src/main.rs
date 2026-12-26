@@ -15,6 +15,7 @@ mod backend;
 mod backup;
 mod baseline;
 mod batch_plan;
+mod blender_jobs;
 mod cabinet;
 mod catalog;
 mod catalog_remove;
@@ -307,6 +308,13 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--vpw-parts" {
             let exit_code = vpw_parts::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--blender-jobs" {
+            let exit_code = blender_jobs::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }

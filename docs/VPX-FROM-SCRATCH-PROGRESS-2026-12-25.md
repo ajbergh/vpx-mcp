@@ -108,6 +108,13 @@ does not claim runtime or gameplay certification anywhere.
   mesh asset loader, dependency and attribution checks, `deduplicated` shared
   digests, one collision owner per `surface`; it opens no table, so collision and
   hardware manifests stay unchanged.
+- **09 (Blender slice)** `--blender-jobs` turns a typed job (`plastic_extrusion`
+  or `wire_sweep`, authored in VPX coordinates) into one deterministic Blender
+  script, runs it headless with a timeout and reports an asset receipt after the
+  mesh asset loader has accepted the output (8 MiB ceiling, triangle budget,
+  `expect.size`/`expect.origin`, signed-volume winding, attribution and licence).
+  `mirror: true` mirrors x and the winding check keeps the mesh outward; the
+  output is byte-stable across runs (`53cfa31e…`).
 - **10 (static gate)** `--repair-plan` repairs allowlisted numeric device fields
   from the layout check (narrow lane, overlap, reversed gate, invalid pivot) with a
   three-repair budget, a signature-improvement check, rollback on no improvement,
@@ -278,6 +285,47 @@ the receipt above is worded so narrowly.
   back down the lane. The example design therefore also needs a shorter lane or a
   tuned plunge, and the lane still has no path into the playfield.
 
+## Blender background jobs (26 December 2026)
+
+Phase 09's Blender slice is implemented as typed background jobs, and the
+interactive tool the maintainer standardised on is installed and configured.
+
+- **`--blender-jobs`** (`src/blender_jobs.rs`): a job is a typed request —
+  `plastic_extrusion` (2D contour, thickness, optional `uv_scale`) or
+  `wire_sweep` (3D centreline, radius, sides) in VPX coordinates. The coordinator
+  writes a deterministic `job.py` into a fresh run directory, runs
+  `<blender> --background --factory-startup --python job.py -- mesh.obj` with a
+  timeout, then validates the mesh with the repository's mesh asset loader and
+  writes an asset receipt (stdout and `receipt.json`): Blender path and the
+  version the script printed, script digest, mesh digest, triangles, vertices,
+  VPX bounds, signed volume, winding, attribution, licence, catalog pin,
+  `collision_unchanged: true`.
+- **Checks**: 8 MiB ceiling, triangle budget, `expect.size` / `expect.origin`
+  within 1 VPU, signed-volume winding (`outward` / `inverted` / `open`),
+  attribution and licence presence, missing tool, timeout, failed script, missing
+  output, mesh loader refusal, non-empty output directory. Exit codes `0`
+  generated, `2` invalid input, `3` blocked, `4` output error.
+- **Measured with Blender 5.3.1 (build 2026-12-08) headless** on the workstation:
+  a 4-point 200 × 100 contour extruded 6 VPU → 24 vertices, 12 triangles, signed
+  volume 120000 VPU³ (area × thickness exactly), bounds
+  `100,200,0 … 300,300,6`; the same job with `mirror: true` → bounds
+  `-300…-100`, still outward; a 3-point wire of radius 3 and 8 sides → 44
+  triangles, 128 vertices; the same request three times → byte-identical
+  `mesh.obj` (`53cfa31e…`). Blender's own face order is not stable between runs,
+  so the exporter sorts triangles and numbers the positions from that order.
+- **Deterministic OBJ**: the exporter negates z and reverses winding because the
+  mesh loader applies the VPin OBJ policy (reflect z, flip V, reverse winding),
+  so the validated mesh lands back in the authored VPX space.
+- **`sandraschi/blender-mcp`** (MIT) is installed as a pinned uv tool
+  (`bc42b4b7…`): `blender-mcp-server` speaks MCP over stdio, lists 72 tools,
+  `blender_status` reports Blender 5.3.1, and `blender_jobs submit` ran a
+  factory-reset script headless and exported OBJ and GLB from the same machine.
+  The PyPI name `blender-mcp` currently resolves to a different, addon-based
+  project that announces itself as `mcp-for-blender`, so the git pin matters.
+- **Not claimed**: no media asset is committed; nothing here touches a table, so
+  collision and hardware manifests are unchanged by construction. UV seams, sculpt
+  proxies and lightmap/POV work (phase 11) remain open.
+
 ## Precise blockers
 
 Verified on the workstation on 26 December 2026:
@@ -306,12 +354,11 @@ Verified on the workstation on 26 December 2026:
   Lab checklist remain pending. Automation never fills that gap.
 - **Blender**: installed at `C:\Program Files\Blender Foundation\Blender 5.3`
   (5.3.1, build 2026-12-08) and `Blender 5.2`, with `uv`/`uvx` available at
-  `C:\Users\ajbergh\.local\bin`. The maintainer standardised on
-  [sandraschi/blender-mcp](https://github.com/sandraschi/blender-mcp) (5.x and
-  headless support) and authorised installing and configuring it; it is **not
-  installed yet**, no Blender job was run and no media asset was generated. The
-  pinball-parts library, PhotoCraft, OpenCV, Docling and FFmpeg were likewise
-  never used.
+  `C:\Users\ajbergh\.local\bin`. [sandraschi/blender-mcp](https://github.com/sandraschi/blender-mcp)
+  is now installed as a pinned uv tool (`bc42b4b7…`) and verified over stdio, and
+  the repository generates plastics and wire sweeps with `--blender-jobs`; see
+  "Blender background jobs" above. The pinball-parts library, PhotoCraft, OpenCV,
+  Docling and FFmpeg are still unused, and no media asset is committed.
 
 ## What remains per phase
 
@@ -333,9 +380,11 @@ Verified on the workstation on 26 December 2026:
 - **09 · VPW component reuse and Blender**: the non-Blender slice is merged
   (pinned catalog, aliases with VPW preference, digest preservation, mesh bounds
   and triangle validation, dependencies, attribution, deduplication, one collision
-  owner per surface). Outstanding: installing and configuring
-  `sandraschi/blender-mcp`, Blender background jobs, plastic extrusion, wire
-  sweeps, and the catalog itself as a pinned input with licences.
+  owner per surface) and the Blender slice now generates plastics and wire sweeps
+  with `--blender-jobs` (typed jobs, asset receipts, winding/envelope/credit
+  checks) with `sandraschi/blender-mcp` installed for interactive previews.
+  Outstanding: the catalog itself as a pinned input with licences, UV seam and
+  sculpt-proxy jobs, and wiring generated assets into a table build (phase 11).
 - **10 · Automated repair**: the design-field coordinator is merged (allowlist,
   three-repair budget, improvement check, rollback, protected fields,
   non-overwriting output). Outstanding: repair driven by runtime receipts or

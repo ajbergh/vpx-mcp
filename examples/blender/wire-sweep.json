@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "job_id": "wire.left_return",
+  "attribution": "vpx-mcp design compiler",
+  "license": "MIT",
+  "geometry": {
+    "kind": "wire_sweep",
+    "centerline": [
+      [100.0, 1500.0, 50.0],
+      [200.0, 1450.0, 40.0],
+      [300.0, 1400.0, 50.0]
+    ],
+    "radius": 3.0,
+    "sides": 8
+  },
+  "max_triangles": 512,
+  "expect": {
+    "origin": [98.0, 1397.0, 37.0]
+  }
+}
