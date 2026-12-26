@@ -27,6 +27,7 @@ does not claim runtime or gameplay certification anywhere.
 | 09 Blender jobs | [#64](https://github.com/ajbergh/vpx-mcp/pull/64) | `cec9818` | Typed background Blender jobs (`plastic_extrusion`, `wire_sweep`) with asset receipts; `sandraschi/blender-mcp` pinned and verified |
 | 09 Blender proxy and UV checks | [#65](https://github.com/ajbergh/vpx-mcp/pull/65) | `854e852` | `neutral_proxy` job kind, UV seam and degenerate-texture checks in the receipt |
 | 11 PhotoCraft recipes | [#66](https://github.com/ajbergh/vpx-mcp/pull/66) | `55e894e` | `--photocraft-recipe` drives `photocraft-cli mcp --headless` for headless playfield and reference photo editing |
+| 11 CinemaGI lighting plans | [#68](https://github.com/ajbergh/vpx-mcp/pull/68) | `11bb08e` | `--cinemagi-plan` generates the deterministic `GcBindAll` block and audits a baked-light plan and its host script against the CinemaGI runtime |
 
 ## What each phase added
 
