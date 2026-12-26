@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "recipe_id": "playfield.preview",
+  "input": "masters/playfield.png",
+  "steps": [
+    {
+      "id": "image.imageSize",
+      "params": { "width": 953, "height": 1976, "resample": "lanczos" },
+      "note": "scale the master to the measured playfield rectangle in VPU"
+    },
+    {
+      "id": "image.adjustments.levels",
+      "params": { "gamma": 1.05 },
+      "note": "open the midtones before the overlay comparison"
+    }
+  ],
+  "output": { "file": "playfield-preview.png" },
+  "expect": { "width": 953, "height": 1976 },
+  "max_bytes": 16777216,
+  "attribution": "vpx-mcp art recipe",
+  "license": "MIT",
+  "source": "master playfield photograph, kept below the read root"
+}

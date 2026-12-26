@@ -25,6 +25,7 @@ does not claim runtime or gameplay certification anywhere.
 | 05 evidence record | [#61](https://github.com/ajbergh/vpx-mcp/pull/61) | `19a3276` | First real player session recorded with its limits; key codes, focus and strip defects documented |
 | 04 runtime fixes | [#62](https://github.com/ajbergh/vpx-mcp/pull/62) | `eaed62a` | Nominal plunger strength, release kicker off after its kick, ball release must sit above the plunger |
 | 09 Blender jobs | [#64](https://github.com/ajbergh/vpx-mcp/pull/64) | `cec9818` | Typed background Blender jobs (`plastic_extrusion`, `wire_sweep`) with asset receipts; `sandraschi/blender-mcp` pinned and verified |
+| 09 Blender proxy and UV checks | [#65](https://github.com/ajbergh/vpx-mcp/pull/65) | `854e852` | `neutral_proxy` job kind, UV seam and degenerate-texture checks in the receipt |
 
 ## What each phase added
 
@@ -122,6 +123,12 @@ does not claim runtime or gameplay certification anywhere.
   three-repair budget, a signature-improvement check, rollback on no improvement,
   repeated-signature and unrepairable stops, a protected-field comparison and a
   non-overwriting destination.
+- **11 (PhotoCraft slice)** `--photocraft-recipe` runs a typed recipe of
+  PhotoCraft engine commands headless through `photocraft-cli mcp --headless`
+  (MCP on stdio) with the master below a read root and the derived image in a
+  fresh write root, checks every command against the engine's catalogue with the
+  document open, and reports a receipt (engine version, recipe and master
+  digests, document history, derived digest and size, `input_unchanged`).
 
 ## Test evidence observed locally (Windows)
 
@@ -334,6 +341,36 @@ interactive tool the maintainer standardised on is installed and configured.
   the pinned parts catalog with licences, generated assets wired into a build and
   lightmap/POV work (phase 11) remain open.
 
+## PhotoCraft recipes (26 December 2026)
+
+Phase 11's art slice: headless photo editing of playfield masters, artwork and
+reference photographs through PhotoCraft's own MCP server.
+
+- **Tool**: PhotoCraft 0.24.6 (`photocraft-cli 0.24.6 (3d66f4ef4, 2026-12-10)`)
+  extracted from the official `photocraft-0.24.6-windows-x64-portable.zip`
+  (verified against the release `SHA256SUMS.txt`) into
+  `%USERPROFILE%\.local\bin\photocraft-cli.exe`. The macOS release ships a
+  `photocraft-cli` archive; on Windows the CLI is inside the portable bundle.
+- **`--photocraft-recipe`** (`src/photocraft.rs`): a recipe names one master below
+  a read root, 1..32 PhotoCraft engine commands and one derived output file below
+  a fresh write root. The coordinator starts `photocraft-cli mcp --headless` with
+  those roots, speaks MCP over stdio and drives `doc_open` → `command_list` →
+  `command_batch` → `doc_export` → `doc_inspect`, then decodes and hashes the
+  derived image, checks `expect`, and hashes the master again.
+- **Measured** with a 64 × 48 synthetic master: `image.imageSize {32, 24,
+  resample: lanczos}` + `image.adjustments.levels {gamma: 1.05}` produced a
+  32 × 24 PNG, 750 bytes, document history `["Open", "Image Size", "Levels"]`,
+  `input_unchanged: true`. The engine lists 20 MCP tools and 961 engine commands
+  in this build (`image.crop`, `image.perspectiveCrop`, `image.imageSize`,
+  `image.adjustments.*`, `filter.noise.*`, `filter.sharpen.*`, …).
+- **Finding**: PhotoCraft reports document-requiring commands as disabled until a
+  document is open, so the catalogue check has to follow `doc_open`; checking it
+  first blocks every real recipe with `command_disabled`.
+- **Not claimed**: no photo, derived image or recipe output is committed; the
+  media itself stays on the maintainer's machine. Sound assets, materials, POV,
+  lightmaps, texture budgets, lamp/flasher comparisons and the listening
+  checklist are still open.
+
 ## Precise blockers
 
 Verified on the workstation on 26 December 2026:
@@ -365,8 +402,10 @@ Verified on the workstation on 26 December 2026:
   `C:\Users\ajbergh\.local\bin`. [sandraschi/blender-mcp](https://github.com/sandraschi/blender-mcp)
   is now installed as a pinned uv tool (`bc42b4b7…`) and verified over stdio, and
   the repository generates plastics and wire sweeps with `--blender-jobs`; see
-  "Blender background jobs" above. The pinball-parts library, PhotoCraft, OpenCV,
-  Docling and FFmpeg are still unused, and no media asset is committed.
+  "Blender background jobs" above. PhotoCraft is installed as `photocraft-cli`
+  0.24.6 and drives `--photocraft-recipe` (see "PhotoCraft recipes" above). The
+  pinball-parts library, OpenCV, Docling and FFmpeg are still unused, and no
+  media asset is committed.
 
 ## What remains per phase
 
@@ -397,8 +436,11 @@ Verified on the workstation on 26 December 2026:
   three-repair budget, improvement check, rollback, protected fields,
   non-overwriting output). Outstanding: repair driven by runtime receipts or
   controller findings, which cannot exist before a real session.
-- **11 · Art and optimization**: not implemented. Needs authorised media, the
-  external art tooling and the listening checklist.
+- **11 · Art and optimization**: only the PhotoCraft recipe slice is implemented
+  (`--photocraft-recipe`, see "PhotoCraft recipes" above). Outstanding: permitted
+  mechanical sound assets, materials, POV, optional lightmap export, texture
+  budgets, lamp/flasher state comparisons, performance measurements and the
+  listening checklist; these need authorised media and tools.
 - **12 · Blind pilot and release**: not implemented. Needs a held-out input pack,
   an independent approval and a rollback rehearsal.
 

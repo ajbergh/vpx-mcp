@@ -54,6 +54,7 @@ mod named_diff;
 mod native;
 mod object_properties;
 mod performance;
+mod photocraft;
 mod physics_analysis;
 mod project;
 mod project_deployment;
@@ -315,6 +316,13 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--blender-jobs" {
             let exit_code = blender_jobs::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--photocraft-recipe" {
+            let exit_code = photocraft::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }
