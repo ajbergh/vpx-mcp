@@ -19,9 +19,15 @@ Written in Rust, it combines native [VPin](https://github.com/francisdb/vpin) pa
 | Build table components | Create 17 supported object types; append, duplicate and conservatively remove tail TextBoxes; duplicate configured objects; rename eligible unreferenced items; edit six kinds of control-point geometry; and insert/delete points. |
 | Manage assets | Insert and replace PNG/JPEG/PCM WAV media, assign textures/materials/surfaces, create legacy or modern materials, edit collections, and conservatively remove final material/collection entries. |
 | Work with 3D models | Inspect and import static OBJ and restricted glTF/GLB geometry, install or replace primitive meshes, audit table-wide mesh complexity, preview exact mesh deduplication, diagnose topology and export paginated OBJ text. |
+| Check player compatibility | Run 41 static compatibility checks against explicit player profiles, compare two revisions, resolve a player's effective script and compare saved finding snapshots. |
+| Learn the engine | Ask the built-in Visual Pinball 10.9 reference about physics profiles, gate defaults, lights, HDR, the script API and file formats — no table needed. |
+| Build from scratch (CLI) | Compile a typed machine design into a 1072/1080 table, check layout clearance and the shot graph, propose allowlisted repairs, place VPW parts, generate Blender assets, run PhotoCraft photo recipes and generate CinemaGI baked-light bind blocks. |
 | Automate larger changes | Review independent batches or dependency-aware sequences of 2–8 operations; publish one verified result. |
 | Recover | Inspect source backup history and restore an eligible prior revision with explicit confirmation. |
 | Organize projects | Discover and validate versioned project manifests; run static CI checks; extract, assemble and review round trips in a separate, confined workspace. |
+
+[What can I do with VPX MCP?](docs/WHAT_CAN_I_DO.md) turns each area into a
+sample prompt, the tools or commands behind it, and its limits.
 
 The current working tree exposes **145 MCP tools, including 135 read-only and ten write-capable tools**. Initialize a project, extract authorized source and assemble a candidate with a source-bound build receipt. These project writes require `VPX_ENABLE_PROJECT_WRITES=1`. Use `vpx_project_check` for the static build gate, `vpx_resolve_active_script` to inventory player-specific script overrides, `vpx_project_deployment_status` to verify deployment evidence independently, `vpx_compare_player_versions` for source-reviewed build evidence, and `vpx_compare_compatibility_findings` to compare supplied finding snapshots with matching profile, engine, catalog and configuration identities. Incomplete coverage cannot be treated as a fix. Use `vpx_analyze_compatibility` for 41 static checks, evidence and playtests, `vpx_list_compatibility_rules` for the inventory and `vpx_compare_table_compatibility` for two revisions. [Headless scan example](docs/HOW_TO.md#scan-compatibility-offline). Static inspection cannot establish gameplay support. [Build and deployment guide](docs/HOW_TO.md#check-build-and-deployment-evidence)
 
@@ -39,7 +45,7 @@ Group transforms also support canonical invisible polygon triggers and update th
 
 ## Quick start
 
-Build and run the server with Git, current stable Rust (edition 2024), a local stdio-capable MCP client and a private directory containing trusted VPX copies. CI currently covers Windows. The test harnesses require Python.
+Build and run the server with Git, current stable Rust (edition 2024), a local stdio-capable MCP client and a private directory containing trusted VPX copies. CI currently covers Windows. The test harnesses require Python. The full list of platform, toolchain and optional companion requirements is in [Requirements](docs/REQUIREMENTS.md).
 
 ### 1. Build the server
 
@@ -75,7 +81,7 @@ python scripts\preview_setup.py --client codex --server 'C:\Tools\vpx-mcp.exe' -
 
 An optional `--config` path is parsed to detect an existing VPX entry; configuration contents are not printed or modified. Release archives include the utility under `scripts\preview_setup.py`. It does not install a client or publish configuration.
 
-Restart or reconnect the client. See [Getting started](docs/GETTING_STARTED.md) for Windows/macOS/Linux setup, VS Code and Claude Desktop examples, configuration options and connection troubleshooting.
+Restart or reconnect the client. See [Getting started](docs/GETTING_STARTED.md) for Windows/macOS/Linux setup, VS Code and Claude Desktop examples, configuration options and connection troubleshooting. New here? The [tutorial](docs/TUTORIAL.md) walks through a first inspection, audit and reviewed change in about an hour.
 
 ### 3. Try an inspection prompt
 
@@ -95,13 +101,22 @@ Start with the [step-by-step how-to guide](docs/HOW_TO.md). For enabling writes,
 
 | Guide | Start here for |
 | --- | --- |
+| [Tutorial](docs/TUTORIAL.md) | Guided first session: connect, inspect, audit, one reviewed change, CLI builders |
 | [Getting started](docs/GETTING_STARTED.md) | Install, build, configure clients and verify connectivity |
+| [Requirements](docs/REQUIREMENTS.md) | Operating systems, toolchains, clients, players and optional companions |
+| [What can I do?](docs/WHAT_CAN_I_DO.md) | Tasks, sample prompts, the tools behind them and their limits |
 | [How-to guide](docs/HOW_TO.md) | Inspection, editing, table construction, media, mesh and sequence recipes |
 | [Capabilities](docs/CAPABILITIES.md) | Supported object types, field allowlists, format restrictions and limits |
 | [Tool reference](docs/TOOL_REFERENCE.md) | All 145 tools and input conventions |
 | [Reviewed writes and recovery](docs/WRITES_AND_RECOVERY.md) | Copy-only approval, opt-in source editing, backups and restore |
+| [CLI and environment reference](docs/CLI_REFERENCE.md) | Every command-line tool, exit code and environment variable |
+| [Companion MCPs and tools](docs/COMPANION_MCPS.md) | PhotoCraft, Blender and editor MCP servers: install, configure, trust |
+| [Compatibility](docs/COMPATIBILITY.md) and [matrix](docs/COMPATIBILITY_MATRIX.md) | Rules, evidence and tested player/build/platform coverage |
+| [Visual Pinball 10.9 reference](docs/vpinball/README.md) | Engine reference served by `vpx_read_vpinball_reference` |
+| [CinemaGI](docs/CINEMAGI.md) | Baked-light method, bind generation and host-script hooks |
+| [Table engineering](docs/TABLE_ENGINEERING.md) | From-scratch approach, milestones and acceptance evidence |
 | [Development and testing](docs/DEVELOPMENT.md) | Architecture, tests, benchmarks and contributing |
-| [Compatibility matrix and evidence](docs/COMPATIBILITY_MATRIX.md) | Tested player/build/platform and saved-layout coverage, boundaries and extension guidance |
+| [Troubleshooting](docs/TROUBLESHOOTING.md), [FAQ](docs/FAQ.md), [Glossary](docs/GLOSSARY.md) | Symptoms and fixes, common questions, terminology |
 | [Roadmap](docs/ROADMAP.md) | Post-PR #36 assessment, outstanding RC-01–24 work and acceptance evidence |
 | [Codex prompts](docs/ROADMAP_PROMPTS.md) | Implementation handoffs for each of the six phases |
 | [Security policy](SECURITY.md) | Trust boundaries and reporting vulnerabilities |
@@ -110,9 +125,28 @@ See also the [documentation index](docs/README.md) and the checked-in [client co
 
 ## Current status and limitations
 
-The latest compatibility increment was squash-merged in [PR #14](https://github.com/ajbergh/vpx-mcp/pull/14) as [efe2bc8](https://github.com/ajbergh/vpx-mcp/commit/efe2bc8aad3adeeaf83faeb6c1aa73f200f3fd69). Its final PR-head Windows workflow passed at [run 50531565600](https://github.com/ajbergh/vpx-mcp/actions/runs/50531565600), and the post-merge main workflow passed at [run 50532652545](https://github.com/ajbergh/vpx-mcp/actions/runs/50532652545). Linux and macOS runners are currently disabled, so Windows CI does not validate those platforms. Build from source; this guide does not assume a published release binary.
+`main` carries `v0.1.0-beta.2`; `v0.1.0-beta.1` is the published prerelease. The
+server registers **145 tools** (135 read-only, ten write-capable), embeds VPXTool
+0.40.6 and validates 41 static compatibility rules. The from-scratch track
+(phases 01–11 in the [progress record](docs/VPX-FROM-SCRATCH-PROGRESS-2026-12-25.md))
+has landed as typed command-line builders — design compiler, playable strip,
+runtime-control records, receipts, evidence intake, layout/clearance, controller
+adapter, automated repair plans, VPW parts, Blender jobs, PhotoCraft recipes,
+CinemaGI lighting plans — plus the built-in Visual Pinball 10.9 reference. CI
+runs on Windows only; Linux and macOS runners are disabled, so Windows CI does
+not validate those platforms.
 
-Authoring is deliberately limited to supported native records and formats (principally 1072 and 1080). Removing or duplicating objects and changing collections has conservative dependency restrictions; dependency-cascading renaming and non-tail deletion are not implemented. Static validation is not runtime or gameplay certification. The initial [compatibility matrix](docs/COMPATIBILITY_MATRIX.md) covers generated 1072/1080 structural checks and explicit 2051/7328 static profiles; 1081–1089 and newer layouts, the 25-table evidence target and representative-table performance remain open release gates. Read-only and copy-only regressions currently cover three supplied VPX 10.9 examples. Use trusted files, isolated working copies and your own local backups.
+Authoring is deliberately limited to supported native records and formats
+(principally 1072 and 1080). Removing or duplicating objects and changing
+collections has conservative dependency restrictions; dependency-cascading
+renaming and non-tail deletion are not implemented. Static validation is not
+runtime or gameplay certification. The [compatibility matrix](docs/COMPATIBILITY_MATRIX.md)
+covers generated 1072/1080 structural checks and explicit 2051/7328 static
+profiles; 1081–1089 and newer layouts, the 25-table evidence target,
+representative-table performance and human playtest acceptance remain open
+release gates. Read-only and copy-only regressions currently cover three
+supplied VPX 10.9 examples. Use trusted files, isolated working copies and your
+own local backups.
 
 ## Upstream and license
 

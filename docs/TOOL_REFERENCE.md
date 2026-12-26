@@ -1,6 +1,6 @@
 # MCP tool reference
 
-The current working tree registers **145 tools**. The live MCP `tools/list` input schemas define exact nested fields and enum values. See [How-to](HOW_TO.md) for requests and [Capabilities](CAPABILITIES.md) for limits.
+The current working tree registers **145 tools**. The live MCP `tools/list` input schemas define exact nested fields and enum values. See [How-to](HOW_TO.md) for requests, [Capabilities](CAPABILITIES.md) for limits, the [tutorial](TUTORIAL.md) for a worked example and [What can I do?](WHAT_CAN_I_DO.md) for tasks. Command-line equivalents and environment variables are in the [CLI and environment reference](CLI_REFERENCE.md).
 
 Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, `author`, `optimize`, `project` and `cabinet` to filter tool discovery and reject calls to hidden tools. Unset or `full` keeps the complete inventory. The `cabinet` profile exposes static dependency evidence only; `runtime` is not currently supported.
 

@@ -1,6 +1,6 @@
 # Practical how-to guide
 
-This is the task-oriented guide for VPX MCP. It assumes you have a working local connection ([Getting started](GETTING_STARTED.md)), a trusted development copy named `Development.vpx`, and no write flags enabled unless explicitly needed.
+This is the task-oriented guide for VPX MCP. It assumes you have a working local connection ([Getting started](GETTING_STARTED.md)), a trusted development copy named `Development.vpx`, and no write flags enabled unless explicitly needed. If this is your first session, the [tutorial](TUTORIAL.md) is a gentler start; [What can I do with VPX MCP?](WHAT_CAN_I_DO.md) maps tasks to sample prompts.
 
 The JSON blocks are **tool arguments**, not terminal commands or complete JSON-RPC messages. In an AI client, ask the assistant to call the named tool with those arguments. For every example, replace paths, indices, names, values and SHA-256 placeholders with actual inspection results. Illustrative numeric values are not gameplay recommendations.
 
@@ -548,8 +548,6 @@ Each hit reports its chapter, line, the nearest heading and the text. To read a 
 
 Chapters are `overview`, `physics`, `rendering`, `scripting`, `api`, `formats` and `changelog`; the response lists them with their line counts. The text is vpx-mcp's own summary of the upstream Visual Pinball docs at a pinned commit, not the upstream documents, and it is static reference only: confirm anything table-specific with the tools above and the running player. See [the reference folder](vpinball/README.md).
 
-[Documentation index](README.md) · [Tool reference](TOOL_REFERENCE.md)
-
 ## Scan compatibility offline
 
 Point the scanner at an authorized table directory, a player application directory and the resolved preferences directory. The aliases identify the real search roots for that deployment. Missing roots make effective-script checks incomplete. A standalone scan needs no VPXTool. MCP uses the same request with `vpx_analyze_compatibility`.
@@ -574,3 +572,13 @@ Version 1 accepts 1–8 distinct lowercase profile IDs using letters, digits and
 New scan commands accept one JSON document on stdin (64 KiB worker envelope) and write JSON to stdout. List takes no input. Exit 0 means complete requested coverage, even with findings. Exit 3 returns partial evidence. Exit 2 indicates invalid input or an operational failure. A full scan without a configured community index usually returns 3. Check coverage for every mandatory ID. The existing supplied-snapshot command keeps its own exit codes.
 
 For optional community matching, configure `VPX_COMMUNITY_INDEX` to an absolute regular JSON file (up to 1 MiB) and `VPX_COMMUNITY_SHA256` to its independently trusted lowercase SHA-256. Use `{"schema_version":1,"entries":[{"original":"<sha256>","replacement":"<sha256>"}]}`. Place approved replacements alongside the index as `<replacement>.vbs` (up to 8 MiB). Only a unique original and verified replacement produce a match. Missing, stale, linked or ambiguous inputs leave coverage incomplete. No replacements are installed. Keep paths, names, reports and scripts private.
+
+## Where to go next
+
+- [Documentation index](README.md) — every guide by task.
+- [Tool reference](TOOL_REFERENCE.md) — all 145 tools and input conventions.
+- [Capabilities](CAPABILITIES.md) — fields, formats and limits behind each tool.
+- [Reviewed writes and recovery](WRITES_AND_RECOVERY.md) — publishing and rollback.
+- [CLI and environment reference](CLI_REFERENCE.md) — command-line builders and variables.
+- [Companion MCPs and tools](COMPANION_MCPS.md) — PhotoCraft, Blender, editor MCP servers.
+- [Troubleshooting](TROUBLESHOOTING.md) · [FAQ](FAQ.md) · [Glossary](GLOSSARY.md)

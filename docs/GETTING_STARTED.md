@@ -1,6 +1,9 @@
 # Getting started
 
-This guide starts with a read-only local MCP connection. You do not need to know Rust to use the compiled server.
+This guide starts with a read-only local MCP connection. You do not need to know
+Rust to use the compiled server. If anything here is unclear, read
+[Requirements](REQUIREMENTS.md) first and then follow the [tutorial](TUTORIAL.md)
+for a guided first session.
 
 ## 1. Prepare the environment
 
@@ -122,11 +125,17 @@ See [examples/claude_desktop.json](../examples/claude_desktop.json). Other clien
 | `VPX_PROJECTS_ROOT` | For project tools | Existing project workspace directory, separate from table, asset and output roots. |
 | `VPX_ASSETS_ROOT` | For external media/OBJ/glTF/GLB | Existing local directory for reviewed external files. |
 | `VPX_OUTPUT_ROOT` | For writes or backup inspection | Existing directory disjoint from tables and assets. Holds copy outputs, approval records or source backups. |
-| `VPX_TOOL_PROFILES` | Optional | Comma-separated `inspect`, `audit`, `author`, `optimize`, `project`, or `full`; unset preserves the complete tool list. |
+| `VPX_TOOL_PROFILES` | Optional | Comma-separated `inspect`, `audit`, `author`, `optimize`, `project`, `cabinet`, or `full`; unset preserves the complete tool list. |
 | `VPX_ENABLE_WRITES` | Local CLI apply only | Set to the exact string `1` for approval/apply/discard. Not the MCP source-write flag. |
 | `VPX_ENABLE_MCP_WRITES` | MCP writes only | Must be `1` together with the next flag. |
 | `VPX_ENABLE_SOURCE_WRITES` | MCP writes only | Must be `1` together with the previous flag. |
 | `VPX_ENABLE_PROJECT_WRITES` | Project extraction/assembly only | Set to the exact string `1` to create project source/build outputs. Never enables source-table replacement. |
+
+Optional variables for specialised tools — `VPX_SCRIPT_ROOTS` (effective-script
+search roots), `VPX_CABINET_INSTALL_A_ROOT`/`VPX_CABINET_INSTALL_B_ROOT`,
+`VPX_COMMUNITY_INDEX`/`VPX_COMMUNITY_SHA256` (pinned replacement index),
+`VPX_PHOTOCRAFT_EXE`/`PHOTOCRAFT_CLI` and `VPX_BLENDER_EXE`/`BLENDER_EXECUTABLE`
+— are described in the [CLI and environment reference](CLI_REFERENCE.md#environment-variables).
 
 Leave all write flags unset for initial inspection. Providing an asset or output root does not enable writes by itself. Project extraction/assembly use the embedded VPXTool 0.40.6; their destination paths must not already exist. These operations never modify the source table. Restart the client/server after configuration changes. Use forward-slash relative paths in requests, e.g. `Development.vpx` for tables under `VPX_TABLES_ROOT` or `Example` for projects under `VPX_PROJECTS_ROOT`; no drive letters, absolute paths, traversal or wildcard paths.
 
@@ -145,7 +154,7 @@ Ask the client to call these tools in order. The JSON below shows tool arguments
 
 For versioned project workflows, call `vpx_project_discover` then `vpx_project_open` with a project path relative to `VPX_PROJECTS_ROOT`. The manifest's source and build directories must be safe, separate relative paths. Its toolchain version fields are descriptive only and never select an executable. To extract/assemble, explicitly set `VPX_ENABLE_PROJECT_WRITES=1` and call `vpx_project_extract` or `vpx_project_assemble`; both refuse existing outputs. `vpx_project_roundtrip` performs a private, non-publishing preservation check. `vpx_project_review_editor_save` requires the exact base SHA-256 and caller-provided expected scope; it reports differences but does not apply them.
 
-If tools are missing, inspect the client connection status and confirm it launched the new executable, not an old copy. The PR #7 baseline exposes 103 tool names; the current working tree registers 127. Check the executable with `vpx-mcp --version` on the beta.
+If tools are missing, inspect the client connection status and confirm it launched the new executable, not an old copy. The PR #7 baseline exposed 103 tool names; the current tree registers 145 (135 read-only and ten write-capable). Check the executable with `vpx-mcp --version`, then see [Troubleshooting](TROUBLESHOOTING.md).
 
 ## 6. Troubleshooting
 
@@ -163,4 +172,7 @@ If tools are missing, inspect the client connection status and confirm it launch
 
 The MCP server must run on a host with filesystem access to the tables. A cloud-only client cannot reach a local PinCab by default. Do not expose the server or its write permissions to untrusted remote clients.
 
-Continue to the [how-to guide](HOW_TO.md).
+More help: [Troubleshooting](TROUBLESHOOTING.md) and [FAQ](FAQ.md).
+
+New here? Continue to the [tutorial](TUTORIAL.md) for a guided first session, or
+go straight to the [how-to guide](HOW_TO.md).

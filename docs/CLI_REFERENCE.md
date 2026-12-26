@@ -1,0 +1,103 @@
+# CLI and environment reference
+
+`vpx-mcp` is a stdio MCP server when started without arguments. With an
+argument it runs one of the command-line tools below, or one of the embedded
+VPXTool commands (`vpx-mcp help` lists them).
+
+Conventions shared by every command:
+
+- **stdout** carries one JSON report (or the text output the command documents);
+  **stderr** carries a diagnostic prefixed with a code such as
+  `VPX_DESIGN_INVALID_INPUT:`.
+- **Exit codes**: `0` success; `2` invalid input (arguments, request JSON,
+  missing files, refused options); `3` blocked or not settled (validation
+  issues, refused repair, audit findings); `4` execution or output error.
+- Optional output paths must not exist yet (no-clobber); run/output folders are
+  created where a command documents a "fresh" directory.
+- The MCP server and the `vpx-mcp` commands listed below never launch Visual
+  Pinball, PinMAME or a table script, and nothing uses the network. (The
+  embedded upstream VPXTool CLI also offers utility commands such as `capture`
+  and `frontend` that involve a player; those are upstream behaviour, outside
+  the MCP server's guarantee.)
+
+## Environment variables
+
+| Variable | Read by | Purpose |
+| --- | --- | --- |
+| `VPX_TABLES_ROOT` | server, CLI | **Required.** Directory with trusted `.vpx` copies; all table paths are relative to it. |
+| `VPX_PROJECTS_ROOT` | server | Directory holding versioned project folders (`vpx-project.toml`). |
+| `VPX_ASSETS_ROOT` | server | Directory for external media, OBJ and glTF/GLB inputs named by plans. |
+| `VPX_OUTPUT_ROOT` | server, CLI | Directory for copy outputs, backups and transaction records. Must exist and be disjoint from the tables root. |
+| `VPX_TOOL_PROFILES` | server | Comma-separated subset of `inspect`, `audit`, `author`, `optimize`, `project`, `cabinet`, or `full`; unset lists every tool. |
+| `VPX_SCRIPT_ROOTS` | server, `--table-review` | JSON object mapping up to 16 aliases to absolute directories for effective-script resolution, e.g. `{"app":"C:/VPX-Development/Player","prefs":"C:/VPX-Development/Prefs/10.9"}`. |
+| `VPX_CABINET_INSTALL_A_ROOT`, `VPX_CABINET_INSTALL_B_ROOT` | server | Up to two optional component installation roots compared by `vpx_audit_cabinet_dependencies`. |
+| `VPX_COMMUNITY_INDEX`, `VPX_COMMUNITY_SHA256` | server | Optional local compatibility replacement index (path) and its pinned SHA-256 digest. |
+| `VPX_ENABLE_MCP_WRITES` + `VPX_ENABLE_SOURCE_WRITES` | server | Both must be exactly `1` to enable in-place MCP source replacement, restore or table creation. |
+| `VPX_ENABLE_PROJECT_WRITES` | server | Exactly `1` to allow project initialization, extraction, assembly and working-copy creation. |
+| `VPX_ENABLE_WRITES` | CLI | Exactly `1` for `--approve-reviewed-plan`, `--apply-transaction`, `--discard-transaction` and the copy-apply MCP tools. Not a substitute for the MCP flags. |
+| `VPX_VPW_RESOURCES_ROOT` | `--vpw-resources-doctor`, `--design-compile` | Unpacked VPW Example & Resource Table package used by `vpw-basic` and `vpw-modules` designs. |
+| `VPX_VPW_TABLES_ROOT`, `VPX_PLAYER_EXE` | `--vpw-resources-doctor` | Optional tables folder and player executable reported by the resource doctor. |
+| `VPX_BLENDER_EXE`, `BLENDER_EXECUTABLE` | `--blender-jobs` | Blender executable when `--blender` is not passed. |
+| `VPX_PHOTOCRAFT_EXE`, `PHOTOCRAFT_CLI` | `--photocraft-recipe` | PhotoCraft CLI executable when `--photocraft` is not passed. |
+| `VPX_TABLE_RELEASE_POLICY`, `VPX_TABLE_RELEASE_APPROVAL` | table-release workflow | External release gate for separate table repositories, not this server. |
+
+Leave every write flag unset until you deliberately need it; see
+[Reviewed writes and recovery](WRITES_AND_RECOVERY.md).
+
+## Server entry points
+
+| Command | Purpose |
+| --- | --- |
+| *(no arguments)* | Start the stdio MCP server. |
+| `--version` | Print `vpx-mcp <version>` and exit. |
+| `--doctor` | Read-only environment diagnostic: readiness, tool profile, embedded VPXTool version, write-backup readiness. Prints JSON even when checks fail; lists no tables. |
+| `help`, and the embedded VPXTool subcommands | The vendored VPXTool 0.40.6 CLI (`vpx-mcp help` lists `new`, `info`, `extract`, `diff`, `doctor`, …). |
+
+## Operator and review commands
+
+| Command | Purpose | Details |
+| --- | --- | --- |
+| `--approve-reviewed-plan <plan.json> <output-name> <plan-id> <ttl-seconds>` | Approve one reviewed plan manifest for publication as a new file under `VPX_OUTPUT_ROOT`. TTL 1–3600 s; needs `VPX_ENABLE_WRITES=1`. | [Reviewed writes §A](WRITES_AND_RECOVERY.md#a-publish-a-separate-edited-vpx-copy-recommended-first) |
+| `--apply-transaction <id>` | Publish an approved transaction once (never auto-retry). | Same section |
+| `--transaction-status <id>`, `--inspect-transaction <id>` | Report a transaction's recorded state / recheck source and destination. No write flag needed. | Same section |
+| `--discard-transaction <id>` | Consume an unclaimed approval (`VPX_ENABLE_WRITES=1`). | Same section |
+| `--table-review build|check --project <dir> --target <vpx> --json <file> --markdown <file>` | Static project build/check with both reports. Optional `--checkout`, `--revision`, `--context`, `--application-root`, `--preferences-root`, `--release-manifest`, `--release-approved`. | [Development](DEVELOPMENT.md#headless-project-build-and-table-review) |
+| `--table-review compare --base <dir> --candidate <dir> --target <vpx> ...` | Compare two independently built candidates; profile flags `--profile-id`, `--player-build`, `--platform`, optional `--scope`, `--object-name`. | Same section |
+| `--editor-import create-working-copy|plan-import|export-changeset|apply|verify|status|discard ...` | Script the editor-save review and import workflow. | [Development § Reviewed editor import](DEVELOPMENT.md#reviewed-editor-import-and-p5a-wrapper-contract) |
+| `--compare-compatibility-findings` | stdin → stdout snapshot comparison: one versioned JSON report including Markdown. | [README](../README.md), `vpx_compare_compatibility_findings` |
+| `--analyze-compatibility`, `--generate-compatibility-snapshot`, `--compare-table-compatibility`, `--list-compatibility-rules` | Compatibility scan, snapshot, two-table comparison and rule inventory. | [Compatibility](COMPATIBILITY.md), [How-to scan](HOW_TO.md#scan-compatibility-offline) |
+| `--vpin-differential <table.vpx> [--json <fresh report>]` | Field-by-field comparison of VPin and the embedded VPXTool expansion of one table. | [Development § Capability baseline](DEVELOPMENT.md#capability-baseline-and-vpw-resource-inventory) |
+| `--vpw-resources-doctor` | Inventory the local VPW resource package (`VPX_VPW_RESOURCES_ROOT`). | Same section |
+
+## From-scratch builders and validation
+
+| Command | Purpose | Example input |
+| --- | --- | --- |
+| `--design-compile --design <machine.json> --run-root <fresh dir> [--json <fresh report>]` | Compile a typed machine design into a new 1072/1080 candidate with an ownership record. | `examples/design/machine.json` |
+| `--layout-check --design <machine.json> [--svg <fresh.svg>]` | Static layout, clearance and shot-graph check. | same |
+| `--repair-plan --design <machine.json> --out <fresh.json> [--budget 1..3]` | Propose allowlisted layout repairs; never applies them. | design with findings |
+| `--controller-adapter --request <hardware.json>` | Validate a controller manifest and replay a mock trace. | [Development](DEVELOPMENT.md#controller-adapter-phase-08-static-slice) |
+| `--vpw-parts --request <parts.json> [--assets-root <dir>]` | Resolve and place parts from a pinned catalog. | [Development](DEVELOPMENT.md#vpw-component-reuse-phase-09-non-blender-slice) |
+| `--blender-jobs --request <job.json> --out-root <fresh dir> [--blender <exe>]` | Run a headless Blender asset job and validate its mesh. | `examples/blender/*.json` |
+| `--photocraft-recipe --request <recipe.json> --read-root <dir> --out-root <fresh dir> [--photocraft <exe>]` | Run a headless PhotoCraft batch on one master and hash the derived output. | `examples/photocraft/playfield-preview.json` |
+| `--cinemagi-plan --request <plan.json> [--host-script <table.vbs>] [--out <fresh.vbs>]` | Generate the `GcBindAll` block for a baked-light table and lint the host script. | `examples/cinemagi/strip-lighting.json` |
+| `--runtime-control` | stdin → stdout: read player process and file state while a session you started is running. | [Development](DEVELOPMENT.md#runtime-control-record-phase-02) |
+| `--runtime-receipt` | stdin → stdout: validate a recorded player session into an evidence receipt (needs Visual Pinball 10.9 build 7328+). | `examples/runtime/strip-boot-and-input/` |
+| `--evidence-check` | stdin → stdout: check an evidence bundle against its requirements. | [Development](DEVELOPMENT.md#evidence-intake-phase-06) |
+
+## Internal and compatibility adapters
+
+| Command | Notes |
+| --- | --- |
+| `--native-worker` | Internal JSON stdin/stdout worker the server starts for staging; not an operator interface. |
+| `--internal-vpxtool` | Internal adapter over the embedded VPXTool library. |
+| `--embedded-vpxtool-provenance` | Prints the embedded VPXTool version and provenance record. |
+| `--apply-reviewed-plan` | Retired. Use `--approve-reviewed-plan` followed by `--apply-transaction`. |
+
+## Where the details live
+
+Every command above is introduced and specified in
+[Development](DEVELOPMENT.md) (search for the flag) with the corresponding MCP
+tool in the [tool reference](TOOL_REFERENCE.md). Release packaging checks that
+the packaged executable reports its own version and that the release metadata
+agrees on one beta version; see [Releasing](RELEASING.md).
