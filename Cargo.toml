@@ -1,6 +1,6 @@
 [package]
 name = "vpx-mcp"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.2"
 edition = "2024"
 license = "MIT"
 description = "Local Model Context Protocol server for Visual Pinball table inspection and reviewed authoring"

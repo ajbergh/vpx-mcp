@@ -5,6 +5,7 @@ import json
 import os
 import pathlib
 import queue
+import re
 import shutil
 import subprocess
 import tempfile
@@ -1973,6 +1974,10 @@ def main():
             init = client.request('initialize', {'protocolVersion': '2025-11-25', 'capabilities': {},
                                                 'clientInfo': {'name': 'smoke', 'version': '0.1'}})
             assert 'result' in init, init
+            cargo = (pathlib.Path(__file__).resolve().parents[1] / 'Cargo.toml').read_text(encoding='utf-8')
+            project_version = re.search(r'^version = "([^"]+)"$', cargo, re.M).group(1)
+            info = init['result']['serverInfo']
+            assert info['name'] == 'vpx-mcp' and info['version'] == project_version, info
             client.send({'method': 'notifications/initialized'})
             listed = client.request('tools/list', {})['result']['tools']
             assert {tool['name'] for tool in listed} == EXPECTED, listed

@@ -1,20 +1,19 @@
-# VPX MCP — Public Beta 1
+# VPX MCP — Public Beta 2 (0.1.0-beta.2)
 
 VPX MCP is a local Model Context Protocol server for Visual Pinball X. Connect Codex, VS Code or Claude Desktop to inspect trusted tables, diagnose static issues and preview reviewed changes.
 
 ## Highlights
 
-- 129 tools: 122 read-only and seven write-capable tools with independent write gates.
-- 217 supported numeric, typed and reference object fields; 17 creatable object types.
-- Native static inspection, script and reference diagnostics, mesh complexity and consistency auditing.
-- Reviewed geometry, materials, collections, media, OBJ and restricted glTF/GLB authoring.
-- Dependency-aware sequential changes, verified backups and recovery.
-- Versioned project workflows, portable change sets, conservative contribution merges, explicit-reference planar alignment, reviewed primitive/hit-target center translation and planar reflection for supported shapes.
-- Read-only asset duplicate/orphan, static physics and timer event-candidate audits; VPX 10.8 desktop lighting analysis with unvalidated within-table median proposals; exact screenshot metrics with matching metadata; setup preview and table-project starter.
+- 145 tools: 135 read-only and ten write-capable tools with independent write gates.
+- Embedded Visual Pinball 10.9 reference (`vpx_read_vpinball_reference`), derived from the upstream `vpinball/vpinball` docs: physics profiles and values, nudging and plunger input, lights and HDR, stereo/VR/mobile, scripting and the VPM core scripts, the script API surface, the VPZ pack format and the 10.9 release digest.
+- Player support policy anchored on Visual Pinball 10.9 build 7328 or newer, with `controller.vbs` resolved from the player's scripts folder.
+- From-scratch authoring command line: typed machine designs compiled into fresh 1072/1080 tables with ownership manifests, layout clearance checks, allowlisted repair, hardware manifest checks, pinned VPW catalog placement, headless Blender asset jobs, PhotoCraft photo recipes and CinemaGI baked-light plans.
+- Native static inspection, script and reference diagnostics, mesh complexity and consistency auditing; reviewed geometry, materials, collections, media, OBJ and restricted glTF/GLB authoring.
+- Dependency-aware sequential changes, verified backups and recovery; versioned project workflows, portable change sets, conservative contribution merges, explicit-reference planar alignment and center-anchor transforms.
 
 ## Installation
 
-Download the Windows x64 archive, compare SHA-256 against SHA256SUMS.txt, and extract. Read docs/BETA_INSTALL.md in the archive. The executable includes the vendored VPXTool 0.40.6 build. This beta currently provides a Windows x64 package only; Linux and macOS are not currently covered by CI or packaged releases. The package is unsigned.
+Download the Windows x64 archive `vpx-mcp-0.1.0-beta.2-windows-x64.zip`, compare SHA-256 against SHA256SUMS.txt, and extract. Read docs/BETA_INSTALL.md in the archive. The executable includes the vendored VPXTool 0.40.6 build. This beta currently provides a Windows x64 package only; Linux and macOS are not currently covered by CI or packaged releases. The package is unsigned.
 
 ## Important limitations
 

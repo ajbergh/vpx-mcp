@@ -1,4 +1,4 @@
-# Release checklist — v0.1.0-beta.1
+# Release checklist — v0.1.0-beta.2
 
 This is a public developer prerelease, not a stable release. Do not publish solely because ordinary CI is green.
 
@@ -16,6 +16,19 @@ This is a public developer prerelease, not a stable release. Do not publish sole
 | Publication | Explicit maintainer approval; exact validated main SHA; no tag or asset overwrite; prerelease only |
 
 Controlled VPX runtime testing is an outstanding separate acceptance gate for stronger compatibility claims, not a requirement to label this beta as gameplay-certified (it is not certified). See [runtime protocol](RUNTIME_VALIDATION.md). Do not run unknown scripts.
+
+## Version bump
+
+The version lives in `Cargo.toml`; the MCP server reports it from `CARGO_PKG_VERSION`
+(no second copy in the source). A bump updates `Cargo.toml` and `Cargo.lock`, the
+`VERSION` environment value in `.github/workflows/release.yml`, the heading of
+this checklist, the archive names and tool count in
+[BETA_INSTALL.md](BETA_INSTALL.md), [BETA_RELEASE_NOTES.md](BETA_RELEASE_NOTES.md),
+the public-beta paragraph of the README and adds the `CHANGELOG.md` section.
+`tests/test_release_package.py` fails when any of those disagree, and
+`tests/smoke.py` checks the handshake's `serverInfo.version` against
+`Cargo.toml`. `scripts/release_package.py` accepts only explicit `0.x.y-beta.n`
+prerelease versions.
 
 ## CI workflow
 
