@@ -52,12 +52,14 @@ Leave every write flag unset until you deliberately need it; see
 | --- | --- |
 | *(no arguments)* | Start the stdio MCP server. |
 | `--version` | Print `vpx-mcp <version>` and exit. |
-| `--doctor` | Read-only environment diagnostic: readiness, tool profile, embedded VPXTool version, write-backup readiness. Prints JSON even when checks fail; lists no tables. |
+| `--doctor [--deep]` | Read-only environment diagnostic: readiness, tool profile, embedded VPXTool version, write-backup readiness, and a `conversion_environment` block (player executable, log file, script roots with `core.vbs`/`VPMKeys.vbs`, ROM folder, plugins, per-table `.ini`/`.nix` sidecars with the ScoreView rectangle). Prints JSON even when checks fail; lists no tables. `--deep` scans every table for sidecars instead of the first. |
 | `--capabilities [--json]` | The three surfaces of this executable, the write gates and a task → surface table (MCP tool, vpx-mcp CLI, embedded VPXTool command). The MCP column is read from the live tool registry. |
 | `--describe-controller <table.vpx> [--json <fresh file>]` | Controller object, ROM constant, VPinMAME helpers, conversion markers and script includes (`vpx_describe_controller`). |
 | `--script-symbols <table.vpx> [--profile vpm-compatible\|plain-light] [--offset N] [--limit N] [--json <fresh file>]` | Device-symbol table: every numbered `Controller.Switch`, `PulseSw`, `SolCallback`, `Lampz.MassAssign`, `SetLamp` … with line, enclosing `Sub` and handler (`vpx_extract_script_symbols`). |
 | `--object-index <table.vpx> [--types a,b] [--include-points] [--offset N] [--limit N] [--out <fresh.json>]` | Every game item with `(name, type, x, y)` and size shorthand (`vpx_export_object_index`). |
 | `--export-image <table.vpx> --name <image> --out <fresh file>` | Write one stored image payload by name (`vpx_export_image`). |
+| `--conversion-audit <table.vpx> [--json <fresh file>]` | Static conversion audit: `conversion-controller-mix`, `handler-target-missing`, `lamp-target-missing`, `rom-constant-unresolved`; exit `3` when any finding exists (`vpx_audit_conversion`). |
+| `--backup-create <table.vpx> --label <text> [--json <fresh file>]` | Labelled backup into `VPX_OUTPUT_ROOT/labelled-backups` (`vpx_create_backup`). |
 | `--verify-table <table.vpx> … [--json]` | Structure and MAC check, identical to the embedded `verify`: prints `[verify] <path> ok mac=valid\|absent\|invalid`. Exit codes: `0` valid, `3` findings (MAC absent or mismatch), `4` unreadable. |
 | `help`, and the embedded VPXTool subcommands | The vendored VPXTool 0.40.6 CLI (`vpx-mcp help` lists `new`, `info`, `extract`, `diff`, `doctor`, …). `--help`, `-h` and a bare `help` print a short vpx-mcp header (version of both parts, the three surfaces, where the full list is) before the VPXTool commands; `help <vpxtool command>` stays upstream. |
 

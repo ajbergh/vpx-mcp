@@ -19,7 +19,7 @@
 
 ## Why VPX MCP?
 
-**VPX MCP** is an independent, local [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server built in Rust for Visual Pinball X (`.vpx`) files. Connect it to **Codex**, **VS Code**, or **Claude Desktop** to unlock **149 MCP tools, including 139 read-only and ten write-capable tools**—powered by native [VPin](https://github.com/francisdb/vpin) parsing and a vendored [VPXTool](https://github.com/francisdb/vpxtool) adapter.
+**VPX MCP** is an independent, local [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server built in Rust for Visual Pinball X (`.vpx`) files. Connect it to **Codex**, **VS Code**, or **Claude Desktop** to unlock **151 MCP tools, including 141 read-only and ten write-capable tools**—powered by native [VPin](https://github.com/francisdb/vpin) parsing and a vendored [VPXTool](https://github.com/francisdb/vpxtool) adapter.
 
 - **Safe by default** — Strictly read-only out of the box. Every edit is opt-in, plan-reviewed, and backup-protected; the server never launches Visual Pinball or executes VBScript. ([Security & writes →](docs/WRITES_AND_RECOVERY.md))
 - **Built for real tables** — Native binary parsing and selective editing with zero dependency on external table generators or extractors. ([Capabilities & format matrix →](docs/CAPABILITIES.md))
@@ -81,7 +81,7 @@ All technical specifications, limits, schemas, CLI flags, and release gates live
 | [What can I do?](docs/WHAT_CAN_I_DO.md) | Real-world tasks, copy-paste prompts, backing tools, and explicit limits |
 | [How-to guide](docs/HOW_TO.md) | Step-by-step recipes for inspection, authoring, meshes, media, and CI scans |
 | [Capabilities](docs/CAPABILITIES.md) | Supported object types, field allowlists, audit caveats, and format policy |
-| [Tool reference](docs/TOOL_REFERENCE.md) | All 149 tools and input conventions |
+| [Tool reference](docs/TOOL_REFERENCE.md) | All 151 tools and input conventions |
 | [Reviewed writes & recovery](docs/WRITES_AND_RECOVERY.md) | Copy-only approvals, opt-in source writes, backups, and restore flows |
 | [CLI & environment reference](docs/CLI_REFERENCE.md) | Command-line tools, headless modes, exit codes, and environment variables |
 | [Compatibility](docs/COMPATIBILITY.md) & [Matrix](docs/COMPATIBILITY_MATRIX.md) | Rule catalog, player profiles, tested coverage, and evidence |

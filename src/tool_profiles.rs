@@ -99,7 +99,10 @@ fn is_authoring_tool(name: &str) -> bool {
         || name.starts_with("vpx_merge_")
         || matches!(
             name,
-            "vpx_create_table" | "vpx_get_write_capabilities" | "vpx_restore_backup"
+            "vpx_create_table"
+                | "vpx_get_write_capabilities"
+                | "vpx_restore_backup"
+                | "vpx_create_backup"
         )
 }
 

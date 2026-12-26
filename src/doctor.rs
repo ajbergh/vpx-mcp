@@ -1,5 +1,6 @@
 use crate::{
     backend::{Backend, Operation},
+    conversion_environment::{ConversionEnvironment, probe},
     source_write,
     tool_profiles::ToolProfiles,
     workspace::Workspace,
@@ -14,6 +15,9 @@ struct Diagnostic {
     ready_for_server: bool,
     source_writes_ready: bool,
     checks: Vec<Check>,
+    /// What a conversion session needs to find by hand; read-only, no paths of
+    /// table content.
+    conversion_environment: ConversionEnvironment,
 }
 
 #[derive(Serialize)]
@@ -58,7 +62,7 @@ impl Check {
     }
 }
 
-pub async fn cli() -> Result<()> {
+pub async fn cli(deep: bool) -> Result<()> {
     let mut checks = Vec::new();
 
     let root = match env::var_os("VPX_TABLES_ROOT") {
@@ -184,6 +188,7 @@ pub async fn cli() -> Result<()> {
             ready_for_server,
             source_writes_ready,
             checks,
+            conversion_environment: probe(root.as_deref(), deep),
         })?
     );
     Ok(())

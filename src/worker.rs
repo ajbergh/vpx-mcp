@@ -43,6 +43,7 @@ const DEADLINE: Duration = Duration::from_secs(120);
 pub enum NativeOp {
     Summary,
     DescribeController,
+    ConversionAudit,
     ScriptSymbols {
         profile: String,
         offset: usize,
@@ -104,6 +105,9 @@ pub enum NativeOp {
     ValidateSequence(crate::sequence_plan::Plan),
     ApplySource(source_write::Request),
     ListBackups(backup::Query),
+    CreateBackup {
+        label: String,
+    },
     InspectBackup {
         backup_directory: String,
     },
@@ -257,7 +261,10 @@ impl Worker {
     pub async fn run<T: DeserializeOwned>(&self, path: String, op: NativeOp) -> Result<T> {
         let writing = matches!(
             &op,
-            NativeOp::ApplySource(_) | NativeOp::RestoreBackup(_) | NativeOp::CreateTable(_)
+            NativeOp::ApplySource(_)
+                | NativeOp::RestoreBackup(_)
+                | NativeOp::CreateTable(_)
+                | NativeOp::CreateBackup { .. }
         );
         let request = serde_json::to_vec(&Request { path, op })?;
         if request.len() > MAX_REQUEST {
@@ -392,6 +399,7 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::DescribeController => {
             serde_json::to_value(crate::controller_description::describe_table(&path)?)?
         }
+        NativeOp::ConversionAudit => serde_json::to_value(crate::conversion_audit::audit(&path)?)?,
         NativeOp::ScriptSymbols {
             profile,
             offset,
@@ -505,6 +513,11 @@ fn execute(request: Request) -> Result<Value> {
             serde_json::to_value(source_write::apply_from_env(&root, &request.path, &req)?)?
         }
         NativeOp::ListBackups(q) => serde_json::to_value(backup::list(&root, &request.path, &q)?)?,
+        NativeOp::CreateBackup { label } => serde_json::to_value(crate::labelled_backup::create(
+            &root,
+            &request.path,
+            &label,
+        )?)?,
         NativeOp::InspectBackup { backup_directory } => {
             serde_json::to_value(backup::inspect(&root, &request.path, &backup_directory)?)?
         }

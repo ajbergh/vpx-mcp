@@ -20,6 +20,12 @@ Fixes for the defects recorded in [docs/VPMU_CONVERSION_WORKFLOW.md](docs/VPMU_C
 - **C5 `vpx_export_image` / `--export-image`.** Writes one stored image payload by exact ASCII case-insensitive name to a fresh file, returning the SHA-256, stored form, size and catalog fields. Ambiguous names and linked (external) images are refused with a message instead of a placeholder.
 - **C8 `--capabilities`** now lists these tasks in its task → surface table, whose MCP column is read from the live tool registry (149 tools, 139 read-only, ten write-capable).
 
+### Conversion workflow P1b — audit, backup, environment (C7, C9, C10)
+
+- **C7 conversion audit** (`vpx_audit_conversion`, `--conversion-audit`): static findings with the workflow document's rule ids — `conversion-controller-mix`, `handler-target-missing` (a `SolCallback` naming a `Sub` the script does not declare), `lamp-target-missing` (a `Lampz` name that is not a table light or collection) and `rom-constant-unresolved`. `rules_run` and `rules_not_run` say which rules ran; `device-range` needs a controller profile and `device-unmapped` a device map, and both report why they were skipped. The rules live in this audit rather than in the compatibility catalog: the catalog is a pinned, digested data bundle of player-version detectors and does not carry table objects or the symbol table these rules need.
+- **C9 labelled backup** (`vpx_create_backup`, `--backup-create <table> --label <text>`): copies the table to `VPX_OUTPUT_ROOT/labelled-backups/<label-slug>-<sha12>.vpx`, refuses to clobber, verifies the copy against the source digest, writes a JSON record with both digests, and never writes to the tables root.
+- **C10 `--doctor [--deep]`** adds a `conversion_environment` block: player executable from `VPX_PLAYER_EXE`, the `vpinball.log` location and mtime, script roots with `core.vbs`/`VPMKeys.vbs`, the ROM folder entry counts, `plugins` (`vpinmame`, `vpmu`) and per-table `.ini`/`.nix` sidecars with the ScoreView rectangle. It launches nothing and notes what is missing.
+
 ## 0.2.0-beta.1 — third public beta (published 2026-12-26 as `v0.2.0-beta.1`)
 
 This beta rolls up every change since the published `0.1.0-beta.1`. The `0.1.0-beta.2` version bump merged in PR #72 was never tagged or published and is superseded by this release.
