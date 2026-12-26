@@ -20,6 +20,7 @@ EXPECTED = {
     'vpx_list_contents', 'vpx_verify_table', 'vpx_audit_table',
     'vpx_compare_tables', 'vpx_optimize_preview', 'vpx_table_summary',
     'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items',
+    'vpx_read_vpinball_reference',
     'vpx_get_game_item', 'vpx_get_object_properties', 'vpx_collection_catalog', 'vpx_get_collection_members',
     'vpx_image_catalog', 'vpx_sound_catalog', 'vpx_material_catalog', 'vpx_physics_material_catalog', 'vpx_get_table_settings',
     'vpx_get_dependency_graph', 'vpx_find_asset_references', 'vpx_find_missing_references',
@@ -202,7 +203,7 @@ def check_tool_profiles(server, vpxtool):
         base_env = {**os.environ, 'VPX_TABLES_ROOT': str(root)}
         base_env.pop('VPX_TOOL_PROFILES', None)
         cases = {
-            'inspect': {'vpx_get_script', 'vpx_resolve_active_script'},
+            'inspect': {'vpx_get_script', 'vpx_resolve_active_script', 'vpx_read_vpinball_reference'},
             'audit': {'vpx_audit_table', 'vpx_get_dependency_graph', 'vpx_compare_screenshots',
                       'vpx_audit_assets', 'vpx_analyze_lighting', 'vpx_analyze_physics', 'vpx_audit_timers',
                       'vpx_compare_player_versions', 'vpx_compare_compatibility_findings', 'vpx_analyze_compatibility', 'vpx_compare_table_compatibility', 'vpx_list_compatibility_rules'},
@@ -333,6 +334,12 @@ def check_tool_profiles(server, vpxtool):
                     client.call('vpx_plan_script_edit', {}, expect_error=True)
                     assert 'vpx_project_discover' not in names
                     client.call('vpx_project_discover', {}, expect_error=True)
+                    reference = client.call('vpx_read_vpinball_reference', {'chapter': 'physics', 'limit': 3})
+                    assert reference['chapter'] == 'physics' and reference['total_lines'] > 30, reference
+                    assert len(reference['entries']) == 3 and reference['next_line'], reference
+                    hits = client.call('vpx_read_vpinball_reference', {'query': 'light radius'})
+                    assert hits['total_matches'] >= 1 and hits['entries'][0]['heading'], hits
+                    client.call('vpx_read_vpinball_reference', {'chapter': 'nope'}, expect_error=True)
                 if profile == 'audit,author':
                     assert 'vpx_get_script' not in names
             finally:
@@ -1976,6 +1983,7 @@ def main():
             structured_tools = {
                 'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary',
                 'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items', 'vpx_get_game_item',
+                'vpx_read_vpinball_reference',
                 'vpx_get_object_properties', 'vpx_collection_catalog', 'vpx_get_collection_members',
                 'vpx_image_catalog', 'vpx_sound_catalog', 'vpx_material_catalog', 'vpx_physics_material_catalog',
                 'vpx_get_table_settings', 'vpx_get_dependency_graph', 'vpx_find_asset_references',
