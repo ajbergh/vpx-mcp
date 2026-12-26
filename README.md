@@ -35,7 +35,7 @@ Group transforms also support canonical invisible polygon triggers and update th
 
 ## Public beta
 
-`main` currently carries `v0.1.0-beta.2`; the earlier `v0.1.0-beta.1` prerelease was never published. The gates are in the [release checklist](docs/RELEASING.md). When available, download the Windows x64 archive (`vpx-mcp-0.1.0-beta.2-windows-x64.zip`) from [GitHub Releases](https://github.com/ajbergh/vpx-mcp/releases), verify its SHA-256 and follow the [beta installation guide](docs/BETA_INSTALL.md). Source writes are experimental; use trusted disposable copies and leave writes disabled initially. Generated CI fixtures do not certify gameplay or universal table compatibility.
+`v0.1.0-beta.1` is published as a prerelease from commit `144ea0e`; `main` now carries `v0.1.0-beta.2`, whose release gates are in the [release checklist](docs/RELEASING.md). Download the Windows x64 archive from [GitHub Releases](https://github.com/ajbergh/vpx-mcp/releases), verify its SHA-256 against `SHA256SUMS.txt` and follow the [beta installation guide](docs/BETA_INSTALL.md). Source writes are experimental; use trusted disposable copies and leave writes disabled initially. Generated CI fixtures do not certify gameplay or universal table compatibility.
 
 ## Quick start
 

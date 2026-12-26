@@ -8,7 +8,7 @@ The beta currently provides a Windows x64 package only. Open [GitHub Releases](h
 
 `vpx-mcp-0.1.0-beta.2-windows-x64.zip`
 
-Download SHA256SUMS.txt from the same release. Compare the file hash before extracting. For example, on Windows PowerShell:
+Download SHA256SUMS.txt from the same release. Compare the file hash before extracting. The archive name carries the release version: `vpx-mcp-0.1.0-beta.2-windows-x64.zip` for `0.1.0-beta.2`; the currently published prerelease is `0.1.0-beta.1`, whose archive is `vpx-mcp-0.1.0-beta.1-windows-x64.zip`. For example, on Windows PowerShell:
 
 ```powershell
 Get-FileHash .\vpx-mcp-0.1.0-beta.2-windows-x64.zip -Algorithm SHA256
