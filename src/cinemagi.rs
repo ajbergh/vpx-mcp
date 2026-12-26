@@ -327,7 +327,11 @@ pub fn evaluate(plan: &Plan, plan_sha256: &str, host: Option<&HostSource>) -> Re
                 ids: vec![lamp.key.to_string()],
             });
         }
-        if !lamp.kind.live_colour() && deep_colour(colour_of(lamp)) && lamp.trim < 1.5 {
+        if !lamp.kind.live_colour()
+            && lamp.bake == Bake::White
+            && deep_colour(colour_of(lamp))
+            && lamp.trim < 1.5
+        {
             advisories.push(Advisory {
                 code: "deep_colour_low_trim",
                 message: format!(
@@ -610,21 +614,26 @@ struct Word {
     end: usize,
 }
 
-/// Strips comments and string literals from one line. String contents become
-/// spaces so a `=` or a name inside a literal cannot be read as code; a line
-/// whose first word is `Rem` is a comment.
-fn clean_line(line: &str) -> String {
-    let trimmed = line.trim_start();
-    let first: String = trimmed
-        .chars()
-        .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
-        .collect();
-    if first.eq_ignore_ascii_case("rem") {
-        return String::new();
-    }
-    let mut out = String::with_capacity(line.len());
+/// Splits a single physical line into logical VBScript statements separated by
+/// `:`, stripping string literal contents (preserving length/positions with
+/// spaces) and stopping at `'` comments or statement-leading `Rem` comments.
+fn split_statements(line: &str) -> Vec<String> {
+    let mut statements = Vec::new();
+    let mut current = String::with_capacity(line.len());
     let mut chars = line.chars().peekable();
     let mut in_string = false;
+    let push_if_code = |out: &mut Vec<String>, seg: &mut String| {
+        let trimmed = seg.trim_start();
+        let first: String = trimmed
+            .chars()
+            .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+            .collect();
+        if !trimmed.is_empty() && !first.eq_ignore_ascii_case("rem") {
+            out.push(std::mem::take(seg));
+        } else {
+            seg.clear();
+        }
+    };
     while let Some(ch) = chars.next() {
         if in_string {
             if ch == '"' {
@@ -634,17 +643,20 @@ fn clean_line(line: &str) -> String {
                     in_string = false;
                 }
             }
-            out.push(' ');
+            current.push(' ');
         } else if ch == '"' {
             in_string = true;
-            out.push(' ');
+            current.push(' ');
         } else if ch == '\'' {
             break;
+        } else if ch == ':' {
+            push_if_code(&mut statements, &mut current);
         } else {
-            out.push(ch);
+            current.push(ch);
         }
     }
-    out
+    push_if_code(&mut statements, &mut current);
+    statements
 }
 
 /// The words (letters, digits and `_`) of a cleaned line, lower-cased.
@@ -678,9 +690,9 @@ const OPTION_GLOBALS: [&str; 7] = [
 ];
 
 /// Lexical evidence, not a VBScript parser: comments and string literals are
-/// stripped, procedure headers are tracked so the runtime script's own
-/// definitions and its `GcApply` inside `GcInit` are not counted as host calls,
-/// and one-line procedures (`Sub X() : ... : End Sub`) are not analysed.
+/// stripped, colon-separated statements (including one-line procedures) are
+/// split, and procedure headers are tracked so the runtime script's own
+/// definitions and its `GcApply` inside `GcInit` are not counted as host calls.
 fn lint_host(host: &HostSource) -> (HostReport, Vec<Issue>) {
     let mut definitions: BTreeSet<String> = BTreeSet::new();
     let mut changed_lamps_reads = 0usize;
@@ -692,69 +704,75 @@ fn lint_host(host: &HostSource) -> (HostReport, Vec<Issue>) {
     let mut current_proc: Option<String> = None;
     let mut code_lines = 0usize;
     for raw in host.source.lines() {
-        let line = clean_line(raw);
-        let tokens = words(&line);
-        if tokens.is_empty() {
+        let statements = split_statements(raw);
+        if statements.is_empty() {
             continue;
         }
         code_lines += 1;
-        if tokens.first().is_some_and(|word| word.text == "end")
-            && tokens
-                .get(1)
-                .is_some_and(|word| word.text == "sub" || word.text == "function")
-        {
-            current_proc = None;
-            continue;
-        }
-        let header = usize::from(
-            tokens
-                .first()
-                .is_some_and(|word| word.text == "public" || word.text == "private"),
-        );
-        if tokens
-            .get(header)
-            .is_some_and(|word| word.text == "sub" || word.text == "function")
-        {
-            if let Some(name) = tokens.get(header + 1) {
-                definitions.insert(name.text.clone());
-                current_proc = Some(name.text.clone());
+        for line in statements {
+            let tokens = words(&line);
+            if tokens.is_empty() {
+                continue;
             }
-            continue;
-        }
-        for word in &tokens {
-            match word.text.as_str() {
-                "changedlamps" => changed_lamps_reads += 1,
-                "gcinit" => gc_init += 1,
-                "gcframe" => gc_frame += 1,
-                "gcinput" => gc_input += 1,
-                "gcapply" => {
-                    if !matches!(current_proc.as_deref(), Some("gcinit" | "gcapply")) {
-                        gc_apply += 1;
-                    }
+            if tokens.first().is_some_and(|word| word.text == "end")
+                && tokens
+                    .get(1)
+                    .is_some_and(|word| word.text == "sub" || word.text == "function")
+            {
+                current_proc = None;
+                continue;
+            }
+            let mut header = 0usize;
+            while tokens.get(header).is_some_and(|word| {
+                matches!(word.text.as_str(), "public" | "private" | "default" | "static")
+            }) {
+                header += 1;
+            }
+            if tokens
+                .get(header)
+                .is_some_and(|word| word.text == "sub" || word.text == "function")
+            {
+                if let Some(name) = tokens.get(header + 1) {
+                    definitions.insert(name.text.clone());
+                    current_proc = Some(name.text.clone());
                 }
-                other => {
-                    // Option globals are set from host handlers such as
-                    // Table1_OptionEvent; the runtime's own procedures and its
-                    // module-level init are not host option assignments.
-                    let runtime_proc = matches!(
-                        current_proc.as_deref(),
-                        Some(
-                            "gcinit"
-                                | "gcapply"
-                                | "gcframe"
-                                | "gceval"
-                                | "gcshow"
-                                | "gcshowparts"
-                                | "gcgates"
-                                | "gcinput"
-                        )
-                    );
-                    if OPTION_GLOBALS.contains(&other)
-                        && current_proc.is_some()
-                        && !runtime_proc
-                        && line[word.end..].trim_start().starts_with('=')
-                    {
-                        options_assigned = true;
+                continue;
+            }
+            for word in &tokens {
+                match word.text.as_str() {
+                    "changedlamps" => changed_lamps_reads += 1,
+                    "gcinit" => gc_init += 1,
+                    "gcframe" => gc_frame += 1,
+                    "gcinput" => gc_input += 1,
+                    "gcapply" => {
+                        if !matches!(current_proc.as_deref(), Some("gcinit" | "gcapply")) {
+                            gc_apply += 1;
+                        }
+                    }
+                    other => {
+                        // Option globals are set from host handlers such as
+                        // Table1_OptionEvent; the runtime's own procedures and its
+                        // module-level init are not host option assignments.
+                        let runtime_proc = matches!(
+                            current_proc.as_deref(),
+                            Some(
+                                "gcinit"
+                                    | "gcapply"
+                                    | "gcframe"
+                                    | "gceval"
+                                    | "gcshow"
+                                    | "gcshowparts"
+                                    | "gcgates"
+                                    | "gcinput"
+                            )
+                        );
+                        if OPTION_GLOBALS.contains(&other)
+                            && current_proc.is_some()
+                            && !runtime_proc
+                            && line[word.end..].trim_start().starts_with('=')
+                        {
+                            options_assigned = true;
+                        }
                     }
                 }
             }
@@ -1817,6 +1835,35 @@ Sub UpdateLamps()\n    Dim chg, i, n\n    chg = Controller.ChangedLamps\n\
 Sub GcFollow()\nEnd Sub\nSub GcBindAll()\nEnd Sub\n";
 
     #[test]
+    fn one_line_sub_and_midline_rem_are_handled() {
+        let host = HostSource {
+            path: "host.vbs".into(),
+            sha256: sha(b""),
+            bytes: 0,
+            source: "Sub GcLevel() : End Sub\n\
+Sub GcBindAll() : End Sub\n\
+Sub GcFollow() : End Sub\n\
+Sub Table1_Init() : GcInit : End Sub\n\
+Sub Table1_OptionEvent()\n\
+    gcGain = 1.0 : Rem GcApply\n\
+End Sub\n\
+Sub Frame()\n\
+    GcFrame\n\
+    GcInput\n\
+End Sub\n"
+                .into(),
+        };
+        let (report, issues) = lint_host(&host);
+        assert!(report.definitions.gc_level);
+        assert!(report.definitions.gc_bind_all);
+        assert!(report.definitions.gc_follow);
+        assert_eq!(report.calls.gc_init, 1);
+        assert_eq!(report.calls.gc_apply, 0);
+        assert!(report.options_assigned);
+        assert!(issues.iter().any(|i| i.code == "options_without_apply"));
+    }
+
+    #[test]
     fn a_clean_host_script_passes_the_lexical_checks() -> Result<()> {
         let report = evaluate_with_host(simple(), HOST_BASE)?;
         assert_eq!(report.status, "pass", "{:?}", report.issues);
@@ -1827,6 +1874,18 @@ Sub GcFollow()\nEnd Sub\nSub GcBindAll()\nEnd Sub\n";
         assert_eq!(seen.calls.gc_input, 1);
         assert_eq!(seen.calls.gc_apply, 0);
         assert!(!seen.options_assigned);
+        Ok(())
+    }
+
+    #[test]
+    fn deep_colour_advisory_skips_tinted_bakes() -> Result<()> {
+        let mut plan = simple();
+        plan["lamps"][0]["color"] = json!([255, 0, 0]);
+        plan["lamps"][0]["trim"] = json!(0.8);
+        plan["lamps"][0]["bake"] = json!("tinted");
+        let report = evaluate(&parsed(plan)?, "test", None)?;
+        assert!(report.issues.iter().any(|i| i.code == "double_tint"));
+        assert!(!report.advisories.iter().any(|a| a.code == "deep_colour_low_trim"));
         Ok(())
     }
 

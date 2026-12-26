@@ -149,6 +149,9 @@ impl Homography {
     pub fn apply(&self, point: [f64; 2]) -> [f64; 2] {
         let [a, b, c, d, e, f, g, h, _] = self.0;
         let w = g * point[0] + h * point[1] + 1.0;
+        if !w.is_finite() || w.abs() < 1e-12 {
+            return [f64::NAN, f64::NAN];
+        }
         [
             (a * point[0] + b * point[1] + c) / w,
             (d * point[0] + e * point[1] + f) / w,
@@ -427,7 +430,9 @@ fn register(
     let errors: Vec<f64> = residuals.iter().map(|item| item.error_vpu).collect();
     let residual_p95_vpu = percentile(&errors, 0.95);
     let residual_max_vpu = errors.iter().copied().fold(0.0_f64, f64::max);
-    let within_tolerance = residual_p95_vpu <= TOLERANCE_VPU;
+    let within_tolerance = residual_p95_vpu.is_finite()
+        && residual_max_vpu.is_finite()
+        && residual_p95_vpu <= TOLERANCE_VPU;
     for item in &residuals {
         if item.role == "held_out" && item.error_vpu > TOLERANCE_VPU {
             push_issue(
@@ -531,6 +536,19 @@ fn scale_report(
     let origin = homography.apply(centre);
     let step_x = homography.apply([centre[0] + 1.0, centre[1]]);
     let step_y = homography.apply([centre[0], centre[1] + 1.0]);
+    if origin.iter().chain(&step_x).chain(&step_y).any(|v| !v.is_finite()) {
+        push_issue(
+            issues,
+            requests,
+            "degenerate_correspondences",
+            "the fitted homography projects the playfield centroid near a projective horizon".into(),
+            None,
+            "reselect_correspondences",
+            "playfield".into(),
+            "Choose four widely separated non-collinear landmarks in the same plane.",
+        );
+        return None;
+    }
     let scale_x = residual([step_x[0] - origin[0], step_x[1] - origin[1]]);
     let scale_y = residual([step_y[0] - origin[0], step_y[1] - origin[1]]);
     let implied_vpu_per_pixel = (scale_x + scale_y) / 2.0;

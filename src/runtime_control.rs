@@ -185,7 +185,11 @@ fn validate(request: &Request) -> Result<()> {
     if request.known_failures.len() > MAX_FAILURES {
         bail!("known_failures exceeds the {MAX_FAILURES}-record limit");
     }
+    let mut seen_items = std::collections::BTreeSet::new();
     for observation in &request.checklist {
+        if !seen_items.insert(observation.item.as_str()) {
+            bail!("duplicate checklist observation for item '{}'", observation.item);
+        }
         if !matches!(
             observation.state.as_str(),
             "pass" | "fail" | "pending" | "skipped"
@@ -272,6 +276,12 @@ pub fn evaluate(request: &Request) -> Result<Report> {
             accepted,
             reason,
         });
+    }
+    if checklist
+        .iter()
+        .any(|result| result.accepted && result.state == "fail")
+    {
+        issues.push("checklist_failure_observed");
     }
     let pending_items: Vec<String> = REQUIRED_ITEMS
         .iter()
@@ -425,6 +435,68 @@ mod tests {
             observed: "not a stage".into(),
         });
         assert!(validate(&request).is_err());
+    }
+
+    #[test]
+    fn duplicate_and_failed_checklist_entries_cannot_verify() {
+        let base = json!({
+            "schema_version": 1,
+            "candidate": {"path": "missing.vpx", "expected_sha256": digest('a')},
+            "player": {"build": 7328, "platform": "windows"},
+        });
+        let mut dup: Request = serde_json::from_value(base.clone()).unwrap();
+        dup.checklist.push(Observation {
+            item: "RC-19".into(),
+            state: "fail".into(),
+            observer: MANUAL_OBSERVER.into(),
+            note: None,
+        });
+        dup.checklist.push(Observation {
+            item: "RC-19".into(),
+            state: "pass".into(),
+            observer: MANUAL_OBSERVER.into(),
+            note: None,
+        });
+        assert!(validate(&dup).is_err());
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Control.vpx");
+        vpx::new_minimal_vpx(&path).unwrap();
+        let sha_hex = sha(&std::fs::read(&path).unwrap());
+        let mut checklist: Vec<Observation> = REQUIRED_ITEMS
+            .iter()
+            .map(|item| Observation {
+                item: (*item).into(),
+                state: "pass".into(),
+                observer: MANUAL_OBSERVER.into(),
+                note: None,
+            })
+            .collect();
+        checklist.push(Observation {
+            item: "RC-99".into(),
+            state: "fail".into(),
+            observer: MANUAL_OBSERVER.into(),
+            note: None,
+        });
+        let req = Request {
+            schema_version: 1,
+            candidate: Candidate {
+                path: path.to_str().unwrap().into(),
+                expected_sha256: sha_hex,
+            },
+            checksums: None,
+            player: Player {
+                build: 7328,
+                platform: "windows".into(),
+                executable_sha256: None,
+            },
+            checklist,
+            known_failures: Vec::new(),
+        };
+        let report = evaluate(&req).unwrap();
+        assert_eq!(report.verdict, "rejected");
+        assert!(!report.runtime_tested);
+        assert!(report.issues.contains(&"checklist_failure_observed"));
     }
 
     #[test]

@@ -280,7 +280,7 @@ pub(crate) fn apply(
     }
     {
         let mut c = cfb::open_rw(stage.path())?;
-        c.open_stream("/GameStg/GameData")?.write_all(&expected)?;
+        c.create_stream("/GameStg/GameData")?.write_all(&expected)?;
         c.remove_stream(&slot)?;
         c.flush()?;
     }

@@ -321,8 +321,7 @@ pub(crate) fn apply(
     }
     {
         let mut compound = cfb::open_rw(stage.path())?;
-        // open_stream starts at offset zero. Payload length never changes.
-        compound.open_stream(&path)?.write_all(&expected)?;
+        compound.create_stream(&path)?.write_all(&expected)?;
         compound.flush()?;
     }
     // Use upstream's public MAC computation without rewriting GameData.

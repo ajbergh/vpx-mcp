@@ -518,7 +518,14 @@ impl Engine for StdioEngine {
 impl Drop for StdioEngine {
     fn drop(&mut self) {
         let _ = self.child.kill();
-        let _ = self.child.wait();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(_)) | Err(_) => break,
+                Ok(None) if Instant::now() >= deadline => break,
+                Ok(None) => thread::sleep(Duration::from_millis(20)),
+            }
+        }
     }
 }
 
@@ -702,6 +709,7 @@ fn inspect_output(
                 recipe.max_bytes
             ),
         });
+        return None;
     }
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
@@ -779,9 +787,25 @@ pub fn run_recipe(
     }
     // The master: hashed before anything runs and again afterwards. It is only
     // ever read; the engine's write root is this job's fresh directory.
-    let input_path = read_root.join(recipe.input.replace('/', std::path::MAIN_SEPARATOR_STR));
+    let input_path = match crate::asset_plan::resolve_file(read_root, &recipe.input) {
+        Ok(path) => path,
+        Err(_) => read_root.join(recipe.input.replace('/', std::path::MAIN_SEPARATOR_STR)),
+    };
+    let input_confined = dunce::canonicalize(read_root)
+        .ok()
+        .zip(dunce::canonicalize(&input_path).ok())
+        .is_some_and(|(root, file)| file.starts_with(&root) && file.is_file());
     let mut input: Option<FileReport> = None;
-    match fs::metadata(&input_path) {
+    if !input_confined {
+        issues.push(Issue {
+            code: "missing_input",
+            message: format!(
+                "the master '{}' is not a regular file inside the read root",
+                recipe.input
+            ),
+        });
+    } else {
+        match fs::metadata(&input_path) {
         Ok(metadata) if metadata.is_file() && metadata.len() <= MAX_INPUT_BYTES => {
             match fs::read(&input_path) {
                 Ok(bytes) => {
@@ -811,13 +835,14 @@ pub fn run_recipe(
                 metadata.len()
             ),
         }),
-        _ => issues.push(Issue {
-            code: "missing_input",
-            message: format!(
-                "the master '{}' is not a file below the read root",
-                recipe.input
-            ),
-        }),
+            _ => issues.push(Issue {
+                code: "missing_input",
+                message: format!(
+                    "the master '{}' is not a file below the read root",
+                    recipe.input
+                ),
+            }),
+        }
     }
     let version = engine.version();
     let mut document = None;

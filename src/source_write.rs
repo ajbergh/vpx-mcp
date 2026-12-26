@@ -113,7 +113,7 @@ impl SourceLock {
             .create_new(true)
             .write(true)
             .open(&path)
-            .context("Source write lock exists or could not be created; inspect before retrying")?;
+            .context("Source write lock exists or could not be created; inspect the lock file PID (a killed or crashed worker can leave a stale lock) before retrying")?;
         let mut lock = Self {
             path,
             file: Some(file),
