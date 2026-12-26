@@ -299,11 +299,11 @@ fn apply_single_copy(
     {
         let mut c = cfb::open_rw(stage.path())?;
         if expected_data != original_data {
-            c.open_stream("/GameStg/GameData")?
+            c.create_stream("/GameStg/GameData")?
                 .write_all(&expected_data)?;
         }
         for (index, raw) in &changed_items {
-            c.open_stream(crate::item_create::item_path(*index))?
+            c.create_stream(crate::item_create::item_path(*index))?
                 .write_all(raw)?;
         }
         for (slot, raw) in &new_streams {

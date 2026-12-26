@@ -191,7 +191,7 @@ fn point_in_polygon(point: [f64; 2], polygon: &[[f64; 2]]) -> bool {
     inside
 }
 
-/// True when two closed polygons intersect or one contains the other.
+/// True when two closed polygons intersect or one contains any vertex of the other.
 fn polygons_overlap(first: &[[f64; 2]], second: &[[f64; 2]]) -> bool {
     for i in 0..first.len() {
         let a1 = first[i];
@@ -204,7 +204,8 @@ fn polygons_overlap(first: &[[f64; 2]], second: &[[f64; 2]]) -> bool {
             }
         }
     }
-    point_in_polygon(first[0], second) || point_in_polygon(second[0], first)
+    first.iter().any(|p| point_in_polygon(*p, second))
+        || second.iter().any(|p| point_in_polygon(*p, first))
 }
 
 fn gap(a: &Obstacle, b: &Obstacle) -> f64 {

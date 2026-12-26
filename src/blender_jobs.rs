@@ -898,6 +898,26 @@ fn inspect_output(
     mesh_path: &Path,
     issues: &mut Vec<Issue>,
 ) -> Option<OutputReport> {
+    let metadata = match fs::metadata(mesh_path) {
+        Ok(metadata) if metadata.is_file() => metadata,
+        _ => {
+            issues.push(Issue {
+                code: "missing_output",
+                message: format!("the job did not write {MESH_FILE}"),
+            });
+            return None;
+        }
+    };
+    if metadata.len() == 0 || metadata.len() > MAX_MESH_BYTES {
+        issues.push(Issue {
+            code: "oversized_mesh",
+            message: format!(
+                "{MESH_FILE} is {} bytes; the ceiling is {MAX_MESH_BYTES} bytes",
+                metadata.len()
+            ),
+        });
+        return None;
+    }
     let bytes = match fs::read(mesh_path) {
         Ok(bytes) => bytes,
         Err(_) => {
@@ -908,15 +928,6 @@ fn inspect_output(
             return None;
         }
     };
-    if bytes.is_empty() || bytes.len() as u64 > MAX_MESH_BYTES {
-        issues.push(Issue {
-            code: "oversized_mesh",
-            message: format!(
-                "{MESH_FILE} is {} bytes; the ceiling is {MAX_MESH_BYTES} bytes",
-                bytes.len()
-            ),
-        });
-    }
     let sha256 = change_plan::sha(&bytes);
     let mesh = match mesh_asset::load(out_root, MESH_FILE) {
         Ok(mesh) => mesh,

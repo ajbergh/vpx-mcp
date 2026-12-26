@@ -333,10 +333,10 @@ fn resolve_part<'a>(
 
 /// Reads one asset file below `root`, refusing absolute paths and traversal.
 fn rooted(root: &Path, relative: &str) -> Result<std::path::PathBuf> {
-    if relative.starts_with('/') || relative.contains("..") || relative.contains(':') {
-        bail!("asset paths must be relative and free of traversal: {relative}");
+    if relative.contains('\\') {
+        bail!("asset paths must use forward slashes and be free of traversal: {relative}");
     }
-    Ok(root.join(relative.replace('\\', "/")))
+    crate::asset_plan::resolve_file(root, relative)
 }
 
 /// Records the declared-dimension and placement-envelope checks for one mesh.

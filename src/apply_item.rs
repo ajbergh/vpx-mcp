@@ -114,7 +114,7 @@ pub(crate) fn apply(
     {
         let mut compound = cfb::open_rw(stage.path())?;
         compound
-            .open_stream("/GameStg/GameData")?
+            .create_stream("/GameStg/GameData")?
             .write_all(&expected)?;
         compound.create_new_stream(&path)?.write_all(&raw_item)?;
         compound.flush()?;

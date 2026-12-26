@@ -213,26 +213,28 @@ fn markers(script: &str) -> Markers {
 }
 
 /// Literal `GetTextFile "<name>"` dependencies declared by a script.
+/// Uses `script_analysis::scan_statements` so comments, string literals, and
+/// partial identifier matches are ignored.
 fn dependencies(script: &str, siblings: &BTreeSet<String>) -> Vec<Dependency> {
+    use crate::script_analysis::Token;
     let mut found = BTreeSet::new();
-    let lower = script.to_ascii_lowercase();
-    let mut rest = lower.as_str();
-    while let Some(index) = rest.find("gettextfile") {
-        rest = &rest[index + "gettextfile".len()..];
-        let trimmed = rest.trim_start();
-        let trimmed = trimmed.strip_prefix('(').map_or(trimmed, str::trim_start);
-        let Some(quote) = trimmed.chars().next().filter(|c| *c == '"' || *c == '\'') else {
-            continue;
-        };
-        let body = &trimmed[1..];
-        let Some(end) = body.find(quote) else {
-            continue;
-        };
-        let name = body[..end].trim();
-        if !name.is_empty() && name.len() <= 128 {
-            found.insert(name.to_ascii_lowercase());
+    let _ = crate::script_analysis::scan_statements(script, |_line, tokens| {
+        for (i, token) in tokens.iter().enumerate() {
+            if !matches!(token, Token::Word(w) if w.eq_ignore_ascii_case("gettextfile")) {
+                continue;
+            }
+            let mut arg = i + 1;
+            if matches!(tokens.get(arg), Some(Token::Symbol(b'('))) {
+                arg += 1;
+            }
+            if let Some(Token::Quoted(raw)) = tokens.get(arg) {
+                let name = raw.trim();
+                if !name.is_empty() && name.len() <= 128 {
+                    found.insert(name.to_ascii_lowercase());
+                }
+            }
         }
-    }
+    });
     found
         .into_iter()
         .map(|name| {
@@ -506,7 +508,7 @@ fn inspect(env_name: &'static str, path: &Path, relative_path: String) -> Varian
             );
         }
     };
-    let Ok(bytes) = fs::read(path) else {
+    let Ok(fp) = crate::change_plan::fingerprint(path) else {
         return empty_variant(
             env_name,
             relative_path,
@@ -515,7 +517,7 @@ fn inspect(env_name: &'static str, path: &Path, relative_path: String) -> Varian
             "file cannot be read",
         );
     };
-    let digest = sha256(&bytes);
+    let digest = fp.sha256;
     let parsed = vpin::vpx::open(path).and_then(|mut file| {
         let version = file.read_version()?;
         let info = file.read_tableinfo()?;
@@ -554,7 +556,11 @@ pub fn read_variant(variant: &Variant) -> Result<Vec<u8>> {
     let root = env::var_os(variant.env)
         .map(std::path::PathBuf::from)
         .ok_or_else(|| anyhow::anyhow!("{} is not configured", variant.env))?;
-    let path = root.join(&variant.relative_path);
+    if variant.relative_path.contains('\\') {
+        anyhow::bail!("variant path must use forward slashes");
+    }
+    let path = crate::asset_plan::resolve_file(&root, &variant.relative_path)
+        .map_err(|error| anyhow::anyhow!("cannot resolve the local variant: {error}"))?;
     let bytes = fs::read(&path)
         .map_err(|error| anyhow::anyhow!("cannot read the local variant: {error}"))?;
     let digest = sha256(&bytes);
