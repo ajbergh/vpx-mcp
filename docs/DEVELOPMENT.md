@@ -716,6 +716,63 @@ as `mcp-for-blender`, so the git pin matters. Verified over stdio: the server
 lists 72 tools, `blender_status` reports Blender 5.3.1, and `blender_jobs submit`
 ran a factory-reset script headless and exported OBJ and GLB.
 
+## PhotoCraft recipes (phase 11, art slice)
+
+`src/photocraft.rs` implements `--photocraft-recipe --request <recipe.json>
+--read-root <master directory> --out-root <fresh dir> [--photocraft <exe>]`. A
+recipe names one master image below the read root (relative, forward slashes, no
+traversal), 1..32 ordered PhotoCraft engine commands (`steps: [{id, params?,
+note?}]`), one derived output file below the write root (a single name ending in
+`png`, `jpg` or `jpeg` — the formats this checkout can decode and validate),
+optional `expect: {width, height}`, `attribution`, `license`, `source`,
+`max_bytes` (default 32 MiB) and `timeout_seconds` (default 300, maximum 1800).
+
+The coordinator starts `photocraft-cli mcp --headless --automation-read-root
+<read> --automation-write-root <out-root>` (the job's own fresh directory), speaks
+MCP on stdio (`initialize`, `notifications/initialized`, then `tools/call`), and
+drives it in this order: `doc_open` the master, `command_list {compact: true}`
+with the document open, `command_batch {steps, stop_on_error: true}`, `doc_export`,
+`doc_inspect`. The catalogue check has to come after `doc_open`, because
+PhotoCraft reports document-requiring commands as disabled until a document is
+open. The derived file is then decoded (format and pixel size), hashed and
+compared with `expect`; the master is hashed again afterwards so a recipe that
+touched it is reported as `input_mutated`.
+
+The receipt (stdout and `<out-root>/receipt.json`) records the engine path and the
+version from its `initialize` result, the recipe copy and its digest, the master
+digest and size, the document history/mode/depth, the step list with notes, the
+derived digest/size/format and `input_unchanged`. Issue codes:
+`missing_attribution`, `missing_license`, `missing_input`, `oversized_input`,
+`missing_photocraft`, `open_failed`, `engine_failed`, `unknown_command`,
+`command_disabled`, `step_failed`, `export_failed`, `missing_output`,
+`oversized_output`, `invalid_output_image`, `size_mismatch`, `input_mutated`.
+Exit codes: `0` derived, `2` invalid input, `3` blocked, `4` output error. A
+named `--photocraft` path that is not a file is invalid input; an unset or
+unusable `VPX_PHOTOCRAFT_EXE` / `PHOTOCRAFT_CLI` is reported as
+`missing_photocraft`.
+
+Install the CLI: the PhotoCraft releases ship `photocraft-cli` for macOS and
+inside the Windows portable bundle (`photocraft-<version>-windows-x64-portable.zip`
+contains `photocraft-cli.exe`, verified against `SHA256SUMS.txt`); from a source
+checkout, `cargo install --path apps/photocraft-cli --locked`. The default
+`--read-root`/`--out-root` roots must be existing directories and PhotoCraft
+refuses to start without both.
+
+Measured on the maintainer's workstation (PhotoCraft CLI 0.24.6, `3d66f4ef4`,
+2026-12-10, headless): a synthetic 64 × 48 master, `image.imageSize {width: 32,
+height: 24, resample: "lanczos"}` and `image.adjustments.levels {gamma: 1.05}`
+gave a 32 × 24 PNG (750 bytes) with document history
+`["Open", "Image Size", "Levels"]`, `input_unchanged: true`, and the master bytes
+unchanged. `tests/photocraft.rs` covers the CLI without PhotoCraft (missing tool,
+invalid recipes and roots, occupied output directory) and runs a real headless
+recipe only when `VPX_PHOTOCRAFT_EXE` or `PHOTOCRAFT_CLI` is set; the unit tests
+in `src/photocraft.rs` drive the same pipeline with a stub engine so public CI
+needs no PhotoCraft install.
+
+Still open for phase 11: permitted mechanical sound assets, materials, POV,
+optional lightmap export, texture budgets, lamp/flasher state comparisons and
+the listening checklist. `examples/photocraft/` holds a playfield preview recipe.
+
 ## Automated repair (phase 10)
 
 `src/repair.rs` implements `--repair-plan --design <machine.json> --out
