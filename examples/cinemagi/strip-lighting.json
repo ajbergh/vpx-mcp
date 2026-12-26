@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "plan_id": "strip.lighting",
+  "lamps": [
+    {
+      "key": 21,
+      "name": "START",
+      "kind": "insert",
+      "lamp_type": "led_insert",
+      "lamps": [21],
+      "projector": "DCG21"
+    },
+    {
+      "key": 30,
+      "name": "MODE",
+      "kind": "rgb",
+      "lamp_type": "led_insert",
+      "lamps": [30, 31, 32],
+      "projector": "DCG30"
+    },
+    {
+      "key": 101,
+      "name": "GI_WARM",
+      "kind": "gi",
+      "lamp_type": "led_gi",
+      "lamps": [101],
+      "projector": "DCG101",
+      "color": [255, 226, 190],
+      "trim": 0.8
+    },
+    {
+      "key": 170,
+      "name": "FLASH_LEFT",
+      "kind": "insert",
+      "lamp_type": "led_flasher",
+      "lamps": [170],
+      "projector": "DCF170",
+      "flasher": true
+    }
+  ],
+  "parts": [
+    { "key": 101, "object": "DCP_0_101" },
+    { "key": 170, "object": "DCM_Toy_170", "gate": "Toy" }
+  ],
+  "air_sheets": [{ "key": 101, "object": "DCW_101" }],
+  "lenses": [{ "key": 21, "object": "DIN21", "strength": 0.8 }],
+  "table_lights": [
+    { "key": 21, "object": "L21", "gi": false },
+    { "key": 101, "object": "GI001", "gi": true }
+  ],
+  "manual_lamps": [
+    { "lamp": "21", "name": "START", "type": "Insert" },
+    { "lamp": "30-32", "name": "MODE", "type": "RGB" },
+    { "lamp": "101", "name": "GI_WARM", "type": "GI" },
+    { "lamp": "170", "name": "FLASH_LEFT", "type": "Flash" },
+    { "lamp": "12", "name": "CABINET_STROBE", "type": "Cabinet" }
+  ],
+  "exceptions": [
+    {
+      "lamp": 12,
+      "code": "manual_not_bound",
+      "reason": "cabinet lamp, not baked"
+    }
+  ]
+}
