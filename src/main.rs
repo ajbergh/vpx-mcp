@@ -85,6 +85,7 @@ mod tool_profiles;
 mod transaction;
 mod typed_property;
 mod visual_compare;
+mod vpinball_docs;
 mod vpw_parts;
 mod vpw_resources;
 mod worker;

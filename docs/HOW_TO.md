@@ -532,6 +532,22 @@ with `vpx_compare_object_fields`. Follow pagination cursors. Stream hash differe
 
 For restore and interruption handling see [Reviewed writes and recovery](WRITES_AND_RECOVERY.md). If you manually test a trusted table in Visual Pinball, do so separately using a disposable copy and your own permission to execute its script; the MCP server does not launch it.
 
+## 10. Look up how Visual Pinball 10.9 behaves
+
+Ask for `vpx_read_vpinball_reference` before guessing. It needs no table path.
+
+```json
+{"query": "gate height 56"}
+```
+
+Each hit reports its chapter, line, the nearest heading and the text. To read a chapter, name it and page with `next_line`:
+
+```json
+{"chapter": "physics", "start_line": 1, "limit": 80}
+```
+
+Chapters are `overview`, `physics`, `rendering`, `scripting`, `api`, `formats` and `changelog`; the response lists them with their line counts. The text is vpx-mcp's own summary of the upstream Visual Pinball docs at a pinned commit, not the upstream documents, and it is static reference only: confirm anything table-specific with the tools above and the running player. See [the reference folder](vpinball/README.md).
+
 [Documentation index](README.md) · [Tool reference](TOOL_REFERENCE.md)
 
 ## Scan compatibility offline

@@ -1,6 +1,6 @@
 # MCP tool reference
 
-The current working tree registers **144 tools**. The live MCP `tools/list` input schemas define exact nested fields and enum values. See [How-to](HOW_TO.md) for requests and [Capabilities](CAPABILITIES.md) for limits.
+The current working tree registers **145 tools**. The live MCP `tools/list` input schemas define exact nested fields and enum values. See [How-to](HOW_TO.md) for requests and [Capabilities](CAPABILITIES.md) for limits.
 
 Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, `author`, `optimize`, `project` and `cabinet` to filter tool discovery and reject calls to hidden tools. Unset or `full` keeps the complete inventory. The `cabinet` profile exposes static dependency evidence only; `runtime` is not currently supported.
 
@@ -107,6 +107,12 @@ The round-trip report retains its coarse `status` and raw `native_comparison`. U
 | `vpx_find_script_references` | `path, query?` | Find lexical script reference candidates for an exact target_name; includes event-owner, receiver and selected literal API evidence. Not exhaustive semantic references. |
 
 A player `profile` contains `id`, `player_build`, `platform` (`windows`, `linux` or `macos`) and optional `application_root` and `preferences_root` aliases from `VPX_SCRIPT_ROOTS`. Build 2051 models Windows. Build 7328 models desktop lookup. A `previous` object contains `embedded_sha256`, `inventory_sha256` and the prior `selected` object from a resolution report. Optionally pass `table_sha256` from `table_fingerprint.sha256` and `search_policy_sha256`. The corresponding `table_changed` and `search_policy_changed` results are null when those inputs are omitted. The cabinet audit also accepts `effective_profile` and returns the selected identity when supplied. [Configuration and example](HOW_TO.md#check-build-and-deployment-evidence) · [Player coverage](COMPATIBILITY.md#implemented-script-resolution)
+
+## Embedded Visual Pinball reference
+
+| Tool | Arguments | Purpose |
+| --- | --- | --- |
+| `vpx_read_vpinball_reference` | `chapter?, query?, start_line?, limit?` | Read or search vpx-mcp's own Visual Pinball 10.9 reference embedded in the binary (chapters `overview`, `physics`, `rendering`, `scripting`, `api`, `formats`, `changelog`), derived from the upstream `vpinball/vpinball` `docs/` folder at a pinned commit. `chapter` reads a chapter from `start_line` and continues with `next_line`; `query` returns lines where every whitespace-separated word appears (ASCII case-insensitive), with the nearest heading. No table path, no network, no execution. See [vpinball/README.md](vpinball/README.md). |
 
 ## Revision comparisons
 

@@ -218,7 +218,7 @@ VPW acceptance stays pending until a licensed local package is available.
 live `tools/list` inventory, checks that every registered tool belongs to a
 discovery profile and reconciles the published counts in README, CAPABILITIES and
 TOOL_REFERENCE. CI runs it against the release binary and uploads the inventory.
-The current inventory is 144 tools: 134 read-only and ten write-capable.
+The current inventory is 145 tools: 135 read-only and ten write-capable.
 `vpx_table_summary` additionally reports `format_version_number` and
 `format_version_supported` so an unsupported format is visible instead of being
 claimed as supported.
@@ -863,6 +863,60 @@ ROM, manual, video or licence for its scripts, so nothing from it is copied
 here; [CINEMAGI.md](CINEMAGI.md) records the method and the values this slice
 encodes.
 
+
+## Visual Pinball 10.9 reference (phase 11 knowledge slice)
+
+`--cinemagi-plan` and the other tools above act on a table; the Visual Pinball
+reference covers the engine itself. `docs/vpinball/` is vpx-mcp's own knowledge
+base of how Visual Pinball X 10.9 works, derived from the upstream
+`vpinball/vpinball` `docs/` folder at commit
+`e1e5aeaee36e3db37aeb1190cb6dc9a5a55ef779` (25 December 2026):
+
+- chapters (hand-written summaries, each citing its upstream sources):
+  `overview.md` (flavours, version identity, file layout, settings, command
+  line, capture spec, frontend, Live UI, in-game UI, hotkeys, view setup),
+  `physics.md` (engine and units, the 10.8 vs 10.9 physics profile and the
+  conversion wizard, recommended values, nudging and plumb, plunger input, Open
+  Pinball Device, latency), `rendering.md` (lights and lightmaps, fading,
+  shadows, Light Radius, reflection probes, flashers and displays, tonemapping
+  and HDR, stereo, VR/AR, mobile), `scripting.md` (script model, events,
+  globals, VPM core scripts, 10.9 script-facing changes), `formats.md` (`.vpx`,
+  VPZ pack layout, sidecars, cache and companion folders), `changelog.md` (the
+  10.9.0 release digest);
+- generated files: `api.md` (the script API surface parsed from the upstream
+  `Script API Reference.md`: 21 sections, 553 properties with type and access,
+  75 method signatures) and `upstream.json` (the complete upstream `docs/`
+  listing at the pin: name, kind, size, git blob id and URL for all 40 entries:
+  21 markdown, 10 text, two PDFs, two `.vpx` calibration tables, four physics
+  preset files and the `img/` folder);
+- `scripts/vpinball_docs.py --source <docs/> [--write|--check]` regenerates and
+  checks the two generated files (downloads the pinned text documents when no
+  local source is given); `tests/test_vpinball_docs.py` covers the parser, the
+  manifest, the write/check round trip and that the checked-in files, the script
+  and `src/vpinball_docs.rs` agree on the pin.
+
+**Why the upstream text is not copied.** Upstream `docs/license.txt` keeps
+unmarked files under the old MAME-like licence (no commercial redistribution,
+complete source on modified redistributions) and marks newer sources GPLv3+.
+vpx-mcp is MIT and embeds this reference in its binary, so the chapters are our
+own summaries of the facts — numbers, names, API surface — with links to the
+upstream documents, and the generated files carry only factual data (names,
+types, parameter lists, sizes, blob ids). `docs/vpinball/README.md` records the
+sources per chapter and the refresh procedure.
+
+**`vpx_read_vpinball_reference`** (`src/vpinball_docs.rs`, read-only, `inspect`
+profile, tool count 144 → 145): `{ chapter?, query?, start_line?, limit? }`.
+`chapter` reads a chapter from `start_line` (1-based, non-blank lines, `next_line`
+to continue, `total_lines` in the response); `query` returns the lines in which
+every whitespace-separated word appears (ASCII case-insensitive), each with the
+nearest heading, `total_matches` and `truncated` when the `limit` (default 50,
+1–200) cut hits. The response lists all chapters with their line counts, names
+the pinned upstream commit and its docs URL, and states that the text is our own
+summary, not the upstream documents. The chapters are embedded with
+`include_str!`: no table path, no file access at run time, no network. Six unit
+tests in the module cover the embedded chapters and the API index, paging,
+search (AND terms, headings, truncation), invalid requests and the source
+fields.
 
 ## Automated repair (phase 10)
 
