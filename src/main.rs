@@ -21,6 +21,7 @@ mod catalog;
 mod catalog_remove;
 mod change_plan;
 mod changeset;
+mod cinemagi;
 mod collection_edit;
 mod compatibility;
 mod compatibility_finding_diff;
@@ -323,6 +324,13 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--photocraft-recipe" {
             let exit_code = photocraft::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--cinemagi-plan" {
+            let exit_code = cinemagi::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }

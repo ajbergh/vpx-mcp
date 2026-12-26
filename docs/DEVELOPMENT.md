@@ -771,7 +771,98 @@ needs no PhotoCraft install.
 
 Still open for phase 11: permitted mechanical sound assets, materials, POV,
 optional lightmap export, texture budgets, lamp/flasher state comparisons and
-the listening checklist. `examples/photocraft/` holds a playfield preview recipe.
+the listening checklist. `examples/photocraft/` holds a playfield preview recipe
+and `examples/cinemagi/` a lighting plan for the lightmap slice below.
+
+## CinemaGI lighting plans (phase 11, lightmap slice)
+
+`src/cinemagi.rs` implements `--cinemagi-plan --request <plan.json>
+[--host-script <table.vbs>] [--out <bind-all.vbs>]`. A plan is one table of facts
+for a baked-light table lit by the table-independent `CinemaGI.vbs` runtime (see
+[CINEMAGI.md](CINEMAGI.md) for the method): lamp binds (`key`, `name`, `kind` =
+`insert`/`rgb`/`gi`/`rgb_fixed`, `lamp_type` =
+`led_insert`/`led_flasher`/`led_gi`/`bulb`, `lamps`, optional `projector`,
+linear `color`, `trim`, `bake` = `white`/`tinted`, `flasher`, optional
+`fade_up_ms`/`fade_down_ms`), part layers (`key`, `object`, `strength`, optional
+`gate` for a mover shell), air sheets, lenses, table lights (`key`, `object`,
+`gi`), the manual's lamp table (`lamp` = `"21"` or `"63-65"`, `name`, `type`)
+and `exceptions` (`lamp`, `code`, `reason`).
+
+The coordinator validates the plan (VBScript identifiers for every object the
+block references, gains in 0.001..=100, fades in 1..=60000 ms), emits the
+deterministic `Sub GcBindAll()` block — binds in key order with their
+`GcIsFlasher` marks, then part/shell layers, air sheets, lenses and table lights
+ordered by key and object, `\n` line endings, sha256 in the report — and checks
+it against the limits and the silent failure modes of `CinemaGI.vbs`. Fades
+default from the lamp type as in the guide: LED insert 20/55 ms, LED flasher
+8/40, LED GI 35/90, old-style bulb 45/140.
+
+| Code | Rule |
+|---|---|
+| `too_many_binds` | more than 256 binds; `GC_MAXLAMP = 255` and the rest are refused |
+| `duplicate_key` | a second `GcBind` on a key is refused, so every layer of that key drives the first lamp |
+| `rgb_needs_three_lamps` | `GcBind` turns an RGB bind with fewer than three lamps into kind 0 silently |
+| `extra_lamps_ignored` | kinds 0 and 2 read one lamp; `GcBind` drops the others |
+| `duplicate_lamp_number` | one lamp number listed twice in the same bind |
+| `rgb_colour_is_live` | kind 1 computes its colour from the three levels, so a fixed bind colour is lost |
+| `double_tint` | the bake is tinted and the script tints it as well: tint once |
+| `too_many_part_layers` | more than 64 part or shell layers on one key (`GC_MAXPART = 63`) |
+| `too_many_air_sheets`, `too_many_lenses` | more than 4 of either on one key |
+| `too_many_table_lights` | more than 1001 (`gcTL(1000)`) |
+| `unbound_layer_key` | a part, air or lens layer names a key no bind drives; `GcSlot` logs it and the layer stays dark |
+| `unbound_table_light_key` | a table light names a key no bind drives, so no lens can ever replace it |
+| `shared_layer_object` | one object registered under two lamps: each frame the last writer wins |
+| `duplicate_table_light` | the same table light registered twice |
+| `manual_not_bound`, `bound_not_in_manual`, `bound_twice` | the static half of the guide's lamp audit; a lamp number counts once per bind |
+| `changed_lamps_read_twice` | `Controller.ChangedLamps` appears more than once in the host script |
+| `missing_gc_init`, `gc_init_repeated` | the host calls `GcInit` zero or more than one times |
+| `missing_gc_frame`, `missing_gc_input` | the host never calls `GcFrame` or `GcInput` |
+| `missing_gc_level`, `missing_gc_bind_all`, `missing_gc_follow` | the host defines none of the three procedures `CinemaGI.vbs` calls but does not supply |
+| `options_without_apply` | the host sets a `gc` option global in a procedure and never calls `GcApply` |
+
+Every audit line needs an answer: an `exceptions` entry with the lamp, the audit
+code and a reason (3..200 characters) clears it. Exceptions that match nothing
+are listed in `unused_exceptions`, so a stale answer cannot hide a later
+mistake. `advisories` carries non-blocking notes: `deep_colour_low_trim` when a
+deep gel (brightest channel at least 128, both others at or below a quarter of
+it) is used at a trim below 1.5 — the guide's fitted red and blue GI trims were
+3.4 to 4.0 against 0.8 for a white string.
+
+The host-script check is lexical evidence, not a VBScript parser: comments (`'`
+and `Rem`) and string literals are stripped, procedure headers (`Sub`,
+`Function`, `Public`/`Private`) are tracked so the pasted runtime's own
+definitions, its `GcApply` call inside `GcInit` and its module-level
+`gcOpt = True` are not counted as host calls or option assignments, and one-line
+procedures (`Sub X() : ... : End Sub`) are not analysed. `--host-script` is read
+as bytes up to 8 MiB and hashed into `host_script.sha256`.
+
+The report (stdout) records `status` (`pass` or `blocked`), `plan_sha256`,
+`counts`, `issues`, `advisories`, `applied_exceptions`, `unused_exceptions`,
+`bind_all` (`sha256`, `lines`, `script`) and the optional `host_script` summary.
+`--out` writes the generated block to a new file only when the plan passes and
+never replaces an existing file. Exit codes: `0` pass, `2` invalid input
+(including unknown arguments, an unreadable request or host script, an object
+name that is not a VBScript identifier, a backwards manual range and an unknown
+exception code), `3` blocked, `4` output error.
+
+Measured on the maintainer's workstation (26 December 2026; no GPU, Blender or
+player involved): `examples/cinemagi/strip-lighting.json` with
+`examples/cinemagi/host-hooks.vbs` passes with four binds, one flasher mark, two
+part layers (one mover shell), one air sheet, one lens, two table lights, seven
+manual lamp numbers and one applied exception; the block is 15 lines with sha256
+`69257e61b9129decae4d9c99180da210b046805714b5e03f156480eadc0e327e`; reversing
+every array in the plan leaves that digest unchanged, and two runs print
+byte-identical reports. `tests/cinemagi.rs` drives the CLI (pass, blocked,
+overwrite refusal, host rule violation, invalid inputs, determinism); the 18
+unit tests in `src/cinemagi.rs` cover every issue code and the generator, with
+`examples/cinemagi/` as the only fixtures.
+
+**Not claimed:** no render, no Cycles or LuxCore job, no layer image and no lit
+player session. The guide folder (`VLM-CinemaGI-Guide-r2z2.zip`) ships no table,
+ROM, manual, video or licence for its scripts, so nothing from it is copied
+here; [CINEMAGI.md](CINEMAGI.md) records the method and the values this slice
+encodes.
+
 
 ## Automated repair (phase 10)
 

@@ -130,6 +130,14 @@ does not claim runtime or gameplay certification anywhere.
   fresh write root, checks every command against the engine's catalogue with the
   document open, and reports a receipt (engine version, recipe and master
   digests, document history, derived digest and size, `input_unchanged`).
+- **11 (CinemaGI lightmap slice)** `--cinemagi-plan` turns a typed lighting plan
+  into the deterministic `Sub GcBindAll()` block that the table-independent
+  `CinemaGI.vbs` runtime pastes, checks the plan against the runtime's limits and
+  silent failure modes, audits the binds against the manual's lamp table with
+  answerable exceptions, and lints the host script for the rules that only fail
+  in VPX (`ChangedLamps` read once, `GcInit` once, `GcFrame`, `GcInput`,
+  `GcApply`, the three host definitions). The method and its values are recorded
+  in [CINEMAGI.md](CINEMAGI.md).
 
 ## Test evidence observed locally (Windows)
 
@@ -372,6 +380,54 @@ reference photographs through PhotoCraft's own MCP server.
   lightmaps, texture budgets, lamp/flasher comparisons and the listening
   checklist are still open.
 
+## CinemaGI lighting plans (26 December 2026)
+
+Phase 11's lightmap slice. The maintainer's Downloads folder held
+`VLM-CinemaGI-Guide-r2z2.zip` (revision `r2z2`): a guide plus a bake kit for
+lighting a VPX table with pre-rendered light that follows the real lamps — VLM
+(`vpx_lightmapper`, Vincent Bousquet's Blender add-on) to import the table, one
+Cycles render per lamp, LuxCore for light focused by moulded plastic, and
+`CinemaGI.vbs`, a table-independent VBScript that plays the baked layers from the
+live lamp levels. The folder holds no table, ROM, manual or video, and states no
+licence for the guide text or its scripts (only the GPL notice of the VLM add-on
+and its dependencies), so nothing from it is copied into the repository. The
+method, its start values and its pitfalls are recorded in
+[CINEMAGI.md](CINEMAGI.md).
+
+- **`--cinemagi-plan --request <plan.json> [--host-script <table.vbs>] [--out
+  <bind-all.vbs>]`** (`src/cinemagi.rs`): a plan is one table of facts — lamp
+  binds (`key`, `name`, `kind`, `lamp_type`, `lamps`, `projector`, linear
+  `color`, `trim`, `bake`, `flasher`, optional fades), part and mover-shell
+  layers, air sheets, lenses, table lights, the manual's lamp table and
+  `exceptions` that answer audit lines with a reason. The coordinator emits the
+  deterministic `Sub GcBindAll()` block (binds in key order with their
+  `GcIsFlasher` marks, then layers ordered by key and object; `\n` endings;
+  sha256 in the report; fades defaulted from the lamp type: LED insert 20/55,
+  LED flasher 8/40, LED GI 35/90, bulb 45/140) and checks the plan against the
+  runtime script's own limits and silent failure modes: 256 binds, 64 part or
+  shell layers per lamp, 4 air sheets and 4 lenses per lamp, 1001 table lights,
+  one bind per key, three lamps for an RGB kind, one lamp for kinds 0 and 2, no
+  double tint, the audit against the manual and unbound or shared layer keys.
+- **Host-script lint** (`--host-script`, lexical evidence, not a VBScript
+  parser): `Controller.ChangedLamps` read more than once, `GcInit` called zero
+  or several times, `GcFrame` or `GcInput` never called, the three host
+  procedures `CinemaGI.vbs` calls but does not supply (`GcLevel`, `GcBindAll`,
+  `GcFollow`) missing, and option globals set in a procedure without `GcApply`.
+  Comments, string literals, the pasted runtime's own definitions, its
+  `GcApply` inside `GcInit` and its module-level `gcOpt = True` are ignored.
+- **Measured** (no GPU, Blender or player involved):
+  `examples/cinemagi/strip-lighting.json` with `examples/cinemagi/host-hooks.vbs`
+  passes — four binds, one flasher mark, two part layers (one mover shell), one
+  air sheet, one lens, two table lights, seven manual lamp numbers, one applied
+  exception — and emits a 15-line block with sha256 `69257e61…`; reversing every
+  array in the plan leaves the digest unchanged and two runs print byte-identical
+  reports. Exit codes `0` pass, `2` invalid input, `3` blocked, `4` output
+  error; `--out` only writes on pass and never replaces a file.
+- **Not claimed**: no render, no Cycles or LuxCore job, no layer image, no lit
+  player session. The bake, the insert outlines, the light levels and the video
+  comparisons need the table's own media, an RTX card and a human eye; the
+  guide's own example bake is not runnable as shipped.
+
 ## Precise blockers
 
 Verified on the workstation on 26 December 2026:
@@ -437,11 +493,15 @@ Verified on the workstation on 26 December 2026:
   three-repair budget, improvement check, rollback, protected fields,
   non-overwriting output). Outstanding: repair driven by runtime receipts or
   controller findings, which cannot exist before a real session.
-- **11 · Art and optimization**: only the PhotoCraft recipe slice is implemented
-  (`--photocraft-recipe`, see "PhotoCraft recipes" above). Outstanding: permitted
-  mechanical sound assets, materials, POV, optional lightmap export, texture
-  budgets, lamp/flasher state comparisons, performance measurements and the
-  listening checklist; these need authorised media and tools.
+- **11 · Art and optimization**: two slices are implemented: the PhotoCraft
+  recipe (`--photocraft-recipe`, see "PhotoCraft recipes" above) and the CinemaGI
+  lighting plan (`--cinemagi-plan`, see "CinemaGI lighting plans" above), which
+  generates and audits the host-side binds and hooks for baked light.
+  Outstanding: the bake itself (the Cycles and LuxCore renders, the layers and
+  the insert moulds need the table's own media, Blender and an RTX card),
+  permitted mechanical sound assets, materials, POV, texture budgets,
+  lamp/flasher state comparisons, performance measurements and the listening
+  checklist; these need authorised media and tools.
 - **12 · Blind pilot and release**: not implemented. Needs a held-out input pack,
   an independent approval and a rollback rehearsal.
 
