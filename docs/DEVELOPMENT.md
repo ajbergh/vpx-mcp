@@ -661,6 +661,9 @@ coordinates (x right, y down the playfield, z up):
   `thickness` 0.1..200 VPU, optional `uv_scale` (default 1/64).
 - `wire_sweep`: `centerline` of 2..512 3D points with segments of at least
   0.5 VPU, `radius` 0.1..50 VPU, optional `sides` 3..32 (default 8).
+- `neutral_proxy`: a plain box for an optional visual that is not available —
+  `size` of 0.5..2000 VPU per axis and an optional `origin` (default
+  `[0,0,0]`), so a build can keep its placement and envelope without the asset.
 
 The coordinator writes one deterministic `job.py` into the fresh run directory,
 runs `<blender> --background --factory-startup --python job.py -- mesh.obj` with
@@ -675,12 +678,19 @@ catalog pin and `collision_unchanged: true` — a job never opens a table.
 Issue codes: `missing_attribution`, `missing_license`, `missing_blender`,
 `blender_timeout`, `script_failed`, `missing_output`, `oversized_mesh`,
 `invalid_mesh`, `bounds_mismatch`, `origin_mismatch`, `inverted_winding`,
-`open_mesh`. Exit codes: `0` generated, `2` invalid input, `3` blocked, `4`
-output error. `tests/blender_jobs.rs` covers the CLI without Blender (missing
-tool, invalid requests, an occupied output directory) and runs a real headless
-job only when `VPX_BLENDER_EXE` or `BLENDER_EXECUTABLE` is set; the unit tests in
-`src/blender_jobs.rs` drive the same pipeline with a stub Blender so public CI
-needs no Blender.
+`open_mesh`, `degenerate_uv`. Exit codes: `0` generated, `2` invalid input, `3`
+blocked, `4` output error. `tests/blender_jobs.rs` covers the CLI without Blender
+(missing tool, invalid requests, an occupied output directory) and runs real
+headless jobs only when `VPX_BLENDER_EXE` or `BLENDER_EXECUTABLE` is set; the
+unit tests in `src/blender_jobs.rs` drive the same pipeline with a stub Blender so
+public CI needs no Blender.
+
+Texture coordinates are box-projected in the generated script, and the receipt
+reports `uv.seam_edges` (mesh edges whose two faces disagree about the texture
+coordinates at a shared position) and `uv.degenerate_triangles` (triangles that
+collapse to zero area in texture space; any of them blocks the job). Measured:
+the extruded trapezoid and the proxy box report 12 seam edges and no degenerate
+triangle, a 3-point wire reports 24 seam edges.
 
 Coordinates and determinism: the exporter negates z and reverses the triangle
 winding because the mesh loader applies the VPin OBJ policy (`reflect z`, flip V,
