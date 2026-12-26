@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "job_id": "proxy.flasher_cap_left",
+  "attribution": "vpx-mcp design compiler",
+  "license": "MIT",
+  "geometry": {
+    "kind": "neutral_proxy",
+    "size": [40.0, 30.0, 20.0],
+    "origin": [120.0, 400.0, 10.0]
+  },
+  "max_triangles": 32,
+  "expect": {
+    "size": [40.0, 30.0, 20.0],
+    "origin": [120.0, 400.0, 10.0]
+  }
+}

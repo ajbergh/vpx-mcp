@@ -38,7 +38,7 @@ const VERSION_MARKER: &str = "VPX_BLENDER_VERSION";
 const DONE_MARKER: &str = "VPX_JOB_DONE";
 
 /// A typed background job request.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub schema_version: u32,
@@ -91,6 +91,12 @@ pub enum Geometry {
         #[serde(default)]
         sides: Option<u32>,
     },
+    /// A neutral box stand-in for an optional visual that is not available.
+    NeutralProxy {
+        size: [f64; 3],
+        #[serde(default)]
+        origin: Option<[f64; 3]>,
+    },
 }
 
 impl Geometry {
@@ -98,6 +104,7 @@ impl Geometry {
         match self {
             Self::PlasticExtrusion { .. } => "plastic_extrusion",
             Self::WireSweep { .. } => "wire_sweep",
+            Self::NeutralProxy { .. } => "neutral_proxy",
         }
     }
 }
@@ -180,7 +187,18 @@ pub struct OutputReport {
     /// `outward` when the signed volume is positive, `inverted` when it is
     /// negative and `open` when the mesh is too flat to tell.
     pub winding: &'static str,
+    /// Texture-coordinate hygiene of the generated mesh.
+    pub uv: UvReport,
     pub coordinate_policy: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UvReport {
+    /// Mesh edges whose two faces disagree about the texture coordinates at a
+    /// shared position, i.e. the UV seams of the mesh.
+    pub seam_edges: usize,
+    /// Triangles that collapse to zero area in texture space.
+    pub degenerate_triangles: usize,
 }
 
 const DEFAULT_UV_SCALE: f64 = 1.0 / 64.0;
@@ -284,6 +302,19 @@ pub fn validate(request: &Request) -> Result<()> {
             let sides = sides.unwrap_or(DEFAULT_SIDES);
             if !(3..=MAX_SIDES).contains(&sides) {
                 bail!("sides must be between 3 and {MAX_SIDES}");
+            }
+        }
+        Geometry::NeutralProxy { size, origin } => {
+            if size
+                .iter()
+                .any(|value| !value.is_finite() || !(0.5..=2000.0).contains(value))
+            {
+                bail!("a neutral proxy needs a size of 0.5 to 2000 VPU on every axis");
+            }
+            if let Some(origin) = origin
+                && origin.iter().any(|value| !value.is_finite())
+            {
+                bail!("proxy origin must be finite");
             }
         }
     }
@@ -417,6 +448,18 @@ def build_wire(bm, centerline, radius, sides, mirror):
     bm.faces.new(rings[-1])
 
 
+def build_proxy(bm, size, origin, mirror):
+    sign = -1.0 if mirror else 1.0
+    sx, sy, sz = float(size[0]), float(size[1]), float(size[2])
+    ox, oy, oz = float(origin[0]), float(origin[1]), float(origin[2])
+    created = bmesh.ops.create_cube(bm, size=1.0)
+    verts = created["verts"]
+    bmesh.ops.scale(bm, vec=(sign * sx, sy, sz), verts=verts)
+    bmesh.ops.translate(
+        bm, vec=(sign * (ox + sx / 2.0), oy + sy / 2.0, oz + sz / 2.0), verts=verts
+    )
+
+
 def finish(bm):
     bmesh.ops.triangulate(
         bm, faces=[face for face in bm.faces], quad_method="FIXED", ngon_method="EAR_CLIP"
@@ -506,6 +549,14 @@ def main():
         sides = int(geometry.get("sides") or 8)
         build_wire(bm, geometry["centerline"], float(geometry["radius"]), sides, mirror)
         uv_scale = 1.0 / 16.0
+    elif kind == "neutral_proxy":
+        build_proxy(
+            bm,
+            geometry["size"],
+            geometry.get("origin") or [0.0, 0.0, 0.0],
+            mirror,
+        )
+        uv_scale = 1.0 / 64.0
     else:
         raise SystemExit("unsupported geometry kind: %s" % kind)
     finish(bm)
@@ -765,6 +816,80 @@ pub fn run_job(request: &Request, out_root: &Path, blender: &dyn Blender) -> Res
     })
 }
 
+/// Texture-coordinate checks over the loaded mesh buffers. Positions are
+/// compared by value (rounded to a thousandth of a VPU) because the loader
+/// splits a position into one vertex per texture/normal combination.
+fn uv_checks(vertex_bytes: &[u8], index_bytes: &[u8]) -> Option<UvReport> {
+    use std::collections::{BTreeMap, BTreeSet};
+    const VERTEX_STRIDE: usize = 32;
+    if !vertex_bytes.len().is_multiple_of(VERTEX_STRIDE) || !index_bytes.len().is_multiple_of(6) {
+        return None;
+    }
+    let count = vertex_bytes.len() / VERTEX_STRIDE;
+    let read = |index: usize, offset: usize| -> Option<f32> {
+        if index >= count {
+            return None;
+        }
+        let base = index * VERTEX_STRIDE + offset;
+        Some(f32::from_le_bytes([
+            vertex_bytes[base],
+            vertex_bytes[base + 1],
+            vertex_bytes[base + 2],
+            vertex_bytes[base + 3],
+        ]))
+    };
+    let position = |index: usize| -> Option<(i64, i64, i64)> {
+        let key = |offset: usize| -> Option<i64> {
+            read(index, offset).map(|value| (f64::from(value) * 1000.0).round() as i64)
+        };
+        Some((key(0)?, key(4)?, key(8)?))
+    };
+    let texel = |index: usize| -> Option<(i64, i64)> {
+        let key = |offset: usize| -> Option<i64> {
+            read(index, offset).map(|value| (f64::from(value) * 10000.0).round() as i64)
+        };
+        Some((key(24)?, key(28)?))
+    };
+    let mut edges: BTreeMap<
+        ((i64, i64, i64), (i64, i64, i64)),
+        BTreeSet<((i64, i64), (i64, i64))>,
+    > = BTreeMap::new();
+    let mut degenerate = 0;
+    for triangle in index_bytes.chunks_exact(6) {
+        let indices = [
+            u16::from_le_bytes([triangle[0], triangle[1]]) as usize,
+            u16::from_le_bytes([triangle[2], triangle[3]]) as usize,
+            u16::from_le_bytes([triangle[4], triangle[5]]) as usize,
+        ];
+        let mut points = [(0_i64, 0_i64, 0_i64); 3];
+        let mut texels = [(0_i64, 0_i64); 3];
+        for corner in 0..3 {
+            points[corner] = position(indices[corner])?;
+            texels[corner] = texel(indices[corner])?;
+        }
+        let area = (texels[1].0 - texels[0].0) as i128 * (texels[2].1 - texels[0].1) as i128
+            - (texels[2].0 - texels[0].0) as i128 * (texels[1].1 - texels[0].1) as i128;
+        if area == 0 {
+            degenerate += 1;
+        }
+        for corner in 0..3 {
+            let next = (corner + 1) % 3;
+            let (a, b) = (points[corner], points[next]);
+            let (ta, tb) = (texels[corner], texels[next]);
+            if a <= b {
+                edges.entry((a, b)).or_default().insert((ta, tb));
+            } else {
+                edges.entry((b, a)).or_default().insert((tb, ta));
+            }
+        }
+    }
+    let seam_edges = edges.values().filter(|seen| seen.len() > 1).count();
+    Some(UvReport {
+        seam_edges,
+        degenerate_triangles: degenerate,
+    })
+}
+
 /// Validates the mesh Blender wrote: size ceiling, mesh loader, triangle
 /// budget, declared envelope, origin and winding.
 fn inspect_output(
@@ -866,6 +991,19 @@ fn inspect_output(
             ),
         });
     }
+    let uv = uv_checks(&mesh.vertex_bytes, &mesh.index_bytes).unwrap_or(UvReport {
+        seam_edges: 0,
+        degenerate_triangles: 0,
+    });
+    if uv.degenerate_triangles > 0 {
+        issues.push(Issue {
+            code: "degenerate_uv",
+            message: format!(
+                "{} of {} triangles collapse to zero area in texture space",
+                uv.degenerate_triangles, summary.triangles
+            ),
+        });
+    }
     Some(OutputReport {
         file: MESH_FILE.to_string(),
         sha256,
@@ -877,6 +1015,7 @@ fn inspect_output(
         size,
         signed_volume: volume,
         winding,
+        uv,
         coordinate_policy: summary.coordinate_policy,
     })
 }
@@ -1017,11 +1156,14 @@ v 10.0000 0.0000 0.0000\n\
 v 0.0000 10.0000 0.0000\n\
 v 0.0000 0.0000 -10.0000\n\
 vt 0.0000 0.0000\n\
+vt 1.0000 0.0000\n\
+vt 0.0000 1.0000\n\
+vt 1.0000 1.0000\n\
 vn 0.000000 0.000000 1.000000\n\
-f 2/1/1 3/1/1 1/1/1\n\
-f 4/1/1 2/1/1 1/1/1\n\
-f 3/1/1 4/1/1 1/1/1\n\
-f 4/1/1 3/1/1 2/1/1\n";
+f 2/2/1 3/3/1 1/1/1\n\
+f 4/4/1 2/2/1 1/1/1\n\
+f 3/3/1 4/4/1 1/1/1\n\
+f 4/4/1 3/3/1 2/2/1\n";
 
     struct StubBlender {
         mode: &'static str,
@@ -1336,6 +1478,76 @@ f 4/1/1 3/1/1 2/1/1\n";
                 "{code}"
             );
         }
+    }
+
+    #[test]
+    fn a_neutral_proxy_and_its_uv_report_are_produced() {
+        let dir = tempfile::tempdir().expect("dir");
+        let request: Request = serde_json::from_value(serde_json::json!({
+            "schema_version": 1,
+            "job_id": "proxy.flasher_cap",
+            "attribution": "vpx-mcp design compiler",
+            "license": "MIT",
+            "geometry": {"kind": "neutral_proxy", "size": [40.0, 30.0, 20.0], "origin": [100.0, 200.0, 10.0]},
+            "expect": {"size": [40.0, 30.0, 20.0], "origin": [100.0, 200.0, 10.0]}
+        }))
+        .expect("request");
+        let report = run_job(
+            &request,
+            &dir.path().join("run"),
+            &StubBlender::mesh(TETRA_OBJ),
+        )
+        .expect("job");
+        assert_eq!(report.kind, "neutral_proxy");
+        // The stub writes the tetrahedron, so the envelope cannot match.
+        assert!(
+            report
+                .issues
+                .iter()
+                .any(|issue| issue.code == "bounds_mismatch")
+        );
+        let output = report.output.expect("output");
+        assert_eq!(output.uv.seam_edges, 0, "one UV per position has no seam");
+        assert_eq!(output.uv.degenerate_triangles, 0);
+        let script = generate_script(&request).expect("script");
+        assert!(script.contains("neutral_proxy"));
+        assert!(script.contains("create_cube"));
+        // A proxy size of zero is refused before anything runs.
+        let mut value = serde_json::to_value(&request).expect("json");
+        value["geometry"]["size"] = serde_json::json!([0.0, 30.0, 20.0]);
+        let bad: Request = serde_json::from_value(value).expect("parse");
+        assert!(validate(&bad).is_err());
+        assert_eq!(report.status, "blocked");
+    }
+
+    #[test]
+    fn collapsed_texture_coordinates_are_reported() {
+        let dir = tempfile::tempdir().expect("dir");
+        let flat = TETRA_OBJ
+            .replace("vt 1.0000 0.0000", "vt 0.0000 0.0000")
+            .replace("vt 0.0000 1.0000", "vt 0.0000 0.0000")
+            .replace("vt 1.0000 1.0000", "vt 0.0000 0.0000");
+        let report = run_job(
+            &plastic_request(),
+            &dir.path().join("run"),
+            &StubBlender::mesh(&flat),
+        )
+        .expect("job");
+        assert_eq!(report.status, "blocked");
+        assert!(
+            report
+                .issues
+                .iter()
+                .any(|issue| issue.code == "degenerate_uv"),
+            "{:?}",
+            report
+                .issues
+                .iter()
+                .map(|issue| issue.code)
+                .collect::<Vec<_>>()
+        );
+        let output = report.output.expect("output");
+        assert_eq!(output.uv.degenerate_triangles, 4);
     }
 
     #[test]

@@ -159,5 +159,39 @@ fn a_real_headless_blender_run_generates_a_stable_asset_when_blender_is_availabl
         "the same job yields byte-identical mesh output"
     );
     assert_eq!(first["script"]["sha256"], second["script"]["sha256"]);
+    assert_eq!(
+        output["uv"]["seam_edges"], 12,
+        "box-projected plastic seams"
+    );
+    assert_eq!(output["uv"]["degenerate_triangles"], 0);
+
+    // A neutral proxy is a box of the requested size, placed at the origin.
+    let proxy = json!({
+        "schema_version": 1,
+        "job_id": "proxy.flasher_cap_left",
+        "attribution": "vpx-mcp design compiler",
+        "license": "MIT",
+        "geometry": {"kind": "neutral_proxy", "size": [40.0, 30.0, 20.0], "origin": [120.0, 400.0, 10.0]},
+        "max_triangles": 32,
+        "expect": {"size": [40.0, 30.0, 20.0], "origin": [120.0, 400.0, 10.0]}
+    });
+    let proxy_request = write_request(dir.path(), &proxy)?;
+    let (code, report, stderr) = run(
+        &proxy_request,
+        &dir.path().join("run-proxy"),
+        Some(&blender),
+    )?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(report["status"], "generated", "{report}");
+    assert_eq!(report["kind"], "neutral_proxy");
+    let output = report["output"].as_object().context("proxy output")?;
+    assert_eq!(output["triangles"], 12);
+    assert_eq!(output["vpx_min"], json!([120.0, 400.0, 10.0]));
+    assert_eq!(output["vpx_max"], json!([160.0, 430.0, 30.0]));
+    assert_eq!(output["winding"], "outward");
+    assert_eq!(output["uv"]["seam_edges"], 12);
+    assert_eq!(output["uv"]["degenerate_triangles"], 0);
+    let volume = output["signed_volume"].as_f64().context("volume")?;
+    assert!((volume - 24_000.0).abs() < 1.0, "{volume}");
     Ok(())
 }
