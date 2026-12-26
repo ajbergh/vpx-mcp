@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.0-beta.2 — second public beta (unreleased until GitHub publication)
+
+- The MCP server reports its version from `Cargo.toml` (`CARGO_PKG_VERSION`) instead of a second hardcoded string; the release workflow `VERSION`, release checklist, install guide, release notes and this changelog are kept in step by a test.
+- 145 MCP tools (135 read-only and ten write-capable tools), reconciled with the live `tools/list` by `scripts/tool_inventory.py`.
+- `vpx_read_vpinball_reference`: an embedded Visual Pinball 10.9 reference derived from the upstream `vpinball/vpinball` `docs/` folder at a pinned commit — flavours and file layout, the 10.8 vs 10.9 physics profile and recommended values, nudging/plunger input and latency, lights/HDR/stereo/VR/mobile, scripting and the VPM core scripts, the script API surface (553 properties, 75 method signatures), the VPZ pack format and the 10.9 release digest. Read-only, no table path, no network; the upstream text is not copied because its licence cannot be adopted by this MIT project.
+- Player support policy: Visual Pinball 10.9 build 7328 is the minimum supported player build, newer builds are accepted, and `controller.vbs` resolves from the player's scripts folder. A first real player session is recorded as evidence (`examples/runtime/strip-boot-and-input`) with its limits.
+- From-scratch engineering roadmap slices, each a tested CLI command: `--vpin-differential` and `--vpw-resources-doctor` (capability baseline and VPW resource inventory), `--runtime-control` and `--runtime-receipt` (candidate/checklist binding, receipt import and the `source: player` guard), `--design-compile` (typed machine design into a fresh 1072/1080 run directory with ownership manifest and no-clobber publication), `--layout-check`, `--repair-plan`, `--controller-adapter` (hardware manifest checks and mock trace), `--vpw-parts` (pinned catalog placement), `--blender-jobs` (deterministic headless Blender plastic, wire and proxy jobs with mesh validation and asset receipts), `--photocraft-recipe` (headless photo editing through PhotoCraft's MCP server) and `--cinemagi-plan` (CinemaGI baked-light bind generation, runtime-limit checks, manual lamp audit and host-script lint).
+- Documentation: the Visual Pinball 10.9 reference (`docs/vpinball/`), the CinemaGI baked-light method (`docs/CINEMAGI.md`) and the from-scratch roadmap progress record.
+
+Limitations: trusted local inputs only; source writes experimental; no runtime script execution, gameplay certification, arbitrary deletion/reindexing, or cascading rename. Dynamic references may be missed by static audits; exact screenshot pixels do not establish perceptual equivalence. Lightmap renders, materials/POV, permitted mechanical sound assets, texture budgets and independent human playtest sign-off remain open.
+
 ## 0.1.0-beta.1 — first public beta (unreleased until GitHub publication)
 
 - Native VPXCompat scans produce effective-script evidence, targeted manual tests and schema-v1 snapshots for 19 version deltas and 22 additional checks. CI rehearses two pinned generated revisions with advisory findings and mandatory coverage checks.

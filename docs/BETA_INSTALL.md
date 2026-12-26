@@ -6,14 +6,14 @@ Use a trusted local table **copy** and leave all write flags unset. This is a de
 
 The beta currently provides a Windows x64 package only. Open [GitHub Releases](https://github.com/ajbergh/vpx-mcp/releases) and download:
 
-`vpx-mcp-0.1.0-beta.1-windows-x64.zip`
+`vpx-mcp-0.1.0-beta.2-windows-x64.zip`
 
 Download SHA256SUMS.txt from the same release. Compare the file hash before extracting. For example, on Windows PowerShell:
 
 ```powershell
-Get-FileHash .\vpx-mcp-0.1.0-beta.1-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\vpx-mcp-0.1.0-beta.2-windows-x64.zip -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
-Expand-Archive .\vpx-mcp-0.1.0-beta.1-windows-x64.zip -DestinationPath C:\Tools\VPXMCP
+Expand-Archive .\vpx-mcp-0.1.0-beta.2-windows-x64.zip -DestinationPath C:\Tools\VPXMCP
 C:\Tools\VPXMCP\vpx-mcp.exe --version
 ```
 
@@ -34,7 +34,7 @@ command = 'C:\Tools\VPXMCP\vpx-mcp.exe'
 VPX_TABLES_ROOT = 'D:\VPX-Development\Tables'
 ```
 
-The archive contains client examples for VS Code and Claude Desktop, plus the read-only setup preview and table-project starter. See [Getting started](GETTING_STARTED.md) for setup and [How-to](HOW_TO.md) for first inspection prompts. Confirm the server advertises 129 tools, list the tables and check that source writes are disabled.
+The archive contains client examples for VS Code and Claude Desktop, plus the read-only setup preview and table-project starter. See [Getting started](GETTING_STARTED.md) for setup and [How-to](HOW_TO.md) for first inspection prompts. Confirm the server advertises 145 tools (135 read-only and ten write-capable), list the tables and check that source writes are disabled.
 
 ## Known limitations
 
