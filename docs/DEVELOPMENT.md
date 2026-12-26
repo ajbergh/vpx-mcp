@@ -391,11 +391,48 @@ methods and procedure-local variables inside the donor's `Class` blocks and
 `Sub`/`Function` bodies are scoped to their own block and do not collide with the
 generated names.
 
+Runtime findings: the first real Visual Pinball 10.9 sessions (phase 05) exposed
+three generator defects, all fixed here and covered by `tests/design_compile.rs`.
+
+- **Plunger strength.** The plunger used to carry `speed_pull: 0.5` and
+  `speed_fire: 0.5`. vpinball's own defaults are `PullSpeed = 5.0` and
+  `ReleaseSpeed = 80.0`, and its `Fire` releases at `speed_fire / 100` times the
+  pull distance, so `0.5` left a fully pulled plunger barely moving the ball
+  (measured in the player: a full pull and release moved it 31 VPU, from
+  `y = 1755` to `y = 1724`, before it rolled back onto the plunger). The strip
+  now writes `5.0` and `80.0`.
+- **Released kicker.** A kicker captures every ball entering it, so after
+  `Kick 0, 25` the ball rolled back into `KickerRelease` and stayed there for the
+  rest of the session. `ReleaseBall` now switches the kicker on, creates the ball
+  and kicks it, then switches it off again (`KickerRelease.Enabled = False`), so
+  the ball rolls down the lane and rests against the plunger tip where the plunge
+  can reach it.
+- **Release position.** The example design released the ball at `y = 1950`, below
+  the plunger at `y = 1780` and 26 VPU above the bottom edge: the ball settled at
+  the table edge and the plunger could never touch it. The strip now refuses a
+  design whose ball release is not above the plunger
+  (`the ball release kicker 'id' sits at y = ..., which is not above the plunger
+  at y = ...`).
+
+The same sessions showed that the strip is still not a playable game cycle: the
+shooter lane wall ends at `y = 400` and nothing carries a launched ball from the
+lane into the playfield, so a ball fired up the lane falls straight back down it.
+That is layout work in the design, tracked in the progress record.
+
+Measured in the player with the fixed generator (scratch candidate, release
+kicker at `y = 1700`, plunger `y = 1780` with `stroke 80`, `pull=5`, `fire=80`,
+Enter for `PlungerKey`): the ball is released at `(890, 1700)`, rolls back and
+rests against the plunger tip at `(890, 1688)`; the plunge lifted it to
+`y = 1022` (a rise of about 735 VPU) and it rolled back down the lane. The lane
+exit of that design is at `y = 400`, 1288 VPU above the plunger, so a nominal
+plunge does not reach it: the design has to shorten the lane or the plunge has to
+be tuned, and the lane still needs a path into the playfield.
+
 Scale: `tests/design_compile.rs` compiles a 400-item strip and reports the
 elapsed time and candidate size; the unit test audits a synthetic 250 KiB script
 and reports its elapsed time. Both are throughput measurements only, not
-runtime certification: no player was launched, so gameplay expectations are
-structural and phase 05 owns runtime receipts.
+runtime certification: no player was launched by CI, so gameplay expectations
+stay structural and phase 05 owns runtime receipts.
 
 ## Runtime receipts (phase 05)
 

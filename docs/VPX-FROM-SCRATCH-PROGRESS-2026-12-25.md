@@ -22,6 +22,7 @@ does not claim runtime or gameplay certification anywhere.
 | 08 · Controller adapter (static gate) | [#57](https://github.com/ajbergh/vpx-mcp/pull/57) | `2cb73d0` | Accepted for manifest checks and mock trace; probe/player pending |
 | 10 · Automated repair (static gate) | [#58](https://github.com/ajbergh/vpx-mcp/pull/58) | `00f4b64` | Accepted for the design-field coordinator; runtime repair pending |
 | Player support policy | [#60](https://github.com/ajbergh/vpx-mcp/pull/60) | `ff21390` | 10.9 build 7328 minimum, newer builds accepted; `controller.vbs` resolved from the player scripts folder |
+| 05 evidence record | [#61](https://github.com/ajbergh/vpx-mcp/pull/61) | `19a3276` | First real player session recorded with its limits; key codes, focus and strip defects documented |
 
 ## What each phase added
 
@@ -54,12 +55,16 @@ does not claim runtime or gameplay certification anywhere.
   scoring and input handlers. The compiler audits duplicate handlers, unknown
   object handlers, stale demonstration names and missing handlers. A staged donor
   script stays in front as the physics and sound module host.
-- **04 runtime findings (not yet fixed)** the first real sessions showed that the
-  generated strip is loadable but not playable: `speed_pull`/`speed_fire` are
-  written as `0.5` instead of vpinball's `5.0`/`80.0`, the release kicker
-  recaptures the ball after the kick, the example design releases the ball below
-  the plunger, and the shooter lane has no exit into the playfield. See "What the
-  probes after the receipt established" above.
+- **04 runtime findings** the first real sessions showed that the generated strip
+  is loadable but not playable: `speed_pull`/`speed_fire` were written as `0.5`
+  instead of vpinball's `5.0`/`80.0`, the release kicker recaptured the ball after
+  the kick, and the example design released the ball below the plunger.
+  [#62](https://github.com/ajbergh/vpx-mcp/pull/62) fixes all three (nominal
+  plunger strengths, kicker switched off after the kick, and a design whose ball
+  release is not above the plunger is refused). Still open: the shooter lane has
+  no exit into the playfield, and a nominal plunge lifts the ball about 735 VPU
+  while the example lane exit is 1288 VPU above the plunger. See "What the probes
+  after the receipt established" above.
 - **04 follow-up** (after the defect review) the strip no longer redefines the
   table lifecycle when the staged donor owns it: it emits `StripInit`,
   `StripKeyDown` and `StripKeyUp` and inserts one forwarding call (with the
@@ -239,15 +244,15 @@ the receipt above is worded so narrowly.
   a candidate can emit a timed trace to a worker-chosen path and stay silent when
   `-c1` is absent. Ball positions and velocities are readable from script
   (`GetBalls()`), which is what the defects below were found with.
-- **Strip defect 1 — plunger strength.** `src/strip.rs` writes `speed_pull: 0.5`
+- **Strip defect 1 — plunger strength** (fixed in [#62](https://github.com/ajbergh/vpx-mcp/pull/62)). `src/strip.rs` wrote `speed_pull: 0.5`
   and `speed_fire: 0.5`. vpinball's defaults are `PullSpeed = 5.0` and
   `ReleaseSpeed = 80.0`, and the release speed is proportional to
   `speed_fire / 100`. With `0.5` the plunger barely moves the ball.
-- **Strip defect 2 — the release kicker recaptures the ball.** A kicker captures
+- **Strip defect 2 — the release kicker recaptures the ball** (fixed in [#62](https://github.com/ajbergh/vpx-mcp/pull/62)). A kicker captures
   every ball entering it (`legacy_mode`, the default). `KickerRelease.Kick 0, 25`
   lifts the ball about 110 VPU and it rolls straight back into the kicker, where
   it is held again and stays for the rest of the session.
-- **Strip defect 3 — the release position.** The example design puts
+- **Strip defect 3 — the release position** (fixed in [#62](https://github.com/ajbergh/vpx-mcp/pull/62)). The example design puts
   `kicker.release` at `(890, 1950)`, below the plunger (`890, 1780`) and 26 VPU
   from the bottom edge of the table: `CreateBall` plus `Kick 0, 25` leaves the
   ball resting against the bottom edge of the playfield at `(890, 1950)` where
@@ -263,7 +268,14 @@ the receipt above is worded so narrowly.
   target or the drain.
 - **Consequence.** The generated strip loads, renders and reacts to the flipper
   and plunger keys, but it is not yet a playable game cycle; defects 1-3 are
-  generator fixes, defect 4 is layout work in the example design.
+  generator fixes (landed in [#62](https://github.com/ajbergh/vpx-mcp/pull/62)),
+  defect 4 is layout work in the example design. With the fixed generator and a
+  scratch design (release at `y = 1700`, plunger `stroke 80`, `pull = 5`,
+  `fire = 80`) the ball is released, rolls onto the plunger tip at
+  `(890, 1688)`, and a plunge (Enter) lifts it to `y = 1022` — a rise of about
+  735 VPU, less than the 1288 VPU to the lane exit at `y = 400` — before it rolls
+  back down the lane. The example design therefore also needs a shorter lane or a
+  tuned plunge, and the lane still has no path into the playfield.
 
 ## Precise blockers
 

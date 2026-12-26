@@ -84,6 +84,12 @@ That command exits `0` and reproduces `report.json` field for field.
   `docs/VPX-FROM-SCRATCH-PROGRESS-2026-12-25.md`) added the script-side trace and
   showed both what a real session needs and that the generated strip still has
   gameplay defects; they are not part of this receipt.
+- The `machine.json` in this folder is the design used for that session. The
+  strip compiler now refuses it (`the ball release kicker 'kicker.release' sits
+  at y = 1950, which is not above the plunger at y = 1780`, fixed in
+  [#62](https://github.com/ajbergh/vpx-mcp/pull/62)), so this candidate digest can
+  no longer be produced by the current compiler. A session with the corrected
+  design is the next step.
 - The worker (a PowerShell script that launches the player, samples windows and
   sends keys) lives outside the repository; it is environment-specific and is not
   an MCP tool. Process launch remains outside the server.
