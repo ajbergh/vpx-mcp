@@ -188,7 +188,10 @@ fn validate(request: &Request) -> Result<()> {
     let mut seen_items = std::collections::BTreeSet::new();
     for observation in &request.checklist {
         if !seen_items.insert(observation.item.as_str()) {
-            bail!("duplicate checklist observation for item '{}'", observation.item);
+            bail!(
+                "duplicate checklist observation for item '{}'",
+                observation.item
+            );
         }
         if !matches!(
             observation.state.as_str(),

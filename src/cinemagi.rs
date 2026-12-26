@@ -724,7 +724,10 @@ fn lint_host(host: &HostSource) -> (HostReport, Vec<Issue>) {
             }
             let mut header = 0usize;
             while tokens.get(header).is_some_and(|word| {
-                matches!(word.text.as_str(), "public" | "private" | "default" | "static")
+                matches!(
+                    word.text.as_str(),
+                    "public" | "private" | "default" | "static"
+                )
             }) {
                 header += 1;
             }
@@ -1885,7 +1888,12 @@ End Sub\n"
         plan["lamps"][0]["bake"] = json!("tinted");
         let report = evaluate(&parsed(plan)?, "test", None)?;
         assert!(report.issues.iter().any(|i| i.code == "double_tint"));
-        assert!(!report.advisories.iter().any(|a| a.code == "deep_colour_low_trim"));
+        assert!(
+            !report
+                .advisories
+                .iter()
+                .any(|a| a.code == "deep_colour_low_trim")
+        );
         Ok(())
     }
 

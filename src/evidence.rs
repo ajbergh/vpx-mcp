@@ -536,12 +536,18 @@ fn scale_report(
     let origin = homography.apply(centre);
     let step_x = homography.apply([centre[0] + 1.0, centre[1]]);
     let step_y = homography.apply([centre[0], centre[1] + 1.0]);
-    if origin.iter().chain(&step_x).chain(&step_y).any(|v| !v.is_finite()) {
+    if origin
+        .iter()
+        .chain(&step_x)
+        .chain(&step_y)
+        .any(|v| !v.is_finite())
+    {
         push_issue(
             issues,
             requests,
             "degenerate_correspondences",
-            "the fitted homography projects the playfield centroid near a projective horizon".into(),
+            "the fitted homography projects the playfield centroid near a projective horizon"
+                .into(),
             None,
             "reselect_correspondences",
             "playfield".into(),

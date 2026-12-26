@@ -386,9 +386,9 @@ pub fn plan(value: &mut Value, original: &Value, budget: usize) -> Result<Report
         // The edit must still parse and must shrink the signature without
         // introducing a new failure code; otherwise it is rolled back.
         let candidate = parse(&after_bytes).ok();
-        let analysis = candidate
-            .as_ref()
-            .map(|machine| layout_check::analyse(machine, None).map(|report| signature(&report.issues)));
+        let analysis = candidate.as_ref().map(|machine| {
+            layout_check::analyse(machine, None).map(|report| signature(&report.issues))
+        });
         let (analysis_ok, after_signature) = match analysis {
             Some(Ok(signature)) => (true, signature),
             Some(Err(_)) | None => (false, Vec::new()),

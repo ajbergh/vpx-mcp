@@ -806,35 +806,35 @@ pub fn run_recipe(
         });
     } else {
         match fs::metadata(&input_path) {
-        Ok(metadata) if metadata.is_file() && metadata.len() <= MAX_INPUT_BYTES => {
-            match fs::read(&input_path) {
-                Ok(bytes) => {
-                    let (width, height) = match inspect_image(&bytes) {
-                        Some((_, width, height)) => (Some(width), Some(height)),
-                        None => (None, None),
-                    };
-                    input = Some(FileReport {
-                        path: recipe.input.clone(),
-                        sha256: change_plan::sha(&bytes),
-                        bytes: bytes.len() as u64,
-                        width,
-                        height,
-                    });
+            Ok(metadata) if metadata.is_file() && metadata.len() <= MAX_INPUT_BYTES => {
+                match fs::read(&input_path) {
+                    Ok(bytes) => {
+                        let (width, height) = match inspect_image(&bytes) {
+                            Some((_, width, height)) => (Some(width), Some(height)),
+                            None => (None, None),
+                        };
+                        input = Some(FileReport {
+                            path: recipe.input.clone(),
+                            sha256: change_plan::sha(&bytes),
+                            bytes: bytes.len() as u64,
+                            width,
+                            height,
+                        });
+                    }
+                    Err(error) => issues.push(Issue {
+                        code: "missing_input",
+                        message: format!("cannot read the master '{}': {error}", recipe.input),
+                    }),
                 }
-                Err(error) => issues.push(Issue {
-                    code: "missing_input",
-                    message: format!("cannot read the master '{}': {error}", recipe.input),
-                }),
             }
-        }
-        Ok(metadata) if metadata.is_file() => issues.push(Issue {
-            code: "oversized_input",
-            message: format!(
-                "the master '{}' is {} bytes, above the {MAX_INPUT_BYTES}-byte ceiling",
-                recipe.input,
-                metadata.len()
-            ),
-        }),
+            Ok(metadata) if metadata.is_file() => issues.push(Issue {
+                code: "oversized_input",
+                message: format!(
+                    "the master '{}' is {} bytes, above the {MAX_INPUT_BYTES}-byte ceiling",
+                    recipe.input,
+                    metadata.len()
+                ),
+            }),
             _ => issues.push(Issue {
                 code: "missing_input",
                 message: format!(
