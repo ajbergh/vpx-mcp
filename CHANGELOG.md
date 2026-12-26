@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0-beta.1 — third public beta (unreleased until GitHub publication)
+## 0.2.0-beta.1 — third public beta (published 2026-12-26 as `v0.2.0-beta.1`)
 
 This beta rolls up every change since the published `0.1.0-beta.1`. The `0.1.0-beta.2` version bump merged in PR #72 was never tagged or published and is superseded by this release.
 

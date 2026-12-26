@@ -49,6 +49,7 @@ the latest builder work.
 | Build from VPW Basic or a blank table | [From-scratch roadmap](VPX-FROM-SCRATCH-2026-12-24.md) · [Progress record](VPX-FROM-SCRATCH-PROGRESS-2026-12-25.md) · [Codex prompts](VPX-FROM-SCRATCH-2026-12-24-CODEX.md) |
 | Start a release candidate phase | [Codex prompts](ROADMAP_PROMPTS.md) |
 | See what is next | [Roadmap](ROADMAP.md) |
+| Plan emulator-system conversion support (VPMU / Spike 3 case) | [Conversion workflow changes](VPMU_CONVERSION_WORKFLOW.md) |
 
 ## History and archives
 
