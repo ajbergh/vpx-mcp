@@ -23,6 +23,7 @@ does not claim runtime or gameplay certification anywhere.
 | 10 · Automated repair (static gate) | [#58](https://github.com/ajbergh/vpx-mcp/pull/58) | `00f4b64` | Accepted for the design-field coordinator; runtime repair pending |
 | Player support policy | [#60](https://github.com/ajbergh/vpx-mcp/pull/60) | `ff21390` | 10.9 build 7328 minimum, newer builds accepted; `controller.vbs` resolved from the player scripts folder |
 | 05 evidence record | [#61](https://github.com/ajbergh/vpx-mcp/pull/61) | `19a3276` | First real player session recorded with its limits; key codes, focus and strip defects documented |
+| 04 runtime fixes | [#62](https://github.com/ajbergh/vpx-mcp/pull/62) | `eaed62a` | Nominal plunger strength, release kicker off after its kick, ball release must sit above the plunger |
 
 ## What each phase added
 
@@ -316,12 +317,13 @@ Verified on the workstation on 26 December 2026:
 
 - **05 · Runtime receipts**: importer, the `source: player` guard and the
   minimum-build policy are merged, and the first real receipt is recorded with its
-  limits (`examples/runtime/strip-boot-and-input`). Outstanding: the strip fixes
-  (plunger strengths, kicker release, release position, lane exit) before a
-  session can observe a ball cycle; then score, drain and second-ball
-  observations (a candidate that exposes them, for example the donor-hooked VPW
-  strip with `controller.vbs` from the player's scripts folder); and a worker that
-  can run inside CI or a disposable VM.
+  limits (`examples/runtime/strip-boot-and-input`). Outstanding: the example
+  layout (a lane exit into the playfield and a lane short enough for a nominal
+  plunge; [#62](https://github.com/ajbergh/vpx-mcp/pull/62) fixed the generator
+  side) before a session can observe a ball cycle; then score, drain and
+  second-ball observations (a candidate that exposes them, for example the
+  donor-hooked VPW strip with `controller.vbs` from the player's scripts folder);
+  and a worker that can run inside CI or a disposable VM.
 - **08 · Controller adapter**: the static gate is merged (hardware manifest
   checks, synthetic mock trace, per-switch/coil/lamp numbering, inverted opto,
   jammed trough, duplicate callback, disabled coil, drain binding). Outstanding:
