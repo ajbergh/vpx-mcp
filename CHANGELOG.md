@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.1.0-beta.2 — second public beta (unreleased until GitHub publication)
+## 0.2.0-beta.1 — third public beta (unreleased until GitHub publication)
+
+This beta rolls up every change since the published `0.1.0-beta.1`. The `0.1.0-beta.2` version bump merged in PR #72 was never tagged or published and is superseded by this release.
 
 - The MCP server reports its version from `Cargo.toml` (`CARGO_PKG_VERSION`) instead of a second hardcoded string; the release workflow `VERSION`, release checklist, install guide, release notes and this changelog are kept in step by a test.
 - 145 MCP tools (135 read-only and ten write-capable tools), reconciled with the live `tools/list` by `scripts/tool_inventory.py`.
@@ -8,10 +10,11 @@
 - Player support policy: Visual Pinball 10.9 build 7328 is the minimum supported player build, newer builds are accepted, and `controller.vbs` resolves from the player's scripts folder. A first real player session is recorded as evidence (`examples/runtime/strip-boot-and-input`) with its limits.
 - From-scratch engineering roadmap slices, each a tested CLI command: `--vpin-differential` and `--vpw-resources-doctor` (capability baseline and VPW resource inventory), `--runtime-control` and `--runtime-receipt` (candidate/checklist binding, receipt import and the `source: player` guard), `--design-compile` (typed machine design into a fresh 1072/1080 run directory with ownership manifest and no-clobber publication), `--layout-check`, `--repair-plan`, `--controller-adapter` (hardware manifest checks and mock trace), `--vpw-parts` (pinned catalog placement), `--blender-jobs` (deterministic headless Blender plastic, wire and proxy jobs with mesh validation and asset receipts), `--photocraft-recipe` (headless photo editing through PhotoCraft's MCP server) and `--cinemagi-plan` (CinemaGI baked-light bind generation, runtime-limit checks, manual lamp audit and host-script lint).
 - Documentation: the Visual Pinball 10.9 reference (`docs/vpinball/`), the CinemaGI baked-light method (`docs/CINEMAGI.md`) and the from-scratch roadmap progress record; a full documentation pass adds the [tutorial](docs/TUTORIAL.md), [What can I do with VPX MCP?](docs/WHAT_CAN_I_DO.md), [Requirements](docs/REQUIREMENTS.md), [Companion MCPs and tools](docs/COMPANION_MCPS.md), the [CLI and environment reference](docs/CLI_REFERENCE.md), [Troubleshooting](docs/TROUBLESHOOTING.md), [FAQ](docs/FAQ.md) and [Glossary](docs/GLOSSARY.md), and refreshes the README, getting-started guide, how-to, capabilities and documentation index.
+- Landing page: the README is rewritten as a concise landing page with an SVG banner (`docs/assets/banner.svg`), a workflow overview table and links to the new guides.
 
 Limitations: trusted local inputs only; source writes experimental; no runtime script execution, gameplay certification, arbitrary deletion/reindexing, or cascading rename. Dynamic references may be missed by static audits; exact screenshot pixels do not establish perceptual equivalence. Lightmap renders, materials/POV, permitted mechanical sound assets, texture budgets and independent human playtest sign-off remain open.
 
-## 0.1.0-beta.1 — first public beta (unreleased until GitHub publication)
+## 0.1.0-beta.1 — first public beta (published 2026-12-23 as `v0.1.0-beta.1`)
 
 - Native VPXCompat scans produce effective-script evidence, targeted manual tests and schema-v1 snapshots for 19 version deltas and 22 additional checks. CI rehearses two pinned generated revisions with advisory findings and mandatory coverage checks.
 - 137 MCP tools (129 read-only and eight independently gated write-capable tools).

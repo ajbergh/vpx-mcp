@@ -1,4 +1,4 @@
-# Release checklist — v0.1.0-beta.2
+# Release checklist — v0.2.0-beta.1
 
 This is a public developer prerelease, not a stable release. Do not publish solely because ordinary CI is green.
 
@@ -29,6 +29,13 @@ the public-beta paragraph of the README and adds the `CHANGELOG.md` section.
 `tests/smoke.py` checks the handshake's `serverInfo.version` against
 `Cargo.toml`. `scripts/release_package.py` accepts only explicit `0.x.y-beta.n`
 prerelease versions.
+
+Keep the changelog honest about skipped versions: a version that merged but was
+never tagged or published stays recorded as superseded inside the section that
+actually shipped (for example `0.1.0-beta.2`, superseded by `0.2.0-beta.1`), and
+a published beta's heading records its release date. The currently published
+prerelease stays named in [BETA_INSTALL.md](BETA_INSTALL.md) and the README
+until the new tag exists.
 
 ## CI workflow
 
