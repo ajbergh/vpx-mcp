@@ -8,4 +8,4 @@ Before submitting, run locked Rust tests, a release build and the release MCP sm
 
 New tools need typed requests, bounded results, rooted paths and tests. Mutations require explicit supported layouts, deterministic reviewed plans, exact preservation evidence and approval/backup integration. Never add arbitrary shell commands or automatic script execution. See the [security policy](SECURITY.md).
 
-Update user docs, the tool inventory/field allowlists and the active roadmap for capability changes. Preserve historical engineering detail without treating obsolete status notes as current instructions.
+Update user docs, the tool inventory/field allowlists and the active roadmap for capability changes. The [documentation index](docs/README.md) lists every guide by task; update it, the [tool reference](docs/TOOL_REFERENCE.md), the [CLI and environment reference](docs/CLI_REFERENCE.md) and the tool counts in README/CAPABILITIES together when a tool or command changes, and run `python scripts/tool_inventory.py` to confirm. Preserve historical engineering detail without treating obsolete status notes as current instructions.
