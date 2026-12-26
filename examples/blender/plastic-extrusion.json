@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "job_id": "plastic.apron_left",
+  "attribution": "vpx-mcp design compiler",
+  "license": "MIT",
+  "geometry": {
+    "kind": "plastic_extrusion",
+    "contour": [
+      [100.0, 200.0],
+      [300.0, 200.0],
+      [300.0, 300.0],
+      [100.0, 300.0]
+    ],
+    "thickness": 6.0
+  },
+  "max_triangles": 64,
+  "expect": {
+    "size": [200.0, 100.0, 6.0],
+    "origin": [100.0, 200.0, 0.0]
+  }
+}
