@@ -10,8 +10,10 @@ Conventions shared by every command:
   **stderr** carries a diagnostic prefixed with a code such as
   `VPX_DESIGN_INVALID_INPUT:`.
 - **Exit codes**: `0` success; `2` invalid input (arguments, request JSON,
-  missing files, refused options); `3` blocked or not settled (validation
-  issues, refused repair, audit findings); `4` execution or output error.
+  missing files, refused options, a file held open by another process); `3`
+  blocked or not settled (validation issues, refused repair, audit findings);
+  `4` execution or output error. The embedded VPXTool `verify` uses `0` valid,
+  `3` findings (MAC absent or mismatch) and `4` unreadable.
 - Optional output paths must not exist yet (no-clobber); run/output folders are
   created where a command documents a "fresh" directory.
 - The MCP server and the `vpx-mcp` commands listed below never launch Visual
@@ -51,7 +53,20 @@ Leave every write flag unset until you deliberately need it; see
 | *(no arguments)* | Start the stdio MCP server. |
 | `--version` | Print `vpx-mcp <version>` and exit. |
 | `--doctor` | Read-only environment diagnostic: readiness, tool profile, embedded VPXTool version, write-backup readiness. Prints JSON even when checks fail; lists no tables. |
-| `help`, and the embedded VPXTool subcommands | The vendored VPXTool 0.40.6 CLI (`vpx-mcp help` lists `new`, `info`, `extract`, `diff`, `doctor`, …). |
+| `--capabilities [--json]` | The three surfaces of this executable, the write gates and a task → surface table (MCP tool, vpx-mcp CLI, embedded VPXTool command). The MCP column is read from the live tool registry. |
+| `--verify-table <table.vpx> … [--json]` | Structure and MAC check, identical to the embedded `verify`: prints `[verify] <path> ok mac=valid\|absent\|invalid`. Exit codes: `0` valid, `3` findings (MAC absent or mismatch), `4` unreadable. |
+| `help`, and the embedded VPXTool subcommands | The vendored VPXTool 0.40.6 CLI (`vpx-mcp help` lists `new`, `info`, `extract`, `diff`, `doctor`, …). `--help`, `-h` and a bare `help` print a short vpx-mcp header (version of both parts, the three surfaces, where the full list is) before the VPXTool commands; `help <vpxtool command>` stays upstream. |
+
+### Embedded VPXTool command behaviour
+
+| Command | Behaviour |
+| --- | --- |
+| `verify <table.vpx> … [--json]` | Checks the container and its streams, then compares the stored MAC with the MAC the content signs to. "Valid" covers structure and signature only, never runtime or gameplay compatibility. With `--json` each file reports `path`, `mac`, `computed_mac`, `sha256`, `valid`, `mac_basis` and any `warnings`. |
+| `romname <table.vpx> [--json]` | Prints the script's `cGameName` constant for **any** controller (VPinMAME, VPMU, Spike 2, UnSpike), not only for a PinMAME-requiring script. A table without a ROM constant prints nothing and exits 0. `--json` adds `{ "rom": …, "source": "cGameName", "controller": "pinmame"\|"vpmu"\|…, "pinmame": true\|false }`. |
+| `extract <table.vpx> -o <dir>` | Refuses an existing output folder with exit `2` and `output directory exists; pass --force to overwrite` when stdin is not a terminal; `-f/--force` overwrites without asking. |
+| `info extract`, `assemble`, `convert`, `export vpxz` | Same rule: a prompt needs a terminal. Without one the command fails and names the flag that answers it (`--force`). |
+| any command that opens a table | A table held open by Visual Pinball or another command is retried briefly and then reported as `cannot open <path>: file is in use by another process (Visual Pinball or another VPXTool command running?)` with exit `2`. |
+| any command that reads `GameStg/GameData` | A table whose `CODE` length field is one to three bytes short of the stored script — which Visual Pinball opens and runs — is read with the length extended over the residual bytes. The repair is reported on stderr as `VPX_GAMEDATA_WARNING: gamedata.code-length-residual at offset <n> (1 residual byte)` and the table is never modified. A table with a genuinely truncated string still fails with the strict reader's message. |
 
 ## Operator and review commands
 

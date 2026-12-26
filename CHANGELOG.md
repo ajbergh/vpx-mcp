@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased — emulator-system conversion workflow (P0 defects)
+
+Fixes for the defects recorded in [docs/VPMU_CONVERSION_WORKFLOW.md](docs/VPMU_CONVERSION_WORKFLOW.md) §2, so a table converted to another emulated system can be read, verified and renamed through `vpx-mcp` instead of a private tool chain.
+
+- **D1 `GameData` length residual.** A table whose `CODE` record declares a string one to three bytes shorter than the stored script — which Visual Pinball opens and runs — no longer fails with `Empty tag (tag "CODE" …)`. Read-only paths (`extractvbs`, `script show`, `ls`, `gamedata show`, the list commands, `verify`, `romname`, `audit`, `extract`, and every read-only MCP tool) repair the declared length over the residual bytes on a temporary copy, report `VPX_GAMEDATA_WARNING: gamedata.code-length-residual` and never modify the table. A genuinely truncated string still fails with the strict reader's message. `vpx_table_summary` and `vpx_read_script_page` carry the warning in a `warnings` list; `verify --json` reports it per file.
+- **D2 `romname`.** Reports the script's `cGameName` constant for any controller (VPinMAME, VPMU, Spike 2, UnSpike) instead of staying silent unless `LoadVPM` is present, and `--json` states `{rom, source, controller, pinmame}`. `vpx_get_rom_name` returns the structured result.
+- **D3 `verify`.** Prints one verdict line per file, `[verify] <path> ok mac=valid|absent|invalid` (with `basis=` when the length residual was involved), reports the MAC basis in `--json`, and exits `0` valid, `3` findings, `4` unreadable. `vpx_verify_table` reports exit `3` as a review output instead of a failed command.
+- **D4 no stdin prompts in scripts.** `extract` exits `2` with `output directory exists; pass --force to overwrite` when the output folder exists and stdin is not a terminal; `assemble`, `convert`, `export vpxz` and `info extract` (new `--force`) fail with the flag named instead of waiting for an answer.
+- **D5 locked tables.** A sharing or access-denied failure is retried three times, 200 ms apart, then reported as `cannot open <path>: file is in use by another process (Visual Pinball or another VPXTool command running?)` with exit `2` instead of a misleading "cannot find the file specified". `extractvbs` and `importvbs` help name the hazard.
+- **D6 help and version.** `--help`, `-h` and a bare `help` print a short vpx-mcp header (version of `vpx-mcp` and of the embedded VPXTool, the three surfaces, the write gates, where the full list is) before the VPXTool command list; `help <vpxtool command>` stays upstream. New `--capabilities [--json]` prints the surfaces, the write gates and a task → surface table whose MCP column is read from the live tool registry. New `--verify-table <table.vpx> [--json]` runs the structure and MAC check from vpx-mcp's own CLI.
+- Embedded VPXTool (`vendor/vpxtool`, see its `UPSTREAM.md`) gains `gamedata_resilience` and `controller` modules, the tolerant read paths, the lock-aware open retry and the non-interactive prompt rule; `cfb` is added as a dependency for the stream repair.
+
 ## 0.2.0-beta.1 — third public beta (published 2026-12-26 as `v0.2.0-beta.1`)
 
 This beta rolls up every change since the published `0.1.0-beta.1`. The `0.1.0-beta.2` version bump merged in PR #72 was never tagged or published and is superseded by this release.

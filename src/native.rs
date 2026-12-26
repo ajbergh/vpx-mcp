@@ -25,6 +25,11 @@ pub struct Summary {
     pub editor_locked: bool,
     pub script_bytes: usize,
     pub script_lines: usize,
+    /// `GameData` anomalies that were repaired while reading; empty for a
+    /// canonical table. A repaired script is longer than the stored length
+    /// field, never shorter.
+    #[serde(default)]
+    pub warnings: Vec<crate::gamedata_resilience::GamedataWarning>,
 }
 
 /// Formats this project constructs, patches and verifies.
@@ -44,13 +49,19 @@ pub struct ScriptPage {
     pub lines: Vec<ScriptLine>,
     /// Continue with this start_line, or null when complete.
     pub next_line: Option<usize>,
+    /// `GameData` anomalies that were repaired while reading the script; empty
+    /// for a canonical table.
+    #[serde(default)]
+    pub warnings: Vec<crate::gamedata_resilience::GamedataWarning>,
 }
 
 pub fn summary(path: &Path) -> Result<Summary> {
     let mut file = vpin::vpx::open(path).context("Cannot open VPX")?;
     let version = file.read_version()?;
     let info = file.read_tableinfo()?;
-    let data = file.read_gamedata()?;
+    let (data, warnings) =
+        crate::gamedata_resilience::read_gamedata(path).context("Cannot read GameData")?;
+    let warnings = crate::gamedata_resilience::warnings(warnings);
     let mut metadata_truncated = false;
     let mut trim = |value: Option<String>| {
         value.map(|s| {
@@ -80,6 +91,7 @@ pub fn summary(path: &Path) -> Result<Summary> {
         editor_locked: data.locked.unwrap_or(0) & 1 != 0,
         script_bytes: data.code.string.len(),
         script_lines: data.code.string.lines().count(),
+        warnings,
     })
 }
 
@@ -108,9 +120,11 @@ fn validate(start: usize, limit: usize, query: Option<&str>) -> Result<()> {
 
 pub fn script(path: &Path, start: usize, limit: usize, query: Option<&str>) -> Result<ScriptPage> {
     validate(start, limit, query)?;
-    let mut file = vpin::vpx::open(path).context("Cannot open VPX")?;
-    let data = file.read_gamedata()?;
-    page(&data.code.string, start, limit, query)
+    let (script, warnings) =
+        crate::gamedata_resilience::read_script(path).context("Cannot read script")?;
+    let mut page = page(&script, start, limit, query)?;
+    page.warnings = crate::gamedata_resilience::warnings(warnings);
+    Ok(page)
 }
 
 pub(crate) fn page(
@@ -148,6 +162,7 @@ pub(crate) fn page(
         total_lines: script.lines().count(),
         lines,
         next_line,
+        warnings: Vec::new(),
     })
 }
 

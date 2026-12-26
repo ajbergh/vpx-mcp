@@ -1923,13 +1923,23 @@ def check_embedded_cli(server):
             [server, 'verify', 'Missing.vpx'],
             cwd=root, capture_output=True, text=True, timeout=30,
         )
-        assert missing.returncode != 0 and 'Missing.vpx' in missing.stderr, missing
+        assert missing.returncode == 4 and 'Missing.vpx' in missing.stderr, missing
         mixed = subprocess.run(
             [server, 'verify', '--json', 'Test-1.vpx', 'Missing.vpx'],
             cwd=root, capture_output=True, text=True, timeout=30,
         )
-        assert mixed.returncode == 1, mixed
+        assert mixed.returncode == 4, mixed
         assert [report['valid'] for report in json.loads(mixed.stdout)] == [True, False], mixed
+        verdict = subprocess.run(
+            [server, 'verify', 'Test-1.vpx'],
+            cwd=root, check=True, capture_output=True, text=True, timeout=30,
+        )
+        assert verdict.stdout.strip() == '[verify] Test-1.vpx ok mac=valid', verdict
+        capabilities = subprocess.run(
+            [server, '--capabilities', '--json'],
+            check=True, capture_output=True, text=True, timeout=30,
+        )
+        assert len(json.loads(capabilities.stdout)['surfaces']) == 3, capabilities
     print('PASS: embedded VPXTool help, global flags and batch verification')
 
 
@@ -2037,11 +2047,17 @@ def main():
                 'vpx_audit_cabinet_dependencies',
             }
             for tool in sorted(EXPECTED - structured_tools):
+                if tool == 'vpx_get_rom_name':
+                    # Structured: the ROM constant and the detected controller.
+                    rom = client.call(tool, {'path': original.name})
+                    assert set(rom) == {'rom', 'source', 'controller', 'pinmame'}, rom
+                    assert rom['rom'] is None and rom['controller'] == 'none', rom
+                    continue
                 report = client.call(tool, {'path': original.name})
                 assert not report['truncated'], report
                 # A fresh minimal table may lack a ROM and may contain audit findings.
-                if tool in {'vpx_audit_table', 'vpx_verify_table', 'vpx_get_rom_name'}:
-                    assert report['exit_code'] in {0, 1}, report
+                if tool in {'vpx_audit_table', 'vpx_verify_table'}:
+                    assert report['exit_code'] in {0, 1, 3}, report
                     assert 'unrecognized subcommand' not in report['stderr'].lower(), report
                     assert 'unexpected argument' not in report['stderr'].lower(), report
                 else:

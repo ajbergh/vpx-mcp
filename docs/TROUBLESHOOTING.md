@@ -43,6 +43,7 @@ checks, then find your symptom.
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `vpx_get_write_capabilities` says writes are disabled | Default state | For copy output set `VPX_ENABLE_WRITES=1` in the CLI process; for in-place edits set **both** `VPX_ENABLE_MCP_WRITES=1` and `VPX_ENABLE_SOURCE_WRITES=1` in the MCP server environment and restart it. |
+| `cannot open <path>: file is in use by another process (Visual Pinball or another VPXTool command running?)`, exit `2` | Visual Pinball, the editor, another `vpx-mcp` command or a sync client holds the table open. On Windows the underlying message often reads "cannot find the file specified", which hides the lock | Close the player or the other command and retry. `extractvbs`, `importvbs`, `verify`, `romname` and the MCP reads all need the table closed for writing; a read-only reader may still succeed. |
 | Plan rejected as stale | The table changed, or the SHA-256 or expected value does not match | Re-read the table and regenerate the plan against the new fingerprint; never edit hashes or plan IDs. |
 | `unsupported` or `ineligible` property or record | The field, record or layout is outside the allowlist | Nothing to bypass: check [Capabilities](CAPABILITIES.md) or use a supported table version (1072/1080). |
 | Validation fails | The plan is inconsistent with the current source | Regenerate; a validator error is a stop condition. |
@@ -63,6 +64,9 @@ All builders print one JSON report on stdout and a coded diagnostic on stderr.
 | `4` / `*_OUTPUT_ERROR`, `*_EXECUTION_ERROR` | Writing the report failed, or the external engine failed | Check folder permissions and free space; for engine errors check the executable. |
 | `--compare-compatibility-findings` gives no useful output | No request on stdin, or an invalid request | Pipe one JSON request into the process. |
 | `--table-review` complains about unknown options | Typo or a duplicated option | Only single-value options are allowed once, except `--scope`. |
+| `extract` exits `2` with `output directory exists; pass --force to overwrite` | The output folder exists and there is no terminal to ask on | Pass `-f`/`--force`, or choose a fresh `-o` directory. The same rule applies to `assemble`, `convert`, `export vpxz` and `info extract --force`. |
+| `Empty tag (tag "CODE" …)` from `extractvbs`, `verify` or `romname` | The table's `CODE` record understates its string by a few bytes | Current builds repair a one-to-three byte shortfall, report `VPX_GAMEDATA_WARNING: gamedata.code-length-residual` and never modify the table. A genuinely truncated string still fails: re-export the table from Visual Pinball. |
+| `[verify] <path> invalid mac=absent` | The table has no `GameStg/MAC` stream (never saved by Visual Pinball) | Not a corrupted table: re-save it in Visual Pinball to write a signature. |
 
 ## Companion tools
 

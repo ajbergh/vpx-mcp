@@ -64,6 +64,13 @@ where
             // Okay, this happens when the output is piped to a program like `head`
             ExitCode::SUCCESS
         }
+        // A file another process holds open is a usage conflict, not a crash:
+        // exit 2 so a script can tell it apart from a failed command.
+        Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+            let warning = format!("{err}").red();
+            eprintln!("{warning}").ok();
+            ExitCode::from(2)
+        }
         Err(err) => {
             let warning = format!("{err}").red();
             eprintln!("{warning}").ok();

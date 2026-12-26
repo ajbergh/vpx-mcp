@@ -17,6 +17,7 @@ mod baseline;
 mod batch_plan;
 mod blender_jobs;
 mod cabinet;
+mod capabilities;
 mod catalog;
 mod catalog_remove;
 mod change_plan;
@@ -36,6 +37,7 @@ mod editor_review;
 mod evidence;
 mod field_diff;
 mod gamedata_records;
+mod gamedata_resilience;
 mod geometry;
 mod geometry_edit;
 mod group_transform;
@@ -96,13 +98,23 @@ use rmcp::{ServiceExt, transport::stdio};
 use server::VpxServer;
 use std::ffi::OsString;
 
-fn main() -> Result<()> {
-    let mut args = std::env::args_os().skip(1);
+fn main() -> std::process::ExitCode {
+    match run() {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("Error: {error:?}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<std::process::ExitCode> {
+    let mut args = std::env::args_os().skip(1).peekable();
     if let Some(arg) = args.next() {
         if arg == "--internal-vpxtool" {
-            return run_embedded_vpxtool(|| {
+            return Ok(run_embedded_vpxtool(|| {
                 vpxtool::cli::run_from(std::iter::once(OsString::from("vpxtool")).chain(args))
-            });
+            }));
         }
         if arg == "--embedded-vpxtool-provenance" {
             anyhow::ensure!(
@@ -117,20 +129,89 @@ fn main() -> Result<()> {
             );
             provenance["source_sha256"] = vpxtool::cli::SOURCE_SHA256.into();
             println!("{provenance}");
-            return Ok(());
+            return Ok(std::process::ExitCode::SUCCESS);
+        }
+        if arg == "--verify-table" {
+            // Runs before the async runtime: the embedded VPXTool command tree
+            // is built on this thread, which has the full main stack.
+            return verify_table_cli(args.collect::<Vec<_>>());
         }
         if is_vpxtool_invocation(&arg) {
-            return run_embedded_vpxtool(vpxtool::cli::run);
+            if is_top_level_help(&arg, args.peek().is_some()) {
+                capabilities::print_help_header();
+            }
+            return Ok(run_embedded_vpxtool(vpxtool::cli::run));
         }
-        return tokio::runtime::Builder::new_multi_thread()
+        tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()?
-            .block_on(async_main(std::iter::once(arg).chain(args)));
+            .block_on(async_main(std::iter::once(arg).chain(args)))?;
+        return Ok(std::process::ExitCode::SUCCESS);
     }
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?
-        .block_on(async_main(std::iter::empty()))
+        .block_on(async_main(std::iter::empty()))?;
+    Ok(std::process::ExitCode::SUCCESS)
+}
+
+/// True for `--help`, `-h` and a bare `help`, whose output this executable
+/// prefixes with its own header. `help <vpxtool command>` stays upstream.
+fn is_top_level_help(command: &OsString, has_following: bool) -> bool {
+    match command.to_str() {
+        Some("--help") | Some("-h") => true,
+        Some("help") => !has_following,
+        _ => false,
+    }
+}
+
+/// `vpx-mcp --verify-table <table.vpx> [--json]`: the same check as the embedded
+/// `verify`, with structure and MAC semantics only.
+fn verify_table_cli(args: Vec<OsString>) -> Result<std::process::ExitCode> {
+    let mut json = false;
+    let mut paths: Vec<OsString> = Vec::new();
+    for arg in args {
+        match arg.to_str() {
+            Some("--json") => json = true,
+            Some(flag) if flag.starts_with("--") => {
+                anyhow::bail!("--verify-table accepts table paths and --json, not {flag}")
+            }
+            _ => paths.push(arg),
+        }
+    }
+    anyhow::ensure!(
+        !paths.is_empty(),
+        "--verify-table needs at least one table path"
+    );
+    let code = vpxtool::fixprint::safe_main(|| {
+        let mut argv = vec![OsString::from("vpxtool"), OsString::from("verify")];
+        if json {
+            argv.push(OsString::from("--json"));
+        }
+        argv.extend(paths);
+        vpxtool::cli::run_from(argv)
+    });
+    if code != std::process::ExitCode::SUCCESS {
+        std::process::exit(exit_code_number(code));
+    }
+    Ok(std::process::ExitCode::SUCCESS)
+}
+
+/// The numeric value of an `ExitCode`, which the standard library keeps
+/// private. Only the codes this executable produces are mapped; anything else
+/// is a failure.
+fn exit_code_number(code: std::process::ExitCode) -> i32 {
+    if code == std::process::ExitCode::SUCCESS {
+        return 0;
+    }
+    // `ExitCode` has no accessor; its `Debug` form carries the value.
+    let rendered = format!("{code:?}");
+    rendered
+        .split(|ch: char| !ch.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .next_back()
+        .and_then(|part| part.parse::<i32>().ok())
+        .unwrap_or(1)
 }
 
 fn is_vpxtool_invocation(command: &OsString) -> bool {
@@ -186,12 +267,10 @@ fn is_vpxtool_invocation(command: &OsString) -> bool {
 
 fn run_embedded_vpxtool(
     run: impl FnOnce() -> std::io::Result<std::process::ExitCode>,
-) -> Result<()> {
-    let code = vpxtool::fixprint::safe_main(run);
-    if code != std::process::ExitCode::SUCCESS {
-        std::process::exit(1);
-    }
-    Ok(())
+) -> std::process::ExitCode {
+    // Keep the command's own exit code: 2 for a usage or lock conflict, 3 for
+    // findings, 4 for an unreadable table.
+    vpxtool::fixprint::safe_main(run)
 }
 
 async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
@@ -247,6 +326,9 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
                 anyhow::bail!("--doctor takes no arguments");
             }
             return doctor::cli().await;
+        }
+        if arg == "--capabilities" {
+            return capabilities::cli(&args.collect::<Vec<_>>());
         }
         if arg == "--vpin-differential" {
             let exit_code = baseline::cli(args.collect()).await;

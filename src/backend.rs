@@ -52,7 +52,7 @@ impl Operation {
             Self::Sounds => &["sounds", "list"],
             Self::Materials => &["materials", "list"],
             Self::Collections => &["collections", "list"],
-            Self::RomName => &["romname"],
+            Self::RomName => &["romname", "--json"],
             Self::Contents => &["ls"],
             Self::Verify => &["verify", "--json"],
             Self::Audit => &["audit"],
@@ -164,9 +164,11 @@ impl Backend {
         } else {
             None
         };
+        // `verify` reports findings with exit 3 (and an unreadable table with
+        // 4); `audit` and `compare` still use 1 for a report with findings.
         let status = if exit.success() {
             "completed"
-        } else if exit_code == Some(1)
+        } else if matches!(exit_code, Some(1) | Some(3))
             && matches!(
                 operation,
                 Operation::Audit | Operation::Compare | Operation::Verify
