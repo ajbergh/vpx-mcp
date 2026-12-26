@@ -42,6 +42,45 @@ struct TableRequest {
     path: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ExportImageRequest {
+    /// Relative .vpx path from vpx_list_tables, including the file extension.
+    path: String,
+    /// Image name as shown in the image manager; matched ASCII case-insensitively.
+    name: String,
+    /// Fresh file path relative to VPX_OUTPUT_ROOT, for example `playfield.webp`.
+    out: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ObjectIndexQuery {
+    /// Relative .vpx path from vpx_list_tables, including the file extension.
+    path: String,
+    /// Item types to keep, for example `["Trigger", "Light"]`; empty keeps all.
+    types: Option<Vec<String>>,
+    /// Include bounded drag points per item (default false).
+    include_points: Option<bool>,
+    /// Row offset for paging (default 0).
+    offset: Option<usize>,
+    /// Rows per page (1–20000; default 2000).
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ScriptSymbolQuery {
+    /// Relative .vpx path from vpx_list_tables, including the file extension.
+    path: String,
+    /// API vocabulary profile: `vpm-compatible` (default) or `plain-light`.
+    profile: Option<String>,
+    /// Site offset for paging (default 0).
+    offset: Option<usize>,
+    /// Sites per page (1–2000; default 200).
+    limit: Option<usize>,
+}
+
 /// The ROM name of a table and how it was found.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -3862,6 +3901,76 @@ impl VpxServer {
         Parameters(req): Parameters<TableRequest>,
     ) -> Result<Json<CommandReport>, ErrorData> {
         self.inspect(Operation::Collections, req.path).await
+    }
+
+    #[tool(
+        description = "Export one stored image payload by name to a fresh file under VPX_OUTPUT_ROOT. Writes the stored bytes, refuses ambiguous names and reports a linked image instead of a placeholder.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_export_image(
+        &self,
+        Parameters(req): Parameters<ExportImageRequest>,
+    ) -> Result<Json<crate::image_export::ExportedImage>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::ExportImage {
+                name: req.name,
+                out: req.out,
+            },
+        )
+        .await
+    }
+
+    #[tool(
+        description = "One-call object index: every game item with type, pivot x/y, size shorthand, layer, part group, surface and collections. Optional type filter and bounded points.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_export_object_index(
+        &self,
+        Parameters(req): Parameters<ObjectIndexQuery>,
+    ) -> Result<Json<crate::object_index::ObjectIndex>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::ObjectIndex {
+                types: req.types.unwrap_or_default(),
+                include_points: req.include_points.unwrap_or(false),
+                offset: req.offset.unwrap_or(0),
+                limit: req.limit.unwrap_or(crate::object_index::DEFAULT_LIMIT),
+            },
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Extract the script's device-symbol table: every numbered Controller.Switch, PulseSw, SolCallback, Lampz, SetLamp and similar call with line, enclosing Sub, access kind and registered handler. Integer literals only; expressions are reported unresolved.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_extract_script_symbols(
+        &self,
+        Parameters(req): Parameters<ScriptSymbolQuery>,
+    ) -> Result<Json<crate::script_symbols::SymbolTable>, ErrorData> {
+        let profile = req.profile.unwrap_or_else(|| "vpm-compatible".to_string());
+        self.native_read(
+            req.path,
+            NativeOp::ScriptSymbols {
+                profile,
+                offset: req.offset.unwrap_or(0),
+                limit: req.limit.unwrap_or(crate::script_symbols::DEFAULT_LIMIT),
+            },
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Describe the controller binding: controller object, ROM constant, VPinMAME helpers, conversion markers and script includes. Lexical and read-only.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_describe_controller(
+        &self,
+        Parameters(req): Parameters<TableRequest>,
+    ) -> Result<Json<crate::controller_description::ControllerDescription>, ErrorData> {
+        self.native_read(req.path, NativeOp::DescribeController)
+            .await
     }
 
     #[tool(

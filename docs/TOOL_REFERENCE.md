@@ -1,6 +1,6 @@
 # MCP tool reference
 
-The current working tree registers **145 tools**. The live MCP `tools/list` input schemas define exact nested fields and enum values. See [How-to](HOW_TO.md) for requests, [Capabilities](CAPABILITIES.md) for limits, the [tutorial](TUTORIAL.md) for a worked example and [What can I do?](WHAT_CAN_I_DO.md) for tasks. Command-line equivalents and environment variables are in the [CLI and environment reference](CLI_REFERENCE.md).
+The current working tree registers **149 tools**. The live MCP `tools/list` input schemas define exact nested fields and enum values. See [How-to](HOW_TO.md) for requests, [Capabilities](CAPABILITIES.md) for limits, the [tutorial](TUTORIAL.md) for a worked example and [What can I do?](WHAT_CAN_I_DO.md) for tasks. Command-line equivalents and environment variables are in the [CLI and environment reference](CLI_REFERENCE.md).
 
 Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, `author`, `optimize`, `project` and `cabinet` to filter tool discovery and reject calls to hidden tools. Unset or `full` keeps the complete inventory. The `cabinet` profile exposes static dependency evidence only; `runtime` is not currently supported.
 
@@ -24,6 +24,10 @@ Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, 
 | `vpx_get_table_info` | `path` | Read embedded table metadata. |
 | `vpx_get_game_data` | `path` | Inspect global table settings. |
 | `vpx_get_rom_name` | `path` | Identify the ROM name and the controller the script talks to. Reads the `cGameName` constant for any controller, not only VPinMAME, and returns `{ "rom", "source", "controller", "pinmame" }`: `rom` and `source` are null for a script without a ROM constant, `controller` is `pinmame`, `vpmu`, `spike2vpx`, `unspike`, `padspike2`, `spike2`, `none` or `unknown`, and `pinmame` tells whether VPinMAME helpers are used. |
+| `vpx_describe_controller` | `path` | Describe the controller binding: `controller`, `evidence` lines, the `rom` constant, `pinmame_helpers`, `conversion_markers`, `script_includes`, and `system_hint` / `system_hint_basis` (unknown without a controller profile). Lexical, read-only. |
+| `vpx_extract_script_symbols` | `path`, `profile?`, `offset?`, `limit?` | The script's device-symbol table: `counts` per kind (switch, pulse, driver, lamp, setlamp, gi, event, unresolved), one page of `sites` (integer `argument`, `access`, `line`, enclosing `sub`, `pattern`, `handler`) and `by_argument`. Integer literals only; expressions are `unresolved` and never evaluated. Profiles: `vpm-compatible` (default), `plain-light`. |
+| `vpx_export_object_index` | `path`, `types?`, `include_points?`, `offset?`, `limit?` | One call with `(name, type, x, y)` for every game item, plus type-specific size shorthand, layer, part group, surface and collections. Default page 2,000 rows, maximum 20,000, 8 MB JSON ceiling. |
+| `vpx_export_image` | `path`, `name`, `out` | Write one stored image payload by name to a fresh file under `VPX_OUTPUT_ROOT`; returns the file SHA-256, stored form, size and catalog fields. Ambiguous names are refused; a linked image is reported instead of a placeholder. |
 | `vpx_list_contents` | `path` | List paths in the extracted-table representation without extracting files. |
 | `vpx_verify_table` | `path` | Check VPX signature or MAC integrity. Does not prove runtime compatibility. |
 | `vpx_audit_table` | `path` | Report consistency and script findings; inspect exit status and output. |

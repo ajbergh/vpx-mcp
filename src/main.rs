@@ -29,6 +29,7 @@ mod compatibility_finding_diff;
 mod compatibility_rules;
 mod consistency;
 mod controller_adapter;
+mod controller_description;
 mod coverage_diff;
 mod design;
 mod doctor;
@@ -41,6 +42,7 @@ mod gamedata_resilience;
 mod geometry;
 mod geometry_edit;
 mod group_transform;
+mod image_export;
 mod item_create;
 mod item_patch;
 mod item_remove;
@@ -55,6 +57,7 @@ mod mesh_inspect;
 mod modern_material;
 mod named_diff;
 mod native;
+mod object_index;
 mod object_properties;
 mod performance;
 mod photocraft;
@@ -71,6 +74,7 @@ mod runtime_control;
 mod runtime_receipt;
 mod script_analysis;
 mod script_sources;
+mod script_symbols;
 mod semantic_diff;
 mod sequence_plan;
 mod sequence_stage;
@@ -379,6 +383,34 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--layout-check" {
             let exit_code = layout_check::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--describe-controller" {
+            let exit_code = controller_description::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--script-symbols" {
+            let exit_code = script_symbols::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--object-index" {
+            let exit_code = object_index::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--export-image" {
+            let exit_code = image_export::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }

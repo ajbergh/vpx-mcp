@@ -44,6 +44,7 @@ EXPECTED = {
     'vpx_compare_player_versions',
     'vpx_compare_compatibility_findings', 'vpx_analyze_compatibility', 'vpx_compare_table_compatibility', 'vpx_list_compatibility_rules',
     'vpx_audit_cabinet_dependencies',
+    'vpx_describe_controller', 'vpx_extract_script_symbols', 'vpx_export_object_index', 'vpx_export_image',
     'vpx_changeset_create', 'vpx_changeset_inspect', 'vpx_changeset_validate',
     'vpx_changeset_reverse', 'vpx_changeset_apply',
     'vpx_merge_analyze', 'vpx_merge_plan', 'vpx_merge_validate',
@@ -1997,6 +1998,7 @@ def main():
             assert {t['path'] for t in tables} == {original.name, modified.name}, tables
             structured_tools = {
                 'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary',
+                'vpx_export_image',
                 'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items', 'vpx_get_game_item',
                 'vpx_read_vpinball_reference',
                 'vpx_get_object_properties', 'vpx_collection_catalog', 'vpx_get_collection_members',

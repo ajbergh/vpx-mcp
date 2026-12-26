@@ -6,6 +6,35 @@ use walkdir::WalkDir;
 
 const MAX_ENTRIES: usize = 100_000;
 
+/// Resolves a relative output file name below `root`, refusing traversal,
+/// device paths and an existing file. Used by exports that must not clobber.
+pub fn output_file(root: &Path, input: &str) -> Result<PathBuf> {
+    let relative = Path::new(input);
+    if relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
+        || relative.components().count() > 8
+    {
+        bail!("Use a relative output file name with no parent traversal");
+    }
+    #[cfg(windows)]
+    if input.contains([':', '*', '?', '[', ']']) {
+        bail!("Windows wildcard or alternate-stream paths are not supported");
+    }
+    let root = dunce::canonicalize(root).context("Cannot resolve the output root")?;
+    let path = root.join(relative);
+    if path.exists() {
+        bail!("{} already exists", path.display());
+    }
+    if let Some(parent) = path.parent()
+        && !parent.starts_with(&root)
+    {
+        bail!("Output escaped its root");
+    }
+    Ok(path)
+}
+
 #[derive(Clone, Debug)]
 pub struct Workspace {
     root: PathBuf,

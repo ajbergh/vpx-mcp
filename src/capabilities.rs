@@ -47,9 +47,27 @@ const TASKS: &[Task] = &[
     },
     Task {
         task: "controller and ROM name",
-        mcp: &["vpx_get_rom_name"],
-        cli: "—",
+        mcp: &["vpx_get_rom_name", "vpx_describe_controller"],
+        cli: "--describe-controller",
         embedded: "romname",
+    },
+    Task {
+        task: "script device numbers",
+        mcp: &["vpx_extract_script_symbols"],
+        cli: "--script-symbols",
+        embedded: "—",
+    },
+    Task {
+        task: "object positions",
+        mcp: &["vpx_export_object_index"],
+        cli: "--object-index",
+        embedded: "extract --only 'gameitems/*.json'",
+    },
+    Task {
+        task: "read an image payload",
+        mcp: &["vpx_export_image"],
+        cli: "--export-image",
+        embedded: "extract --only images/…",
     },
     Task {
         task: "list table objects and assets",

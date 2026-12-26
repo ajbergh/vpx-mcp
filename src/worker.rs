@@ -42,6 +42,23 @@ const DEADLINE: Duration = Duration::from_secs(120);
 #[serde(tag = "operation", content = "arguments", rename_all = "snake_case")]
 pub enum NativeOp {
     Summary,
+    DescribeController,
+    ScriptSymbols {
+        profile: String,
+        offset: usize,
+        limit: usize,
+    },
+    ObjectIndex {
+        types: Vec<String>,
+        include_points: bool,
+        offset: usize,
+        limit: usize,
+    },
+    ExportImage {
+        name: String,
+        /// File name below `VPX_OUTPUT_ROOT`.
+        out: String,
+    },
     Fingerprint,
     PlanScriptEdit(Edit),
     PlanFullScript(change_plan::FullEdit),
@@ -372,6 +389,35 @@ fn execute(request: Request) -> Result<Value> {
     };
     let value = match request.op {
         NativeOp::Summary => serde_json::to_value(native::summary(&path)?)?,
+        NativeOp::DescribeController => {
+            serde_json::to_value(crate::controller_description::describe_table(&path)?)?
+        }
+        NativeOp::ScriptSymbols {
+            profile,
+            offset,
+            limit,
+        } => serde_json::to_value(crate::script_symbols::extract_table(
+            &path, &profile, offset, limit,
+        )?)?,
+        NativeOp::ObjectIndex {
+            types,
+            include_points,
+            offset,
+            limit,
+        } => serde_json::to_value(crate::object_index::index(
+            &path,
+            &crate::object_index::Query {
+                types,
+                include_points,
+                offset,
+                limit,
+            },
+        )?)?,
+        NativeOp::ExportImage { name, out } => {
+            let root = crate::source_write::output_root(&root)?;
+            let out = crate::workspace::output_file(&root, &out)?;
+            serde_json::to_value(crate::image_export::export(&path, &name, &out)?)?
+        }
         NativeOp::Fingerprint => serde_json::to_value(change_plan::fingerprint(&path)?)?,
         NativeOp::PlanScriptEdit(edit) => {
             serde_json::to_value(change_plan::plan(&path, &request.path, &edit)?)?
