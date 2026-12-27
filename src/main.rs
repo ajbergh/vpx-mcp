@@ -80,6 +80,7 @@ mod repair;
 mod runtime_control;
 mod runtime_receipt;
 mod script_analysis;
+mod script_dialect;
 mod script_replace;
 mod script_sources;
 mod script_structure_diff;
@@ -444,6 +445,13 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--conversion-audit" {
             let exit_code = conversion_audit::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--script-lint" {
+            let exit_code = script_dialect::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }

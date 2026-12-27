@@ -61,6 +61,13 @@ All four are CLI only, never MCP tools, and their output is data, not a certific
 - Tests: CLI-level in `tests/vpmu_conversion_p2.rs` with a generated stub player executable (a batch file that writes a log line and sleeps) — no real Visual Pinball run in CI.
 - `--capabilities` (C8) task table gains rows for the device map, whole-script replacement from a file, the structure diff and the opt-in player commands.
 
+### Windows-dialect script lint (`vpx_audit_script_dialect`, `--script-lint`)
+
+- New read-only MCP tool `vpx_audit_script_dialect { path }` and CLI `--script-lint <table.vpx> [--json <fresh file>]` (`--script-lint --rules` prints the rule table). Lexical, bounded, no execution; exit `0` clean, `3` findings.
+- Nine rules in a data table (`RULES`), each finding carrying `line`, `message`, `fix` and the `source` it was learned from: `dialect.then-bare-else`, `dialect.getmaterial-color-arith`, `dialect.reserved-parameter`, `script.duplicate-procedure`, `script.duplicate-declaration`, `script.vpmtimer-add`, `script.flasher-filter-case`, `script.globalplugin-collision` (consults `globalplugin.vbs` under `VPX_SCRIPT_ROOTS`, reports itself not run otherwise) and `object.name-identifier` (31-character limit, leading digit, characters that break generated VBScript arrays).
+- Rules restate facts from `dcbenji/vpw-wiki` (no declared licence; commit `038f6fe`) and `dcbenji/pinball-preservation-toolkit` (GPL-3.0; commit `f05b88b`); no code or prose was copied. Catalogue and provenance: [docs/SCRIPT_LINT.md](docs/SCRIPT_LINT.md).
+- Tool count 155 → 156 (146 read-only, ten write-capable); `--capabilities` gains a task row; `tests/smoke.py` expects and shape-checks the tool.
+
 ## 0.2.0-beta.1 — third public beta (published 2026-12-26 as `v0.2.0-beta.1`)
 
 This beta rolls up every change since the published `0.1.0-beta.1`. The `0.1.0-beta.2` version bump merged in PR #72 was never tagged or published and is superseded by this release.

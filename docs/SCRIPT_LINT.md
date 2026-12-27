@@ -1,0 +1,71 @@
+# Windows-dialect script lint
+
+`vpx_audit_script_dialect` (MCP) and `--script-lint <table.vpx>` (CLI) lint the
+embedded VBScript for two kinds of trap:
+
+* forms the **Windows VBScript host** that Visual Pinball runs rejects, while
+  Wine's host — which the Linux and macOS test engines use — accepts them, so
+  they pass every non-Windows run; and
+* script shapes that fail **silently in every host**.
+
+It is lexical and read-only: nothing evaluates the script, opens a player or
+writes a file. Every finding carries the physical `line`, a `message`, the
+`fix` and the `source` the rule was learned from.
+
+```powershell
+vpx-mcp --script-lint Development.vpx --json lint.json   # exit 0 clean, 3 findings
+vpx-mcp --script-lint --rules                            # the rule table with citations
+```
+
+MCP: `vpx_audit_script_dialect { "path": "Development.vpx" }` returns the same
+document (`schema_version`, `script_lines`, `script_sha256`, `findings`,
+`rules_run`, `rules_not_run`). `script.globalplugin-collision` reports itself in
+`rules_not_run` when `VPX_SCRIPT_ROOTS` names no folder with a `globalplugin.vbs`.
+
+## Rules
+
+| Rule id | Severity | Finds | Source the rule was learned from |
+| --- | --- | --- | --- |
+| `dialect.then-bare-else` | warning | One-line `If c Then <bare call> Else …` where the `Then` branch is a bare (optionally dotted) identifier other than `Exit`/`End`. The Windows host stops at compile time with a syntax error at the `Else`. `Then X : Else Y`, assignments and calls with arguments are legal and are not flagged. | `pinball-preservation-toolkit` `tools/vbs_lint.py` (`then-bare-else`, 2026-10-14) |
+| `dialect.getmaterial-color-arith` | warning | Any expression on a `GetMaterial` colour output (arguments 9–11): on Windows the value is an unsigned 32-bit `VT_UI4` and the expression fails with *"Variable uses an Automation type not supported in VBScript"*. Passing it straight back to `UpdateMaterial`, or `Dim`ming it, is fine; the variables are scoped to the procedure. | `pinball-preservation-toolkit` `tools/vbs_lint.py` (`getmaterial-color-arith`, 2026-10-18) |
+| `dialect.reserved-parameter` | warning | A `Sub`/`Function` parameter named `on`. `On` is reserved (`On Error`), so the Windows host fails at load with *"Expected '('"*. | `pinball-preservation-toolkit` `gotchas/vpx-runtime.md` |
+| `script.duplicate-procedure` | warning | Two `Sub`/`Function`/`Property` declarations with the same name (case-insensitive). VPX does not always raise an error; the later definition silently wins, so an event handler such as `Foo_Collide` stops running. | `vpw-wiki` `docs/guides/vbscript-patterns.md` |
+| `script.duplicate-declaration` | warning | The same name `Dim`med twice in one scope (procedure, or module level). The last definition wins; VPX 10.8.1 reports it as a table validation warning. | `vpw-wiki` `docs/guides/vbscript-patterns.md`, `docs/guides/troubleshooting.md` |
+| `script.vpmtimer-add` | warning | A `vpmTimer.Add` call. The helper is broken; in quantity, a mistyped callback name fails at runtime as an opaque VBSE_OLE error with no line number. | `vpw-wiki` `docs/guides/vbscript-patterns.md` |
+| `script.flasher-filter-case` | warning | `<flasher>.filter = "<value>"` whose value matches `Additive`, `Multiply`, `Overlay` or `Screen` case-insensitively but not exactly. Flasher filter strings are case-sensitive. | `vpw-wiki` `docs/guides/vbscript-patterns.md` |
+| `script.globalplugin-collision` | warning | A declaration that also exists in a `globalplugin.vbs` under `VPX_SCRIPT_ROOTS`. VPX loads the plugin into the table script's namespace, so the plugin's definition silently overrides the table's. | `vpw-wiki` `docs/guides/vbscript-patterns.md` |
+| `object.name-identifier` | warning | A table object whose name is longer than 31 characters (VPX truncates silently), starts with a digit (not a VBScript identifier), or contains a character outside letters, digits, underscore and space (quotes and slashes break the VBScript arrays VPX generates). Spaces are deliberately not flagged. | `vpw-wiki` `docs/guides/best-practices.md`, `docs/guides/vbscript-patterns.md` |
+
+## What it does not do
+
+* **No compile check.** It is a lexical lint. The Windows parse behaviour of the
+  two `dialect.*` rules comes from the incidents recorded in their sources; the
+  lint does not run `cscript`, Wine or Visual Pinball. For structural script
+  diagnostics use `vpx_audit_structured`; for structure and MAC use
+  `vpx_verify_table`.
+* **No DOF checks.** `DOFOn` versus `DOFPulse` safety depends on the DOF
+  configuration, which is not part of the table.
+* **No semantic analysis.** Expressions are not evaluated and includes are not
+  followed; `vpx_analyze_script_dependencies` covers COM and include hints.
+
+## Provenance and licence
+
+The rules restate facts from two community sources, pinned by commit:
+
+* **`vpw-wiki`** (`https://github.com/dcbenji/vpw-wiki` @ `038f6fe`, 2026-04-13)
+  declares **no licence**, so its prose is not copied or closely paraphrased —
+  only the facts are restated, with the page named on each rule.
+* **`pinball-preservation-toolkit`**
+  (`https://github.com/dcbenji/pinball-preservation-toolkit` @ `f05b88b`,
+  2026-12-26) is **GPL-3.0**; the two `vbs_lint.py` rules are re-implemented
+  here from their described behaviour, and no code or text was copied.
+
+If either project records a licence, note it here and in the rule rows.
+
+## Adding a rule
+
+Add one row to `RULES` in `src/script_dialect.rs` (id, severity, title, why,
+fix, source) and one check in `lint_script` or `check_object_names`. Keep a rule
+narrow enough that every finding is worth fixing, and cite the source it was
+learned from. The module tests assert that ids are unique and that every row
+carries a fix and a source.
