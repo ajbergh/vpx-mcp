@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ajbergh/vpx-mcp/schemas/device-map-v1.schema.json",
+  "title": "VPX MCP device map v1",
+  "description": "Artifact joining emulator devices to table objects. Binds a table, optionally a script and an inventory, and one screen-to-table transform to the rows that decide which table object stands for which numbered device. The rows are the authority: a plan's unresolved and ambiguous lists are not carried into a map, and an incomplete map is a map with fewer rows. vpx-mcp never writes a map implicitly.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "table", "rows"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "table": { "$ref": "#/$defs/table" },
+    "script_sha256": {
+      "description": "SHA-256 of the script the map was made against; null for a table that is not converted yet, which skips the script cross-check.",
+      "oneOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }]
+    },
+    "controller": { "type": ["string", "null"], "description": "Controller detected by the description the map was made against." },
+    "inventory_sha256": { "oneOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }] },
+    "system": { "type": ["string", "null"] },
+    "rom": { "type": ["string", "null"] },
+    "transform": {
+      "oneOf": [{ "$ref": "#/$defs/transform" }, { "type": "null" }],
+      "description": "Makes the position basis reproducible."
+    },
+    "rows": {
+      "type": "array",
+      "maxItems": 5000,
+      "items": { "$ref": "#/$defs/row" }
+    },
+    "accepted_by": { "type": "string", "description": "Reviewer note, for example human: reviewed against the playfield image." },
+    "generated_by": { "type": "string", "description": "Producer, for example vpx-mcp --device-map plan (0.2.0-beta.1)." }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "table": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "transform": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["screen", "a", "b", "tx", "ty", "basis"],
+      "properties": {
+        "screen": { "type": "string", "minLength": 1 },
+        "a": { "type": "number", "description": "x_table = a * x_screen + tx" },
+        "b": { "type": "number", "description": "y_table = b * y_screen + ty" },
+        "tx": { "type": "number" },
+        "ty": { "type": "number" },
+        "basis": { "enum": ["identity-table-size", "supplied", "fitted"] },
+        "samples": { "type": ["integer", "null"], "minimum": 0, "description": "Correspondence samples a fit used; null when the transform was not fitted." },
+        "rms_units": { "type": ["number", "null"], "minimum": 0, "description": "Root-mean-square residual of a fit in table units." }
+      }
+    },
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "number", "object", "match"],
+      "properties": {
+        "kind": { "enum": ["switch", "driver", "lamp"] },
+        "number": { "type": "integer", "minimum": 0 },
+        "manual": { "type": ["string", "null"] },
+        "name": { "type": ["string", "null"] },
+        "object": { "type": "string", "minLength": 1, "description": "Table object the device is bound to." },
+        "object_type": { "type": ["string", "null"] },
+        "match": {
+          "enum": ["explicit", "position", "manual"],
+          "description": "How the row was decided: by a reviewer, from coordinates or from a manual note."
+        },
+        "confidence": { "type": ["string", "null"], "enum": ["high", "medium", "low", null] },
+        "distance_units": { "type": ["number", "null"], "minimum": 0 },
+        "note": { "type": "string" }
+      }
+    }
+  }
+}

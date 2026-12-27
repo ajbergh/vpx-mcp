@@ -67,6 +67,7 @@ pub enum NativeOp {
     PlanDeviceMap {
         inventory: String,
         hints: std::collections::BTreeMap<String, String>,
+        samples: std::collections::BTreeMap<String, String>,
         transform: Option<[f32; 4]>,
         screen: Option<String>,
         max_distance: Option<f32>,
@@ -453,6 +454,7 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::PlanDeviceMap {
             inventory,
             hints,
+            samples,
             transform,
             screen,
             max_distance,
@@ -462,6 +464,7 @@ fn execute(request: Request) -> Result<Value> {
             let (parsed, sha) = crate::device_map::read_inventory(&assets, &inventory)?;
             let mut options = crate::device_map::PlanOptions {
                 hints,
+                samples,
                 ..Default::default()
             };
             if let Some(values) = transform {
@@ -487,7 +490,13 @@ fn execute(request: Request) -> Result<Value> {
             let parsed_map = crate::device_map::read_map(&assets, &map)?;
             let profile = match profile {
                 Some(id) => Some(crate::controller_profiles::find(&id)?),
-                None => None,
+                // Without an explicit profile the map's ROM is matched against
+                // the bundled profiles; a map whose ROM matches none stays
+                // unchecked and the audit says so.
+                None => match parsed_map.rom.as_deref() {
+                    Some(rom) => crate::controller_profiles::for_rom(rom)?,
+                    None => None,
+                },
             };
             let inventory = match inventory {
                 Some(relative) => Some(crate::device_map::read_inventory(&assets, &relative)?.0),
