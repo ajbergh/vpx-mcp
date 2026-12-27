@@ -2302,7 +2302,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Structured native table summary: metadata, stored counts, lock state and script size. No media decoding.",
+        description = "Structured native table summary: metadata, stored counts, lock state, script size and `sidecar_script` when a `<table>.vbs` beside the table overrides the embedded script. No media decoding.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_table_summary(
@@ -4107,7 +4107,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Lexical lint of the embedded script for traps that fail on the Windows VBScript host but pass on Wine, and for script shapes that fail silently: one-line `If … Then <bare call> Else`, expressions on GetMaterial colour outputs, a parameter named `on`, duplicate Sub/Function names, duplicate Dim in one scope, vpmTimer.Add, Flasher.filter case, declarations that collide with globalplugin.vbs, and object names that break generated identifiers. Each finding carries its fix and source citation; test structure and MAC with vpx_verify_table.",
+        description = "Lexical lint of the embedded script for traps that fail on the Windows VBScript host but pass on Wine, and for script shapes that fail silently: one-line `If … Then <bare call> Else`, expressions on GetMaterial colour outputs, a parameter named `on`, duplicate Sub/Function names, duplicate Dim in one scope, vpmTimer.Add, Flasher.filter case, declarations that collide with globalplugin.vbs or configured core.vbs/spike2.vbs/VPMKeys.vbs signatures, and object names that break generated identifiers. Each finding carries its fix and source citation; test structure and MAC with vpx_verify_table.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_audit_script_dialect(
@@ -4254,7 +4254,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Check VPX signature or MAC integrity. Does not prove runtime compatibility.",
+        description = "Check VPX signature or MAC integrity; the embedded JSON report carries `sidecar_script` when a `<table>.vbs` beside the table overrides the embedded script. Does not prove runtime compatibility.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_verify_table(

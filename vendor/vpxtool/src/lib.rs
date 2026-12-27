@@ -20,6 +20,7 @@ pub mod gamedata_resilience;
 pub mod indexer;
 pub mod menu;
 pub mod optimize;
+pub mod script_sidecar;
 
 pub mod cli;
 pub mod scores;

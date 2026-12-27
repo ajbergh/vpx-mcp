@@ -648,13 +648,15 @@ found the rest by trial.
   "script_roots": [ { "alias": "app", "path": "…\\scripts", "core_vbs": true, "vpmkeys_vbs": true } ],
   "roms": { "root": "…\\roms", "entries": 412, "vpmu_roms": 3 },
   "plugins": { "vpinmame": true, "vpmu": true },
-  "table_layouts": [ { "table": "…", "ini": "…", "scoreview_rect": [2260, 0, 3440, 760] } ],
+  "table_layouts": [ { "table": "…", "ini": "…", "scoreview_rect": [2260, 0, 3440, 760], "sidecar_script": { "file": "Table.vbs", "bytes": 1234, "sha256": "…" } } ],
   "notes": [ "no VPX_SCRIPT_ROOTS set; effective-script resolution will use embedded text only" ]
 }
 ```
 
 Scanning the tables folder for `.ini`/`.nix` sidecars is bounded (first table
-or all with `--deep`). No writes.
+or all with `--deep`). A sidecar `<table>.vbs` is reported as `sidecar_script`
+on the table layout and in `notes`, because Visual Pinball loads it instead of
+the embedded script. No writes.
 
 ---
 
@@ -831,6 +833,10 @@ Notes on the commands above, so the script can be followed literally:
   runs against the current script. Without the flag a changed script is still a
   finding.
 * `--verify-table … --json` is a flag; redirect its output (`> verify.json`).
+  A remaining `<table>.vbs` sidecar is reported as `sidecar_script` in the JSON
+  and warned on stderr; the sidecar also overrides the embedded script after
+  `importvbs` and `--script-replace apply`, which warn with
+  `VPX_SIDECAR_SCRIPT_WARNING`.
 * `--player-session --json` writes the session report (step results, timestamps,
   log tail, receipt); `--runtime-request` writes the `{schema_version, scenario,
   receipt}` document `--runtime-receipt` reads, so the receipt is handed over
@@ -1210,7 +1216,7 @@ Every item below is squash-merged to `main`; each row names the files, tools and
 | --- | --- | --- |
 | D1 `GameData` length residual | **implemented** | `vendor/vpxtool/src/gamedata_resilience.rs` (shared reader), tolerant read paths in the embedded VPXTool CLI, worker shim for read-only MCP operations, `warnings` on `vpx_table_summary` / `vpx_read_script_page` and `verify --json`. Repair never drops script bytes; the MAC is compared with the residual counted and with it removed (`mac_basis`). Tests: `src/gamedata_resilience.rs`, `tests/vpmu_conversion_p0.rs`. |
 | D2 `romname` | **implemented** | `indexer::rom_info_from_vpx`, `vendor/vpxtool/src/controller.rs`, `romname [--json]`, `vpx_get_rom_name` returns `{rom, source, controller, pinmame}`. |
-| D3 `verify` output | **implemented** | `[verify] <path> ok mac=valid\|absent\|invalid` (+ `basis=`), `--json` gains `mac_basis` and `warnings`, exit `0/3/4`; new `--verify-table` on vpx-mcp's own CLI; `vpx_verify_table` treats exit `3` as a review output. |
+| D3 `verify` output | **implemented** | `[verify] <path> ok mac=valid\|absent\|invalid` (+ `basis=`), `--json` gains `mac_basis`, `warnings` and `sidecar_script`, exit `0/3/4`; new `--verify-table` on vpx-mcp's own CLI; `vpx_verify_table` treats exit `3` as a review output. Text output warns with `VPX_SIDECAR_SCRIPT_WARNING` when a `<table>.vbs` sidecar overrides the embedded script. |
 | D4 non-interactive prompts | **implemented** | `confirm_or_fail` in `vendor/vpxtool/src/cli.rs`; `extract` exits `2` with `output directory exists; pass --force to overwrite`; `assemble`, `convert`, `export vpxz`, `info extract` (new `--force`) fail with the flag named. |
 | D5 lock error | **implemented** | `open_with_retry` in `vendor/vpxtool/src/lib.rs` (3 × 200 ms), `io::ErrorKind::WouldBlock` mapped to exit `2` in `fixprint::safe_main`, lock hazard named in `extractvbs`/`importvbs` help and in [TROUBLESHOOTING.md](TROUBLESHOOTING.md). |
 | D6 help/version header | **implemented** | `capabilities::print_help_header` before the VPXTool help for `--help`, `-h`, bare `help`; `help <command>` unchanged. |
@@ -1223,7 +1229,9 @@ Every item below is squash-merged to `main`; each row names the files, tools and
 | C7 conversion audit rules | **implemented, as a conversion audit** | `src/conversion_audit.rs` (`vpx_audit_conversion`, `--conversion-audit`) reports `conversion-controller-mix`, `handler-target-missing`, `lamp-target-missing`, `rom-constant-unresolved` and says why `device-range`/`device-unmapped` did not run. **Deviation:** the rules are not in the compatibility catalog — that catalog is a pinned, digested data bundle of player-version detectors (`data/compatibility-rules-v2.json`, `compatibility-detectors-v1.json`) and carries neither table objects nor the symbol table; adding rules there would need new detectors in the bundled data. |
 | C8 `--capabilities` | **implemented** | `src/capabilities.rs`, task table with the MCP column read from the live tool registry, `--capabilities [--json]`, header before the VPXTool help. |
 | C9 labelled backup | **implemented** | `src/labelled_backup.rs`, `vpx_create_backup`, `--backup-create`. Restoring a labelled backup is a verified copy back over the table (the record carries both digests). |
-| C10 doctor | **implemented** | `src/conversion_environment.rs` on `--doctor [--deep]`: player, log, script roots, ROM counts, plugins, table sidecars with the ScoreView rectangle, and notes for what is missing. |
+| C10 doctor | **implemented** | `src/conversion_environment.rs` on `--doctor [--deep]`: player, log, script roots, ROM counts, plugins, table sidecars with the ScoreView rectangle and `sidecar_script` when a `<table>.vbs` overrides the embedded script, and notes for what is missing. |
+| FR-06 `core.vbs` collisions | **implemented** | `script.core-vbs-collision` in `src/script_dialect.rs` reads `core.vbs`, `spike2.vbs` and `VPMKeys.vbs` from `VPX_SCRIPT_ROOTS` (bounded), compares declaration names and parameter signatures (names ignored for the call shape; count/optional/array/ByRef compared), reports both signature mismatches and same-signature collisions, and lists the rule in `rules_not_run` when no configured folder has one of the scripts. Tests: `src/script_dialect.rs`, `tests/script_lint.rs`. |
+| FR-07 sidecar-script warning | **implemented** | `vpxtool::script_sidecar` (`vendor/vpxtool/src/script_sidecar.rs`, re-exported by `src/sidecar_script.rs`) detects `<table>.vbs` beside the table, its size and bounded SHA-256. Reported as `sidecar_script` by `verify --json` / `--verify-table`, `vpx_table_summary` and `--doctor` (`conversion_environment.table_layouts[].sidecar_script` plus a note); `importvbs` and `--script-replace apply` emit `VPX_SIDECAR_SCRIPT_WARNING` on stderr and `apply` carries `sidecar_script` in its JSON receipt. Tests: `vendor/vpxtool/src/script_sidecar.rs`, `src/native.rs`, `src/conversion_environment.rs`, `tests/vpmu_conversion_p0.rs`, `tests/vpmu_conversion_p2.rs`. |
 | R1–R4 player session, log, capture, receipt | **implemented (CLI only, opt-in)** | `src/player_log.rs` (`--player-log`: byte-offset window with `next_offset`/`rotated`, `--since-last`/`--session` marker window reported as `window_start`/`marker_found`, key-line data table `KEY_PATTERNS` with parsed `line_number`/`column` and Spike 3 node/nvram needles, bounded `--filter` regex, `--follow` until `--timeout-ms` or `--pid` exit, `--patterns`), `src/window_capture.rs` (`--window-capture --window playfield\|scoreview\|lcd\|dmd\|desktop`: `basis` `explicit`/`sidecar`/`window`/`desktop`/`desktop-fallback`, ScoreView rectangle from `TableEnvironment::scoreview_rect`, metadata or `null`), `src/player_session.rs` (`--player-session --request …`: `<player> -Play <table>`, window resolved by pid, steps `wait_log`/`wait_window`/`key`/`capture`, named actions from the request's own `keys` map, `stop.max_seconds`/`kill_on_exit`, report with per-step timestamps, log tail and an R4 `receipt`; `--runtime-request <fresh file>` writes the `{schema_version, scenario, receipt}` document `--runtime-receipt` reads, the scenario built from the request's planned steps and cumulative deadlines), `src/win32.rs` (hand-written `SendInput`, `EnumWindows`/`GetWindowRect`, GDI `BitBlt`/`GetDIBits`, `OpenProcess`; `#[cfg(windows)]` with stubs elsewhere), `src/runtime_receipt.rs` (optional `captures`; `synthetic_captures` for a non-`player` source). Opt-in through `VPX_ENABLE_PLAYER_SESSION=1`; none of these is an MCP tool. Tests: `src/player_log.rs`, `src/window_capture.rs`, `tests/runtime_receipt.rs`, `tests/vpmu_conversion_p2.rs` with a generated stub player (no real Visual Pinball run). |
 
 No item of this document is open: every D-, C- and R-item is implemented. The two intentional deviations — the C7 rules live in the conversion audit instead of the compatibility catalog, and `device-range` runs only when a bundled controller profile matches the script's ROM — are stated in their rows.

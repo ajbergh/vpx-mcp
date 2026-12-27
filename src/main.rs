@@ -89,6 +89,7 @@ mod semantic_diff;
 mod sequence_plan;
 mod sequence_stage;
 mod server;
+mod sidecar_script;
 mod source_write;
 mod strip;
 mod structured_audit;

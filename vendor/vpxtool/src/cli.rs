@@ -424,7 +424,11 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                     "VPX_IMPORTVBS_WARNING: writes the table in place without a backup or a reviewed plan; prefer the reviewed script replacement when one is available".truecolor(255, 125, 0)
                 )?;
                 match importvbs(&expanded_path, vbs_path_opt) {
-                    Ok(vbs_path) => report_imported_script(&vbs_path, &expanded_path),
+                    Ok(vbs_path) => {
+                        let result = report_imported_script(&vbs_path, &expanded_path)?;
+                        warn_sidecar_script(&expanded_path)?;
+                        Ok(result)
+                    }
                     Err(e) => {
                         let warning = format!("Error importing vbs: {e}").red();
                         crate::eprintln!("{}", warning)?;
@@ -624,7 +628,11 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 }
             } else {
                 match importvbs(&expanded_path, None) {
-                    Ok(vbs_path) => report_imported_script(&vbs_path, &expanded_path),
+                    Ok(vbs_path) => {
+                        let result = report_imported_script(&vbs_path, &expanded_path)?;
+                        warn_sidecar_script(&expanded_path)?;
+                        Ok(result)
+                    }
                     Err(e) => {
                         let warning = format!("Error importing vbs: {e}").red();
                         crate::eprintln!("{}", warning)?;
@@ -707,6 +715,13 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                     crate::eprintln!(
                         "{}",
                         crate::gamedata_resilience::warning_line(warning).truecolor(255, 125, 0)
+                    )?;
+                }
+                if let Some(sidecar) = &check.sidecar_script {
+                    crate::eprintln!(
+                        "{}",
+                        crate::script_sidecar::warning_line(Path::new(&check.path), sidecar)
+                            .truecolor(255, 125, 0)
                     )?;
                 }
                 if check.valid {
@@ -4110,6 +4125,10 @@ struct VerifyReport {
     /// `GameData` repairs needed before the table could be read.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     warnings: Vec<crate::gamedata_resilience::GamedataWarning>,
+    /// A sidecar script beside the table that Visual Pinball loads instead of
+    /// the embedded script.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sidecar_script: Option<crate::script_sidecar::SidecarScript>,
 }
 
 /// The MAC state of one file: `valid`, `absent` when the table has no stored
@@ -4126,6 +4145,16 @@ fn mac_state(check: &VerifyReport) -> &'static str {
     }
 }
 
+fn warn_sidecar_script(table: &Path) -> io::Result<()> {
+    if let Some(sidecar) = crate::script_sidecar::find(table) {
+        crate::eprintln!(
+            "{}",
+            crate::script_sidecar::warning_line(table, &sidecar).truecolor(255, 125, 0)
+        )?;
+    }
+    Ok(())
+}
+
 fn verify_file(path: &str, with_sha: bool) -> VerifyReport {
     let hex = |bytes: Vec<u8>| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
     let resolved = match path_exists(path) {
@@ -4140,6 +4169,7 @@ fn verify_file(path: &str, with_sha: bool) -> VerifyReport {
                 error: Some(e.to_string()),
                 mac_basis: None,
                 warnings: Vec::new(),
+                sidecar_script: None,
             };
         }
     };
@@ -4156,6 +4186,7 @@ fn verify_file(path: &str, with_sha: bool) -> VerifyReport {
                     error: Some(e.to_string()),
                     mac_basis: None,
                     warnings: Vec::new(),
+                    sidecar_script: None,
                 };
             }
         }
@@ -4173,5 +4204,6 @@ fn verify_file(path: &str, with_sha: bool) -> VerifyReport {
         mac_basis: (verification.basis != crate::gamedata_resilience::MacBasis::Unavailable)
             .then(|| verification.basis.as_str().to_string()),
         warnings: verification.warnings,
+        sidecar_script: crate::script_sidecar::find(&resolved),
     }
 }

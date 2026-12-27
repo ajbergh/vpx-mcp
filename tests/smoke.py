@@ -2087,7 +2087,7 @@ def main():
             dialect = client.call('vpx_audit_script_dialect', {'path': original.name})
             assert dialect['schema_version'] == 1 and dialect['findings'] == [], dialect
             assert {item['rule'] for item in dialect['rules_not_run']} == {
-                'script.globalplugin-collision'}, dialect
+                'script.globalplugin-collision', 'script.core-vbs-collision'}, dialect
             conventions = client.call('vpx_audit_table_conventions', {'path': original.name})
             assert conventions['schema_version'] == 1 and conventions['findings'] == [], conventions
             assert {item['rule'] for item in conventions['rules_not_run']} == {

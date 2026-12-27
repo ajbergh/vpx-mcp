@@ -123,10 +123,15 @@ fn script_lint_reports_the_dialect_traps_with_fix_and_source() -> anyhow::Result
             .contains("vbs_lint.py"),
         "{line}"
     );
-    // globalplugin.vbs could not be consulted without VPX_SCRIPT_ROOTS.
+    // The configured-script rules could not be consulted without VPX_SCRIPT_ROOTS.
     let not_run = report["rules_not_run"].as_array().expect("not run");
-    assert_eq!(not_run.len(), 1, "{not_run:?}");
-    assert_eq!(not_run[0]["rule"], "script.globalplugin-collision");
+    assert_eq!(not_run.len(), 2, "{not_run:?}");
+    let not_run_rules: Vec<&str> = not_run
+        .iter()
+        .map(|entry| entry["rule"].as_str().unwrap_or_default())
+        .collect();
+    assert!(not_run_rules.contains(&"script.globalplugin-collision"));
+    assert!(not_run_rules.contains(&"script.core-vbs-collision"));
     assert!(!report["rules_run"].as_array().unwrap().is_empty());
     Ok(())
 }
@@ -162,7 +167,12 @@ fn the_rule_table_can_be_listed() -> anyhow::Result<()> {
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     let table = json(&output);
     let rules = table["rules"].as_array().expect("rules");
-    assert_eq!(rules.len(), 9, "{rules:?}");
+    assert_eq!(rules.len(), 10, "{rules:?}");
+    assert!(
+        rules
+            .iter()
+            .any(|rule| rule["id"] == "script.core-vbs-collision")
+    );
     for rule in rules {
         assert!(!rule["id"].as_str().unwrap_or_default().is_empty());
         assert!(!rule["why"].as_str().unwrap_or_default().is_empty());
@@ -185,6 +195,10 @@ fn globalplugin_collisions_are_checked_when_script_roots_are_set() -> anyhow::Re
         dir.path().join("globalplugin.vbs"),
         "Sub Shared()\r\nEnd Sub\r\n",
     )?;
+    std::fs::write(
+        dir.path().join("core.vbs"),
+        "Sub CoreHelper()\r\nEnd Sub\r\n",
+    )?;
     let path = table("Shared.vpx", "Sub Shared()\r\nEnd Sub\r\n", None)?;
     let roots = serde_json::json!({ "app": dir.path().display().to_string() });
     let output = Command::new(binary())
@@ -197,6 +211,83 @@ fn globalplugin_collisions_are_checked_when_script_roots_are_set() -> anyhow::Re
     assert!(
         rules_of(&report).contains(&"script.globalplugin-collision".to_string()),
         "{report}"
+    );
+    assert!(
+        report["rules_not_run"].as_array().unwrap().is_empty(),
+        "{report}"
+    );
+    Ok(())
+}
+
+#[test]
+fn core_system_script_collisions_name_the_script_and_signature() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("globalplugin.vbs"), "")?;
+    std::fs::write(
+        dir.path().join("core.vbs"),
+        "Sub SolAutoPlunger(p, e)\r\nEnd Sub\r\nSub SameSignature(a, b)\r\nEnd Sub\r\n",
+    )?;
+    std::fs::write(
+        dir.path().join("spike2.vbs"),
+        "Sub SpikeHelper(x)\r\nEnd Sub\r\n",
+    )?;
+    std::fs::write(
+        dir.path().join("VPMKeys.vbs"),
+        "Sub KeyHelper(x, y)\r\nEnd Sub\r\n",
+    )?;
+    let script = "Sub SolAutoPlunger(Enabled)\r\nEnd Sub\r\n\
+Sub SameSignature(first, second)\r\nEnd Sub\r\n\
+Sub SpikeHelper()\r\nEnd Sub\r\n\
+Sub KeyHelper(only)\r\nEnd Sub\r\n";
+    let path = table("Collisions.vpx", script, None)?;
+    let roots = serde_json::json!({ "app": dir.path().display().to_string() });
+    let output = Command::new(binary())
+        .arg("--script-lint")
+        .arg(path.to_str().unwrap())
+        .env("VPX_SCRIPT_ROOTS", roots.to_string())
+        .output()?;
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    let report = json(&output);
+    let findings: Vec<&serde_json::Value> = report["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .filter(|finding| finding["rule"] == "script.core-vbs-collision")
+        .collect();
+    assert_eq!(findings.len(), 4, "{report}");
+    let mismatch = findings
+        .iter()
+        .find(|finding| finding["line"] == 1)
+        .expect("SolAutoPlunger finding");
+    let message = mismatch["message"].as_str().unwrap_or_default();
+    assert!(message.contains("core.vbs"), "{message}");
+    assert!(message.contains("(p, e)"), "{message}");
+    assert!(message.contains("(Enabled)"), "{message}");
+    assert!(message.contains("Wrong number of arguments"), "{message}");
+    let same = findings
+        .iter()
+        .find(|finding| finding["line"] == 3)
+        .expect("SameSignature finding");
+    assert!(
+        same["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("same signature"),
+        "{same}"
+    );
+    assert!(
+        findings.iter().any(|finding| finding["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("spike2.vbs")),
+        "{findings:?}"
+    );
+    assert!(
+        findings.iter().any(|finding| finding["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("VPMKeys.vbs")),
+        "{findings:?}"
     );
     assert!(
         report["rules_not_run"].as_array().unwrap().is_empty(),

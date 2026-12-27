@@ -16,6 +16,11 @@ use std::path::Path;
 const MAX_SCRIPT: usize = 8 * 1024 * 1024;
 /// Largest `globalplugin.vbs` read from a script root.
 const MAX_PLUGIN: u64 = 1024 * 1024;
+/// Largest configured system script (`core.vbs`, `spike2.vbs`, `VPMKeys.vbs`)
+/// read from a script root.
+const MAX_SYSTEM_SCRIPT: u64 = 4 * 1024 * 1024;
+/// Configured system scripts whose declarations share the table namespace.
+const SYSTEM_SCRIPTS: [&str; 3] = ["core.vbs", "spike2.vbs", "VPMKeys.vbs"];
 /// Script roots variable shared with `--doctor` and the table review.
 const SCRIPT_ROOTS_ENV: &str = "VPX_SCRIPT_ROOTS";
 /// Filter strings VPX accepts for a flasher; they are case-sensitive.
@@ -105,6 +110,14 @@ pub const RULES: &[RuleSpec] = &[
         why: "VPX loads `globalplugin.vbs` into the table script's namespace; a declaration of the same name there silently overrides the table's, causing type mismatches or crashes.",
         fix: "Give the table's routine a table-specific name.",
         source: "vpw-wiki docs/guides/vbscript-patterns.md (Namespace Collision with globalplugin.vbs)",
+    },
+    RuleSpec {
+        id: "script.core-vbs-collision",
+        severity: "warning",
+        title: "declaration also present in a configured core or system script",
+        why: "VPX loads `core.vbs`, `spike2.vbs` and `VPMKeys.vbs` into the table script's namespace. A table declaration with the same name overrides or collides with the system routine; when the parameter signature differs, the table loads and the call fails at runtime with \"Wrong number of arguments or invalid property assignment\", and even an equal signature can silently replace the table's routine.",
+        fix: "Rename the table routine, or match the configured system script's signature when the override is intentional.",
+        source: "VPX 10.9 scripts/core.vbs (SolAutoPlunger(p, e)) and the 2026-12-27 tfmt_100h conversion field report",
     },
     RuleSpec {
         id: "object.name-identifier",
@@ -278,6 +291,160 @@ fn reserved_parameter(tokens: &[Token<'_>]) -> Option<String> {
     None
 }
 
+/// A procedure parameter list normalized for call-site comparison.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProcedureParams {
+    /// Rendered parameter list including parentheses, for example `(p, e)`.
+    display: String,
+    /// Call-shape key: parameter count plus optional/array/ByRef markers, with
+    /// parameter names ignored because VBScript calls are positional.
+    key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SystemDeclaration {
+    script: &'static str,
+    kind: &'static str,
+    params: ProcedureParams,
+}
+
+type SystemDeclarations = BTreeMap<String, Vec<SystemDeclaration>>;
+
+fn kind_label(kind: &str) -> &'static str {
+    match kind {
+        "sub" => "Sub",
+        "function" => "Function",
+        "property_get" => "Property Get",
+        "property_let" => "Property Let",
+        "property_set" => "Property Set",
+        _ => "Procedure",
+    }
+}
+
+fn render_tokens(tokens: &[&Token<'_>]) -> String {
+    let mut out = String::new();
+    for token in tokens {
+        match token {
+            Token::Symbol(b',') => {
+                out.push_str(", ");
+                continue;
+            }
+            Token::Symbol(b')') => {
+                out.push(')');
+                continue;
+            }
+            Token::Symbol(b'(') => {
+                out.push('(');
+                continue;
+            }
+            _ => {}
+        }
+        let text = match token {
+            Token::Word(word) => (*word).to_string(),
+            Token::Number(number) => (*number).to_string(),
+            Token::Quoted(value) => format!("\"{value}\""),
+            Token::Symbol(symbol) => char::from(*symbol).to_string(),
+            Token::Unterminated => "\"".to_string(),
+            Token::Other => "?".to_string(),
+        };
+        let previous_word = out
+            .chars()
+            .last()
+            .is_some_and(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '"'));
+        if previous_word {
+            out.push(' ');
+        }
+        out.push_str(&text);
+    }
+    out.trim().to_string()
+}
+
+fn parameter_shape(tokens: &[&Token<'_>]) -> String {
+    let mut words = BTreeSet::new();
+    for token in tokens {
+        if let Token::Word(word) = token {
+            words.insert(word.to_ascii_lowercase());
+        }
+    }
+    let mut shape = String::new();
+    if words.contains("optional") {
+        shape.push_str("optional ");
+    }
+    if words.contains("paramarray") {
+        shape.push_str("paramarray ");
+    }
+    if tokens
+        .iter()
+        .any(|token| matches!(token, Token::Symbol(b'(')))
+    {
+        shape.push_str("array ");
+    }
+    if words.contains("byval") {
+        shape.push_str("byval");
+    } else if words.contains("byref") {
+        shape.push_str("byref");
+    }
+    shape
+}
+
+/// Parameter signature of a procedure declaration block. Names are ignored for
+/// the call-shape key; the rendered list keeps them for the finding message.
+fn declaration_params(tokens: &[Token<'_>]) -> ProcedureParams {
+    let Some(open) = tokens
+        .iter()
+        .position(|token| matches!(token, Token::Symbol(b'(')))
+    else {
+        return ProcedureParams {
+            display: "()".to_string(),
+            key: "0[]".to_string(),
+        };
+    };
+    let mut depth = 0usize;
+    let mut params: Vec<Vec<&Token<'_>>> = vec![Vec::new()];
+    let mut closed = false;
+    for token in tokens.iter().skip(open) {
+        match token {
+            Token::Symbol(b'(') => {
+                depth += 1;
+                if depth > 1 {
+                    params.last_mut().expect("parameter list").push(token);
+                }
+            }
+            Token::Symbol(b')') => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    closed = true;
+                    break;
+                }
+                params.last_mut().expect("parameter list").push(token);
+            }
+            Token::Symbol(b',') if depth == 1 => params.push(Vec::new()),
+            _ => params.last_mut().expect("parameter list").push(token),
+        }
+    }
+    if !closed || (params.len() == 1 && params[0].is_empty()) {
+        params.clear();
+    }
+    let display = format!(
+        "({})",
+        params
+            .iter()
+            .map(|param| render_tokens(param))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let shapes: Vec<String> = params.iter().map(|param| parameter_shape(param)).collect();
+    let key = format!("{}[{}]", params.len(), shapes.join(","));
+    ProcedureParams { display, key }
+}
+
+fn declaration_with_params<'a>(
+    tokens: &[Token<'a>],
+) -> Option<(&'a str, &'static str, ProcedureParams)> {
+    let (name, kind) = declaration(tokens)?;
+    Some((name, kind, declaration_params(tokens)))
+}
+
 /// Names declared by a `Dim` statement (`Dim a, b(10)` → `a`, `b`).
 fn dim_names<'a>(tokens: &[Token<'a>]) -> Vec<&'a str> {
     let mut names = Vec::new();
@@ -408,13 +575,15 @@ fn colour_use<'a>(tokens: &[Token<'a>], colours: &BTreeSet<String>) -> Option<&'
 fn lint_script(
     script: &str,
     plugin: Option<&BTreeSet<String>>,
+    system: Option<&SystemDeclarations>,
     findings: &mut Vec<Finding>,
 ) -> Result<()> {
     let mut procedures: BTreeMap<String, usize> = BTreeMap::new();
     let mut dims: BTreeSet<String> = BTreeSet::new();
     let mut colours: BTreeSet<String> = BTreeSet::new();
     scan_statements(script, |line, tokens| {
-        if let Some((name, _kind)) = declaration(tokens) {
+        if let Some((name, kind)) = declaration(tokens) {
+            let params = declaration_params(tokens);
             let lower = name.to_ascii_lowercase();
             match procedures.get(&lower) {
                 Some(first) => push(
@@ -453,6 +622,37 @@ fn lint_script(
                         "'{name}' is also declared in globalplugin.vbs; the plugin's definition silently overrides this one"
                     ),
                 );
+            }
+            if let Some(declarations) = system.and_then(|declarations| declarations.get(&lower)) {
+                let own = format!("{} {}{}", kind_label(kind), name, params.display);
+                for declaration in declarations {
+                    let external = format!(
+                        "{} {}{}",
+                        kind_label(declaration.kind),
+                        name,
+                        declaration.params.display
+                    );
+                    let message = if kind != declaration.kind
+                        || params.key != declaration.params.key
+                    {
+                        format!(
+                            "'{name}' is declared here as {own} but {} declares {external}; the table loads and a call fails at runtime with \"Wrong number of arguments or invalid property assignment: '{name}'\"",
+                            declaration.script
+                        )
+                    } else {
+                        format!(
+                            "'{name}' is declared here as {own} with the same signature as {} ({external}); the system definition replaces or shadows the table's routine",
+                            declaration.script
+                        )
+                    };
+                    push(
+                        findings,
+                        "script.core-vbs-collision",
+                        Some(line),
+                        None,
+                        message,
+                    );
+                }
             }
             return;
         }
@@ -575,43 +775,75 @@ fn check_object_names(names: &[String], findings: &mut Vec<Finding>) {
     }
 }
 
-/// Declarations of the `globalplugin.vbs` files in the configured script roots.
-/// `Ok(None)` when no plugin could be consulted.
-fn globalplugin_declarations() -> Result<Option<BTreeSet<String>>> {
+fn read_bounded_text(path: &Path, limit: u64) -> Option<String> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut text = String::new();
+    {
+        use std::io::Read;
+        file.take(limit).read_to_string(&mut text).ok()?;
+    }
+    Some(text)
+}
+
+#[derive(Debug, Default)]
+struct RootDeclarations {
+    plugin: Option<BTreeSet<String>>,
+    system: Option<SystemDeclarations>,
+}
+
+fn scan_script_roots() -> Result<RootDeclarations> {
     let Some(value) = std::env::var_os(SCRIPT_ROOTS_ENV) else {
-        return Ok(None);
+        return Ok(RootDeclarations::default());
     };
     let Ok(roots) = serde_json::from_str::<BTreeMap<String, String>>(&value.to_string_lossy())
     else {
-        return Ok(None);
+        return Ok(RootDeclarations::default());
     };
-    let mut names = BTreeSet::new();
-    let mut found = false;
-    for root in roots.values() {
-        let path = Path::new(root).join("globalplugin.vbs");
-        if !path.is_file() {
-            continue;
+    scan_script_roots_from(&roots)
+}
+
+fn scan_script_roots_from(roots: &BTreeMap<String, String>) -> Result<RootDeclarations> {
+    let mut result = RootDeclarations::default();
+    for root in roots.values().take(16) {
+        let root = Path::new(root);
+        let plugin_path = root.join("globalplugin.vbs");
+        if plugin_path.is_file() {
+            let names = result.plugin.get_or_insert_with(BTreeSet::new);
+            if let Some(text) = read_bounded_text(&plugin_path, MAX_PLUGIN) {
+                scan_statements(&text, |_, tokens| {
+                    if let Some((name, _)) = declaration(tokens) {
+                        names.insert(name.to_ascii_lowercase());
+                    }
+                })
+                .with_context(|| format!("Cannot scan {}", plugin_path.display()))?;
+            }
         }
-        found = true;
-        let file = match std::fs::File::open(&path) {
-            Ok(file) => file,
-            Err(_) => continue,
-        };
-        let mut text = String::new();
-        {
-            use std::io::Read;
-            if file.take(MAX_PLUGIN).read_to_string(&mut text).is_err() {
+        for script in SYSTEM_SCRIPTS {
+            let path = root.join(script);
+            if !path.is_file() {
                 continue;
             }
+            let declarations = result.system.get_or_insert_with(BTreeMap::new);
+            let Some(text) = read_bounded_text(&path, MAX_SYSTEM_SCRIPT) else {
+                continue;
+            };
+            scan_statements(&text, |_, tokens| {
+                if let Some((name, kind, params)) = declaration_with_params(tokens) {
+                    let entry = declarations.entry(name.to_ascii_lowercase()).or_default();
+                    let declaration = SystemDeclaration {
+                        script,
+                        kind,
+                        params,
+                    };
+                    if !entry.contains(&declaration) {
+                        entry.push(declaration);
+                    }
+                }
+            })
+            .with_context(|| format!("Cannot scan {}", path.display()))?;
         }
-        scan_statements(&text, |_, tokens| {
-            if let Some((name, _)) = declaration(tokens) {
-                names.insert(name.to_ascii_lowercase());
-            }
-        })
-        .with_context(|| format!("Cannot scan {}", path.display()))?;
     }
-    Ok(found.then_some(names))
+    Ok(result)
 }
 
 /// Lints the embedded script of a table.
@@ -620,9 +852,11 @@ pub fn audit(table: &Path) -> Result<ScriptDialect> {
     if script.len() > MAX_SCRIPT {
         bail!("Decoded script exceeds 8 MiB analysis limit");
     }
-    let plugin = globalplugin_declarations()?;
+    let roots = scan_script_roots()?;
+    let plugin = roots.plugin;
+    let system = roots.system;
     let mut findings: Vec<Finding> = Vec::new();
-    lint_script(&script, plugin.as_ref(), &mut findings)?;
+    lint_script(&script, plugin.as_ref(), system.as_ref(), &mut findings)?;
     let mut file = vpin::vpx::open(table).context("Cannot open VPX")?;
     let items = file.read_gameitems().context("Cannot read game items")?;
     let names: Vec<String> = items.iter().map(|item| item.name().to_string()).collect();
@@ -633,6 +867,14 @@ pub fn audit(table: &Path) -> Result<ScriptDialect> {
             rule: "script.globalplugin-collision".to_string(),
             reason: format!(
                 "{SCRIPT_ROOTS_ENV} names no folder with a globalplugin.vbs; the plugin namespace was not checked"
+            ),
+        });
+    }
+    if system.is_none() {
+        rules_not_run.push(NotRun {
+            rule: "script.core-vbs-collision".to_string(),
+            reason: format!(
+                "{SCRIPT_ROOTS_ENV} names no folder with a core.vbs, spike2.vbs or VPMKeys.vbs; the system-script namespace was not checked"
             ),
         });
     }
@@ -752,7 +994,7 @@ mod tests {
 
     fn findings(script: &str) -> Result<Vec<Finding>> {
         let mut findings = Vec::new();
-        lint_script(script, None, &mut findings)?;
+        lint_script(script, None, None, &mut findings)?;
         Ok(findings)
     }
 
@@ -869,10 +1111,122 @@ Sub Other(bOn)\r\n  Dim local\r\nEnd Sub\r\n";
         let plugin: BTreeSet<String> = ["shared".to_string()].into_iter().collect();
         let script = "Sub Shared()\r\nEnd Sub\r\nSub Own()\r\nEnd Sub\r\n";
         let mut findings = Vec::new();
-        lint_script(script, Some(&plugin), &mut findings)?;
+        lint_script(script, Some(&plugin), None, &mut findings)?;
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].rule, "script.globalplugin-collision");
         assert_eq!(findings[0].line, Some(1));
+        Ok(())
+    }
+
+    fn system_map(script: &'static str, source: &str) -> SystemDeclarations {
+        let mut map = SystemDeclarations::new();
+        scan_statements(source, |_, tokens| {
+            if let Some((name, kind, params)) = declaration_with_params(tokens) {
+                let entry = map.entry(name.to_ascii_lowercase()).or_default();
+                let declaration = SystemDeclaration {
+                    script,
+                    kind,
+                    params,
+                };
+                if !entry.contains(&declaration) {
+                    entry.push(declaration);
+                }
+            }
+        })
+        .expect("scan system script");
+        map
+    }
+
+    #[test]
+    fn core_vbs_collisions_report_signature_mismatch_and_same_signature() -> Result<()> {
+        let system = system_map(
+            "core.vbs",
+            "Sub SolAutoPlunger(p, e)\r\nEnd Sub\r\nFunction Shared(a, b)\r\nEnd Function\r\n",
+        );
+        let script = "Sub SolAutoPlunger(Enabled)\r\nEnd Sub\r\nSub Own()\r\nEnd Sub\r\n";
+        let mut findings = Vec::new();
+        lint_script(script, None, Some(&system), &mut findings)?;
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].rule, "script.core-vbs-collision");
+        assert_eq!(findings[0].line, Some(1));
+        assert!(
+            findings[0].message.contains("core.vbs"),
+            "{}",
+            findings[0].message
+        );
+        assert!(
+            findings[0].message.contains("(p, e)"),
+            "{}",
+            findings[0].message
+        );
+        assert!(
+            findings[0].message.contains("(Enabled)"),
+            "{}",
+            findings[0].message
+        );
+        assert!(
+            findings[0].message.contains("Wrong number of arguments"),
+            "{}",
+            findings[0].message
+        );
+
+        // Same arity with different parameter names is a same-signature collision.
+        let mut findings = Vec::new();
+        lint_script(
+            "Sub SolAutoPlunger(first, second)\r\nEnd Sub\r\n",
+            None,
+            Some(&system),
+            &mut findings,
+        )?;
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].rule, "script.core-vbs-collision");
+        assert!(
+            findings[0].message.contains("same signature"),
+            "{}",
+            findings[0].message
+        );
+
+        // Kind differences and parameter-count differences are signature mismatches.
+        let mut findings = Vec::new();
+        lint_script(
+            "Sub Shared(a, b)\r\nEnd Sub\r\n",
+            None,
+            Some(&system),
+            &mut findings,
+        )?;
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].message.contains("Wrong number of arguments"));
+        Ok(())
+    }
+
+    #[test]
+    fn script_roots_collect_system_declarations_and_reject_missing_files() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        std::fs::write(
+            dir.path().join("core.vbs"),
+            "Sub SolAutoPlunger(p, e)\r\nEnd Sub\r\n",
+        )?;
+        std::fs::write(
+            dir.path().join("spike2.vbs"),
+            "Sub PadSpike2(x)\r\nEnd Sub\r\n",
+        )?;
+        std::fs::write(
+            dir.path().join("VPMKeys.vbs"),
+            "Sub KeyOnly(x, y)\r\nEnd Sub\r\n",
+        )?;
+        let roots = BTreeMap::from([("app".to_string(), dir.path().display().to_string())]);
+        let scanned = scan_script_roots_from(&roots)?;
+        let system = scanned.system.expect("system declarations");
+        assert!(system.contains_key("solautoplunger"));
+        assert!(system.contains_key("padspike2"));
+        assert!(system.contains_key("keyonly"));
+        assert!(scanned.plugin.is_none());
+
+        let empty = tempfile::tempdir()?;
+        let roots = BTreeMap::from([("app".to_string(), empty.path().display().to_string())]);
+        let scanned = scan_script_roots_from(&roots)?;
+        assert!(scanned.plugin.is_none());
+        assert!(scanned.system.is_none());
         Ok(())
     }
 
