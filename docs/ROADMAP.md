@@ -139,3 +139,40 @@ Keep [GT requirements](GITHUB_PIPELINE.md), [compatibility requirements](COMPATI
 ### Remaining Table Engineering plan items
 
 See [the previous RC assessment](ROADMAP-PR24-36.md), [earlier engineering evidence including REL-03](ROADMAP-PR1-23.md#remaining-table-engineering-plan-items) and [the original preview](COMMUNITY_PIPELINE.md). Historical branch states and old pin instructions are snapshots. Use this ledger to choose work.
+
+## Field-report follow-ups — Transformers MTMTE LE (`tfmt_100h`) VPMU conversion, 2026-12-27
+
+A full VPW-Example-Table → VPMU Spike 3 conversion was done with the embedded VPXTool CLI only
+(no MCP client attached) against a `0.2.0-beta.1` build that registered **151 tools** — before the
+conversion-workflow PRs (#78–#87). Its usage report names what worked, what was missing and what
+was worked around with private scripts. Items already closed on `main` since that build, so they
+are **not** re-added here: the opt-in runtime commands `--player-session` / `--player-log` /
+`--window-capture` and the receipt `captures` list (R1–R4), the reviewed whole-script replacement
+`--script-replace plan|apply` and `--script-structure-diff` (C6), `--device-map plan|audit` and the
+controller profiles (C4), `--conversion-audit` (C7), `--script-lint` and `--table-conventions`
+(field-report slices), `--backup-create` (C9), `--doctor` conversion environment (C10) and the §5
+session hand-off (`--runtime-request`).
+
+The items below are still open. Sizes are rough: **S** a focused change with tests, **M** a new
+module or CLI surface, **L** a new contract.
+
+| ID | Item | Size | Requirement |
+| --- | --- | --- | --- |
+| FR-01 | `--player-log` key patterns miss the wording that mattered | S | The decisive line was `Runtime error on line 1, col 0: Wrong number of arguments or invalid property assignment: 'SolAutoPlunger'`; `KEY_PATTERNS` matches none of it, and VPMU's forwarded `Spike 3: node:` / `Spike 3: nvram:` lines do not hit `node-frame` unless they contain `0x40`/`0x41`. Add `runtime error on line` / `compile error on line` to `script-error`, parse the column as well as the line, and add Spike 3 node/nvram needles. |
+| FR-02 | `--player-log` session window | S | The log accumulates across sessions (the report counted errors after the last `Starting script`). Add `--since-last <text>` (or `--session`) so the window starts after the last marker instead of at the file start or a caller-supplied offset. |
+| FR-03 | `--player-session` graceful close | S | `stop.kill_on_exit` only terminates. Add a `close` mode that sends `WM_CLOSE` to the resolved player window and waits, so the player can save NVRAM (`Spike 3: nvram: power down`); kill remains the fallback. |
+| FR-04 | NVRAM evidence in the session receipt | M | Record the NVRAM file's size and SHA-256 before and after a session as data (path resolved like `--doctor`), so a run shows whether the emulator committed state. The embedded `nvram` command reads PinMAME NVRAM files only; VPMU's `.nv` needs its own read-only digest (no format claim). |
+| FR-05 | `--player-session` key delivery fallback | S | Synthetic input stopped landing in the report's environment and an in-script driver took over. Add a `key` delivery mode `postmessage` (to the resolved window) beside the default `sendinput`, and document that neither guarantees the player is foreground. |
+| FR-06 | `--script-lint` rule for `core.vbs` collisions | M | `SolAutoPlunger` exists in `core.vbs` with `(p, e)`; a table `Sub SolAutoPlunger(Enabled)` loads and then fails at the call site. Add `script.core-vbs-collision`, reusing the `globalplugin.vbs` mechanism from `VPX_SCRIPT_ROOTS` for `core.vbs`, `spike2.vbs` and `VPMKeys.vbs`, reporting a signature mismatch. Invisible to `audit` today. |
+| FR-07 | Sidecar-script shadow warning | S | A `<table>.vbs` beside the table overrides the embedded script in Visual Pinball, and `importvbs` works from exactly such a file. Warn after `importvbs` and `--script-replace apply` when a sidecar remains, and report sidecar scripts from `--verify-table`, `vpx_table_summary` and `--doctor`. |
+| FR-08 | `importvbs` post-write readback | S | `importvbs` prints only `IMPORTED <path>`; the report re-verified every import by `extractvbs` + byte compare. Print the script byte count and SHA-256 read back from the table (and keep the `VPX_IMPORTVBS_WARNING`). |
+| FR-09 | Write-gate wording per surface | S | `--help` and `--capabilities` list `VPX_ENABLE_WRITES`, `VPX_ENABLE_SOURCE_WRITES`, `VPX_ENABLE_PROJECT_WRITES` but not the server gate `VPX_ENABLE_MCP_WRITES` the shipped Codex config uses, and the help reads as if the gates applied to every write — the embedded `importvbs` writes with none set. State the variable and the surface that enforces it, and say that the embedded VPXTool passthrough is ungated. |
+| FR-10 | `extract` default output location | S | Without `-o`, `extract` writes a folder named after the file next to the table (499 files were left in the Tables folder). Warn with the resolved path, or require `-o`; `-f` stays the non-interactive overwrite. |
+| FR-11 | Ship the CLI reference named by `--help` | S | `--help` points at `docs/CLI_REFERENCE.md`, but the release package ships only `LICENSE`, `README.md`, `SECURITY.md` and `CHANGELOG.md`. Package the reference (and `CAPABILITIES.md`) or point `--help` at `--capabilities --json` and the project URL. |
+| FR-12 | `--doctor` hint for the plain shell | S | `ready_for_server: false` (`TABLE_ROOT_UNSET`) says nothing about the embedded VPXTool commands working without `VPX_TABLES_ROOT`. Add the hint and name the first failing check's remedy. |
+| FR-13 | Script renumbering plan from a device map (C11) | L | The conversion's core rewrite was a private anchor-checked text transform. Add `vpx_plan_script_renumber { path, map, script_file }` (and `--script-renumber plan`) that rewrites the integer arguments of `Controller.Switch`, `PulseSw`, `SolCallback`, `Lampz.*` and `SetLamp` through an old→new table taken from the device map (C4) and the symbol table (C2), writes a fresh script file plus the structure diff (C6) and symbol delta, and never applies; CLI parity in `--script-edit plan|apply` for fragment edits complements `--script-replace`. |
+| FR-14 | Read-only CFB stream inventory | M | A private OLE/CFB reader gave stream-level inspection (`Root Entry`, `GameStg/TableInfo`, `GameStg/GameData`, game items). Add `vpx_list_streams` / `ls --streams`: stream paths, stored sizes and digests, bounded, read-only. |
+| FR-15 | `ls` versus `extract --only` | S | `ls` lists the container layout, not a dump; document that in the `ls` help and `CLI_REFERENCE.md` so a dump and a listing are not compared one-to-one. |
+| FR-16 | Emulator facts in controller profiles | M | The report needed `spike2.vbs` switch numbers, `core.vbs` callbacks, Spike 3 EOS polarity (switches 11/12) and the rest-switch list (trough 15–20, EOS 11/12, 24, 1024). Extend the [controller profile](../data/controller-profiles/) contract (§6.3) with optional `switch_matrix`, `rest_switches` and signature notes so `--conversion-audit` and `--device-map audit` can say when a number is a rest-state switch, not a playfield input. |
+| FR-17 | Headless emulator probe | — | **Deferred, not planned.** Booting the ROM through `vpmu64.dll` without VPX (the report's `_s3_probe.py`) is emulator territory outside the static `.vpx` charter; if ever added it would be an opt-in CLI command like R1–R3, never an MCP tool. |
+| FR-18 | Next beta notes | S | The build used for the report predates the conversion-workflow work. When the next beta is cut, its notes should list which report items it closes (R1–R4, C4, C6, C7, `--script-lint`, `--table-conventions`) so the field binary and the notes agree. |

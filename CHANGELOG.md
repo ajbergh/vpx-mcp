@@ -70,6 +70,10 @@ All four are CLI only, never MCP tools, and their output is data, not a certific
 
 - **Fix (P2):** a `--player-session` step that fails for neither a wait timeout nor a player exit (for example a `capture` whose `BitBlt` is refused or a `key` whose `SendInput` is rejected) now fails the session as an execution error (exit `4`, naming the step) instead of leaving `result: "completed"` with exit `0`. `tests/vpmu_conversion_p2.rs` tolerates a locked or headless desktop where injection or screen copy is refused.
 
+### Roadmap: field-report follow-ups
+
+- [docs/ROADMAP.md](docs/ROADMAP.md) gains a ledger of the open items from the Transformers MTMTE LE (`tfmt_100h`) VPMU conversion usage report (2026-12-27, run against a 151-tool `0.2.0-beta.1` build): `--player-log` key patterns and session window (FR-01, FR-02), session graceful close / NVRAM evidence / key delivery fallback (FR-03–FR-05), `core.vbs` collision rule (FR-06), sidecar-shadow warning and `importvbs` readback (FR-07, FR-08), write-gate wording, `extract` output location, packaged CLI reference and `--doctor` hint (FR-09–FR-12), script renumbering plan from a device map (FR-13), CFB stream inventory (FR-14), `ls` wording (FR-15), emulator facts in controller profiles (FR-16), the deferred headless emulator probe (FR-17) and next-beta notes (FR-18). Items already closed on `main` since that build (R1–R4, C4, C6, C7, `--script-lint`, `--table-conventions`, `--runtime-request`) are listed there as not re-added.
+
 ### VPW table-convention audit (`vpx_audit_table_conventions`, `--table-conventions`)
 
 - New read-only MCP tool `vpx_audit_table_conventions { path }` and CLI `--table-conventions <table.vpx> [--json <fresh file>]` (`--table-conventions --rules` prints the table). Static: reads the stored game items and the embedded script; exit `0` clean, `3` findings.
