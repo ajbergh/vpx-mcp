@@ -3807,7 +3807,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Check a device map (vpx-device-map-v1) below VPX_ASSETS_ROOT against the table, the script symbols and optionally a controller profile. Findings carry stable codes; stale digests, missing or shared objects, type mismatches and unmapped numbers are reported.",
+        description = "Check a device map (vpx-device-map-v1) below VPX_ASSETS_ROOT against the table, the script symbols and optionally a controller profile. Findings carry stable codes; stale digests, missing or shared objects, type mismatches and unmapped numbers are reported, and used rest-state switches from the profile get a rest-switch info finding.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_validate_device_map(
@@ -4096,7 +4096,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Static audit of a converted script: conversion-controller-mix, handler-target-missing, lamp-target-missing and rom-constant-unresolved, with the rules that could not run and why.",
+        description = "Static audit of a converted script: conversion-controller-mix, handler-target-missing, lamp-target-missing, rom-constant-unresolved, device-range and rest-switch/signature-note facts from a matching controller profile, with the rules that could not run and why.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_audit_conversion(

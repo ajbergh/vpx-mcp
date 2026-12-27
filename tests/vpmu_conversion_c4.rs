@@ -437,3 +437,133 @@ fn device_map_takes_the_table_positionally_and_expect_converted_excuses_a_new_sc
     );
     Ok(())
 }
+
+/// A generated table with a script that uses a rest-state switch (11).
+fn table_with_script(script: &str, objects: &[&str]) -> anyhow::Result<PathBuf> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.keep().join("RestSwitch.vpx");
+    vpin::vpx::new_minimal_vpx(&path)?;
+    let mut vpx = vpin::vpx::read(&path)?;
+    vpx.set_script(script.to_string());
+    for name in objects {
+        let mut trigger = vpin::vpx::gameitem::trigger::Trigger::default();
+        trigger.name = (*name).to_string();
+        trigger.center.x = 100.0;
+        trigger.center.y = 100.0;
+        vpx.add_game_item(vpin::vpx::gameitem::GameItemEnum::Trigger(trigger));
+    }
+    vpin::vpx::write(&path, &vpx)?;
+    Ok(path)
+}
+
+#[test]
+fn controller_profile_list_includes_emulator_fact_fields() -> anyhow::Result<()> {
+    let output = run(&["--list-controller-profiles"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let data = json(&output);
+    let profile = &data["profiles"][0];
+    assert_eq!(profile["id"], "spike3-acdc-087");
+    assert_eq!(profile["switch_matrix"]["system"], "spike3");
+    assert!(
+        profile["switch_matrix"]["notes"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("spike2.vbs"),
+        "{profile}"
+    );
+    let rest: Vec<u64> = profile["rest_switches"]
+        .as_array()
+        .expect("rest_switches")
+        .iter()
+        .map(|entry| entry["number"].as_u64().unwrap())
+        .collect();
+    for expected in [11, 12, 15, 16, 17, 18, 19, 20, 24, 1024] {
+        assert!(rest.contains(&expected), "{expected} missing from {rest:?}");
+    }
+    assert!(profile["signature_notes"].is_array(), "{profile}");
+    Ok(())
+}
+
+#[test]
+fn conversion_audit_reports_rest_switches_as_info() -> anyhow::Result<()> {
+    let script = "Option Explicit\r\nConst cGameName = \"acdr_087h\"\r\n\
+Sub Init()\r\n  Set Controller = CreateObject(\"VPMU.Controller\")\r\n\
+  Controller.Switch(11) = True\r\nEnd Sub\r\n";
+    let path = table_with_script(script, &[])?;
+    let output = run(&["--conversion-audit", path.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    let report = json(&output);
+    let rest: Vec<&serde_json::Value> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["rule"] == "rest-switch")
+        .collect();
+    assert_eq!(rest.len(), 1, "{report}");
+    assert_eq!(rest[0]["severity"], "info");
+    assert_eq!(rest[0]["line"], 5);
+    assert!(
+        rest[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("rest-state switch (eos)")
+    );
+    assert!(
+        report["rules_run"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|rule| rule == "rest-switch")
+    );
+    Ok(())
+}
+
+#[test]
+fn device_map_audit_reports_rest_switches_as_info() -> anyhow::Result<()> {
+    let script = "Option Explicit\r\nConst cGameName = \"acdr_087h\"\r\n\
+Sub Init()\r\n  Set Controller = CreateObject(\"VPMU.Controller\")\r\n\
+  Controller.Switch(9) = True\r\n  Controller.Switch(11) = True\r\nEnd Sub\r\n";
+    let table = table_with_script(script, &["Sw9"])?;
+    let table_sha = sha256(&std::fs::read(&table)?);
+    let map = serde_json::json!({
+        "schema_version": 1,
+        "table": { "path": "RestSwitch.vpx", "sha256": table_sha },
+        "script_sha256": sha256(script.as_bytes()),
+        "controller": "vpmu",
+        "system": "spike3",
+        "rom": "acdr_087h",
+        "rows": [
+            { "kind": "switch", "number": 9, "object": "Sw9", "match": "explicit", "note": "" }
+        ],
+        "accepted_by": "test",
+        "generated_by": "test"
+    });
+    let map_path = table.with_extension("rest-map.json");
+    std::fs::write(&map_path, serde_json::to_vec_pretty(&map)?)?;
+    let output = run(&[
+        "--device-map",
+        "audit",
+        "--table",
+        table.to_str().unwrap(),
+        "--map",
+        map_path.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    let audit = json(&output);
+    let rest: Vec<&serde_json::Value> = audit["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["code"] == "rest-switch")
+        .collect();
+    assert_eq!(rest.len(), 1, "{audit}");
+    assert_eq!(rest[0]["severity"], "info");
+    assert_eq!(rest[0]["number"], 11);
+    assert!(
+        rest[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("rest-state switch (eos)")
+    );
+    Ok(())
+}

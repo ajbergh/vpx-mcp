@@ -940,6 +940,20 @@ which script API vocabulary it accepts. A profile is small and reviewable:
   "api_profile": "vpm-compatible",
   "ranges": { "switch": [ 1, 101 ], "driver": [ 1, 27 ], "lamp": [ 1, 960 ] },
   "manual_prefixes": { "switch": "SW", "driver": "DR", "lamp": "LP" },
+  "switch_matrix": {
+    "system": "spike3",
+    "sources": [ "Transformers LE field report (docs/ROADMAP.md FR-16)" ],
+    "notes": "cited per-system switch semantics; unsourced spike2.vbs numbers or core.vbs callbacks are not guessed",
+    "entries": [
+      { "number": 11, "role": "eos", "polarity": "", "note": "rest-state switch; electrical polarity needs a source", "source": "Transformers LE field report (docs/ROADMAP.md FR-16)" }
+    ]
+  },
+  "rest_switches": [
+    { "number": 11, "role": "eos", "source": "Transformers LE field report (docs/ROADMAP.md FR-16)" }
+  ],
+  "signature_notes": [
+    { "name": "SolAutoPlunger", "signature": "(p, e)", "kind": "callback", "source": "docs/ROADMAP.md FR-06" }
+  ],
   "sources": [ "Kiki AC_DC_REMASTERED/0.87.0 machine_profile.c", "VPMU src/spike3/README.md" ],
   "notes": "numbers are the controller API indices; manual references are evidence, not the key"
 }
@@ -955,6 +969,19 @@ which script API vocabulary it accepts. A profile is small and reviewable:
 * The profile is **not** a device inventory: ranges and vocabulary only, no
   per-device names or numbers. Per-device data comes only from the inventory
   (§6.1).
+* Optional emulator facts are backward compatible (profiles that omit them stay
+  valid): `switch_matrix` (`system`, `sources`, `notes`, `entries` with
+  `number`/`role`/`polarity`/`note`/`source`) carries cited per-system switch
+  semantics such as `spike2.vbs` switch numbers or `core.vbs` callbacks;
+  `rest_switches` lists switches that rest in a known state (`number`, `role`,
+  optional `note`/`source`, e.g. Spike 3 trough 15–20, EOS 11/12, 24, 1024);
+  `signature_notes` lists callback/helper signatures (`name`, `signature`,
+  optional `kind`/`note`/`source`). Every entry carries or inherits a citation
+  from `sources`; where a fact is uncertain, leave it out or mark in the note
+  that it needs a source. `--conversion-audit` and `--device-map audit` report a
+  used `rest_switches` number as a `rest-switch` info finding (and say why it
+  is a rest state, not a playfield input) and surface matching
+  `signature_notes`.
 * SAM/VPinMAME needs no profile to be *described* (controller detection is
   lexical), but a SAM range profile may be added the same way if a reliable
   source exists. Don't invent ranges: a missing range means the `device-range`
@@ -1205,7 +1232,7 @@ Every item below is squash-merged to `main`; each row names the files, tools and
 | C1 controller description | **implemented** | `src/controller_description.rs`, `vpx_describe_controller`, `--describe-controller`. `system_hint` stays `unknown` without a controller profile. |
 | C2 script symbols | **implemented** | `src/script_symbols.rs` with the vocabulary as a data table (`RULES`), profiles `vpm-compatible` and `plain-light`, `vpx_extract_script_symbols`, `--script-symbols`. Every occurrence in a compound statement is counted; expressions are `unresolved`. |
 | C3 object index | **implemented** | `src/object_index.rs` with an explicit position rule per `GameItemEnum` variant, `vpx_export_object_index`, `--object-index`. |
-| C4 device inventory/map | **implemented** | `src/device_map.rs` (`vpx_plan_device_map`, `vpx_validate_device_map`, `--device-map plan\|audit`), `schemas/device-inventory-v1.schema.json` and `schemas/device-map-v1.schema.json`, `src/controller_profiles.rs` with `data/controller-profiles/spike3-acdc-087.json` (`--list-controller-profiles`). The inventory reader accepts every §6.1 field (`source`, `screens`, per-device `node`/`index`/`wired`, `gi`, `sounds`) and maps switches, drivers and lamps only. The screen-to-table transform is supplied (`--transform`), **fitted** by least squares from correspondence samples (`--sample kind.number=Object`, reporting `basis: "fitted"`, `samples`, `rms_units`) or derived from the table size. `audit` and `--device-map plan` never write a map; the table may be positional or `--table`; `audit` exits `3` on findings, uses the bundled profile matching the map's ROM when `--profile`/`profile` is absent, and `--expect-converted` (MCP `expect_converted`) turns `stale-script` into a note when the script digest difference is the conversion itself. `device-range` also runs inside `vpx_audit_conversion` when a profile matches the script's ROM (see C7). Tests: `src/device_map.rs`, `src/conversion_audit.rs`, `tests/vpmu_conversion_c4.rs`. |
+| C4 device inventory/map | **implemented** | `src/device_map.rs` (`vpx_plan_device_map`, `vpx_validate_device_map`, `--device-map plan\|audit`), `schemas/device-inventory-v1.schema.json` and `schemas/device-map-v1.schema.json`, `src/controller_profiles.rs` with `data/controller-profiles/spike3-acdc-087.json` (`--list-controller-profiles`). The inventory reader accepts every §6.1 field (`source`, `screens`, per-device `node`/`index`/`wired`, `gi`, `sounds`) and maps switches, drivers and lamps only. The screen-to-table transform is supplied (`--transform`), **fitted** by least squares from correspondence samples (`--sample kind.number=Object`, reporting `basis: "fitted"`, `samples`, `rms_units`) or derived from the table size. `audit` and `--device-map plan` never write a map; the table may be positional or `--table`; `audit` exits `3` on findings, uses the bundled profile matching the map's ROM when `--profile`/`profile` is absent, and `--expect-converted` (MCP `expect_converted`) turns `stale-script` into a note when the script digest difference is the conversion itself. `device-range` also runs inside `vpx_audit_conversion` when a profile matches the script's ROM (see C7). The profile contract (§6.3) also carries optional `switch_matrix`, `rest_switches` and `signature_notes` (schema `schemas/controller-profile-v1.schema.json`): the bundled Spike 3 profile records the field-report EOS 11/12 and rest-switch list (trough 15–20, 24, 1024) with citations, and both audits report a used rest-state switch as a new `rest-switch` info finding without changing existing finding ids or exit codes. Tests: `src/device_map.rs`, `src/conversion_audit.rs`, `tests/vpmu_conversion_c4.rs`. |
 | C5 image export | **implemented** | `src/image_export.rs`, `vpx_export_image`, `--export-image` (stored bytes, no re-encode, ambiguous and linked images refused). |
 | C6 whole-script replace + structure diff | **implemented** | `change_plan::plan_script_replace` (operation `exact_full_script_replace_file`, script bound by file below `VPX_ASSETS_ROOT`, applied through `apply_stage`), `src/script_replace.rs` (`--script-replace plan\|apply`, apply behind `VPX_ENABLE_WRITES=1` + `VPX_ENABLE_SOURCE_WRITES=1` and `--approve`, with backup and re-verified digests), `src/script_structure_diff.rs` (`vpx_diff_script_structure`, `--script-structure-diff`), `importvbs --dry-run`. The embedded `importvbs` keeps working and prints `VPX_IMPORTVBS_WARNING` naming the missing backup and plan. |
 | C7 conversion audit rules | **implemented, as a conversion audit** | `src/conversion_audit.rs` (`vpx_audit_conversion`, `--conversion-audit`) reports `conversion-controller-mix`, `handler-target-missing`, `lamp-target-missing`, `rom-constant-unresolved` and says why `device-range`/`device-unmapped` did not run. **Deviation:** the rules are not in the compatibility catalog — that catalog is a pinned, digested data bundle of player-version detectors (`data/compatibility-rules-v2.json`, `compatibility-detectors-v1.json`) and carries neither table objects nor the symbol table; adding rules there would need new detectors in the bundled data. |

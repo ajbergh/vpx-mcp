@@ -7,9 +7,34 @@
   "api_profile": "vpm-compatible",
   "ranges": { "switch": [ 1, 101 ], "driver": [ 1, 27 ], "lamp": [ 1, 960 ] },
   "manual_prefixes": { "switch": "SW", "driver": "DR", "lamp": "LP" },
+  "switch_matrix": {
+    "system": "spike3",
+    "sources": [ "Transformers LE field report (docs/ROADMAP.md FR-16)" ],
+    "notes": "Switch semantics from the field report; numbers are controller API indices. EOS polarity is recorded as the rest-state role of switches 11/12; the electrical open/closed polarity needs a source. The spike2.vbs switch numbers and further core.vbs callbacks are not recorded until a cited source is available.",
+    "entries": [
+      { "number": 11, "role": "eos", "polarity": "", "note": "EOS switch 11 is a rest-state switch, not a playfield input; electrical open/closed polarity needs a source.", "source": "Transformers LE field report (docs/ROADMAP.md FR-16)" },
+      { "number": 12, "role": "eos", "polarity": "", "note": "EOS switch 12 is a rest-state switch, not a playfield input; electrical open/closed polarity needs a source.", "source": "Transformers LE field report (docs/ROADMAP.md FR-16)" }
+    ]
+  },
+  "rest_switches": [
+    { "number": 11, "role": "eos", "note": "EOS switch (11/12 pair); rest-state switch, not a playfield input.", "source": "Transformers LE field report (docs/ROADMAP.md FR-16)" },
+    { "number": 12, "role": "eos", "note": "EOS switch (11/12 pair); rest-state switch, not a playfield input.", "source": "Transformers LE field report (docs/ROADMAP.md FR-16)" },
+    { "number": 15, "role": "trough", "note": "Trough switch 15 of the 15-20 bank.", "source": "Transformers LE field report (docs/ROADMAP.md FR-16)" },
+    { "number": 16, "role": "trough", "note": "Trough switch 16 of the 15-20 bank.", "source": "Transformers LE field report (docs/ROADMAP.md FR-16)" },
+    { "number": 17, "role": "trough", "note": "Trough switch 17 of the 15-20 bank.", "source": "Transformers LE field report (docs/ROADMAP.md FR-16)" },
+    { "number": 18, "role": "trough", "note": "Trough switch 18 of the 15-20 bank.", "source": "Transformers LE field report (docs/ROADMAP.md FR-16)" },
+    { "number": 19, "role": "trough", "note": "Trough switch 19 of the 15-20 bank.", "source": "Transformers LE field report (docs/ROADMAP.md FR-16)" },
+    { "number": 20, "role": "trough", "note": "Trough switch 20 of the 15-20 bank.", "source": "Transformers LE field report (docs/ROADMAP.md FR-16)" },
+    { "number": 24, "role": "rest", "note": "Listed as a rest-state switch in the field report; exact function needs a source.", "source": "Transformers LE field report (docs/ROADMAP.md FR-16)" },
+    { "number": 1024, "role": "rest", "note": "Listed as a rest-state switch in the field report (outside the 1-101 controller range); exact function needs a source.", "source": "Transformers LE field report (docs/ROADMAP.md FR-16)" }
+  ],
+  "signature_notes": [
+    { "name": "SolAutoPlunger", "signature": "(p, e)", "kind": "callback", "note": "core.vbs declares SolAutoPlunger with (p, e); a table Sub SolAutoPlunger(Enabled) collides at the call site.", "source": "docs/ROADMAP.md FR-06 (core.vbs signature)" }
+  ],
   "sources": [
     "Kiki AC_DC_REMASTERED/0.87.0 machine_profile.c",
-    "VPMU src/spike3/README.md"
+    "VPMU src/spike3/README.md",
+    "Transformers LE field report (docs/ROADMAP.md FR-16)"
   ],
   "notes": "Numbers are the controller API indices; manual references are evidence, not the key."
 }
