@@ -2255,8 +2255,10 @@ def main():
             broken.write_bytes(b'not a compound VPX file')
             try:
                 verification = client.call('vpx_verify_table', {'path': broken.name})
-                assert verification['exit_code'] == 1, verification
-                assert verification['status'] == 'diagnostic_nonzero_review_output', verification
+                # An unreadable table is exit 4; findings (MAC absent or
+                # mismatch) are exit 3 and reported as a review output.
+                assert verification['exit_code'] == 4, verification
+                assert verification['status'] == 'command_failed', verification
                 assert verification['json'][0]['valid'] is False, verification
                 client.call('vpx_table_summary', {'path': broken.name}, expect_error=True)
                 assert client.call('vpx_table_summary', {'path': original.name})['schema_version'] == 1
