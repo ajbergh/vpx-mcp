@@ -203,6 +203,36 @@ fn doctor_accepts_the_json_flag_and_still_refuses_unknown_arguments() -> anyhow:
     Ok(())
 }
 
+/// FR-07: `--doctor` reports a sidecar script beside a table in its
+/// conversion environment without opening the table.
+#[test]
+fn doctor_reports_a_sidecar_script_beside_the_table() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("Fixture.vpx"), b"not a table")?;
+    std::fs::write(dir.path().join("Fixture.vbs"), b"Option Explicit\r\n")?;
+    let output = Command::new(binary())
+        .arg("--doctor")
+        .env("VPX_TABLES_ROOT", dir.path())
+        .output()?;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    let layout = &report["conversion_environment"]["table_layouts"][0];
+    assert_eq!(layout["table"], "Fixture.vpx", "{layout}");
+    assert_eq!(layout["sidecar_script"]["file"], "Fixture.vbs", "{layout}");
+    assert_eq!(layout["sidecar_script"]["bytes"], 17, "{layout}");
+    let notes = report["conversion_environment"]["notes"]
+        .as_array()
+        .expect("notes");
+    assert!(
+        notes.iter().any(|note| note
+            .as_str()
+            .unwrap_or_default()
+            .contains("sidecar script Fixture.vbs")),
+        "{notes:?}"
+    );
+    Ok(())
+}
+
 #[test]
 fn player_log_follow_stops_when_the_watched_process_exits() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;

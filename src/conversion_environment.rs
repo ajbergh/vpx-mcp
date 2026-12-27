@@ -58,6 +58,10 @@ pub struct TableLayout {
     pub nix: Option<String>,
     /// ScoreView `[left, top, right, bottom]` when all four are stored.
     pub scoreview_rect: Option<[i64; 4]>,
+    /// A sidecar `<table>.vbs` beside the table that Visual Pinball loads
+    /// instead of the embedded script.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sidecar_script: Option<crate::sidecar_script::SidecarScript>,
 }
 
 #[derive(Debug, Serialize)]
@@ -272,6 +276,7 @@ fn table_layouts(root: Option<&Path>, deep: bool) -> Vec<TableLayout> {
             let scoreview_rect = ini
                 .as_ref()
                 .and_then(|path| scoreview_rect(Path::new(path)));
+            let sidecar_script = crate::sidecar_script::find(&table);
             TableLayout {
                 table: table
                     .file_name()
@@ -280,6 +285,7 @@ fn table_layouts(root: Option<&Path>, deep: bool) -> Vec<TableLayout> {
                 ini,
                 nix,
                 scoreview_rect,
+                sidecar_script,
             }
         })
         .collect()
@@ -313,6 +319,14 @@ pub fn probe(tables_root: Option<&Path>, deep: bool) -> ConversionEnvironment {
     let roms = roms(player_path.as_deref(), &mut notes);
     let plugins = plugins(player_path.as_deref());
     let table_layouts = table_layouts(tables_root, deep);
+    for layout in &table_layouts {
+        if let Some(sidecar) = &layout.sidecar_script {
+            notes.push(format!(
+                "{} has sidecar script {}; Visual Pinball loads it instead of the embedded script",
+                layout.table, sidecar.file
+            ));
+        }
+    }
     ConversionEnvironment {
         player,
         log,
@@ -353,12 +367,33 @@ mod tests {
         assert_eq!(layouts[0].table, "Table.vpx");
         assert!(layouts[0].ini.is_some());
         assert!(layouts[0].nix.is_none());
+        assert!(layouts[0].sidecar_script.is_none());
         let environment = probe(Some(dir.path()), false);
         assert!(
             environment
                 .notes
                 .iter()
                 .any(|note| note.contains("VPX_PLAYER_EXE"))
+        );
+    }
+
+    #[test]
+    fn table_layouts_report_a_sidecar_script_and_probe_notes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let table = dir.path().join("Table.vpx");
+        std::fs::write(&table, b"not a table").unwrap();
+        std::fs::write(dir.path().join("Table.vbs"), b"Option Explicit\r\n").unwrap();
+        let layouts = table_layouts(Some(dir.path()), false);
+        let sidecar = layouts[0].sidecar_script.as_ref().expect("sidecar script");
+        assert_eq!(sidecar.file, "Table.vbs");
+        assert_eq!(sidecar.bytes, 17);
+        assert!(sidecar.sha256.is_some());
+        let environment = probe(Some(dir.path()), false);
+        assert!(
+            environment
+                .notes
+                .iter()
+                .any(|note| note.contains("sidecar script Table.vbs"))
         );
     }
 }

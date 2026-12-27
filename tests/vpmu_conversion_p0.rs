@@ -177,6 +177,136 @@ fn verify_accepts_the_anomalous_table_with_one_warning() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// FR-07: verify reports a sidecar script beside the table in JSON and warns
+/// in its text output without changing the MAC exit code.
+#[test]
+fn verify_reports_a_sidecar_script_beside_the_table() -> anyhow::Result<()> {
+    let path = table("Shadowed.vpx", VPMU_SCRIPT, 0)?;
+    let sidecar = path.with_extension("vbs");
+    std::fs::write(&sidecar, b"Option Explicit\r\n")?;
+
+    let json = run(&["verify", "--json", path.to_str().unwrap()]);
+    assert_eq!(json.status.code(), Some(0), "{}", text(&json.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout)?;
+    assert_eq!(report[0]["valid"], true);
+    assert_eq!(report[0]["sidecar_script"]["file"], "Shadowed.vbs");
+    assert_eq!(report[0]["sidecar_script"]["bytes"], 17);
+    let digest = report[0]["sidecar_script"]["sha256"]
+        .as_str()
+        .expect("sidecar digest");
+    assert_eq!(digest.len(), 64);
+
+    let wrapper_json = run(&["--verify-table", "--json", path.to_str().unwrap()]);
+    assert_eq!(
+        wrapper_json.status.code(),
+        Some(0),
+        "{}",
+        text(&wrapper_json.stderr)
+    );
+    let wrapper_report: serde_json::Value = serde_json::from_slice(&wrapper_json.stdout)?;
+    assert_eq!(wrapper_report[0]["sidecar_script"]["file"], "Shadowed.vbs");
+
+    let text_run = run(&["--verify-table", path.to_str().unwrap()]);
+    assert_eq!(
+        text_run.status.code(),
+        Some(0),
+        "{}",
+        text(&text_run.stderr)
+    );
+    assert!(text(&text_run.stdout).contains("ok mac=valid"));
+    let stderr = text(&text_run.stderr);
+    assert!(stderr.contains("VPX_SIDECAR_SCRIPT_WARNING"), "{stderr}");
+    assert!(stderr.contains("Shadowed.vbs"), "{stderr}");
+
+    std::fs::remove_file(&sidecar)?;
+    let clean = run(&["verify", "--json", path.to_str().unwrap()]);
+    let clean: serde_json::Value = serde_json::from_slice(&clean.stdout)?;
+    assert!(clean[0].get("sidecar_script").is_none(), "{clean}");
+    Ok(())
+}
+
+/// FR-07: importvbs warns when the sidecar it read from remains beside the table.
+#[test]
+fn importvbs_warns_when_the_sidecar_remains_beside_the_table() -> anyhow::Result<()> {
+    let path = table("Imported.vpx", NO_ROM_SCRIPT, 0)?;
+    let sidecar = path.with_extension("vbs");
+    let script = "Option Explicit\r\nSub Imported()\r\nEnd Sub\r\n";
+    std::fs::write(&sidecar, script)?;
+    let output = run(&["importvbs", path.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(text(&output.stdout).contains("IMPORTED"));
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains("VPX_IMPORTVBS_WARNING"), "{stderr}");
+    assert!(stderr.contains("VPX_SIDECAR_SCRIPT_WARNING"), "{stderr}");
+    assert!(stderr.contains("Imported.vbs"), "{stderr}");
+    Ok(())
+}
+
+/// FR-07: `--script-replace apply` reports the remaining sidecar in its JSON
+/// receipt and on stderr, without changing the exit code.
+#[test]
+fn script_replace_apply_reports_a_remaining_sidecar_script() -> anyhow::Result<()> {
+    let workspace = tempfile::tempdir()?;
+    let tables = workspace.path().join("tables");
+    let output = workspace.path().join("output");
+    let assets = workspace.path().join("assets");
+    std::fs::create_dir_all(&tables)?;
+    std::fs::create_dir_all(&output)?;
+    std::fs::create_dir_all(&assets)?;
+    let table = tables.join("Replace.vpx");
+    vpin::vpx::new_minimal_vpx(&table)?;
+    let mut vpx = vpin::vpx::read(&table)?;
+    vpx.set_script(NO_ROM_SCRIPT.to_string());
+    vpin::vpx::write(&table, &vpx)?;
+    let script = "Option Explicit\r\nSub Replaced()\r\nEnd Sub\r\n";
+    std::fs::write(assets.join("new.vbs"), script)?;
+    std::fs::write(tables.join("Replace.vbs"), b"Option Explicit\r\n")?;
+
+    let plan_path = workspace.path().join("plan.json");
+    let plan = Command::new(binary())
+        .args([
+            "--script-replace",
+            "plan",
+            "--table",
+            table.to_str().unwrap(),
+            "--vbs",
+            "new.vbs",
+            "--json",
+            plan_path.to_str().unwrap(),
+        ])
+        .env("VPX_TABLES_ROOT", &tables)
+        .env("VPX_ASSETS_ROOT", &assets)
+        .output()?;
+    assert_eq!(plan.status.code(), Some(0), "{}", text(&plan.stderr));
+
+    let applied = Command::new(binary())
+        .args([
+            "--script-replace",
+            "apply",
+            "--table",
+            table.to_str().unwrap(),
+            "--plan",
+            plan_path.to_str().unwrap(),
+            "--approve",
+        ])
+        .env("VPX_TABLES_ROOT", &tables)
+        .env("VPX_OUTPUT_ROOT", &output)
+        .env("VPX_ASSETS_ROOT", &assets)
+        .env("VPX_ENABLE_WRITES", "1")
+        .env("VPX_ENABLE_MCP_WRITES", "1")
+        .env("VPX_ENABLE_SOURCE_WRITES", "1")
+        .output()?;
+    assert_eq!(applied.status.code(), Some(0), "{}", text(&applied.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&applied.stdout)?;
+    assert_eq!(report["source_replaced"], true, "{report}");
+    assert_eq!(report["sidecar_script"]["file"], "Replace.vbs", "{report}");
+    assert_eq!(report["sidecar_script"]["bytes"], 17, "{report}");
+    let stderr = text(&applied.stderr);
+    assert!(stderr.contains("VPX_SIDECAR_SCRIPT_WARNING"), "{stderr}");
+    assert!(stderr.contains("Replace.vbs"), "{stderr}");
+    Ok(())
+}
+
 /// Overwrites one script byte inside the container without refreshing the MAC.
 fn tamper_with_script(path: &Path) -> anyhow::Result<()> {
     let mut compound = cfb::open_rw(path)?;

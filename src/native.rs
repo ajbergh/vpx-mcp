@@ -30,6 +30,10 @@ pub struct Summary {
     /// field, never shorter.
     #[serde(default)]
     pub warnings: Vec<crate::gamedata_resilience::GamedataWarning>,
+    /// A sidecar `<table>.vbs` beside the table; Visual Pinball loads it
+    /// instead of the embedded script.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidecar_script: Option<crate::sidecar_script::SidecarScript>,
 }
 
 /// Formats this project constructs, patches and verifies.
@@ -92,6 +96,7 @@ pub fn summary(path: &Path) -> Result<Summary> {
         script_bytes: data.code.string.len(),
         script_lines: data.code.string.lines().count(),
         warnings,
+        sidecar_script: crate::sidecar_script::find(path),
     })
 }
 
@@ -194,6 +199,21 @@ mod tests {
         assert_eq!(summary.stored_game_items, 0);
         assert_eq!(summary.script_bytes, 0);
         assert_eq!(summary.script_lines, 0);
+        assert!(summary.sidecar_script.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn summary_reports_a_sidecar_script_beside_the_table() -> Result<()> {
+        let path = fixture("Shadowed.vpx", |_| {})?;
+        let sidecar = path.with_extension("vbs");
+        std::fs::write(&sidecar, b"Option Explicit\r\n")?;
+        let summary = summary(&path)?;
+        let found = summary.sidecar_script.expect("sidecar script");
+        assert_eq!(found.file, "Shadowed.vbs");
+        assert_eq!(found.bytes, 17);
+        let expected = crate::change_plan::sha(b"Option Explicit\r\n");
+        assert_eq!(found.sha256.as_deref(), Some(expected.as_str()));
         Ok(())
     }
 

@@ -7,6 +7,7 @@
 //! the plan's SHA-256 bindings.
 use crate::{
     change_plan::{self, FileEdit, Fingerprint, Plan},
+    sidecar_script::{self, SidecarScript},
     source_write,
     transaction::ReviewedPlan,
 };
@@ -26,6 +27,10 @@ pub struct Applied {
     pub script_sha256: String,
     pub source_replaced: bool,
     pub runtime_tested: bool,
+    /// A sidecar `<table>.vbs` that remains beside the table and overrides
+    /// the embedded script in Visual Pinball.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidecar_script: Option<SidecarScript>,
 }
 
 /// Entry point for `--script-replace plan|apply …`.
@@ -162,6 +167,10 @@ fn apply_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
             return Ok(4);
         }
     };
+    let sidecar_script = sidecar_script::find(&table);
+    if let Some(sidecar) = &sidecar_script {
+        eprintln!("{}", sidecar_script::warning_line(&table, sidecar));
+    }
     let applied = Applied {
         schema_version: 1,
         operation: receipt.operation,
@@ -173,6 +182,7 @@ fn apply_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
         script_sha256: plan.proposed_script_sha256,
         source_replaced: receipt.source_replaced,
         runtime_tested: receipt.runtime_tested,
+        sidecar_script,
     };
     println!("{}", serde_json::to_string_pretty(&applied)?);
     Ok(0)
