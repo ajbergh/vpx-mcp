@@ -1,6 +1,6 @@
 # MCP tool reference
 
-The current working tree registers **151 tools**. The live MCP `tools/list` input schemas define exact nested fields and enum values. See [How-to](HOW_TO.md) for requests, [Capabilities](CAPABILITIES.md) for limits, the [tutorial](TUTORIAL.md) for a worked example and [What can I do?](WHAT_CAN_I_DO.md) for tasks. Command-line equivalents and environment variables are in the [CLI and environment reference](CLI_REFERENCE.md).
+The current working tree registers **153 tools**. The live MCP `tools/list` input schemas define exact nested fields and enum values. See [How-to](HOW_TO.md) for requests, [Capabilities](CAPABILITIES.md) for limits, the [tutorial](TUTORIAL.md) for a worked example and [What can I do?](WHAT_CAN_I_DO.md) for tasks. Command-line equivalents and environment variables are in the [CLI and environment reference](CLI_REFERENCE.md).
 
 Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, `author`, `optimize`, `project` and `cabinet` to filter tool discovery and reject calls to hidden tools. Unset or `full` keeps the complete inventory. The `cabinet` profile exposes static dependency evidence only; `runtime` is not currently supported.
 
@@ -30,6 +30,8 @@ Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, 
 | `vpx_export_image` | `path`, `name`, `out` | Write one stored image payload by name to a fresh file under `VPX_OUTPUT_ROOT`; returns the file SHA-256, stored form, size and catalog fields. Ambiguous names are refused; a linked image is reported instead of a placeholder. |
 | `vpx_audit_conversion` | `path` | Static audit of a converted script: `conversion-controller-mix`, `handler-target-missing`, `lamp-target-missing` and `rom-constant-unresolved`, with `rules_run` and the `rules_not_run` reasons (`device-range` needs a controller profile, `device-unmapped` a device map). |
 | `vpx_create_backup` | `path`, `label` | Copy a table into `VPX_OUTPUT_ROOT/labelled-backups/` under a name derived from the label and the source SHA-256. Refuses to clobber, records both digests, and only reads the table. |
+| `vpx_plan_script_replace` | `path`, `expected_source_sha256`, `script_file`, `expected_script_sha256?`, `expected_new_sha256?`, `simplify_whitespace?` | Plan a whole-script replacement from a script file below `VPX_ASSETS_ROOT` — no 8 KiB inline cap, bounded by the 8 MiB script limit. The manifest carries both SHA-256 values, byte and line counts, `Option Explicit` presence and the Sub/Function summary, and binds the file by digest instead of inlining its text. Apply it with `vpx_validate_change_plan` → `vpx_apply_source_edit`. |
+| `vpx_diff_script_structure` | `original_path`, `modified_path`, `unified?` | Compare two tables' embedded scripts per `Sub`/`Function`/global block: `added`, `removed`, `changed`, `unchanged` with line counts and the first differing line, plus the device-symbol delta (arguments added, removed, or moved to another line). Optional unified diff, capped at 500 KB. |
 | `vpx_list_contents` | `path` | List paths in the extracted-table representation without extracting files. |
 | `vpx_verify_table` | `path` | Check VPX signature or MAC integrity. Does not prove runtime compatibility. |
 | `vpx_audit_table` | `path` | Report consistency and script findings; inspect exit status and output. |

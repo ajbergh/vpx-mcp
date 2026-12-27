@@ -63,6 +63,7 @@ pub enum NativeOp {
     Fingerprint,
     PlanScriptEdit(Edit),
     PlanFullScript(change_plan::FullEdit),
+    PlanScriptReplace(change_plan::FileEdit),
     ValidateChangePlan(Plan),
     PlanPropertyEdit(property_plan::Edit),
     ValidatePropertyPlan(property_plan::Plan),
@@ -433,6 +434,9 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::PlanFullScript(edit) => {
             serde_json::to_value(change_plan::plan_full(&path, &request.path, &edit)?)?
         }
+        NativeOp::PlanScriptReplace(edit) => serde_json::to_value(
+            change_plan::plan_script_replace(&path, &request.path, &edit)?,
+        )?,
         NativeOp::ValidateChangePlan(plan) => {
             serde_json::to_value(change_plan::validate_plan(&path, &request.path, &plan)?)?
         }

@@ -216,14 +216,23 @@ pub(crate) fn apply_stage(
             bail!("Original script does not match plan");
         }
         let mut proposed = original.clone();
-        let end = plan
-            .match_byte_offset
-            .checked_add(plan.old_text.len())
-            .context("Edit offset overflow")?;
-        if proposed.get(plan.match_byte_offset..end) != Some(plan.old_text.as_str()) {
-            bail!("Plan fragment no longer matches");
+        if plan.operation == "exact_full_script_replace_file" {
+            // The script never travelled inside the manifest; read the bound
+            // file again and check it against the plan's digest.
+            proposed = change_plan::script_file_text(plan)?;
+            if proposed.len() != plan.proposed_script_bytes {
+                bail!("Script file length differs from the plan");
+            }
+        } else {
+            let end = plan
+                .match_byte_offset
+                .checked_add(plan.old_text.len())
+                .context("Edit offset overflow")?;
+            if proposed.get(plan.match_byte_offset..end) != Some(plan.old_text.as_str()) {
+                bail!("Plan fragment no longer matches");
+            }
+            proposed.replace_range(plan.match_byte_offset..end, &plan.new_text);
         }
-        proposed.replace_range(plan.match_byte_offset..end, &plan.new_text);
         if change_plan::sha(proposed.as_bytes()) != plan.proposed_script_sha256 {
             bail!("Proposed script hash mismatch");
         }

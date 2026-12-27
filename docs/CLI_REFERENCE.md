@@ -60,6 +60,9 @@ Leave every write flag unset until you deliberately need it; see
 | `--export-image <table.vpx> --name <image> --out <fresh file>` | Write one stored image payload by name (`vpx_export_image`). |
 | `--conversion-audit <table.vpx> [--json <fresh file>]` | Static conversion audit: `conversion-controller-mix`, `handler-target-missing`, `lamp-target-missing`, `rom-constant-unresolved`; exit `3` when any finding exists (`vpx_audit_conversion`). |
 | `--backup-create <table.vpx> --label <text> [--json <fresh file>]` | Labelled backup into `VPX_OUTPUT_ROOT/labelled-backups` (`vpx_create_backup`). |
+| `--script-replace plan --table <vpx> --vbs <file under VPX_ASSETS_ROOT> [--expected-script-sha256 H] [--expected-new-sha256 H] [--simplify-whitespace] [--json <fresh plan>]` | Plan a whole-script replacement without the 8 KiB inline cap (`vpx_plan_script_replace`). |
+| `--script-replace apply --table <vpx> --plan <plan.json> --approve` | Apply a reviewed replacement in place: needs `VPX_ENABLE_WRITES=1` and `VPX_ENABLE_SOURCE_WRITES=1`, keeps the backup and re-verifies every digest (`vpx_apply_source_edit` in the CLI). |
+| `--script-structure-diff <a.vbs> <b.vbs> [--unified N] [--json <fresh file>]` | Per-block structure diff with the device-symbol delta; exit `1` when anything changed (`vpx_diff_script_structure`). |
 | `--verify-table <table.vpx> … [--json]` | Structure and MAC check, identical to the embedded `verify`: prints `[verify] <path> ok mac=valid\|absent\|invalid`. Exit codes: `0` valid, `3` findings (MAC absent or mismatch), `4` unreadable. |
 | `help`, and the embedded VPXTool subcommands | The vendored VPXTool 0.40.6 CLI (`vpx-mcp help` lists `new`, `info`, `extract`, `diff`, `doctor`, …). `--help`, `-h` and a bare `help` print a short vpx-mcp header (version of both parts, the three surfaces, where the full list is) before the VPXTool commands; `help <vpxtool command>` stays upstream. |
 
