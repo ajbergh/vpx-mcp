@@ -176,10 +176,44 @@ pub fn audit(table: &Path) -> Result<ConversionAudit> {
         _ => {}
     }
 
-    rules_not_run.push(NotRun {
-        rule: "device-range".into(),
-        reason: "no controller profile supplies switch, driver and lamp ranges".into(),
-    });
+    // device-range: runs when a bundled controller profile matches the script's ROM
+    let profile = match &description.rom {
+        Some(rom) if !rom.name.trim().is_empty() => crate::controller_profiles::for_rom(&rom.name)?,
+        _ => None,
+    };
+    match &profile {
+        Some(profile) => {
+            rules_run.push("device-range".into());
+            for site in &symbols.sites {
+                let (Some(argument), Some(kind)) = (site.argument, device_kind(&site.kind)) else {
+                    continue;
+                };
+                let Some(range) = profile.ranges.for_kind(kind) else {
+                    continue;
+                };
+                if !range.contains(argument) {
+                    findings.push(Finding {
+                        rule: "device-range".into(),
+                        severity: "warning".into(),
+                        line: Some(site.line),
+                        message: format!(
+                            "{} uses {kind} {argument}, which is outside profile {} ({}-{})",
+                            site.pattern, profile.id, range.low, range.high
+                        ),
+                    });
+                }
+            }
+        }
+        None => rules_not_run.push(NotRun {
+            rule: "device-range".into(),
+            reason: match &description.rom {
+                Some(rom) => {
+                    format!("no bundled controller profile matches ROM '{}'", rom.name)
+                }
+                None => "the script names no ROM constant a profile could match".into(),
+            },
+        }),
+    }
     rules_not_run.push(NotRun {
         rule: "device-unmapped".into(),
         reason: "no device map was supplied".into(),
@@ -191,6 +225,16 @@ pub fn audit(table: &Path) -> Result<ConversionAudit> {
         rules_run,
         rules_not_run,
     })
+}
+
+/// Device kind a symbol site numbers, as the controller profile names it.
+fn device_kind(symbol_kind: &str) -> Option<&'static str> {
+    match symbol_kind {
+        "switch" | "pulse" => Some("switch"),
+        "driver" => Some("driver"),
+        "lamp" | "setlamp" => Some("lamp"),
+        _ => None,
+    }
 }
 
 /// Entry point for `--conversion-audit <table.vpx> [--json <fresh file>]`.
@@ -304,7 +348,50 @@ Sub SolLFlipper(Enabled)\r\nEnd Sub\r\n";
                 .rules_run
                 .contains(&"handler-target-missing".to_string())
         );
-        assert_eq!(report.rules_not_run.len(), 2);
+        // `device-range` runs: the bundled spike3 profile matches acdr_087h.
+        assert!(report.rules_run.contains(&"device-range".to_string()));
+        assert_eq!(report.rules_not_run.len(), 1);
+        assert_eq!(report.rules_not_run[0].rule, "device-unmapped");
+        Ok(())
+    }
+
+    #[test]
+    fn device_range_fires_for_numbers_outside_the_matching_profile() -> Result<()> {
+        let script = "Option Explicit\r\nConst cGameName = \"acdr_087h\"\r\n\
+Sub Init()\r\n  Set Controller = CreateObject(\"VPMU.Controller\")\r\n\
+  PulseSw 102\r\n  SolCallback(28) = \"SolLFlipper\"\r\n  Lampz.MassAssign(961) = \"l41\"\r\nEnd Sub\r\n\
+Sub SolLFlipper(Enabled)\r\nEnd Sub\r\n";
+        let path = table(script, &["l41"])?;
+        let report = audit(&path)?;
+        let out_of_range: Vec<&Finding> = report
+            .findings
+            .iter()
+            .filter(|finding| finding.rule == "device-range")
+            .collect();
+        assert_eq!(out_of_range.len(), 3, "{:?}", report.findings);
+        assert!(out_of_range.iter().all(|finding| finding.line.is_some()));
+        Ok(())
+    }
+
+    #[test]
+    fn device_range_does_not_run_without_a_matching_profile() -> Result<()> {
+        let script = "Option Explicit\r\nConst cGameName = \"t1_170h\"\r\n\
+Sub Init()\r\n  Set Controller = CreateObject(\"VPMU.Controller\")\r\n\
+  PulseSw 102\r\nEnd Sub\r\n";
+        let path = table(script, &[])?;
+        let report = audit(&path)?;
+        assert!(
+            report
+                .findings
+                .iter()
+                .all(|finding| finding.rule != "device-range")
+        );
+        let not_run = report
+            .rules_not_run
+            .iter()
+            .find(|not_run| not_run.rule == "device-range")
+            .expect("device-range reported as not run");
+        assert!(not_run.reason.contains("t1_170h"), "{}", not_run.reason);
         Ok(())
     }
 

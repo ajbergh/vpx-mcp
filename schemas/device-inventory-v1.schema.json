@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ajbergh/vpx-mcp/schemas/device-inventory-v1.schema.json",
+  "title": "VPX MCP device inventory v1",
+  "description": "Emulator device inventory: system, ROM and numbered switches, drivers and lamps plus optional device-test coordinates. Produced outside vpx-mcp and treated as opaque input (rooted path, SHA-256 recorded, never edited). vpx-mcp maps switches, drivers and lamps; gi and sounds are carried for the contract and never mapped.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "system", "rom"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "system": { "type": "string", "minLength": 1 },
+    "rom": { "type": "string", "minLength": 1 },
+    "source": { "$ref": "#/$defs/source" },
+    "screens": { "type": "array", "items": { "$ref": "#/$defs/screen" } },
+    "complete": {
+      "type": "boolean",
+      "default": true,
+      "description": "False when the inventory does not cover every device the emulator knows; the plan and audit report the gap instead of assuming coverage."
+    },
+    "notes": { "type": "string" },
+    "switches": { "type": "array", "items": { "$ref": "#/$defs/device" } },
+    "drivers": { "type": "array", "items": { "$ref": "#/$defs/device" } },
+    "lamps": { "type": "array", "items": { "$ref": "#/$defs/device" } },
+    "gi": { "type": "array", "items": { "$ref": "#/$defs/device" } },
+    "sounds": { "type": "array", "items": { "$ref": "#/$defs/device" } }
+  },
+  "$defs": {
+    "position": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Normalised 0..1 coordinate on the named screen, origin top-left as the inventory's screen note states.",
+      "required": ["screen", "x", "y"],
+      "properties": {
+        "screen": { "type": "string", "minLength": 1 },
+        "x": { "type": "number" },
+        "y": { "type": "number" }
+      }
+    },
+    "device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["number"],
+      "properties": {
+        "number": { "type": "integer", "minimum": 0, "description": "The number the controller API takes." },
+        "manual": { "type": ["string", "null"], "description": "Manual reference, for example 8-SW-25." },
+        "name": { "type": ["string", "null"] },
+        "kind": { "type": ["string", "null"], "description": "Free-form lower-case kind, for example digital." },
+        "role": { "type": ["string", "null"], "description": "Free-form lower-case role, for example coil." },
+        "node": { "type": ["integer", "null"], "minimum": 0 },
+        "index": { "type": ["integer", "null"], "minimum": 0 },
+        "wired": { "type": ["boolean", "null"] },
+        "position": {
+          "oneOf": [{ "$ref": "#/$defs/position" }, { "type": "null" }]
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Provenance recorded by the producer; never interpreted by vpx-mcp.",
+      "properties": {
+        "project": { "type": ["string", "null"] },
+        "generator": { "type": ["string", "null"] },
+        "profile": { "type": ["string", "null"] },
+        "generated": { "type": ["string", "null"] }
+      }
+    },
+    "screen": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "width": { "type": ["integer", "null"], "minimum": 0 },
+        "height": { "type": ["integer", "null"], "minimum": 0 },
+        "note": { "type": "string" }
+      }
+    }
+  }
+}

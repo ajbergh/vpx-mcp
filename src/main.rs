@@ -454,6 +454,13 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
             }
             return Ok(());
         }
+        if arg == "--device-map" {
+            let exit_code = device_map::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
         if arg == "--list-controller-profiles" {
             let exit_code = controller_profiles::cli(args.collect());
             if exit_code != 0 {

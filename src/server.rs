@@ -51,7 +51,11 @@ struct DeviceMapPlanRequest {
     inventory: String,
     /// `kind.number` → object name, for rows a reviewer decides.
     hints: Option<std::collections::BTreeMap<String, String>>,
-    /// Explicit `[a, b, tx, ty]` transform; otherwise derived from the table size.
+    /// `kind.number` → known object name; an affine transform is fitted from
+    /// these correspondences when `transform` is absent.
+    samples: Option<std::collections::BTreeMap<String, String>>,
+    /// Explicit `[a, b, tx, ty]` transform; otherwise fitted from `samples` or
+    /// derived from the table size.
     transform: Option<[f32; 4]>,
     /// Screen the inventory coordinates use (default `device-test`).
     screen: Option<String>,
@@ -3775,7 +3779,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Propose device → object rows for a table from an emulator device inventory (vpx-device-inventory-v1) below VPX_ASSETS_ROOT. Reports candidates with distance, alternatives, unresolved and ambiguous rows; never writes a map.",
+        description = "Propose device → object rows for a table from an emulator device inventory (vpx-device-inventory-v1) below VPX_ASSETS_ROOT. The screen-to-table transform is taken from `transform`, fitted from `samples` (kind.number → known object name), or derived from the table size. Reports candidates with distance, alternatives, unresolved and ambiguous rows; never writes a map.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_plan_device_map(
@@ -3787,6 +3791,7 @@ impl VpxServer {
             NativeOp::PlanDeviceMap {
                 inventory: req.inventory,
                 hints: req.hints.unwrap_or_default(),
+                samples: req.samples.unwrap_or_default(),
                 transform: req.transform,
                 screen: req.screen,
                 max_distance: req.max_distance,
