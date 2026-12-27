@@ -193,7 +193,7 @@ For a nonempty script obtain the exact decoded text/hash; do not hash a truncate
 
 Review the complete manifest, then publish. The application path rejects upstream AST parser errors and verifies decoded script readback. It does not prove that COM dependencies, event bindings or gameplay work. Avoid clearing a real table's script merely to circumvent a structural safety check.
 
-Before replacing or releasing a script, lint it for traps that fail on the Windows VBScript host while passing on Wine, and for shapes that fail silently: `vpx_audit_script_dialect { "path": "Development.vpx" }` or `vpx-mcp --script-lint Development.vpx --json lint.json` (exit `3` on findings). Each finding names its line, fix and source; the rule catalogue is [Script lint](SCRIPT_LINT.md).
+Before replacing or releasing a script, lint it for traps that fail on the Windows VBScript host while passing on Wine, and for shapes that fail silently: `vpx_audit_script_dialect { "path": "Development.vpx" }` or `vpx-mcp --script-lint Development.vpx --json lint.json` (exit `3` on findings). Each finding names its line, fix and source; the rule catalogue is [Script lint](SCRIPT_LINT.md). For the table side, `vpx_audit_table_conventions { "path": "Development.vpx" }` or `vpx-mcp --table-conventions Development.vpx` checks timer intervals, the timers' layer and flasher names against the script ([Table conventions](TABLE_CONVENTIONS.md)).
 
 ## 4. Create, duplicate and remove table objects
 
@@ -591,7 +591,7 @@ For optional community matching, configure `VPX_COMMUNITY_INDEX` to an absolute 
 ## Where to go next
 
 - [Documentation index](README.md) — every guide by task.
-- [Tool reference](TOOL_REFERENCE.md) — all 156 tools and input conventions.
+- [Tool reference](TOOL_REFERENCE.md) — all 157 tools and input conventions.
 - [Convert a table to another emulated system](#11-convert-a-table-to-another-emulated-system) — the workflow changes and the runnable session behind it.
 - [Capabilities](CAPABILITIES.md) — fields, formats and limits behind each tool.
 - [Reviewed writes and recovery](WRITES_AND_RECOVERY.md) — publishing and rollback.

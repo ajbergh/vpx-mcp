@@ -45,6 +45,7 @@ pub enum NativeOp {
     DescribeController,
     ConversionAudit,
     AuditScriptDialect,
+    AuditTableConventions,
     ScriptSymbols {
         profile: String,
         offset: usize,
@@ -419,6 +420,9 @@ fn execute(request: Request) -> Result<Value> {
         }
         NativeOp::ConversionAudit => serde_json::to_value(crate::conversion_audit::audit(&path)?)?,
         NativeOp::AuditScriptDialect => serde_json::to_value(crate::script_dialect::audit(&path)?)?,
+        NativeOp::AuditTableConventions => {
+            serde_json::to_value(crate::table_conventions::audit(&path)?)?
+        }
         NativeOp::ScriptSymbols {
             profile,
             offset,

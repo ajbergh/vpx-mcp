@@ -601,6 +601,7 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     let mut includes: Vec<String> = vec![log_path.display().to_string()];
     let mut timed_out = false;
     let mut player_gone = false;
+    let mut hard_failure: Option<(String, String)> = None;
     for step in &request.steps {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
@@ -678,6 +679,11 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         if !outcome.ok {
             timed_out |= outcome.timed_out;
             player_gone |= outcome.player_gone;
+            // A step that failed for neither reason (a capture or key error) is
+            // an execution failure, not an incomplete session.
+            if !outcome.timed_out && !outcome.player_gone {
+                hard_failure = Some((step.id.clone(), outcome.detail.clone()));
+            }
             break;
         }
     }
@@ -709,6 +715,9 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         }
     }
     let killed = !exited_by_itself && request.stop.kill_on_exit && exit_code.is_some();
+    if let Some((id, detail)) = hard_failure {
+        bail!("step '{id}' failed: {detail}");
+    }
     let result = if timed_out {
         "timeout"
     } else if player_gone || (exited_by_itself && exit_code.is_some_and(|code| code != 0)) {

@@ -45,7 +45,7 @@ EXPECTED = {
     'vpx_compare_compatibility_findings', 'vpx_analyze_compatibility', 'vpx_compare_table_compatibility', 'vpx_list_compatibility_rules',
     'vpx_audit_cabinet_dependencies',
     'vpx_describe_controller', 'vpx_extract_script_symbols', 'vpx_export_object_index', 'vpx_export_image',
-    'vpx_audit_conversion', 'vpx_audit_script_dialect', 'vpx_create_backup',
+    'vpx_audit_conversion', 'vpx_audit_script_dialect', 'vpx_audit_table_conventions', 'vpx_create_backup',
     'vpx_plan_script_replace', 'vpx_diff_script_structure',
     'vpx_plan_device_map', 'vpx_validate_device_map',
     'vpx_changeset_create', 'vpx_changeset_inspect', 'vpx_changeset_validate',
@@ -2002,7 +2002,7 @@ def main():
             structured_tools = {
                 'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary',
                 'vpx_export_image', 'vpx_describe_controller', 'vpx_extract_script_symbols',
-                'vpx_export_object_index', 'vpx_audit_conversion', 'vpx_audit_script_dialect', 'vpx_create_backup',
+                'vpx_export_object_index', 'vpx_audit_conversion', 'vpx_audit_script_dialect', 'vpx_audit_table_conventions', 'vpx_create_backup',
                 'vpx_plan_script_replace', 'vpx_diff_script_structure',
                 'vpx_plan_device_map', 'vpx_validate_device_map',
                 'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items', 'vpx_get_game_item',
@@ -2088,6 +2088,10 @@ def main():
             assert dialect['schema_version'] == 1 and dialect['findings'] == [], dialect
             assert {item['rule'] for item in dialect['rules_not_run']} == {
                 'script.globalplugin-collision'}, dialect
+            conventions = client.call('vpx_audit_table_conventions', {'path': original.name})
+            assert conventions['schema_version'] == 1 and conventions['findings'] == [], conventions
+            assert {item['rule'] for item in conventions['rules_not_run']} == {
+                'layer.timer-outside-timer-layer', 'naming.flasher-solenoid'}, conventions
             page = client.call('vpx_read_script_page', {'path': original.name, 'limit': 1})
             assert page['total_lines'] == summary['script_lines'], page
             search = client.call('vpx_search_script', {'path': original.name, 'query': 'unlikely_very_unique_token'})

@@ -68,6 +68,15 @@ All four are CLI only, never MCP tools, and their output is data, not a certific
 - Rules restate facts from `dcbenji/vpw-wiki` (no declared licence; commit `038f6fe`) and `dcbenji/pinball-preservation-toolkit` (GPL-3.0; commit `f05b88b`); no code or prose was copied. Catalogue and provenance: [docs/SCRIPT_LINT.md](docs/SCRIPT_LINT.md).
 - Tool count 155 → 156 (146 read-only, ten write-capable); `--capabilities` gains a task row; `tests/smoke.py` expects and shape-checks the tool.
 
+- **Fix (P2):** a `--player-session` step that fails for neither a wait timeout nor a player exit (for example a `capture` whose `BitBlt` is refused or a `key` whose `SendInput` is rejected) now fails the session as an execution error (exit `4`, naming the step) instead of leaving `result: "completed"` with exit `0`. `tests/vpmu_conversion_p2.rs` tolerates a locked or headless desktop where injection or screen copy is refused.
+
+### VPW table-convention audit (`vpx_audit_table_conventions`, `--table-conventions`)
+
+- New read-only MCP tool `vpx_audit_table_conventions { path }` and CLI `--table-conventions <table.vpx> [--json <fresh file>]` (`--table-conventions --rules` prints the table). Static: reads the stored game items and the embedded script; exit `0` clean, `3` findings.
+- Four rules in a data table, each finding carrying `object`, `message`, `fix` and `source`: `timer.interval-one` (warning, a 1 ms timer), `timer.sub-frame-period` (info, a period under 10 ms — a 10 ms physics timer is not flagged), `layer.timer-outside-timer-layer` (a timer on a named layer whose name does not contain `timer`; not run when the table has no named layers) and `naming.flasher-solenoid` (info, a flasher named `f1<sol#>` with no matching `SolCallback`; not run without flashers or registrations).
+- Catalogue and provenance: [docs/TABLE_CONVENTIONS.md](docs/TABLE_CONVENTIONS.md) — facts restated from `dcbenji/vpw-wiki` (no declared licence, `038f6fe`) and `dcbenji/pinball-preservation-toolkit` (GPL-3.0, `f05b88b`), no code or prose copied.
+- Tool count 156 → 157 (147 read-only, ten write-capable); `--capabilities` gains a task row; `tests/smoke.py` expects and shape-checks the tool.
+
 ## 0.2.0-beta.1 — third public beta (published 2026-12-26 as `v0.2.0-beta.1`)
 
 This beta rolls up every change since the published `0.1.0-beta.1`. The `0.1.0-beta.2` version bump merged in PR #72 was never tagged or published and is superseded by this release.

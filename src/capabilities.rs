@@ -116,6 +116,12 @@ const TASKS: &[Task] = &[
         embedded: "—",
     },
     Task {
+        task: "audit table conventions (timers, layers, flasher names)",
+        mcp: &["vpx_audit_table_conventions"],
+        cli: "--table-conventions",
+        embedded: "—",
+    },
+    Task {
         task: "observe a player run (CLI only, opt-in)",
         mcp: &[],
         cli: "--player-session, --player-log, --window-capture",

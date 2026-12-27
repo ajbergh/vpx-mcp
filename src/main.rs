@@ -92,6 +92,7 @@ mod server;
 mod source_write;
 mod strip;
 mod structured_audit;
+mod table_conventions;
 mod table_create;
 mod table_plan;
 mod table_reference;
@@ -452,6 +453,13 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--script-lint" {
             let exit_code = script_dialect::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--table-conventions" {
+            let exit_code = table_conventions::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }
