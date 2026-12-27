@@ -82,6 +82,13 @@ pub(crate) fn backup_if_absent(original: &Path) -> io::Result<Option<PathBuf>> {
     result
 }
 
+/// SHA-256 of in-memory bytes, lowercase hex, matching `sha256sum`.
+pub(crate) fn sha256_bytes(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hex(&hasher.finalize())
+}
+
 /// Renders bytes as lowercase hex.
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
