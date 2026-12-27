@@ -45,6 +45,19 @@ pub fn send_scancode(scancode: u16, key_up: bool) -> anyhow::Result<()> {
     imp::send_scancode(scancode, key_up)
 }
 
+/// Posts one keyboard scancode press or release to a window with
+/// `PostMessage` (`WM_KEYDOWN` / `WM_KEYUP`). The window does not need to be
+/// foreground, and this does not activate it; delivery is not guaranteed.
+pub fn post_key_scancode(handle: isize, scancode: u16, key_up: bool) -> anyhow::Result<()> {
+    imp::post_key_scancode(handle, scancode, key_up)
+}
+
+/// Posts `WM_CLOSE` to a window so the player can shut down gracefully and
+/// commit NVRAM.
+pub fn close_window(handle: isize) -> anyhow::Result<()> {
+    imp::close_window(handle)
+}
+
 /// A region of the screen captured as RGBA pixels, top-down.
 #[derive(Debug, Clone)]
 pub struct CapturedImage {
@@ -75,6 +88,10 @@ mod imp {
     const INPUT_KEYBOARD: u32 = 1;
     const KEYEVENTF_KEYUP: u32 = 0x0002;
     const KEYEVENTF_SCANCODE: u32 = 0x0008;
+    const WM_CLOSE: u32 = 0x0010;
+    const WM_KEYDOWN: u32 = 0x0100;
+    const WM_KEYUP: u32 = 0x0101;
+    const MAPVK_VSC_TO_VK_EX: u32 = 4;
 
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -162,6 +179,8 @@ mod imp {
         fn GetDC(window: isize) -> isize;
         fn ReleaseDC(window: isize, dc: isize) -> i32;
         fn SendInput(count: u32, inputs: *mut Input, size: i32) -> u32;
+        fn PostMessageW(window: isize, message: u32, wparam: usize, lparam: isize) -> i32;
+        fn MapVirtualKeyW(code: u32, map_type: u32) -> u32;
     }
 
     #[link(name = "gdi32")]
@@ -311,6 +330,66 @@ mod imp {
         Ok(())
     }
 
+    /// LPARAM for `WM_KEYDOWN` / `WM_KEYUP`: scan code in bits 16-23 and the
+    /// previous/transition bits set on release.
+    fn key_lparam(scancode: u16, key_up: bool) -> isize {
+        let mut lparam = 1isize | ((scancode as isize) << 16);
+        if key_up {
+            lparam |= (1isize << 30) | (1isize << 31);
+        }
+        lparam
+    }
+
+    pub fn post_key_scancode(handle: isize, scancode: u16, key_up: bool) -> Result<()> {
+        if handle == 0 {
+            bail!("PostMessage key delivery needs a player window handle");
+        }
+        // SAFETY: the window handle comes from `find_window`; no pointers and
+        // no ownership are involved.
+        let virtual_key = unsafe { MapVirtualKeyW(u32::from(scancode), MAPVK_VSC_TO_VK_EX) };
+        let virtual_key = if virtual_key == 0 {
+            u32::from(scancode)
+        } else {
+            virtual_key
+        };
+        let message = if key_up { WM_KEYUP } else { WM_KEYDOWN };
+        let lparam = key_lparam(scancode, key_up);
+        // SAFETY: `PostMessageW` copies the message parameters into the target
+        // thread queue; the handle is not owned here.
+        let sent = unsafe { PostMessageW(handle, message, virtual_key as usize, lparam) };
+        if sent == 0 {
+            bail!("PostMessageW did not accept scancode {scancode:#04x} for the player window");
+        }
+        Ok(())
+    }
+
+    pub fn close_window(handle: isize) -> Result<()> {
+        if handle == 0 {
+            bail!("cannot send WM_CLOSE: no player window handle");
+        }
+        // SAFETY: `PostMessageW` only queues the close request to the window;
+        // the handle is not owned here.
+        let sent = unsafe { PostMessageW(handle, WM_CLOSE, 0, 0) };
+        if sent == 0 {
+            bail!("PostMessageW(WM_CLOSE) was refused for the player window");
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn key_lparam_carries_the_scancode_and_release_bits() {
+            assert_eq!(key_lparam(0x04, false), 0x0004_0001);
+            assert_eq!(
+                key_lparam(0x04, true),
+                0x0004_0001 | (1isize << 30) | (1isize << 31)
+            );
+        }
+    }
+
     pub fn capture_rect(rect: [i64; 4]) -> Result<super::CapturedImage> {
         let width = rect[2] - rect[0];
         let height = rect[3] - rect[1];
@@ -417,6 +496,14 @@ mod imp {
 
     pub fn send_scancode(_scancode: u16, _key_up: bool) -> Result<()> {
         bail!("key injection is only implemented on Windows")
+    }
+
+    pub fn post_key_scancode(_handle: isize, _scancode: u16, _key_up: bool) -> Result<()> {
+        bail!("PostMessage key delivery is only implemented on Windows")
+    }
+
+    pub fn close_window(_handle: isize) -> Result<()> {
+        bail!("window close is only implemented on Windows")
     }
 
     pub fn capture_rect(_rect: [i64; 4]) -> Result<super::CapturedImage> {

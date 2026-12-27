@@ -6,11 +6,13 @@
 //! validates. It is opt-in through `VPX_ENABLE_PLAYER_SESSION=1`, keys may only
 //! be named actions from the request's own key map (no free-form scancodes) and
 //! its output is data: a receipt is not a certification.
-use crate::runtime_receipt::{Capture, Event, Receipt};
+use crate::runtime_receipt::{Capture, Event, NvramEvidence, NvramSnapshot, Receipt, StopEvidence};
 use crate::visual_compare::CaptureMetadata;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -24,6 +26,10 @@ const MAX_SECONDS: u64 = 3600;
 const DEFAULT_HOLD_MS: u64 = 80;
 const DEFAULT_EVERY_MS: u64 = 500;
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
+const DEFAULT_CLOSE_WAIT_MS: u64 = 5_000;
+const MAX_CLOSE_WAIT_MS: u64 = 60_000;
+const MAX_NVRAM_PATH_CHARS: usize = 1024;
+const MAX_ROM_CHARS: usize = 128;
 /// Lines kept for the log tail of the report.
 const LOG_TAIL_LINES: usize = 40;
 /// Poll interval of the wait loops.
@@ -45,6 +51,17 @@ pub struct Request {
     /// Named key actions to scancodes (set 1). Steps may only name these.
     #[serde(default)]
     pub keys: BTreeMap<String, u16>,
+    /// Default key delivery mode: `sendinput` (default) or `postmessage`.
+    #[serde(default, alias = "delivery")]
+    pub key_delivery: Option<String>,
+    /// NVRAM file to measure (read-only) before and after the session. When
+    /// absent, `rom` (or the table script's ROM constant) resolves `<rom>.nv`
+    /// under the `--doctor`-resolved NVRAM folder.
+    #[serde(default, alias = "nvram_path", alias = "nvram_file")]
+    pub nvram: Option<String>,
+    /// ROM name used to resolve the NVRAM file when `nvram` is absent.
+    #[serde(default)]
+    pub rom: Option<String>,
     /// Player log file; `%APPDATA%\VPinballX\10.9\vpinball.log` when absent.
     #[serde(default)]
     pub log: Option<String>,
@@ -60,31 +77,92 @@ pub struct Player {
     pub build: u32,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum KillOnExit {
+    Bool(bool),
+    Mode(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StopMode {
+    Kill,
+    Close,
+    Leave,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyDelivery {
+    SendInput,
+    PostMessage,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Stop {
     /// Hard cap on the whole session.
     #[serde(default = "default_max_seconds")]
     pub max_seconds: u64,
-    /// Terminate the player when the last step has run.
-    #[serde(default = "default_true")]
-    pub kill_on_exit: bool,
+    /// Legacy boolean flag (default true): terminate the player when the last
+    /// step has run. Kept for existing requests; `mode` takes precedence.
+    #[serde(default)]
+    pub kill_on_exit: Option<KillOnExit>,
+    /// `kill`, `close` or `leave`. `close` posts `WM_CLOSE` to the resolved
+    /// player window and waits, so the player can commit NVRAM; kill remains
+    /// the fallback.
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// Milliseconds `close` waits for the player before the kill fallback.
+    #[serde(default = "default_close_wait_ms", alias = "close_timeout_ms")]
+    pub close_wait_ms: u64,
 }
 
 fn default_max_seconds() -> u64 {
     120
 }
 
-fn default_true() -> bool {
-    true
+fn default_close_wait_ms() -> u64 {
+    DEFAULT_CLOSE_WAIT_MS
 }
 
 impl Default for Stop {
     fn default() -> Self {
         Self {
             max_seconds: default_max_seconds(),
-            kill_on_exit: true,
+            kill_on_exit: None,
+            mode: None,
+            close_wait_ms: default_close_wait_ms(),
         }
+    }
+}
+
+fn parse_stop_mode(text: &str) -> Option<StopMode> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "kill" => Some(StopMode::Kill),
+        "close" => Some(StopMode::Close),
+        "leave" | "none" => Some(StopMode::Leave),
+        _ => None,
+    }
+}
+
+fn requested_stop_mode(stop: &Stop) -> StopMode {
+    if let Some(mode) = &stop.mode
+        && let Some(parsed) = parse_stop_mode(mode)
+    {
+        return parsed;
+    }
+    match &stop.kill_on_exit {
+        None | Some(KillOnExit::Bool(true)) => StopMode::Kill,
+        Some(KillOnExit::Bool(false)) => StopMode::Leave,
+        Some(KillOnExit::Mode(mode)) => parse_stop_mode(mode).unwrap_or(StopMode::Kill),
+    }
+}
+
+fn parse_key_delivery(text: &str) -> Option<KeyDelivery> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "sendinput" => Some(KeyDelivery::SendInput),
+        "postmessage" => Some(KeyDelivery::PostMessage),
+        _ => None,
     }
 }
 
@@ -106,6 +184,10 @@ pub struct Step {
     /// How long a `key` press is held.
     #[serde(default)]
     pub hold_ms: Option<u64>,
+    /// Key delivery for this step: `sendinput` or `postmessage`. Overrides the
+    /// request-level `key_delivery`; only valid on key steps.
+    #[serde(default, alias = "key_delivery")]
+    pub delivery: Option<String>,
     /// Frames a `capture` step takes.
     #[serde(default)]
     pub frames: Option<u32>,
@@ -157,6 +239,11 @@ pub struct SessionReport {
     pub steps: Vec<StepResult>,
     /// Last lines of the player log from the session's window.
     pub log_tail: Vec<String>,
+    /// Which stop path the session took (`kill`, `close` or `leave` requested,
+    /// and what actually happened).
+    pub stop: StopEvidence,
+    /// NVRAM size and SHA-256 before and after the session, as data.
+    pub nvram: NvramEvidence,
     /// The receipt in the shape `--runtime-receipt` validates.
     pub receipt: Receipt,
     pub notes: Vec<String>,
@@ -202,6 +289,42 @@ fn validate(request: &Request) -> Result<()> {
     if request.stop.max_seconds == 0 || request.stop.max_seconds > MAX_SECONDS {
         bail!("stop.max_seconds must be between 1 and {MAX_SECONDS}");
     }
+    if let Some(mode) = &request.stop.mode
+        && parse_stop_mode(mode).is_none()
+    {
+        bail!("stop.mode must be kill, close or leave");
+    }
+    if let Some(KillOnExit::Mode(mode)) = &request.stop.kill_on_exit
+        && parse_stop_mode(mode).is_none()
+    {
+        bail!("stop.kill_on_exit must be a boolean or kill, close or leave");
+    }
+    if request.stop.close_wait_ms == 0 || request.stop.close_wait_ms > MAX_CLOSE_WAIT_MS {
+        bail!("stop.close_wait_ms must be between 1 and {MAX_CLOSE_WAIT_MS}");
+    }
+    if let Some(delivery) = &request.key_delivery
+        && parse_key_delivery(delivery).is_none()
+    {
+        bail!("key_delivery must be sendinput or postmessage");
+    }
+    if let Some(nvram) = &request.nvram
+        && (nvram.trim().is_empty()
+            || nvram.chars().count() > MAX_NVRAM_PATH_CHARS
+            || nvram.contains('\0'))
+    {
+        bail!("nvram must be a path of 1-{MAX_NVRAM_PATH_CHARS} characters");
+    }
+    if let Some(rom) = &request.rom {
+        let valid = !rom.is_empty()
+            && rom.chars().count() <= MAX_ROM_CHARS
+            && rom
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
+            && !rom.contains("..");
+        if !valid {
+            bail!("rom must be 1-{MAX_ROM_CHARS} characters of a plain ROM name");
+        }
+    }
     let mut seen = std::collections::BTreeSet::new();
     for step in &request.steps {
         if step.id.trim().is_empty() || step.id.chars().count() > 128 {
@@ -209,6 +332,17 @@ fn validate(request: &Request) -> Result<()> {
         }
         if !seen.insert(step.id.as_str()) {
             bail!("duplicate step id '{}'", step.id);
+        }
+        if let Some(delivery) = &step.delivery {
+            if parse_key_delivery(delivery).is_none() {
+                bail!(
+                    "key step '{}' delivery must be sendinput or postmessage",
+                    step.id
+                );
+            }
+            if step.kind != "key" {
+                bail!("step '{}' delivery is only valid on key steps", step.id);
+            }
         }
         match step.kind.as_str() {
             "wait_log" => {
@@ -475,29 +609,198 @@ fn wait_window(pid: u32, timeout: Duration, child: &mut Child) -> Outcome {
     }
 }
 
-fn send_key(pid: u32, name: &str, scancode: u16, hold_ms: u64) -> Outcome {
-    let mut detail = format!("sent {name} (scancode {scancode:#04x}) for {hold_ms} ms");
-    match crate::win32::find_window(pid) {
-        Some(window) => {
-            if crate::win32::focus_window(window.handle) {
-                detail.push_str(" to the player window");
-            } else {
-                detail
-                    .push_str(" to the foreground window; the player window could not be focused");
+fn send_key(pid: u32, name: &str, scancode: u16, hold_ms: u64, delivery: KeyDelivery) -> Outcome {
+    match delivery {
+        KeyDelivery::SendInput => {
+            let mut detail = format!(
+                "delivery sendinput: sent {name} (scancode {scancode:#04x}) for {hold_ms} ms"
+            );
+            match crate::win32::find_window(pid) {
+                Some(window) => {
+                    if crate::win32::focus_window(window.handle) {
+                        detail.push_str(" to the player window");
+                    } else {
+                        detail.push_str(
+                            " to the foreground window; the player window could not be focused",
+                        );
+                    }
+                }
+                None => detail
+                    .push_str(" to the foreground window; no player window was found for the pid"),
+            }
+            if let Err(error) = crate::win32::send_scancode(scancode, false) {
+                return Outcome::failed(format!("{error:#}"));
+            }
+            std::thread::sleep(Duration::from_millis(hold_ms));
+            if let Err(error) = crate::win32::send_scancode(scancode, true) {
+                return Outcome::failed(format!("{error:#}"));
+            }
+            Outcome::ok(format!(
+                "{detail}; SendInput does not guarantee the player is foreground"
+            ))
+        }
+        KeyDelivery::PostMessage => {
+            let Some(window) = crate::win32::find_window(pid) else {
+                return Outcome::failed(format!(
+                    "postmessage key delivery for {name} (scancode {scancode:#04x}) needs the player window, but no visible window was found for pid {pid}"
+                ));
+            };
+            if let Err(error) = crate::win32::post_key_scancode(window.handle, scancode, false) {
+                return Outcome::failed(format!("postmessage key delivery: {error:#}"));
+            }
+            std::thread::sleep(Duration::from_millis(hold_ms));
+            if let Err(error) = crate::win32::post_key_scancode(window.handle, scancode, true) {
+                return Outcome::failed(format!("postmessage key delivery: {error:#}"));
+            }
+            Outcome::ok(format!(
+                "delivery postmessage: sent {name} (scancode {scancode:#04x}) for {hold_ms} ms to window '{}' with WM_KEYDOWN/WM_KEYUP; neither sendinput nor postmessage guarantees the player is foreground",
+                window.title
+            ))
+        }
+    }
+}
+
+/// Resolves the NVRAM file named by the request, or `<rom>.nv` under the
+/// `--doctor`-resolved NVRAM folder. Read-only.
+struct NvramTarget {
+    path: Option<PathBuf>,
+    source: String,
+}
+
+fn rom_from_table(table: &str) -> Option<String> {
+    let table = Path::new(table);
+    let mut candidates = vec![table.to_path_buf()];
+    if let Some(root) = std::env::var_os("VPX_TABLES_ROOT") {
+        candidates.push(PathBuf::from(root).join(table));
+    }
+    for candidate in candidates {
+        if !candidate.is_file() {
+            continue;
+        }
+        if let Ok((script, _)) = crate::gamedata_resilience::read_script(&candidate)
+            && let Ok(description) = crate::controller_description::describe(&script, None)
+            && let Some(rom) = description.rom
+        {
+            return Some(rom.name);
+        }
+    }
+    None
+}
+
+fn resolve_nvram(request: &Request) -> NvramTarget {
+    if let Some(explicit) = &request.nvram {
+        return NvramTarget {
+            path: Some(PathBuf::from(explicit)),
+            source: "request".to_string(),
+        };
+    }
+    let rom = request
+        .rom
+        .clone()
+        .or_else(|| rom_from_table(&request.table));
+    if let Some(rom) = rom
+        && let Some((path, source)) = crate::conversion_environment::resolve_nvram_file(
+            &rom,
+            Some(Path::new(&request.player.exe)),
+        )
+    {
+        return NvramTarget {
+            path: Some(path),
+            source: source.to_string(),
+        };
+    }
+    NvramTarget {
+        path: None,
+        source: "unresolved".to_string(),
+    }
+}
+
+/// Size and SHA-256 of the raw NVRAM bytes, read-only. No format is parsed or
+/// claimed, so this works for PinMAME NVRAM files and VPMU `.nv` files alike.
+fn nvram_snapshot(path: Option<&Path>) -> NvramSnapshot {
+    let Some(path) = path else {
+        return NvramSnapshot {
+            exists: false,
+            size: None,
+            sha256: None,
+        };
+    };
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return NvramSnapshot {
+            exists: false,
+            size: None,
+            sha256: None,
+        };
+    };
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    let mut size = 0u64;
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                size += read as u64;
+                hasher.update(&buffer[..read]);
+            }
+            Err(_) => {
+                return NvramSnapshot {
+                    exists: true,
+                    size: Some(size),
+                    sha256: None,
+                };
             }
         }
-        None => {
-            detail.push_str(" to the foreground window; no player window was found for the pid")
+    }
+    NvramSnapshot {
+        exists: true,
+        size: Some(size),
+        sha256: Some(format!("{:x}", hasher.finalize())),
+    }
+}
+
+fn nvram_evidence(
+    target: &NvramTarget,
+    before: &NvramSnapshot,
+    after: &NvramSnapshot,
+) -> NvramEvidence {
+    let changed = before != after;
+    let state = if target.path.is_none() {
+        "unresolved"
+    } else {
+        match (before.exists, after.exists) {
+            (false, false) => "missing",
+            (false, true) => "created",
+            (true, false) => "removed",
+            (true, true) if changed => "changed",
+            (true, true) => "unchanged",
         }
+    };
+    NvramEvidence {
+        path: target.path.as_ref().map(|path| path.display().to_string()),
+        source: target.source.clone(),
+        before: before.clone(),
+        after: after.clone(),
+        changed,
+        state: state.to_string(),
     }
-    if let Err(error) = crate::win32::send_scancode(scancode, false) {
-        return Outcome::failed(format!("{error:#}"));
+}
+
+fn wait_for_exit(child: &mut Child, timeout: Duration, exit_code: &mut Option<i32>) -> bool {
+    let wait_until = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                *exit_code = status.code();
+                return true;
+            }
+            Ok(None) => {}
+            Err(_) => {}
+        }
+        if Instant::now() >= wait_until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
-    std::thread::sleep(Duration::from_millis(hold_ms));
-    if let Err(error) = crate::win32::send_scancode(scancode, true) {
-        return Outcome::failed(format!("{error:#}"));
-    }
-    Outcome::ok(detail)
 }
 
 /// Worst-case milliseconds one step may take, from its own declared times.
@@ -578,6 +881,8 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     let log_from = std::fs::metadata(&log_path)
         .map(|meta| meta.len())
         .unwrap_or(0);
+    let nvram_target = resolve_nvram(request);
+    let nvram_before = nvram_snapshot(nvram_target.path.as_deref());
     let start = Instant::now();
     let deadline = start + Duration::from_secs(request.stop.max_seconds);
     let mut notes: Vec<String> = Vec::new();
@@ -630,7 +935,19 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
             "key" => {
                 let name = step.name.as_deref().unwrap_or_default();
                 let scancode = request.keys.get(name).copied().unwrap_or(0);
-                send_key(pid, name, scancode, step.hold_ms.unwrap_or(DEFAULT_HOLD_MS))
+                let delivery = step
+                    .delivery
+                    .as_deref()
+                    .or(request.key_delivery.as_deref())
+                    .and_then(parse_key_delivery)
+                    .unwrap_or(KeyDelivery::SendInput);
+                send_key(
+                    pid,
+                    name,
+                    scancode,
+                    step.hold_ms.unwrap_or(DEFAULT_HOLD_MS),
+                    delivery,
+                )
             }
             "capture" => {
                 let (outcome, found) = capture_step(step, request, pid, out_root);
@@ -689,32 +1006,112 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     }
 
     // Stop the player: an exit it made on its own is reported, a kill is not.
+    let requested_stop = requested_stop_mode(&request.stop);
+    let mut stop = StopEvidence {
+        requested: match requested_stop {
+            StopMode::Kill => "kill",
+            StopMode::Close => "close",
+            StopMode::Leave => "leave",
+        }
+        .to_string(),
+        path: "still_running".to_string(),
+        close_sent: false,
+        killed: false,
+        exited_by_itself: false,
+        close_wait_ms: request.stop.close_wait_ms,
+    };
     let mut exit_code: Option<i32> = None;
     let mut exited_by_itself = false;
     if let Ok(Some(status)) = child.try_wait() {
         exit_code = status.code();
         exited_by_itself = true;
     }
-    if exit_code.is_none() && request.stop.kill_on_exit {
-        let _ = child.kill();
-    }
-    if exit_code.is_none() {
-        let wait_until = Instant::now() + Duration::from_secs(3);
-        loop {
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    exit_code = status.code();
-                    break;
-                }
-                _ if Instant::now() >= wait_until => {
+    if exited_by_itself {
+        stop.exited_by_itself = true;
+        stop.path = "already_exited".to_string();
+    } else {
+        match requested_stop {
+            StopMode::Leave => {
+                if wait_for_exit(&mut child, Duration::from_secs(3), &mut exit_code) {
+                    exited_by_itself = true;
+                    stop.exited_by_itself = true;
+                    stop.path = "already_exited".to_string();
+                } else {
                     notes.push("the player was still running when the session ended".into());
-                    break;
+                    stop.path = "left_running".to_string();
                 }
-                _ => std::thread::sleep(Duration::from_millis(50)),
+            }
+            StopMode::Kill => {
+                if child.kill().is_ok() {
+                    stop.killed = true;
+                }
+                if wait_for_exit(&mut child, Duration::from_secs(3), &mut exit_code) {
+                    stop.path = "killed".to_string();
+                } else {
+                    notes.push("the player was still running when the session ended".into());
+                    stop.path = "still_running".to_string();
+                }
+            }
+            StopMode::Close => {
+                match crate::win32::find_window(pid) {
+                    Some(window) => match crate::win32::close_window(window.handle) {
+                        Ok(()) => stop.close_sent = true,
+                        Err(error) => {
+                            notes.push(format!("WM_CLOSE could not be sent: {error:#}"));
+                        }
+                    },
+                    None => notes.push(
+                        "no visible player window was found for the pid; WM_CLOSE could not be sent"
+                            .into(),
+                    ),
+                }
+                if stop.close_sent {
+                    let waited = Duration::from_millis(request.stop.close_wait_ms);
+                    if wait_for_exit(&mut child, waited, &mut exit_code) {
+                        stop.path = "closed".to_string();
+                        notes
+                            .push("the player was closed with WM_CLOSE after the last step".into());
+                    } else {
+                        if child.kill().is_ok() {
+                            stop.killed = true;
+                        }
+                        if wait_for_exit(&mut child, Duration::from_secs(3), &mut exit_code) {
+                            stop.path = "closed_then_killed".to_string();
+                            notes.push(format!(
+                                "the player did not exit within {} ms after WM_CLOSE; it was terminated",
+                                request.stop.close_wait_ms
+                            ));
+                        } else {
+                            notes
+                                .push("the player was still running when the session ended".into());
+                            stop.path = "still_running".to_string();
+                        }
+                    }
+                } else {
+                    if child.kill().is_ok() {
+                        stop.killed = true;
+                    }
+                    if wait_for_exit(&mut child, Duration::from_secs(3), &mut exit_code) {
+                        stop.path = "killed".to_string();
+                        notes.push(
+                            "the player was terminated by the session after the last step".into(),
+                        );
+                    } else {
+                        notes.push("the player was still running when the session ended".into());
+                        stop.path = "still_running".to_string();
+                    }
+                }
             }
         }
     }
-    let killed = !exited_by_itself && request.stop.kill_on_exit && exit_code.is_some();
+    let nvram_after = nvram_snapshot(nvram_target.path.as_deref());
+    let nvram = nvram_evidence(&nvram_target, &nvram_before, &nvram_after);
+    if nvram.state == "unresolved" {
+        notes.push(
+            "no NVRAM file was resolved; name `nvram` or `rom` in the request or set VPX_NVRAM_DIR / VPX_PLAYER_EXE"
+                .into(),
+        );
+    }
     if let Some((id, detail)) = hard_failure {
         bail!("step '{id}' failed: {detail}");
     }
@@ -725,9 +1122,6 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     } else {
         "completed"
     };
-    if killed {
-        notes.push("the player was terminated by the session after the last step".into());
-    }
     let receipt = Receipt {
         source: "player".to_string(),
         candidate_sha256: request.candidate_sha256.clone(),
@@ -739,6 +1133,8 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         includes,
         events,
         captures,
+        stop: Some(stop.clone()),
+        nvram: Some(nvram.clone()),
     };
     Ok(SessionReport {
         schema_version: SCHEMA_VERSION,
@@ -754,6 +1150,8 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         duration_ms: elapsed(start),
         steps: step_results,
         log_tail: log_tail(&log_path, log_from),
+        stop,
+        nvram,
         receipt,
         notes,
         runtime_tested: false,
@@ -925,4 +1323,214 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Options> {
         runtime_request,
         out_root,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn request(stop: serde_json::Value, extra: serde_json::Value) -> serde_json::Value {
+        let mut value = json!({
+            "schema_version": 1,
+            "table": "tables/Stub.vpx",
+            "candidate_sha256": "a".repeat(64),
+            "effective_script_sha256": "b".repeat(64),
+            "player": { "exe": "stub.exe", "build": 7328 },
+            "keys": { "start": 1 },
+            "log": "stub.log",
+            "steps": [{ "id": "boot", "kind": "wait_window", "timeout_ms": 100 }],
+            "stop": stop
+        });
+        if let (Some(target), Some(extra)) = (value.as_object_mut(), extra.as_object()) {
+            for (key, item) in extra {
+                target.insert(key.clone(), item.clone());
+            }
+        }
+        value
+    }
+
+    fn parsed(value: serde_json::Value) -> Result<Request> {
+        Ok(serde_json::from_value(value)?)
+    }
+
+    #[test]
+    fn stop_modes_keep_legacy_requests_and_validate_bounded_values() {
+        let legacy = parsed(request(
+            json!({ "max_seconds": 30, "kill_on_exit": true }),
+            json!({}),
+        ))
+        .unwrap();
+        validate(&legacy).unwrap();
+        assert_eq!(requested_stop_mode(&legacy.stop), StopMode::Kill);
+
+        let leave = parsed(request(json!({ "kill_on_exit": false }), json!({}))).unwrap();
+        validate(&leave).unwrap();
+        assert_eq!(requested_stop_mode(&leave.stop), StopMode::Leave);
+
+        let close = parsed(request(
+            json!({ "mode": "close", "close_wait_ms": 250 }),
+            json!({}),
+        ))
+        .unwrap();
+        validate(&close).unwrap();
+        assert_eq!(requested_stop_mode(&close.stop), StopMode::Close);
+
+        let close_wins = parsed(request(
+            json!({ "mode": "close", "kill_on_exit": true }),
+            json!({}),
+        ))
+        .unwrap();
+        validate(&close_wins).unwrap();
+        assert_eq!(requested_stop_mode(&close_wins.stop), StopMode::Close);
+
+        let string_mode = parsed(request(json!({ "kill_on_exit": "leave" }), json!({}))).unwrap();
+        validate(&string_mode).unwrap();
+        assert_eq!(requested_stop_mode(&string_mode.stop), StopMode::Leave);
+
+        for (stop, expected) in [
+            (json!({ "mode": "explode" }), "stop.mode must be"),
+            (json!({ "close_wait_ms": 0 }), "close_wait_ms must be"),
+            (json!({ "close_wait_ms": 60_001 }), "close_wait_ms must be"),
+            (json!({ "kill_on_exit": "explode" }), "kill_on_exit must be"),
+        ] {
+            let request = parsed(request(stop, json!({}))).unwrap();
+            let error = validate(&request).unwrap_err().to_string();
+            assert!(error.contains(expected), "{error}");
+        }
+
+        let unknown_stop = request(json!({ "mode": "close", "extra": true }), json!({}));
+        assert!(parsed(unknown_stop).is_err());
+    }
+
+    #[test]
+    fn key_delivery_is_validated_at_request_and_step_level() {
+        let valid_request = parsed(request(
+            json!({}),
+            json!({
+                "key_delivery": "postmessage",
+                "steps": [
+                    { "id": "k1", "kind": "key", "name": "start", "delivery": "postmessage" },
+                    { "id": "k2", "kind": "key", "name": "start" }
+                ]
+            }),
+        ))
+        .unwrap();
+        validate(&valid_request).unwrap();
+
+        let bad_default = parsed(request(json!({}), json!({ "key_delivery": "mouse" }))).unwrap();
+        assert!(
+            validate(&bad_default)
+                .unwrap_err()
+                .to_string()
+                .contains("key_delivery must be")
+        );
+
+        let bad_step = parsed(request(
+            json!({}),
+            json!({ "steps": [
+                { "id": "k1", "kind": "key", "name": "start", "delivery": "raw" }
+            ] }),
+        ))
+        .unwrap();
+        assert!(
+            validate(&bad_step)
+                .unwrap_err()
+                .to_string()
+                .contains("delivery must be sendinput or postmessage")
+        );
+
+        let wrong_kind = parsed(request(
+            json!({}),
+            json!({ "steps": [
+                { "id": "w", "kind": "wait_window", "delivery": "postmessage" }
+            ] }),
+        ))
+        .unwrap();
+        assert!(
+            validate(&wrong_kind)
+                .unwrap_err()
+                .to_string()
+                .contains("only valid on key steps")
+        );
+    }
+
+    #[test]
+    fn nvram_snapshots_are_read_only_and_report_created_changed_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("stub.nv");
+        let target = NvramTarget {
+            path: Some(path.clone()),
+            source: "request".into(),
+        };
+        let missing = nvram_snapshot(Some(&path));
+        assert!(!missing.exists);
+        assert_eq!(missing.size, None);
+        assert_eq!(missing.sha256, None);
+        let first = nvram_evidence(&target, &missing, &missing);
+        assert_eq!(first.state, "missing");
+        assert!(!first.changed);
+
+        std::fs::write(&path, b"first").unwrap();
+        let present = nvram_snapshot(Some(&path));
+        assert!(present.exists);
+        assert_eq!(present.size, Some(5));
+        assert_eq!(present.sha256.as_deref().map(str::len), Some(64));
+        let created = nvram_evidence(&target, &missing, &present);
+        assert_eq!(created.state, "created");
+        assert!(created.changed);
+
+        let unchanged = nvram_evidence(&target, &present, &present);
+        assert_eq!(unchanged.state, "unchanged");
+        assert!(!unchanged.changed);
+
+        std::fs::write(&path, b"second").unwrap();
+        let modified = nvram_snapshot(Some(&path));
+        assert_ne!(present.sha256, modified.sha256);
+        assert_eq!(
+            nvram_evidence(&target, &present, &modified).state,
+            "changed"
+        );
+        assert_eq!(
+            nvram_evidence(&target, &modified, &missing).state,
+            "removed"
+        );
+
+        let unresolved = NvramTarget {
+            path: None,
+            source: "unresolved".into(),
+        };
+        assert_eq!(
+            nvram_evidence(&unresolved, &missing, &missing).state,
+            "unresolved"
+        );
+    }
+
+    #[test]
+    fn request_rejects_bad_nvram_paths_rom_names_and_unknown_fields() {
+        let long_path = "x".repeat(MAX_NVRAM_PATH_CHARS + 1);
+        let empty_nvram = parsed(request(json!({}), json!({ "nvram": "  " }))).unwrap();
+        assert!(
+            validate(&empty_nvram)
+                .unwrap_err()
+                .to_string()
+                .contains("nvram must be")
+        );
+        let long = parsed(request(json!({}), json!({ "nvram": long_path }))).unwrap();
+        assert!(
+            validate(&long)
+                .unwrap_err()
+                .to_string()
+                .contains("nvram must be")
+        );
+        let bad_rom = parsed(request(json!({}), json!({ "rom": "../acdr" }))).unwrap();
+        assert!(
+            validate(&bad_rom)
+                .unwrap_err()
+                .to_string()
+                .contains("rom must be")
+        );
+        let unknown = request(json!({}), json!({ "not_a_field": 1 }));
+        assert!(parsed(unknown).is_err());
+    }
 }
