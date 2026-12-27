@@ -22,6 +22,8 @@ TARGETS = {
     "aarch64-apple-darwin": ("macos-arm64", "vpx-mcp", ".tar.gz"),
     "x86_64-apple-darwin": ("macos-x64", "vpx-mcp", ".tar.gz"),
 }
+# Documentation named by --help or required for offline use of the packaged binary.
+REQUIRED_DOCS = ("CLI_REFERENCE.md", "CAPABILITIES.md", "TROUBLESHOOTING.md")
 
 
 def sha(path):
@@ -104,6 +106,9 @@ def package(target, version, revision, binary, notices, out, extracted):
             shutil.copy2(ROOT / doc, stage / doc)
         shutil.copytree(ROOT / "docs", stage / "docs",
                         ignore=shutil.ignore_patterns("history"))
+        for doc in REQUIRED_DOCS:
+            if not (stage / "docs" / doc).is_file():
+                raise ValueError(f"Release package is missing docs/{doc}")
         shutil.copytree(ROOT / "examples", stage / "examples",
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         (stage / "scripts").mkdir()

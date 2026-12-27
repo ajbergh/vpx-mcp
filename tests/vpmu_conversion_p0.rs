@@ -298,6 +298,25 @@ fn help_names_the_three_surfaces_before_the_vpxtool_commands() {
         assert!(stdout.starts_with("vpx-mcp "), "{flag}: {stdout}");
         assert!(stdout.contains("three surfaces"), "{flag}");
         assert!(stdout.contains("--capabilities"), "{flag}");
+        assert!(stdout.contains("docs/CLI_REFERENCE.md"), "{flag}: {stdout}");
+        assert!(stdout.contains("--capabilities --json"), "{flag}: {stdout}");
+        assert!(
+            stdout.contains("https://github.com/ajbergh/vpx-mcp"),
+            "{flag}: {stdout}"
+        );
+        for variable in [
+            "VPX_ENABLE_MCP_WRITES",
+            "VPX_ENABLE_SOURCE_WRITES",
+            "VPX_ENABLE_WRITES",
+            "VPX_ENABLE_PROJECT_WRITES",
+        ] {
+            assert!(
+                stdout.contains(variable),
+                "{flag} lacks {variable}: {stdout}"
+            );
+        }
+        assert!(stdout.contains("ungated"), "{flag}: {stdout}");
+        assert!(stdout.contains("importvbs"), "{flag}: {stdout}");
         assert!(stdout.contains("Usage:"), "{flag}");
     }
     let command = run(&["help", "verify"]);
@@ -314,10 +333,54 @@ fn capabilities_lists_surfaces_tasks_and_write_gates() -> anyhow::Result<()> {
     let stdout = text(&output.stdout);
     assert!(stdout.contains("Surfaces of this executable"));
     assert!(stdout.contains("Task -> surface"));
+    assert!(stdout.contains("VPX_ENABLE_MCP_WRITES"));
     assert!(stdout.contains("VPX_ENABLE_SOURCE_WRITES"));
+    assert!(stdout.contains("VPX_ENABLE_WRITES"));
+    assert!(stdout.contains("VPX_ENABLE_PROJECT_WRITES"));
+    assert!(stdout.contains("ungated"));
+    assert!(stdout.contains("importvbs"));
     let json = run(&["--capabilities", "--json"]);
     let data: serde_json::Value = serde_json::from_slice(&json.stdout)?;
     assert_eq!(data["surfaces"].as_array().map(|a| a.len()), Some(3));
+    let gates = data["write_gates"].as_array().expect("write gates");
+    assert_eq!(gates.len(), 4, "{gates:?}");
+    let variables: Vec<&str> = gates
+        .iter()
+        .map(|gate| gate["variable"].as_str().expect("gate variable"))
+        .collect();
+    assert_eq!(
+        variables,
+        [
+            "VPX_ENABLE_MCP_WRITES",
+            "VPX_ENABLE_SOURCE_WRITES",
+            "VPX_ENABLE_WRITES",
+            "VPX_ENABLE_PROJECT_WRITES",
+        ]
+    );
+    for gate in gates {
+        assert!(!gate["surface"].as_str().unwrap_or_default().is_empty());
+        assert!(!gate["scope"].as_str().unwrap_or_default().is_empty());
+        assert!(gate["invocation"].is_string());
+        assert!(gate["meaning"].is_string());
+    }
+    let mcp_gate = gates
+        .iter()
+        .find(|gate| gate["variable"] == "VPX_ENABLE_MCP_WRITES")
+        .expect("MCP write gate");
+    assert!(
+        mcp_gate["pairs_with"]
+            .as_array()
+            .expect("pairing")
+            .iter()
+            .any(|value| value == "VPX_ENABLE_SOURCE_WRITES")
+    );
+    assert_eq!(data["embedded_vpxtool_ungated"], true);
+    assert!(
+        data["embedded_vpxtool_note"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("ungated")
+    );
     let tools = data["mcp_tools"].as_array().expect("tool list");
     assert!(tools.iter().any(|name| name == "vpx_get_script"));
     for task in data["tasks"].as_array().expect("tasks") {

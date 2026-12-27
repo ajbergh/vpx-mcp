@@ -38,9 +38,9 @@ Conventions shared by every command:
 | `VPX_SCRIPT_ROOTS` | server, `--table-review` | JSON object mapping up to 16 aliases to absolute directories for effective-script resolution, e.g. `{"app":"C:/VPX-Development/Player","prefs":"C:/VPX-Development/Prefs/10.9"}`. |
 | `VPX_CABINET_INSTALL_A_ROOT`, `VPX_CABINET_INSTALL_B_ROOT` | server | Up to two optional component installation roots compared by `vpx_audit_cabinet_dependencies`. |
 | `VPX_COMMUNITY_INDEX`, `VPX_COMMUNITY_SHA256` | server | Optional local compatibility replacement index (path) and its pinned SHA-256 digest. |
-| `VPX_ENABLE_MCP_WRITES` + `VPX_ENABLE_SOURCE_WRITES` | server | Both must be exactly `1` to enable in-place MCP source replacement, restore or table creation. |
-| `VPX_ENABLE_PROJECT_WRITES` | server | Exactly `1` to allow project initialization, extraction, assembly and working-copy creation. |
-| `VPX_ENABLE_WRITES` | CLI | Exactly `1` for `--approve-reviewed-plan`, `--apply-transaction`, `--discard-transaction` and the copy-apply MCP tools. Not a substitute for the MCP flags. |
+| `VPX_ENABLE_MCP_WRITES` + `VPX_ENABLE_SOURCE_WRITES` | MCP server, `--script-replace apply` | Both must be exactly `1` to enable in-place source replacement, restore or table creation (`vpx_apply_source_edit`, `vpx_restore_backup`, `vpx_create_table`) and `--script-replace apply`. The pair is required: neither flag alone enables a source write. |
+| `VPX_ENABLE_PROJECT_WRITES` | MCP server | Exactly `1` to allow project initialization, extraction, assembly and working-copy creation. Never enables source-table replacement. |
+| `VPX_ENABLE_WRITES` | vpx-mcp CLI, MCP copy-apply tools | Exactly `1` for `--approve-reviewed-plan`, `--apply-transaction`, `--discard-transaction`, `--editor-import apply\|discard` and the copy-apply MCP tools (`vpx_changeset_apply`, `vpx_merge_apply`, `vpx_project_apply_import`). Not a substitute for the paired MCP source-write flags. |
 | `VPX_ENABLE_PLAYER_SESSION` | `--player-session` | Exactly `1` to let a session launch the player. The only opt-in that starts a process; never read by the MCP server. |
 | `VPX_VPW_RESOURCES_ROOT` | `--vpw-resources-doctor`, `--design-compile` | Unpacked VPW Example & Resource Table package used by `vpw-basic` and `vpw-modules` designs. |
 | `VPX_VPW_TABLES_ROOT`, `VPX_PLAYER_EXE` | `--vpw-resources-doctor` | Optional tables folder and player executable reported by the resource doctor. |
@@ -49,7 +49,12 @@ Conventions shared by every command:
 | `VPX_TABLE_RELEASE_POLICY`, `VPX_TABLE_RELEASE_APPROVAL` | table-release workflow | External release gate for separate table repositories, not this server. |
 
 Leave every write flag unset until you deliberately need it; see
-[Reviewed writes and recovery](WRITES_AND_RECOVERY.md).
+[Reviewed writes and recovery](WRITES_AND_RECOVERY.md). Write gates apply per
+surface: `--help` and `vpx-mcp --capabilities` name each variable and the
+surface that enforces it. The embedded VPXTool passthrough (`importvbs`,
+`extract`, ...) is **ungated**: it reads no `VPX_ENABLE_*` variable, so
+`importvbs` writes a table with every write flag unset (and prints
+`VPX_IMPORTVBS_WARNING` because it has no backup or reviewed plan).
 
 ## Server entry points
 
@@ -57,8 +62,8 @@ Leave every write flag unset until you deliberately need it; see
 | --- | --- |
 | *(no arguments)* | Start the stdio MCP server. |
 | `--version` | Print `vpx-mcp <version>` and exit. |
-| `--doctor [--deep] [--json]` | Read-only environment diagnostic: readiness, tool profile, embedded VPXTool version, write-backup readiness, and a `conversion_environment` block (player executable, log file, script roots with `core.vbs`/`VPMKeys.vbs`, ROM folder, plugins, per-table `.ini`/`.nix` sidecars with the ScoreView rectangle). Prints JSON even when checks fail; lists no tables. `--deep` scans every table for sidecars instead of the first. |
-| `--capabilities [--json]` | The three surfaces of this executable, the write gates and a task → surface table (MCP tool, vpx-mcp CLI, embedded VPXTool command). The MCP column is read from the live tool registry. |
+| `--doctor [--deep] [--json]` | Read-only environment diagnostic: readiness, tool profile, embedded VPXTool version, write-backup readiness, and a `conversion_environment` block (player executable, log file, script roots with `core.vbs`/`VPMKeys.vbs`, ROM folder, plugins, per-table `.ini`/`.nix` sidecars with the ScoreView rectangle). When `ready_for_server` is false, `first_failing_check` names the blocking check, its code and its remedy, and `plain_shell_hint` notes that the embedded VPXTool commands (for example `extractvbs`, `importvbs`, `verify`, `romname`) work without `VPX_TABLES_ROOT`. Prints JSON even when checks fail; lists no tables. `--deep` scans every table for sidecars instead of the first. |
+| `--capabilities [--json]` | The three surfaces of this executable, the write gates by surface (four variables with `variable`, `surface`, `scope` and `pairs_with`; the embedded VPXTool passthrough is ungated) and a task → surface table (MCP tool, vpx-mcp CLI, embedded VPXTool command). The MCP column is read from the live tool registry. |
 | `--describe-controller <table.vpx> [--json <fresh file>]` | Controller object, ROM constant, VPinMAME helpers, conversion markers and script includes (`vpx_describe_controller`). |
 | `--script-symbols <table.vpx> [--profile vpm-compatible\|plain-light] [--offset N] [--limit N] [--json <fresh file>]` | Device-symbol table: every numbered `Controller.Switch`, `PulseSw`, `SolCallback`, `Lampz.MassAssign`, `SetLamp` … with line, enclosing `Sub` and handler (`vpx_extract_script_symbols`). |
 | `--object-index <table.vpx> [--types a,b] [--include-points] [--offset N] [--limit N] [--out <fresh.json>]` | Every game item with `(name, type, x, y)` and size shorthand (`vpx_export_object_index`). |
@@ -71,10 +76,10 @@ Leave every write flag unset until you deliberately need it; see
 | `--list-controller-profiles` | Every bundled controller profile (`data/controller-profiles/`): id, system, ROM family, controller, API profile, switch/driver/lamp ranges and cited sources. |
 | `--backup-create <table.vpx> --label <text> [--json <fresh file>]` | Labelled backup into `VPX_OUTPUT_ROOT/labelled-backups` (`vpx_create_backup`). |
 | `--script-replace plan --table <vpx> --vbs <file under VPX_ASSETS_ROOT> [--expected-script-sha256 H] [--expected-new-sha256 H] [--simplify-whitespace] [--json <fresh plan>]` | Plan a whole-script replacement without the 8 KiB inline cap (`vpx_plan_script_replace`). |
-| `--script-replace apply --table <vpx> --plan <plan.json> --approve` | Apply a reviewed replacement in place: needs `VPX_ENABLE_WRITES=1` and `VPX_ENABLE_SOURCE_WRITES=1`, keeps the backup and re-verifies every digest (`vpx_apply_source_edit` in the CLI). |
+| `--script-replace apply --table <vpx> --plan <plan.json> --approve` | Apply a reviewed replacement in place: needs `VPX_ENABLE_MCP_WRITES=1` and `VPX_ENABLE_SOURCE_WRITES=1` (the same paired source-write gate as `vpx_apply_source_edit`), keeps the backup and re-verifies every digest. |
 | `--script-structure-diff <a.vbs> <b.vbs> [--unified N] [--json <fresh file>]` | Per-block structure diff with the device-symbol delta; exit `1` when anything changed (`vpx_diff_script_structure`). |
 | `--verify-table <table.vpx> … [--json]` | Structure and MAC check, identical to the embedded `verify`: prints `[verify] <path> ok mac=valid\|absent\|invalid`. Exit codes: `0` valid, `3` findings (MAC absent or mismatch), `4` unreadable. |
-| `help`, and the embedded VPXTool subcommands | The vendored VPXTool 0.40.6 CLI (`vpx-mcp help` lists `new`, `info`, `extract`, `diff`, `doctor`, …). `--help`, `-h` and a bare `help` print a short vpx-mcp header (version of both parts, the three surfaces, where the full list is) before the VPXTool commands; `help <vpxtool command>` stays upstream. |
+| `help`, and the embedded VPXTool subcommands | The vendored VPXTool 0.40.6 CLI (`vpx-mcp help` lists `new`, `info`, `extract`, `diff`, `doctor`, …). `--help`, `-h` and a bare `help` print a short vpx-mcp header (version of both parts, the three surfaces, the per-surface write gates and the ungated embedded passthrough, where the full list is) before the VPXTool commands; the header names `docs/CLI_REFERENCE.md` (packaged under `docs/`), `--capabilities --json` and the project URL. `help <vpxtool command>` stays upstream. |
 
 ### Embedded VPXTool command behaviour
 

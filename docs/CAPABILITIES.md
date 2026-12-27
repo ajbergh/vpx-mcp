@@ -265,7 +265,11 @@ All step edits use the original source hash but expected indices/values refer to
 These commands are independent of the MCP tool surface; each prints one JSON
 report and is described with its arguments in the
 [CLI and environment reference](CLI_REFERENCE.md). None of them launches Visual
-Pinball or a table script.
+Pinball or a table script. Write gates apply per surface: `vpx-mcp --help` and
+`vpx-mcp --capabilities` list each variable, the surface enforcing it and the
+`VPX_ENABLE_MCP_WRITES` + `VPX_ENABLE_SOURCE_WRITES` pairing. The embedded
+VPXTool passthrough is ungated, so `importvbs` writes a table with no write
+variable set.
 
 | Builder | Scope | Limits and boundaries |
 | --- | --- | --- |

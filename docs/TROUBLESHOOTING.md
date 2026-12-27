@@ -9,8 +9,11 @@ checks, then find your symptom.
    actually runs.
 2. `vpx-mcp --doctor` with the **same environment** your client passes. The JSON
    report says whether the server is ready, the tool profile, the embedded
-   VPXTool version and whether source writes have a usable backup root. It never
-   lists tables or configured paths.
+   VPXTool version and whether source writes have a usable backup root. When
+   `ready_for_server` is false, `first_failing_check` names the blocking check
+   and its remedy and `plain_shell_hint` notes that the embedded VPXTool
+   commands work without `VPX_TABLES_ROOT`. It never lists tables or configured
+   paths.
 3. For Codex or VS Code, `python scripts/preview_setup.py --client codex|vscode
    --server <exe> --tables-root <dir> [--config <file>] --verify-server` prints a
    validated configuration and runs the doctor.
@@ -19,7 +22,8 @@ checks, then find your symptom.
 
 | Symptom | Likely cause | What to do |
 | --- | --- | --- |
-| Server exits immediately | Missing or invalid `VPX_TABLES_ROOT`, wrong executable architecture, or invalid `VPX_TOOL_PROFILES` | Run `--doctor`; the failing check names the variable or condition. |
+| Server exits immediately | Missing or invalid `VPX_TABLES_ROOT`, wrong executable architecture, or invalid `VPX_TOOL_PROFILES` | Run `--doctor`; `first_failing_check` names the check, its code and its remedy. |
+| `--doctor` says `ready_for_server: false` with `TABLE_ROOT_UNSET` | The server needs `VPX_TABLES_ROOT`, but the embedded VPXTool CLI does not | Set `VPX_TABLES_ROOT` for the MCP server; for a plain shell run `vpx-mcp --help` or the embedded commands (`extractvbs`, `importvbs`, `verify`, `romname`, …) directly. `plain_shell_hint` in the report says the same. |
 | Client shows fewer tools than the documentation | An old executable is configured, or `VPX_TOOL_PROFILES` hides the rest | Compare `vpx-mcp --version` with the release you installed; unset `VPX_TOOL_PROFILES` or set it to `full`. The current tree registers 145 tools. |
 | Tool list is empty | Client did not start the server (bad command path, shell wrapper, quoting) | Point the entry at the real executable with absolute paths; restart the client and check its MCP log. |
 | `~` or `%VAR%` in a configured path is not expanded | Client configuration is literal | Write absolute, expanded paths. |
@@ -43,6 +47,7 @@ checks, then find your symptom.
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `vpx_get_write_capabilities` says writes are disabled | Default state | For copy output set `VPX_ENABLE_WRITES=1` in the CLI process; for in-place edits set **both** `VPX_ENABLE_MCP_WRITES=1` and `VPX_ENABLE_SOURCE_WRITES=1` in the MCP server environment and restart it. |
+| `importvbs` wrote a table with every write flag unset | The embedded VPXTool passthrough is ungated | Expected: `importvbs` reads no `VPX_ENABLE_*` variable (it prints `VPX_IMPORTVBS_WARNING`). Use `--script-replace plan|apply` or the MCP reviewed path when a backup and plan are required; see [CLI reference](CLI_REFERENCE.md#environment-variables). |
 | `cannot open <path>: file is in use by another process (Visual Pinball or another VPXTool command running?)`, exit `2` | Visual Pinball, the editor, another `vpx-mcp` command or a sync client holds the table open. On Windows the underlying message often reads "cannot find the file specified", which hides the lock | Close the player or the other command and retry. `extractvbs`, `importvbs`, `verify`, `romname` and the MCP reads all need the table closed for writing; a read-only reader may still succeed. |
 | Plan rejected as stale | The table changed, or the SHA-256 or expected value does not match | Re-read the table and regenerate the plan against the new fingerprint; never edit hashes or plan IDs. |
 | `unsupported` or `ineligible` property or record | The field, record or layout is outside the allowlist | Nothing to bypass: check [Capabilities](CAPABILITIES.md) or use a supported table version (1072/1080). |

@@ -54,7 +54,7 @@ $env:VPX_TABLES_ROOT = 'D:\VPX-Development\Tables'
 .\target\release\vpx-mcp.exe --doctor
 ```
 
-The JSON report checks server readiness, profile configuration, the embedded VPXTool version, and whether optional source writes have a usable backup root. It does not enumerate tables, alter files, or launch Visual Pinball. Inspect `ready_for_server`; a report is emitted even when checks fail. The report omits configured paths and raw command output.
+The JSON report checks server readiness, profile configuration, the embedded VPXTool version, and whether optional source writes have a usable backup root. It does not enumerate tables, alter files, or launch Visual Pinball. Inspect `ready_for_server`; when it is false, `first_failing_check` names the blocking check and its remedy and `plain_shell_hint` notes that the embedded VPXTool commands still work without `VPX_TABLES_ROOT`. A report is emitted even when checks fail. The report omits configured paths and raw command output.
 
 The server is a stdio MCP service; running it directly in a terminal without an MCP handshake does not present an interactive UI. It does not serve an HTTP port.
 

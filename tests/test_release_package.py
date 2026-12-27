@@ -92,6 +92,51 @@ class ReleaseTests(unittest.TestCase):
             p.write_bytes(b"abc")
             self.assertEqual(release.sha(p), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
 
+    def test_package_includes_docs_named_by_help(self):
+        version = "0.2.0-beta.1"
+        revision = "a" * 40
+        meta = {
+            "packages": [{"id": "root", "name": "vpx-mcp", "version": version,
+                          "license": "MIT", "source": None}],
+            "resolve": {"root": "root", "nodes": [
+                {"id": "root", "dependencies": []}]},
+        }
+        identity = {
+            "version": "0.40.6",
+            "upstream_repository": "https://example.invalid/vpxtool",
+            "upstream_revision": "b" * 40,
+            "source_sha256": "c" * 64,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            binary = root / "vpx-mcp.exe"
+            binary.write_bytes(b"stub")
+            notices = root / "THIRD_PARTY_LICENSES.html"
+            notices.write_text("<html>stub</html>\n", encoding="utf-8")
+            out = root / "dist"
+            extracted = root / "extracted"
+            with patch.object(release, "metadata", return_value=meta), \
+                 patch.object(release.vpxtool_provenance, "pinned_source_identity",
+                              return_value=identity), \
+                 patch.object(release.vpxtool_provenance, "verify_embedded",
+                              return_value=identity), \
+                 patch.object(release.subprocess, "check_output",
+                              return_value=f"vpx-mcp {version}\n"):
+                release.package(
+                    "x86_64-pc-windows-msvc", version, revision,
+                    str(binary), str(notices), str(out), str(extracted))
+            archive = out / f"vpx-mcp-{version}-windows-x64.zip"
+            self.assertTrue(archive.is_file())
+            for doc in ("CLI_REFERENCE.md", "CAPABILITIES.md", "TROUBLESHOOTING.md"):
+                self.assertTrue((extracted / "docs" / doc).is_file(), doc)
+            self.assertFalse((extracted / "docs" / "history").exists())
+
+    def test_help_pointer_names_a_packaged_document(self):
+        rust = (release.ROOT / "src" / "capabilities.rs").read_text(encoding="utf-8")
+        self.assertIn("docs/CLI_REFERENCE.md", rust)
+        for doc in release.REQUIRED_DOCS:
+            self.assertTrue((release.ROOT / "docs" / doc).is_file(), doc)
+
     def test_refuses_non_beta_and_invalid_revision(self):
         for version, revision in [("0.1.0", "a"*40), ("0.1.0-beta.1", "invalid")]:
             with self.assertRaises(ValueError):

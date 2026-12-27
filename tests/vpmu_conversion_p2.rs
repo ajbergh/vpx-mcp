@@ -366,6 +366,60 @@ fn doctor_accepts_the_json_flag_and_still_refuses_unknown_arguments() -> anyhow:
 }
 
 #[test]
+fn doctor_without_tables_root_hints_the_plain_shell_and_names_the_first_remedy()
+-> anyhow::Result<()> {
+    let output = Command::new(binary())
+        .arg("--doctor")
+        .env_remove("VPX_TABLES_ROOT")
+        .env_remove("VPX_TOOL_PROFILES")
+        .env_remove("VPX_ENABLE_MCP_WRITES")
+        .env_remove("VPX_ENABLE_SOURCE_WRITES")
+        .env_remove("VPX_ENABLE_PROJECT_WRITES")
+        .output()?;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["ready_for_server"], false, "{report}");
+    assert_eq!(report["source_writes_ready"], false, "{report}");
+    assert!(report["checks"].is_array(), "{report}");
+    assert!(report["conversion_environment"].is_object(), "{report}");
+    let first = &report["first_failing_check"];
+    assert_eq!(first["name"], "VPX_TABLES_ROOT", "{report}");
+    assert_eq!(first["code"], "TABLE_ROOT_UNSET", "{report}");
+    assert!(
+        first["remedy"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("VPX_TABLES_ROOT"),
+        "{report}"
+    );
+    let hint = report["plain_shell_hint"]
+        .as_str()
+        .expect("plain shell hint");
+    assert!(hint.contains("embedded VPXTool"), "{hint}");
+    assert!(hint.contains("VPX_TABLES_ROOT"), "{hint}");
+    assert!(hint.contains("importvbs"), "{hint}");
+
+    // A ready server keeps the existing fields and clears the failure hint.
+    let dir = tempfile::tempdir()?;
+    let ready = Command::new(binary())
+        .arg("--doctor")
+        .env("VPX_TABLES_ROOT", dir.path())
+        .env_remove("VPX_TOOL_PROFILES")
+        .env_remove("VPX_ENABLE_MCP_WRITES")
+        .env_remove("VPX_ENABLE_SOURCE_WRITES")
+        .env_remove("VPX_ENABLE_PROJECT_WRITES")
+        .output()?;
+    assert_eq!(ready.status.code(), Some(0), "{}", text(&ready.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&ready.stdout)?;
+    assert_eq!(report["ready_for_server"], true, "{report}");
+    assert!(report["first_failing_check"].is_null(), "{report}");
+    assert!(report["plain_shell_hint"].is_null(), "{report}");
+    assert!(report["checks"].is_array(), "{report}");
+    Ok(())
+}
+
+#[test]
 fn player_log_follow_stops_when_the_watched_process_exits() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let log = dir.path().join("vpinball.log");
