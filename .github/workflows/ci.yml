@@ -12,6 +12,9 @@ permissions:
 jobs:
   test:
     runs-on: windows-latest
+    env:
+      SCCACHE_GHA_ENABLED: 'true'
+      RUSTC_WRAPPER: sccache
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,6 +22,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
+      # sccache keeps compiler output in the GitHub Actions cache, so repeated
+      # builds of an unchanged revision - notably the pinned companion engine
+      # that `setup.ps1` rebuilds with `cargo clean --release` - reuse it.
+      - name: Cache Rust compiler output
+        uses: mozilla-actions/sccache-action@v0.0.11
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: .
