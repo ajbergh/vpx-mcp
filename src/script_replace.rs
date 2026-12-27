@@ -60,7 +60,7 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
 
 /// The tables root and the table path relative to it. `VPX_TABLES_ROOT` wins;
 /// without it the table's own directory is the root.
-fn root_and_relative(table: &Path) -> Result<(PathBuf, String)> {
+pub(crate) fn root_and_relative(table: &Path) -> Result<(PathBuf, String)> {
     match std::env::var_os("VPX_TABLES_ROOT") {
         Some(root) => {
             let root = PathBuf::from(root);

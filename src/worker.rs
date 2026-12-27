@@ -67,6 +67,11 @@ pub enum NativeOp {
     PlanScriptEdit(Edit),
     PlanFullScript(change_plan::FullEdit),
     PlanScriptReplace(change_plan::FileEdit),
+    PlanScriptRenumber {
+        map: String,
+        /// Fresh output script file relative to `VPX_OUTPUT_ROOT`.
+        script_file: String,
+    },
     PlanDeviceMap {
         inventory: String,
         hints: std::collections::BTreeMap<String, String>,
@@ -461,6 +466,19 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::PlanScriptReplace(edit) => serde_json::to_value(
             change_plan::plan_script_replace(&path, &request.path, &edit)?,
         )?,
+        NativeOp::PlanScriptRenumber { map, script_file } => {
+            let assets = crate::asset_plan::configured_root()?;
+            let parsed = crate::device_map::read_map(&assets, &map)?;
+            let output_root = crate::source_write::output_root(&root)?;
+            let output = crate::workspace::output_file(&output_root, &script_file)?;
+            serde_json::to_value(crate::script_renumber::plan(
+                &path,
+                &request.path,
+                &parsed,
+                &output,
+                &script_file,
+            )?)?
+        }
         NativeOp::PlanDeviceMap {
             inventory,
             hints,

@@ -103,6 +103,17 @@ struct ScriptReplaceRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct ScriptRenumberRequest {
+    /// Relative .vpx path from vpx_list_tables, including the file extension.
+    path: String,
+    /// Device map path relative to VPX_ASSETS_ROOT (vpx-device-map-v1).
+    map: String,
+    /// Fresh output script path relative to VPX_OUTPUT_ROOT; must not exist.
+    script_file: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ScriptDiffRequest {
     /// Relative .vpx path of the original table.
     original_path: String,
@@ -3779,6 +3790,24 @@ impl VpxServer {
                 expected_new_sha256: req.expected_new_sha256,
                 simplify_whitespace: req.simplify_whitespace,
             }),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Plan a device-number renumbering of the embedded script from a device map (vpx-device-map-v1 below VPX_ASSETS_ROOT): rewrites the integer arguments of Controller.Switch, PulseSw, SolCallback, Lampz.* and SetLamp through old→new mappings derived from the map rows and the script symbol table. Writes a fresh script file below VPX_OUTPUT_ROOT plus the C6 structure diff and C2 symbol delta; refuses ambiguous, unresolved, unmapped, non-unique-target or zero-change plans and never applies the script to the table.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_script_renumber(
+        &self,
+        Parameters(req): Parameters<ScriptRenumberRequest>,
+    ) -> Result<Json<crate::script_renumber::RenumberReport>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::PlanScriptRenumber {
+                map: req.map,
+                script_file: req.script_file,
+            },
         )
         .await
     }

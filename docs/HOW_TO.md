@@ -591,7 +591,7 @@ For optional community matching, configure `VPX_COMMUNITY_INDEX` to an absolute 
 ## Where to go next
 
 - [Documentation index](README.md) — every guide by task.
-- [Tool reference](TOOL_REFERENCE.md) — all 158 tools and input conventions.
+- [Tool reference](TOOL_REFERENCE.md) — all 159 tools and input conventions.
 - [Convert a table to another emulated system](#11-convert-a-table-to-another-emulated-system) — the workflow changes and the runnable session behind it.
 - [Capabilities](CAPABILITIES.md) — fields, formats and limits behind each tool.
 - [Reviewed writes and recovery](WRITES_AND_RECOVERY.md) — publishing and rollback.

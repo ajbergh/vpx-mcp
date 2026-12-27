@@ -659,6 +659,56 @@ or all with `--deep`). A sidecar `<table>.vbs` is reported as `sidecar_script`
 on the table layout and in `notes`, because Visual Pinball loads it instead of
 the embedded script. No writes.
 
+### C11. Script renumbering plan from a device map
+
+**Why.** The conversion's core rewrite was a private anchor-checked text
+transform over the embedded script. With the C2 symbol table and the C4 device
+map available, the mechanical part — rewriting device numbers — can be planned
+and reviewed without hand regexes.
+
+**Surface.** `vpx_plan_script_renumber { path, map, script_file }` and
+`vpx-mcp --script-renumber plan <vpx>|--table <vpx> --map <file> --out <fresh
+script> [--json <fresh report>]`. `script_file`/`--out` is a fresh output script
+path (relative to `VPX_OUTPUT_ROOT` for MCP, explicit for CLI) that must not
+exist; the table is only read.
+
+**Old→new contract (fails closed).**
+
+* The map's `table.sha256` must equal the table file's SHA-256; its optional
+  `script_sha256` must equal the current decoded script SHA-256 (`null` skips
+  the check and is noted). Duplicate `(kind, number)` rows are refused.
+* The current script is scanned with the `vpm-compatible` vocabulary. Any
+  unresolved expression argument in a renumbered kind (`controller.Switch`,
+  `PulseSw`, `SolCallback`, `SolMask`, `Controller.Lamp`, `Lampz.MassAssign`,
+  `Lampz.OnLamp`, `SetLamp`) is refused; nothing is evaluated or guessed.
+* Device-map kinds map to script kinds: `switch` ← `switch`/`pulse`, `driver` ←
+  `driver`, `lamp` ← `lamp`/`setlamp`. GI and event registrations are outside
+  the map and stay untouched.
+* For each map row `{kind, number: new, object}`, the old number is anchored by:
+  (1) the row's optional `old_number` field; otherwise (2) every compatible
+  site whose literal registered `handler` equals `object` (ASCII
+  case-insensitive); and (3) the trailing decimal digits of `object` when a
+  compatible site uses that number. If the anchors yield more than one old
+  number the row is ambiguous and refused; rows with no anchor in the current
+  script are unused and noted.
+* Every mapped-kind site's old number must have exactly one row; a missing row
+  is an unmapped-site refusal. Two rows may not target the same old number or
+  the same new number (non-unique targets are refused).
+* At least one site must actually change number (zero changes is refused).
+* Only the integer literal tokens at the matched sites are rewritten; all other
+  bytes and line endings are preserved. The rewritten script is re-scanned to
+  verify every mapped-kind argument, then written to the fresh file. The report
+  contains `mappings`, `changes`, the C6 `structure` diff (with `symbols`) and
+  the mirrored `symbol_delta`; `applied` and `runtime_tested` are always false.
+* CLI exit codes: `0` plan written, `3` refused mapping (nothing written), `2`
+  invalid input, `4` execution/output error (including an existing output).
+
+**Fragment CLI parity.** `--script-edit plan --table <vpx> --old-text <text>
+--new-text <text> [--expected-source-sha256 H] [--json <fresh plan>]` and
+`--script-edit apply --table <vpx> --plan <plan.json> --approve` mirror
+`vpx_plan_script_edit` and the reviewed source-write apply path (backup,
+digest re-verification, write gates), complementing `--script-replace`.
+
 ---
 
 ## 4. Runtime session worker and log access (P2, CLI only, opt-in)
@@ -962,6 +1012,9 @@ in Rust, rooted relative paths where a path is accepted).
 * `rows` is the authority; `unresolved`/`ambiguous` lists from a plan are not
   carried into the map — an incomplete map is simply a map with fewer rows
   (the audit reports missing devices).
+* A row may carry the optional `old_number` (C11): the source-system device
+  number the current script uses for that object, for renumbering when the
+  script symbol table has no handler or numeric object-name anchor.
 * `script_sha256` may be `null` for a not-yet-converted table; the audit then
   skips the "script uses numbers" cross-check and says so.
 * `transform` makes the position basis reproducible; `match` tells a reviewer
@@ -1285,6 +1338,7 @@ Every item below is squash-merged to `main`; each row names the files, tools and
 | C10 doctor | **implemented** | `src/conversion_environment.rs` on `--doctor [--deep]`: player, log, script roots, ROM counts, plugins, table sidecars with the ScoreView rectangle and `sidecar_script` when a `<table>.vbs` overrides the embedded script, and notes for what is missing. |
 | FR-06 `core.vbs` collisions | **implemented** | `script.core-vbs-collision` in `src/script_dialect.rs` reads `core.vbs`, `spike2.vbs` and `VPMKeys.vbs` from `VPX_SCRIPT_ROOTS` (bounded), compares declaration names and parameter signatures (names ignored for the call shape; count/optional/array/ByRef compared), reports both signature mismatches and same-signature collisions, and lists the rule in `rules_not_run` when no configured folder has one of the scripts. Tests: `src/script_dialect.rs`, `tests/script_lint.rs`. |
 | FR-07 sidecar-script warning | **implemented** | `vpxtool::script_sidecar` (`vendor/vpxtool/src/script_sidecar.rs`, re-exported by `src/sidecar_script.rs`) detects `<table>.vbs` beside the table, its size and bounded SHA-256. Reported as `sidecar_script` by `verify --json` / `--verify-table`, `vpx_table_summary` and `--doctor` (`conversion_environment.table_layouts[].sidecar_script` plus a note); `importvbs` and `--script-replace apply` emit `VPX_SIDECAR_SCRIPT_WARNING` on stderr and `apply` carries `sidecar_script` in its JSON receipt. Tests: `vendor/vpxtool/src/script_sidecar.rs`, `src/native.rs`, `src/conversion_environment.rs`, `tests/vpmu_conversion_p0.rs`, `tests/vpmu_conversion_p2.rs`. |
+| C11 script renumber plan | **implemented** | `src/script_renumber.rs` (`vpx_plan_script_renumber`, `--script-renumber plan`), `script_symbols::locate` byte spans, optional `old_number` in `schemas/device-map-v1.schema.json`; old→new derivation and fail-closed refusals documented in §3 C11. `--script-edit plan\|apply` lives in `src/script_edit.rs`. Tests: `src/script_renumber.rs`, `tests/vpmu_conversion_c11.rs`. |
 | R1–R4 player session, log, capture, receipt | **implemented (CLI only, opt-in)** | `src/player_log.rs` (`--player-log`: byte-offset window with `next_offset`/`rotated`, `--since-last`/`--session` marker window reported as `window_start`/`marker_found`, key-line data table `KEY_PATTERNS` with parsed `line_number`/`column` and Spike 3 node/nvram needles, bounded `--filter` regex, `--follow` until `--timeout-ms` or `--pid` exit, `--patterns`), `src/window_capture.rs` (`--window-capture --window playfield\|scoreview\|lcd\|dmd\|desktop`: `basis` `explicit`/`sidecar`/`window`/`desktop`/`desktop-fallback`, ScoreView rectangle from `TableEnvironment::scoreview_rect`, metadata or `null`), `src/player_session.rs` (`--player-session --request …`: `<player> -Play <table>`, window resolved by pid, steps `wait_log`/`wait_window`/`key`/`capture`, named actions from the request's own `keys` map, `stop.max_seconds`/`kill_on_exit`, report with per-step timestamps, log tail and an R4 `receipt`; `--runtime-request <fresh file>` writes the `{schema_version, scenario, receipt}` document `--runtime-receipt` reads, the scenario built from the request's planned steps and cumulative deadlines), `src/win32.rs` (hand-written `SendInput`, `EnumWindows`/`GetWindowRect`, GDI `BitBlt`/`GetDIBits`, `OpenProcess`; `#[cfg(windows)]` with stubs elsewhere), `src/runtime_receipt.rs` (optional `captures`; `synthetic_captures` for a non-`player` source). Opt-in through `VPX_ENABLE_PLAYER_SESSION=1`; none of these is an MCP tool. Tests: `src/player_log.rs`, `src/window_capture.rs`, `tests/runtime_receipt.rs`, `tests/vpmu_conversion_p2.rs` with a generated stub player (no real Visual Pinball run). |
 
 No item of this document is open: every D-, C- and R-item is implemented. The two intentional deviations — the C7 rules live in the conversion audit instead of the compatibility catalog, and `device-range` runs only when a bundled controller profile matches the script's ROM — are stated in their rows.

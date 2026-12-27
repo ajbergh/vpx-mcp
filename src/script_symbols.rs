@@ -287,8 +287,9 @@ fn expression_text(tokens: &[Token<'_>]) -> String {
     text
 }
 
-/// The tokens between the parenthesis at `open` and its matching parenthesis.
-fn parenthesised<'a>(tokens: &'a [Token<'a>], open: usize) -> Option<&'a [Token<'a>]> {
+/// The token range between the parenthesis at `open` and its matching
+/// parenthesis: `(start, end)` with `tokens[start..end]` the argument tokens.
+fn parenthesised_range(tokens: &[Token<'_>], open: usize) -> Option<(usize, usize)> {
     let mut depth = 0usize;
     for (index, token) in tokens.iter().enumerate().skip(open) {
         match token {
@@ -296,7 +297,7 @@ fn parenthesised<'a>(tokens: &'a [Token<'a>], open: usize) -> Option<&'a [Token<
             Token::Symbol(b')') => {
                 depth -= 1;
                 if depth == 0 {
-                    return Some(&tokens[open + 1..index]);
+                    return Some((open + 1, index));
                 }
             }
             _ => {}
@@ -322,8 +323,13 @@ fn is_assignment(tokens: &[Token<'_>], open: usize) -> bool {
 
 /// Matches one vocabulary rule against a statement. Every occurrence in the
 /// statement is reported, so a compound `If … Then PulseSw 10 Else …` line is
-/// not counted short.
-fn match_rule(rule: &Rule, tokens: &[Token<'_>]) -> Vec<Site> {
+/// not counted short. When `offsets` is supplied in token order, an integer
+/// argument site also carries the byte span of its number token.
+fn match_rule_offsets(
+    rule: &Rule,
+    tokens: &[Token<'_>],
+    offsets: Option<&[(usize, usize)]>,
+) -> Vec<(Site, Option<(usize, usize)>)> {
     let mut sites = Vec::new();
     if rule.object == "light" {
         // plain-light: Light12.State = 1
@@ -352,17 +358,20 @@ fn match_rule(rule: &Rule, tokens: &[Token<'_>]) -> Vec<Site> {
             } else {
                 "read"
             };
-            sites.push(Site {
-                kind: rule.kind.to_string(),
-                argument: number.parse().ok(),
-                expression: None,
-                access: access.to_string(),
-                line: 0,
-                sub: None,
-                pattern: rule.pattern.to_string(),
-                handler: None,
-                unresolved: false,
-            });
+            sites.push((
+                Site {
+                    kind: rule.kind.to_string(),
+                    argument: number.parse().ok(),
+                    expression: None,
+                    access: access.to_string(),
+                    line: 0,
+                    sub: None,
+                    pattern: rule.pattern.to_string(),
+                    handler: None,
+                    unresolved: false,
+                },
+                None,
+            ));
         }
         return sites;
     }
@@ -371,13 +380,13 @@ fn match_rule(rule: &Rule, tokens: &[Token<'_>]) -> Vec<Site> {
         if !is_member {
             continue;
         }
-        let (argument_tokens, open) = if rule.slot == ArgumentSlot::AfterVerb {
+        let (argument_tokens, open, argument_index) = if rule.slot == ArgumentSlot::AfterVerb {
             // The device number is the first argument; the rest of the
             // statement is not part of the call.
             let Some(argument) = tokens.get(index + 1) else {
                 continue;
             };
-            (std::slice::from_ref(argument), None)
+            (std::slice::from_ref(argument), None, Some(index + 1))
         } else {
             let open = index + 1;
             let object_matches = if rule.object.is_empty() {
@@ -392,12 +401,17 @@ fn match_rule(rule: &Rule, tokens: &[Token<'_>]) -> Vec<Site> {
             if !object_matches || !matches!(tokens.get(open), Some(Token::Symbol(b'('))) {
                 continue;
             }
-            let Some(argument) = parenthesised(tokens, open) else {
+            let Some((start, end)) = parenthesised_range(tokens, open) else {
                 continue;
             };
-            (argument, Some(open))
+            (&tokens[start..end], Some(open), Some(start))
         };
-        let (argument, expression, unresolved) = match integer_argument(argument_tokens) {
+        let parsed = integer_argument(argument_tokens);
+        let argument_span = match (&parsed, argument_index, offsets) {
+            (Ok(Some(_)), Some(index), Some(offsets)) => offsets.get(index).copied(),
+            _ => None,
+        };
+        let (argument, expression, unresolved) = match parsed {
             Ok(Some(value)) => (Some(value), None, false),
             Ok(None) => (None, None, true),
             Err(expression) => (None, Some(expression), true),
@@ -410,19 +424,93 @@ fn match_rule(rule: &Rule, tokens: &[Token<'_>]) -> Vec<Site> {
             (true, Some(open)) => registered_name(tokens, open),
             _ => None,
         };
-        sites.push(Site {
-            kind: rule.kind.to_string(),
-            argument,
-            expression,
-            access: access.to_string(),
-            line: 0,
-            sub: None,
-            pattern: rule.pattern.to_string(),
-            handler,
-            unresolved,
-        });
+        sites.push((
+            Site {
+                kind: rule.kind.to_string(),
+                argument,
+                expression,
+                access: access.to_string(),
+                line: 0,
+                sub: None,
+                pattern: rule.pattern.to_string(),
+                handler,
+                unresolved,
+            },
+            argument_span,
+        ));
     }
     sites
+}
+
+fn match_rule(rule: &Rule, tokens: &[Token<'_>]) -> Vec<Site> {
+    match_rule_offsets(rule, tokens, None)
+        .into_iter()
+        .map(|(site, _)| site)
+        .collect()
+}
+
+/// One vocabulary site with the byte span of its integer argument token.
+pub(crate) struct LocatedSite {
+    pub site: Site,
+    /// Byte range of the integer literal in the original script; None for
+    /// unresolved expressions and forms without a separate number token.
+    pub span: Option<(usize, usize)>,
+}
+
+/// Locates every vocabulary site in a script for one profile, without paging,
+/// with the byte span of each integer argument for in-place renumbering.
+pub(crate) fn locate(script: &str, profile: &str) -> Result<Vec<LocatedSite>> {
+    if script.len() > MAX_SCRIPT {
+        bail!("Decoded script exceeds 8 MiB analysis limit");
+    }
+    if !PROFILES.contains(&profile) {
+        bail!(
+            "Unsupported script API profile '{profile}'; available profiles are {}",
+            PROFILES.join(", ")
+        );
+    }
+    let rules: Vec<&Rule> = RULES
+        .iter()
+        .filter(|rule| rule.profile == profile)
+        .collect();
+    let mut sites: Vec<LocatedSite> = Vec::new();
+    let mut current_sub: Option<String> = None;
+    crate::script_analysis::scan_statements_offsets(script, |line, spanned| {
+        let tokens: Vec<Token<'_>> = spanned.iter().map(|(token, _, _)| token.clone()).collect();
+        let offsets: Vec<(usize, usize)> = spanned
+            .iter()
+            .map(|(_, start, end)| (*start, *end))
+            .collect();
+        if let Some((name, _)) = declaration(&tokens) {
+            current_sub = Some(name.to_string());
+            return;
+        }
+        if matches!(
+            tokens.as_slice(),
+            [Token::Word(first), Token::Word(second)]
+                if first.eq_ignore_ascii_case("end")
+                    && (second.eq_ignore_ascii_case("sub")
+                        || second.eq_ignore_ascii_case("function")
+                        || second.eq_ignore_ascii_case("property"))
+        ) {
+            current_sub = None;
+            return;
+        }
+        for rule in &rules {
+            let matched = match_rule_offsets(rule, &tokens, Some(&offsets));
+            if matched.is_empty() {
+                continue;
+            }
+            for (mut site, span) in matched {
+                site.line = line;
+                site.sub = current_sub.clone();
+                sites.push(LocatedSite { site, span });
+            }
+            break;
+        }
+    })?;
+    sites.sort_by_key(|located| located.site.line);
+    Ok(sites)
 }
 
 /// Extracts the device-symbol table of a script for one API profile.

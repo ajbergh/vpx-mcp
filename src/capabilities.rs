@@ -118,6 +118,12 @@ const TASKS: &[Task] = &[
         embedded: "—",
     },
     Task {
+        task: "plan a script renumbering from a device map",
+        mcp: &["vpx_plan_script_renumber"],
+        cli: "--script-renumber plan, --script-edit plan|apply",
+        embedded: "—",
+    },
+    Task {
         task: "lint the script for Windows VBScript traps",
         mcp: &["vpx_audit_script_dialect"],
         cli: "--script-lint",
