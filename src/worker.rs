@@ -63,6 +63,7 @@ pub enum NativeOp {
         out: String,
     },
     Fingerprint,
+    ListStreams,
     PlanScriptEdit(Edit),
     PlanFullScript(change_plan::FullEdit),
     PlanScriptReplace(change_plan::FileEdit),
@@ -450,6 +451,7 @@ fn execute(request: Request) -> Result<Value> {
             serde_json::to_value(crate::image_export::export(&path, &name, &out)?)?
         }
         NativeOp::Fingerprint => serde_json::to_value(change_plan::fingerprint(&path)?)?,
+        NativeOp::ListStreams => serde_json::to_value(crate::streams::list(&path)?)?,
         NativeOp::PlanScriptEdit(edit) => {
             serde_json::to_value(change_plan::plan(&path, &request.path, &edit)?)?
         }

@@ -18,7 +18,7 @@ EXPECTED = {
     'vpx_version', 'vpx_list_tables', 'vpx_get_table_info', 'vpx_get_script',
     'vpx_get_game_data', 'vpx_list_game_items', 'vpx_list_images', 'vpx_list_sounds',
     'vpx_list_materials', 'vpx_list_collections', 'vpx_get_rom_name',
-    'vpx_list_contents', 'vpx_verify_table', 'vpx_audit_table',
+    'vpx_list_contents', 'vpx_list_streams', 'vpx_verify_table', 'vpx_audit_table',
     'vpx_compare_tables', 'vpx_optimize_preview', 'vpx_table_summary',
     'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items',
     'vpx_read_vpinball_reference',
@@ -208,7 +208,8 @@ def check_tool_profiles(server, vpxtool):
         base_env = {**os.environ, 'VPX_TABLES_ROOT': str(root)}
         base_env.pop('VPX_TOOL_PROFILES', None)
         cases = {
-            'inspect': {'vpx_get_script', 'vpx_resolve_active_script', 'vpx_read_vpinball_reference'},
+            'inspect': {'vpx_get_script', 'vpx_resolve_active_script', 'vpx_read_vpinball_reference',
+                        'vpx_list_streams'},
             'audit': {'vpx_audit_table', 'vpx_get_dependency_graph', 'vpx_compare_screenshots',
                       'vpx_audit_assets', 'vpx_analyze_lighting', 'vpx_analyze_physics', 'vpx_audit_timers',
                       'vpx_compare_player_versions', 'vpx_compare_compatibility_findings', 'vpx_analyze_compatibility', 'vpx_compare_table_compatibility', 'vpx_list_compatibility_rules'},
@@ -2012,7 +2013,7 @@ def main():
                 'vpx_get_table_settings', 'vpx_get_dependency_graph', 'vpx_find_asset_references',
                 'vpx_find_missing_references', 'vpx_list_script_functions', 'vpx_analyze_event_handlers',
                 'vpx_analyze_script_dependencies', 'vpx_audit_structured', 'vpx_get_unified_dependency_graph',
-                'vpx_find_script_references', 'vpx_get_table_fingerprint', 'vpx_plan_script_edit',
+                'vpx_find_script_references', 'vpx_get_table_fingerprint', 'vpx_list_streams', 'vpx_plan_script_edit',
                 'vpx_validate_change_plan', 'vpx_plan_property_edit', 'vpx_validate_property_plan',
                 'vpx_inspect_replacement_asset', 'vpx_plan_image_replacement', 'vpx_plan_sound_replacement',
                 'vpx_validate_asset_plan', 'vpx_plan_table_property_edit', 'vpx_validate_table_property_plan',
@@ -2073,6 +2074,18 @@ def main():
             summary = client.call('vpx_table_summary', {'path': original.name})
             assert summary['schema_version'] == 1 and 'stored_game_items' in summary, summary
             assert summary['warnings'] == [], summary
+            streams = client.call('vpx_list_streams', {'path': original.name})
+            assert streams['schema_version'] == 1, streams
+            assert not streams['truncated'] and streams['truncation_reason'] is None, streams
+            assert streams['total_streams'] == streams['returned_streams'] == len(streams['streams']), streams
+            assert not streams['path_truncated'], streams
+            paths = [row['path'] for row in streams['streams']]
+            assert paths == sorted(paths), paths
+            assert '/GameStg/GameData' in paths and '/GameStg/Version' in paths, paths
+            assert all(row['stored_bytes'] >= 0 and len(row['sha256']) == 64
+                       and not row['path_truncated'] for row in streams['streams']), streams
+            assert streams['limits']['max_streams'] == 4096, streams['limits']
+            client.call('vpx_list_streams', {'path': '../outside.vpx'}, expect_error=True)
             # Conversion read-side tools answer for a minimal table.
             controller = client.call('vpx_describe_controller', {'path': original.name})
             assert controller['schema_version'] == 1 and controller['controller'] == 'none', controller
@@ -2289,6 +2302,7 @@ def main():
                 assert verification['status'] == 'command_failed', verification
                 assert verification['json'][0]['valid'] is False, verification
                 client.call('vpx_table_summary', {'path': broken.name}, expect_error=True)
+                client.call('vpx_list_streams', {'path': broken.name}, expect_error=True)
                 assert client.call('vpx_table_summary', {'path': original.name})['schema_version'] == 1
                 assert broken.read_bytes() == b'not a compound VPX file'
             finally:

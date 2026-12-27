@@ -81,6 +81,12 @@ const TASKS: &[Task] = &[
         embedded: "gameitems list / images list / sounds list",
     },
     Task {
+        task: "inspect the raw CFB container streams",
+        mcp: &["vpx_list_streams"],
+        cli: "—",
+        embedded: "ls --streams",
+    },
+    Task {
         task: "extract the container to files",
         mcp: &[],
         cli: "—",

@@ -90,6 +90,7 @@ mod sequence_plan;
 mod sequence_stage;
 mod server;
 mod source_write;
+mod streams;
 mod strip;
 mod structured_audit;
 mod table_conventions;
