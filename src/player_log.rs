@@ -396,8 +396,8 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             }
         }
     }
-    let options = match parse(args) {
-        Ok(options) => options,
+    let (options, json) = match parse(args) {
+        Ok(parsed) => parsed,
         Err(error) => {
             eprintln!("VPX_PLAYER_LOG_INVALID_INPUT: {error:#}");
             return 2;
@@ -423,6 +423,19 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
     };
     match serde_json::to_string_pretty(&report) {
         Ok(text) => {
+            if let Some(path) = &json {
+                if path.exists() {
+                    eprintln!(
+                        "VPX_PLAYER_LOG_OUTPUT_ERROR: {} already exists",
+                        path.display()
+                    );
+                    return 4;
+                }
+                if let Err(error) = std::fs::write(path, format!("{text}\n")) {
+                    eprintln!("VPX_PLAYER_LOG_OUTPUT_ERROR: {error}");
+                    return 4;
+                }
+            }
             println!("{text}");
             0
         }
@@ -433,8 +446,9 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
     }
 }
 
-fn parse(args: Vec<std::ffi::OsString>) -> Result<Options> {
+fn parse(args: Vec<std::ffi::OsString>) -> Result<(Options, Option<PathBuf>)> {
     let mut options = Options::default();
+    let mut json = None;
     let mut args = args.into_iter();
     while let Some(value) = args.next() {
         let text = value
@@ -458,6 +472,7 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Options> {
                     .parse()
                     .context("--lines must be a number")?
             }
+            "--json" => json = Some(PathBuf::from(next("--json")?)),
             "--follow" => options.follow = true,
             "--settle-ms" => {
                 options.settle_ms = next("--settle-ms")?
@@ -475,7 +490,7 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Options> {
             other => bail!("unknown option {other}"),
         }
     }
-    Ok(options)
+    Ok((options, json))
 }
 
 #[cfg(test)]

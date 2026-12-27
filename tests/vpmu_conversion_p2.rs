@@ -56,6 +56,7 @@ fn run_session(
     let request_path = dir.join("session.json");
     std::fs::write(&request_path, serde_json::to_vec_pretty(request)?)?;
     let report_path = dir.join("session.report.json");
+    let runtime_path = dir.join("session.runtime.json");
     let mut command = Command::new(binary());
     command
         .arg("--player-session")
@@ -63,6 +64,8 @@ fn run_session(
         .arg(&request_path)
         .arg("--json")
         .arg(&report_path)
+        .arg("--runtime-request")
+        .arg(&runtime_path)
         .arg("--out-root")
         .arg(dir)
         .stdin(Stdio::null());
@@ -155,6 +158,48 @@ fn player_log_reads_a_file_with_offsets_and_key_lines() -> anyhow::Result<()> {
             .any(|pattern| pattern["kind"] == "late-flip"
                 && !pattern["note"].as_str().unwrap().is_empty())
     );
+
+    // `--json <fresh file>` writes the same report and refuses to clobber it.
+    let report_path = dir.path().join("log.json");
+    let written = run(&[
+        "--player-log",
+        "--file",
+        log.to_str().unwrap(),
+        "--json",
+        report_path.to_str().unwrap(),
+    ]);
+    assert_eq!(written.status.code(), Some(0), "{}", text(&written.stderr));
+    let written_report: serde_json::Value = serde_json::from_slice(&std::fs::read(&report_path)?)?;
+    assert_eq!(written_report["schema_version"], 1);
+    assert_eq!(written_report["total_lines"], 5);
+    let clobber = run(&[
+        "--player-log",
+        "--file",
+        log.to_str().unwrap(),
+        "--json",
+        report_path.to_str().unwrap(),
+    ]);
+    assert_eq!(clobber.status.code(), Some(4), "{}", text(&clobber.stderr));
+    assert!(text(&clobber.stderr).contains("VPX_PLAYER_LOG_OUTPUT_ERROR"));
+    Ok(())
+}
+
+#[test]
+fn doctor_accepts_the_json_flag_and_still_refuses_unknown_arguments() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut command = Command::new(binary());
+    command
+        .arg("--doctor")
+        .arg("--json")
+        .env("VPX_TABLES_ROOT", dir.path());
+    let output = command.output()?;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    assert!(report["checks"].is_array(), "{report}");
+
+    let unknown = run(&["--doctor", "extra"]);
+    assert_ne!(unknown.status.code(), Some(0));
+    assert!(unknown.stdout.is_empty());
     Ok(())
 }
 
@@ -247,22 +292,28 @@ fn player_session_runs_steps_and_emits_a_receipt_the_validator_accepts() -> anyh
         report["log_tail"]
     );
 
-    // The receipt is accepted by the existing receipt validator unchanged.
-    let receipt_request = serde_json::json!({
-        "schema_version": 1,
-        "scenario": {
-            "id": "p2.stub",
-            "candidate_sha256": digest("a"),
-            "effective_script_sha256": digest("b"),
-            "player_build": 7328,
-            "platform": "windows",
-            "steps": [
-                { "id": "coin1", "kind": "input", "name": "insert_coin", "deadline_ms": 60000 },
-                { "id": "boot", "kind": "observation", "name": "boot", "value": 1, "deadline_ms": 60000 }
-            ]
-        },
-        "receipt": receipt.clone()
-    });
+    // `--runtime-request` wrote the document `--runtime-receipt` reads, so the
+    // session hands its receipt over without the caller rebuilding it (the
+    // command shape docs/VPMU_CONVERSION_WORKFLOW.md §5 uses).
+    let runtime_request: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("session.runtime.json"))?)?;
+    assert_eq!(runtime_request["schema_version"], 1);
+    assert_eq!(runtime_request["scenario"]["id"], "session:Stub");
+    let planned = runtime_request["scenario"]["steps"]
+        .as_array()
+        .expect("steps");
+    assert_eq!(planned.len(), 3, "{runtime_request}");
+    assert_eq!(planned[0]["kind"], "observation");
+    assert_eq!(planned[0]["name"], "boot");
+    assert_eq!(planned[0]["value"], 1);
+    assert_eq!(planned[1]["kind"], "input");
+    assert_eq!(planned[1]["name"], "insert_coin");
+    // Deadlines come from the request's own times, not from what happened.
+    assert_eq!(planned[0]["deadline_ms"], 15000);
+    assert_eq!(planned[1]["deadline_ms"], 15030);
+    assert_eq!(planned[2]["deadline_ms"], 15060);
+    assert_eq!(runtime_request["receipt"]["source"], "player");
+
     let mut child = Command::new(binary())
         .arg("--runtime-receipt")
         .stdin(Stdio::piped())
@@ -273,7 +324,7 @@ fn player_session_runs_steps_and_emits_a_receipt_the_validator_accepts() -> anyh
         .stdin
         .take()
         .expect("stdin")
-        .write_all(serde_json::to_string(&receipt_request)?.as_bytes())?;
+        .write_all(&serde_json::to_vec(&runtime_request)?)?;
     let output = child.wait_with_output()?;
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     let validated: serde_json::Value = serde_json::from_slice(&output.stdout)?;
@@ -354,6 +405,29 @@ fn player_session_reports_a_timeout_and_refuses_without_the_opt_in() -> anyhow::
     assert_eq!(report["result"], "timeout", "{report}");
     assert_eq!(report["receipt"]["result"], "timeout");
     assert_eq!(report["steps"][0]["ok"], false);
+
+    // The planned scenario says the log line was expected within 400 ms; the
+    // receipt says it never arrived, so the validator rejects it.
+    let runtime_request: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("session.runtime.json"))?)?;
+    assert_eq!(runtime_request["scenario"]["steps"][0]["deadline_ms"], 400);
+    let mut child = Command::new(binary())
+        .arg("--runtime-receipt")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(&serde_json::to_vec(&runtime_request)?)?;
+    let output = child.wait_with_output()?;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let validated: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(validated["verdict"], "rejected", "{validated}");
+    let issues = validated["issues"].as_array().expect("issues");
+    assert!(issues.contains(&serde_json::json!("timeout")), "{issues:?}");
 
     // Without the opt-in the session refuses before launching anything.
     let (code, _, stderr) = run_session(&request, dir.path(), false)?;

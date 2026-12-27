@@ -77,6 +77,8 @@ pub enum NativeOp {
         map: String,
         profile: Option<String>,
         inventory: Option<String>,
+        #[serde(default)]
+        expect_converted: bool,
     },
     ValidateChangePlan(Plan),
     PlanPropertyEdit(property_plan::Edit),
@@ -485,6 +487,7 @@ fn execute(request: Request) -> Result<Value> {
             map,
             profile,
             inventory,
+            expect_converted,
         } => {
             let assets = crate::asset_plan::configured_root()?;
             let parsed_map = crate::device_map::read_map(&assets, &map)?;
@@ -507,6 +510,7 @@ fn execute(request: Request) -> Result<Value> {
                 &parsed_map,
                 profile.as_ref(),
                 inventory.as_ref(),
+                expect_converted,
             )?)?
         }
         NativeOp::ValidateChangePlan(plan) => {

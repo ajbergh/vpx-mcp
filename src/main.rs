@@ -338,11 +338,16 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--doctor" {
             let rest: Vec<OsString> = args.collect();
-            let deep = match rest.as_slice() {
-                [] => false,
-                [flag] if flag == "--deep" => true,
-                _ => anyhow::bail!("--doctor takes no arguments other than --deep"),
-            };
+            let mut deep = false;
+            for flag in &rest {
+                match flag.to_str() {
+                    Some("--deep") => deep = true,
+                    // `--doctor` always prints JSON; `--json` is accepted for
+                    // symmetry with the other commands.
+                    Some("--json") => {}
+                    _ => anyhow::bail!("--doctor takes no arguments other than --deep and --json"),
+                }
+            }
             return doctor::cli(deep).await;
         }
         if arg == "--capabilities" {

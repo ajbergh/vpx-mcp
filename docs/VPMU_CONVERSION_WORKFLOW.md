@@ -780,8 +780,10 @@ vpx-mcp --script-symbols $T --json remastered.symbols.json   # on the target ref
 #    acdr_087h.inventory.json : 85 switches, 27 drivers, 184+ lamps, device-test coordinates
 
 # 4. join table objects and game devices
-vpx-mcp --device-map plan $T --inventory acdr_087h.inventory.json --json map.plan.json
-#    review rows/unresolved/ambiguous; add hints; a human accepts the rows they trust
+vpx-mcp --device-map plan $T --inventory acdr_087h.inventory.json \
+        --sample switch.9=Sw9 --sample switch.22=Sw22 --json map.plan.json
+#    review rows/unresolved/ambiguous; add --hint kind.number=Object for rows a
+#    human decides; a human accepts the rows they trust by writing map.json
 vpx-mcp --device-map audit $T --map map.json            # after writing the accepted map
 
 # 5. author the new script outside vpx-mcp (the LLM/Python work is unchanged)
@@ -793,18 +795,37 @@ $env:VPX_ENABLE_WRITES = "1"
 vpx-mcp --script-replace apply --table $T --plan replace.plan.json --approve
 vpx-mcp --script-structure-diff luci.vbs vpmu.vbs --json diff.json
 vpx-mcp --script-symbols $T --json after.symbols.json
+#    the script digest now differs from the map's on purpose: say so
 vpx-mcp --device-map audit $T --map map.json --expect-converted
-vpx-mcp --verify-table $T --json verify.json
-# compatibility scan (stdin request, HOW_TO.md “Scan compatibility offline”), includes the C7 rules
+vpx-mcp --verify-table $T --json > verify.json
+#    the C7 rules live in the conversion audit, not in the compatibility catalog
+vpx-mcp --conversion-audit $T --json conversion-audit.json
+# compatibility scan (stdin request, HOW_TO.md “Scan compatibility offline”)
 $scan = @{schema_version=1; path='AC-DC LUCI … v1.3.vpx'; profiles=@(@{id='desktop'; player_build=7328; platform='windows'; application_root='app'; preferences_root='prefs'}); limit=40} | ConvertTo-Json -Depth 6
 $scan | vpx-mcp --analyze-compatibility > compat.json
 
 # 7. run (CLI only, opt-in): keys, LCD frames, log key lines, receipt
 $env:VPX_ENABLE_PLAYER_SESSION = "1"
-vpx-mcp --player-session --request session.json --json run.receipt.json
-vpx-mcp --player-log --json > log.json
+vpx-mcp --player-session --request session.json --json run.report.json --runtime-request run.receipt.json
+vpx-mcp --player-log --json log.json
 vpx-mcp --runtime-receipt < run.receipt.json
 ```
+
+Notes on the commands above, so the script can be followed literally:
+
+* `--device-map plan|audit` takes the table positionally or as `--table <vpx>`;
+  `--expect-converted` turns the `stale-script` finding into a note because the
+  script digest difference *is* the conversion, and the symbol cross-check then
+  runs against the current script. Without the flag a changed script is still a
+  finding.
+* `--verify-table … --json` is a flag; redirect its output (`> verify.json`).
+* `--player-session --json` writes the session report (step results, timestamps,
+  log tail, receipt); `--runtime-request` writes the `{schema_version, scenario,
+  receipt}` document `--runtime-receipt` reads, so the receipt is handed over
+  without rebuilding it. The scenario is built from the *request's* planned
+  steps and times, never from what the session observed.
+* `--player-log` and `--window-capture` also take `--json <fresh file>`; they
+  never overwrite an existing path.
 
 MCP-tool equivalents for the same steps use `vpx_describe_controller`,
 `vpx_extract_script_symbols`, `vpx_export_object_index`, `vpx_export_image`,
@@ -1184,14 +1205,14 @@ Every item below is squash-merged to `main`; each row names the files, tools and
 | C1 controller description | **implemented** | `src/controller_description.rs`, `vpx_describe_controller`, `--describe-controller`. `system_hint` stays `unknown` without a controller profile. |
 | C2 script symbols | **implemented** | `src/script_symbols.rs` with the vocabulary as a data table (`RULES`), profiles `vpm-compatible` and `plain-light`, `vpx_extract_script_symbols`, `--script-symbols`. Every occurrence in a compound statement is counted; expressions are `unresolved`. |
 | C3 object index | **implemented** | `src/object_index.rs` with an explicit position rule per `GameItemEnum` variant, `vpx_export_object_index`, `--object-index`. |
-| C4 device inventory/map | **implemented** | `src/device_map.rs` (`vpx_plan_device_map`, `vpx_validate_device_map`, `--device-map plan\|audit`), `schemas/device-inventory-v1.schema.json` and `schemas/device-map-v1.schema.json`, `src/controller_profiles.rs` with `data/controller-profiles/spike3-acdc-087.json` (`--list-controller-profiles`). The inventory reader accepts every §6.1 field (`source`, `screens`, per-device `node`/`index`/`wired`, `gi`, `sounds`) and maps switches, drivers and lamps only. The screen-to-table transform is supplied (`--transform`), **fitted** by least squares from correspondence samples (`--sample kind.number=Object`, reporting `basis: "fitted"`, `samples`, `rms_units`) or derived from the table size. `audit` and `--device-map plan` never write a map; `audit` exits `3` on findings and uses the bundled profile matching the map's ROM when `--profile`/`profile` is absent. `device-range` also runs inside `vpx_audit_conversion` when a profile matches the script's ROM (see C7). Tests: `src/device_map.rs`, `src/conversion_audit.rs`, `tests/vpmu_conversion_c4.rs`. |
+| C4 device inventory/map | **implemented** | `src/device_map.rs` (`vpx_plan_device_map`, `vpx_validate_device_map`, `--device-map plan\|audit`), `schemas/device-inventory-v1.schema.json` and `schemas/device-map-v1.schema.json`, `src/controller_profiles.rs` with `data/controller-profiles/spike3-acdc-087.json` (`--list-controller-profiles`). The inventory reader accepts every §6.1 field (`source`, `screens`, per-device `node`/`index`/`wired`, `gi`, `sounds`) and maps switches, drivers and lamps only. The screen-to-table transform is supplied (`--transform`), **fitted** by least squares from correspondence samples (`--sample kind.number=Object`, reporting `basis: "fitted"`, `samples`, `rms_units`) or derived from the table size. `audit` and `--device-map plan` never write a map; the table may be positional or `--table`; `audit` exits `3` on findings, uses the bundled profile matching the map's ROM when `--profile`/`profile` is absent, and `--expect-converted` (MCP `expect_converted`) turns `stale-script` into a note when the script digest difference is the conversion itself. `device-range` also runs inside `vpx_audit_conversion` when a profile matches the script's ROM (see C7). Tests: `src/device_map.rs`, `src/conversion_audit.rs`, `tests/vpmu_conversion_c4.rs`. |
 | C5 image export | **implemented** | `src/image_export.rs`, `vpx_export_image`, `--export-image` (stored bytes, no re-encode, ambiguous and linked images refused). |
 | C6 whole-script replace + structure diff | **implemented** | `change_plan::plan_script_replace` (operation `exact_full_script_replace_file`, script bound by file below `VPX_ASSETS_ROOT`, applied through `apply_stage`), `src/script_replace.rs` (`--script-replace plan\|apply`, apply behind `VPX_ENABLE_WRITES=1` + `VPX_ENABLE_SOURCE_WRITES=1` and `--approve`, with backup and re-verified digests), `src/script_structure_diff.rs` (`vpx_diff_script_structure`, `--script-structure-diff`), `importvbs --dry-run`. The embedded `importvbs` keeps working and prints `VPX_IMPORTVBS_WARNING` naming the missing backup and plan. |
 | C7 conversion audit rules | **implemented, as a conversion audit** | `src/conversion_audit.rs` (`vpx_audit_conversion`, `--conversion-audit`) reports `conversion-controller-mix`, `handler-target-missing`, `lamp-target-missing`, `rom-constant-unresolved` and says why `device-range`/`device-unmapped` did not run. **Deviation:** the rules are not in the compatibility catalog — that catalog is a pinned, digested data bundle of player-version detectors (`data/compatibility-rules-v2.json`, `compatibility-detectors-v1.json`) and carries neither table objects nor the symbol table; adding rules there would need new detectors in the bundled data. |
 | C8 `--capabilities` | **implemented** | `src/capabilities.rs`, task table with the MCP column read from the live tool registry, `--capabilities [--json]`, header before the VPXTool help. |
 | C9 labelled backup | **implemented** | `src/labelled_backup.rs`, `vpx_create_backup`, `--backup-create`. Restoring a labelled backup is a verified copy back over the table (the record carries both digests). |
 | C10 doctor | **implemented** | `src/conversion_environment.rs` on `--doctor [--deep]`: player, log, script roots, ROM counts, plugins, table sidecars with the ScoreView rectangle, and notes for what is missing. |
-| R1–R4 player session, log, capture, receipt | **implemented (CLI only, opt-in)** | `src/player_log.rs` (`--player-log`: byte-offset window with `next_offset`/`rotated`, key-line data table `KEY_PATTERNS`, bounded `--filter` regex, `--follow` until `--timeout-ms` or `--pid` exit, `--patterns`), `src/window_capture.rs` (`--window-capture --window playfield\|scoreview\|lcd\|dmd\|desktop`: `basis` `explicit`/`sidecar`/`window`/`desktop`/`desktop-fallback`, ScoreView rectangle from `TableEnvironment::scoreview_rect`, metadata or `null`), `src/player_session.rs` (`--player-session --request …`: `<player> -Play <table>`, window resolved by pid, steps `wait_log`/`wait_window`/`key`/`capture`, named actions from the request's own `keys` map, `stop.max_seconds`/`kill_on_exit`, report with per-step timestamps, log tail and an R4 `receipt`), `src/win32.rs` (hand-written `SendInput`, `EnumWindows`/`GetWindowRect`, GDI `BitBlt`/`GetDIBits`, `OpenProcess`; `#[cfg(windows)]` with stubs elsewhere), `src/runtime_receipt.rs` (optional `captures`; `synthetic_captures` for a non-`player` source). Opt-in through `VPX_ENABLE_PLAYER_SESSION=1`; none of these is an MCP tool. Tests: `src/player_log.rs`, `src/window_capture.rs`, `tests/runtime_receipt.rs`, `tests/vpmu_conversion_p2.rs` with a generated stub player (no real Visual Pinball run). |
+| R1–R4 player session, log, capture, receipt | **implemented (CLI only, opt-in)** | `src/player_log.rs` (`--player-log`: byte-offset window with `next_offset`/`rotated`, key-line data table `KEY_PATTERNS`, bounded `--filter` regex, `--follow` until `--timeout-ms` or `--pid` exit, `--patterns`), `src/window_capture.rs` (`--window-capture --window playfield\|scoreview\|lcd\|dmd\|desktop`: `basis` `explicit`/`sidecar`/`window`/`desktop`/`desktop-fallback`, ScoreView rectangle from `TableEnvironment::scoreview_rect`, metadata or `null`), `src/player_session.rs` (`--player-session --request …`: `<player> -Play <table>`, window resolved by pid, steps `wait_log`/`wait_window`/`key`/`capture`, named actions from the request's own `keys` map, `stop.max_seconds`/`kill_on_exit`, report with per-step timestamps, log tail and an R4 `receipt`; `--runtime-request <fresh file>` writes the `{schema_version, scenario, receipt}` document `--runtime-receipt` reads, the scenario built from the request's planned steps and cumulative deadlines), `src/win32.rs` (hand-written `SendInput`, `EnumWindows`/`GetWindowRect`, GDI `BitBlt`/`GetDIBits`, `OpenProcess`; `#[cfg(windows)]` with stubs elsewhere), `src/runtime_receipt.rs` (optional `captures`; `synthetic_captures` for a non-`player` source). Opt-in through `VPX_ENABLE_PLAYER_SESSION=1`; none of these is an MCP tool. Tests: `src/player_log.rs`, `src/window_capture.rs`, `tests/runtime_receipt.rs`, `tests/vpmu_conversion_p2.rs` with a generated stub player (no real Visual Pinball run). |
 
 No item of this document is open: every D-, C- and R-item is implemented. The two intentional deviations — the C7 rules live in the conversion audit instead of the compatibility catalog, and `device-range` runs only when a bundled controller profile matches the script's ROM — are stated in their rows.
 

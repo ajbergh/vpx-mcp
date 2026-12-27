@@ -766,11 +766,17 @@ fn used_numbers(script: &str) -> Result<BTreeMap<String, BTreeSet<u32>>> {
 
 /// Checks a device map against the table, the script symbols and optionally a
 /// controller profile and an inventory.
+///
+/// `expect_converted` says the script digest difference to the map is the
+/// conversion itself: the `stale-script` finding is replaced by a note and the
+/// symbol cross-check runs against the current script, which is what a
+/// converted table's numbers have to match.
 pub fn audit(
     table: &Path,
     map: &DeviceMap,
     profile: Option<&crate::controller_profiles::ControllerProfile>,
     inventory: Option<&Inventory>,
+    expect_converted: bool,
 ) -> Result<DeviceMapAudit> {
     let index = table_index(table)?;
     let table_sha = index.table.sha256.clone();
@@ -791,7 +797,22 @@ pub fn audit(
     let (script, _warnings) = crate::gamedata_resilience::read_script(table)?;
     let script_sha = sha256(script.as_bytes());
     let cross_check = match &map.script_sha256 {
-        Some(expected) if *expected != script_sha => {
+        Some(expected) if *expected == script_sha => {
+            if expect_converted {
+                notes.push(
+                    "--expect-converted was given but the script still matches the map's script_sha256"
+                        .into(),
+                );
+            }
+            true
+        }
+        Some(expected) if expect_converted => {
+            notes.push(format!(
+                "the map is bound to script {expected} and the table now has {script_sha}; --expect-converted was given, so the conversion is expected and the symbol cross-check uses the current script"
+            ));
+            true
+        }
+        Some(expected) => {
             findings.push(finding(
                 "stale-script",
                 format!("map is bound to script {expected} but the table has {script_sha}"),
@@ -801,7 +822,6 @@ pub fn audit(
             ));
             true
         }
-        Some(_) => true,
         None => {
             notes.push("map carries no script_sha256; the script cross-check was skipped".into());
             false
@@ -1019,6 +1039,7 @@ struct AuditCli {
     map: std::path::PathBuf,
     profile: Option<String>,
     inventory: Option<std::path::PathBuf>,
+    expect_converted: bool,
     json: Option<std::path::PathBuf>,
 }
 
@@ -1119,8 +1140,14 @@ fn run_audit(options: &AuditCli) -> std::result::Result<u8, CliFailure> {
         }
         None => None,
     };
-    let report = audit(&table, &map, profile.as_ref(), inventory.as_ref())
-        .map_err(|error| CliFailure::Execution(format!("{error:#}")))?;
+    let report = audit(
+        &table,
+        &map,
+        profile.as_ref(),
+        inventory.as_ref(),
+        options.expect_converted,
+    )
+    .map_err(|error| CliFailure::Execution(format!("{error:#}")))?;
     let exit = if report.findings.is_empty() { 0 } else { 3 };
     emit(&report, options.json.as_deref(), exit)
 }
@@ -1270,11 +1297,16 @@ fn parse_plan(args: Vec<std::ffi::OsString>) -> Result<Mode> {
                 ambiguity_margin = Some(value);
             }
             "--json" => json = Some(std::path::PathBuf::from(next("--json")?)),
+            other if !other.starts_with("--") => {
+                if table.replace(std::path::PathBuf::from(other)).is_some() {
+                    bail!("exactly one table path is accepted");
+                }
+            }
             other => bail!("unknown option {other}"),
         }
     }
     Ok(Mode::Plan(PlanCli {
-        table: table.ok_or_else(|| anyhow::anyhow!("--table is required"))?,
+        table: table.ok_or_else(|| anyhow::anyhow!("a table path or --table is required"))?,
         inventory: inventory.ok_or_else(|| anyhow::anyhow!("--inventory is required"))?,
         hints,
         samples,
@@ -1292,6 +1324,7 @@ fn parse_audit(args: Vec<std::ffi::OsString>) -> Result<Mode> {
     let mut map: Option<std::path::PathBuf> = None;
     let mut profile = None;
     let mut inventory = None;
+    let mut expect_converted = false;
     let mut json = None;
     while let Some(value) = args.next() {
         let text = value
@@ -1307,15 +1340,22 @@ fn parse_audit(args: Vec<std::ffi::OsString>) -> Result<Mode> {
             "--map" => map = Some(std::path::PathBuf::from(next("--map")?)),
             "--profile" => profile = Some(next("--profile")?),
             "--inventory" => inventory = Some(std::path::PathBuf::from(next("--inventory")?)),
+            "--expect-converted" => expect_converted = true,
             "--json" => json = Some(std::path::PathBuf::from(next("--json")?)),
+            other if !other.starts_with("--") => {
+                if table.replace(std::path::PathBuf::from(other)).is_some() {
+                    bail!("exactly one table path is accepted");
+                }
+            }
             other => bail!("unknown option {other}"),
         }
     }
     Ok(Mode::Audit(AuditCli {
-        table: table.ok_or_else(|| anyhow::anyhow!("--table is required"))?,
+        table: table.ok_or_else(|| anyhow::anyhow!("a table path or --table is required"))?,
         map: map.ok_or_else(|| anyhow::anyhow!("--map is required"))?,
         profile,
         inventory,
+        expect_converted,
         json,
     }))
 }
@@ -1580,7 +1620,7 @@ Sub SolLFlipper(Enabled)\r\nEnd Sub\r\n";
         let map = map_for(&path, Some(script_sha))?;
         let profile = crate::controller_profiles::find("spike3-acdc-087")?;
         let inventory = inventory()?;
-        let report = audit(&path, &map, Some(&profile), Some(&inventory))?;
+        let report = audit(&path, &map, Some(&profile), Some(&inventory), false)?;
         assert_eq!(report.status, "findings");
         let codes: BTreeSet<&str> = report
             .findings
@@ -1624,7 +1664,7 @@ Sub SolLFlipper(Enabled)\r\nEnd Sub\r\n";
     fn audit_without_a_script_digest_skips_the_cross_check_and_says_so() -> Result<()> {
         let path = fixture()?;
         let map = map_for(&path, None)?;
-        let report = audit(&path, &map, None, None)?;
+        let report = audit(&path, &map, None, None, false)?;
         assert!(
             report
                 .notes
@@ -1651,12 +1691,66 @@ Sub SolLFlipper(Enabled)\r\nEnd Sub\r\n";
         let path = fixture()?;
         let mut map = map_for(&path, None)?;
         map.table.sha256 = "c".repeat(64);
-        let report = audit(&path, &map, None, None)?;
+        let report = audit(&path, &map, None, None, false)?;
         assert!(
             report
                 .findings
                 .iter()
                 .any(|finding| finding.code == "stale-table")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn expect_converted_replaces_the_stale_script_finding_with_a_note() -> Result<()> {
+        let path = fixture()?;
+        // A map made against a different script: the conversion has renumbered it.
+        let map = map_for(&path, Some("d".repeat(64)))?;
+        let stale = audit(&path, &map, None, None, false)?;
+        assert!(
+            stale
+                .findings
+                .iter()
+                .any(|finding| finding.code == "stale-script"),
+            "{:?}",
+            stale.findings
+        );
+        let converted = audit(&path, &map, None, None, true)?;
+        assert!(
+            converted
+                .findings
+                .iter()
+                .all(|finding| finding.code != "stale-script"),
+            "{:?}",
+            converted.findings
+        );
+        assert!(
+            converted
+                .notes
+                .iter()
+                .any(|note| note.contains("--expect-converted was given")),
+            "{:?}",
+            converted.notes
+        );
+        // The symbol cross-check still runs against the current script.
+        assert!(
+            converted
+                .findings
+                .iter()
+                .any(|finding| finding.code == "number-unmapped"),
+            "{:?}",
+            converted.findings
+        );
+        // A matching script keeps the note honest about having nothing to excuse.
+        let matching = map_for(&path, Some(sha256(SCRIPT.as_bytes())))?;
+        let report = audit(&path, &matching, None, None, true)?;
+        assert!(
+            report
+                .notes
+                .iter()
+                .any(|note| note.contains("still matches")),
+            "{:?}",
+            report.notes
         );
         Ok(())
     }

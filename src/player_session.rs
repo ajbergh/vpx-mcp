@@ -33,6 +33,10 @@ const POLL_MS: u64 = 200;
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub schema_version: u32,
+    /// Scenario id reported in the runtime receipt request; derived from the
+    /// table name when absent.
+    #[serde(default)]
+    pub id: Option<String>,
     /// Table the player opens with `-Play`.
     pub table: String,
     pub candidate_sha256: String,
@@ -496,6 +500,69 @@ fn send_key(pid: u32, name: &str, scancode: u16, hold_ms: u64) -> Outcome {
     Outcome::ok(detail)
 }
 
+/// Worst-case milliseconds one step may take, from its own declared times.
+fn step_budget(step: &Step) -> u64 {
+    match step.kind.as_str() {
+        "wait_log" | "wait_window" => step.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS),
+        "key" => step.hold_ms.unwrap_or(DEFAULT_HOLD_MS),
+        "capture" => {
+            let frames = u64::from(step.frames.unwrap_or(1));
+            let every = step.every_ms.unwrap_or(DEFAULT_EVERY_MS);
+            frames.saturating_mul(every)
+        }
+        _ => 0,
+    }
+}
+
+/// The scenario a runtime receipt is checked against: the steps the request
+/// planned, with cumulative deadlines from the request's own times.
+///
+/// It is built from the request, never from what the session observed, so
+/// `--runtime-receipt` still compares a plan with a run instead of confirming
+/// the run against itself.
+pub fn scenario(request: &Request) -> Result<crate::runtime_receipt::Scenario> {
+    let id = match &request.id {
+        Some(id) if !id.trim().is_empty() => id.clone(),
+        _ => {
+            let stem = Path::new(&request.table)
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "table".to_string());
+            format!("session:{stem}")
+        }
+    };
+    let mut deadline_ms = 0u64;
+    let mut steps = Vec::new();
+    for step in &request.steps {
+        deadline_ms = deadline_ms.saturating_add(step_budget(step));
+        let (kind, name, value) = match step.kind.as_str() {
+            "key" => ("input", step.name.clone().unwrap_or_default(), None),
+            "wait_log" | "wait_window" => ("observation", step.id.clone(), Some(1)),
+            "capture" => (
+                "observation",
+                step.id.clone(),
+                Some(i64::from(step.frames.unwrap_or(1))),
+            ),
+            other => bail!("unsupported step kind '{other}'"),
+        };
+        steps.push(crate::runtime_receipt::Step {
+            id: step.id.clone(),
+            kind: kind.to_string(),
+            name,
+            value,
+            deadline_ms,
+        });
+    }
+    Ok(crate::runtime_receipt::Scenario {
+        id,
+        candidate_sha256: request.candidate_sha256.clone(),
+        effective_script_sha256: request.effective_script_sha256.clone(),
+        player_build: request.player.build,
+        platform: platform().to_string(),
+        steps,
+    })
+}
+
 /// Runs one session. `out_root` receives the capture folders.
 pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     validate(request)?;
@@ -586,9 +653,11 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                     name: step.id.clone(),
                     value: Some(1),
                 }),
+                // A capture is observed as the number of frames it took, which
+                // is what the planned scenario checks it against.
                 "capture" => events.push(Event {
                     t_ms,
-                    kind: "note".into(),
+                    kind: "observation".into(),
                     name: step.id.clone(),
                     value: Some(recorded.len() as i64),
                 }),
@@ -769,6 +838,42 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             return 4;
         }
     }
+    // `--runtime-request` writes the `{schema_version, scenario, receipt}`
+    // document `--runtime-receipt` reads, so the session hands its receipt
+    // over without the caller rebuilding it.
+    if let Some(path) = &options.runtime_request {
+        if path.exists() {
+            eprintln!(
+                "VPX_PLAYER_SESSION_OUTPUT_ERROR: {} already exists",
+                path.display()
+            );
+            return 4;
+        }
+        let scenario = match scenario(&request) {
+            Ok(scenario) => scenario,
+            Err(error) => {
+                eprintln!("VPX_PLAYER_SESSION_INVALID_INPUT: {error:#}");
+                return 2;
+            }
+        };
+        let runtime = serde_json::json!({
+            "schema_version": 1,
+            "scenario": scenario,
+            "receipt": &report.receipt,
+        });
+        match serde_json::to_string_pretty(&runtime) {
+            Ok(text) => {
+                if let Err(error) = std::fs::write(path, format!("{text}\n")) {
+                    eprintln!("VPX_PLAYER_SESSION_OUTPUT_ERROR: {error}");
+                    return 4;
+                }
+            }
+            Err(error) => {
+                eprintln!("VPX_PLAYER_SESSION_OUTPUT_ERROR: {error}");
+                return 4;
+            }
+        }
+    }
     println!("{text}");
     if report.result == "completed" { 0 } else { 3 }
 }
@@ -776,12 +881,14 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
 struct Options {
     request: PathBuf,
     json: Option<PathBuf>,
+    runtime_request: Option<PathBuf>,
     out_root: Option<PathBuf>,
 }
 
 fn parse(args: Vec<std::ffi::OsString>) -> Result<Options> {
     let mut request = None;
     let mut json = None;
+    let mut runtime_request = None;
     let mut out_root = None;
     let mut args = args.into_iter();
     while let Some(value) = args.next() {
@@ -796,6 +903,9 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Options> {
         match text.as_str() {
             "--request" => request = Some(PathBuf::from(next("--request")?)),
             "--json" => json = Some(PathBuf::from(next("--json")?)),
+            "--runtime-request" => {
+                runtime_request = Some(PathBuf::from(next("--runtime-request")?))
+            }
             "--out-root" => out_root = Some(PathBuf::from(next("--out-root")?)),
             other => bail!("unknown option {other}"),
         }
@@ -803,6 +913,7 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Options> {
     Ok(Options {
         request: request.ok_or_else(|| anyhow::anyhow!("--request is required"))?,
         json,
+        runtime_request,
         out_root,
     })
 }
