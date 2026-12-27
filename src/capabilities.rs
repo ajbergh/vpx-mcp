@@ -110,6 +110,12 @@ const TASKS: &[Task] = &[
         embedded: "—",
     },
     Task {
+        task: "lint the script for Windows VBScript traps",
+        mcp: &["vpx_audit_script_dialect"],
+        cli: "--script-lint",
+        embedded: "—",
+    },
+    Task {
         task: "observe a player run (CLI only, opt-in)",
         mcp: &[],
         cli: "--player-session, --player-log, --window-capture",
