@@ -15,10 +15,25 @@ struct Diagnostic {
     ready_for_server: bool,
     source_writes_ready: bool,
     checks: Vec<Check>,
+    /// The first check that blocks server startup and its remedy, when the
+    /// server is not ready.
+    first_failing_check: Option<FailingCheck>,
+    /// Present when the server is not ready, pointing a plain shell at the
+    /// embedded VPXTool commands that need no VPX_TABLES_ROOT.
+    plain_shell_hint: Option<&'static str>,
     /// What a conversion session needs to find by hand; read-only, no paths of
     /// table content.
     conversion_environment: ConversionEnvironment,
 }
+
+#[derive(Serialize)]
+struct FailingCheck {
+    name: &'static str,
+    code: &'static str,
+    remedy: &'static str,
+}
+
+const PLAIN_SHELL_HINT: &str = "The embedded VPXTool commands listed by --help (extractvbs, importvbs, verify, romname, ...) work in a plain shell without VPX_TABLES_ROOT; VPX_TABLES_ROOT is only needed to start the MCP server or use vpx-mcp's rooted --flags.";
 
 #[derive(Serialize)]
 struct Check {
@@ -174,13 +189,8 @@ pub async fn cli(deep: bool) -> Result<()> {
         false
     };
 
-    let ready_for_server = checks.iter().all(|check| {
-        !matches!(
-            check.name,
-            "VPX_TABLES_ROOT" | "VPX_TOOL_PROFILES" | "VPXTOOL_EMBEDDED"
-        ) || check.status == "ok"
-            || (check.name == "VPXTOOL_EMBEDDED" && check.status == "warning")
-    });
+    let first_failing_check = first_server_failing_check(&checks);
+    let ready_for_server = first_failing_check.is_none();
     println!(
         "{}",
         serde_json::to_string_pretty(&Diagnostic {
@@ -188,10 +198,31 @@ pub async fn cli(deep: bool) -> Result<()> {
             ready_for_server,
             source_writes_ready,
             checks,
+            first_failing_check,
+            plain_shell_hint: (!ready_for_server).then_some(PLAIN_SHELL_HINT),
             conversion_environment: probe(root.as_deref(), deep),
         })?
     );
     Ok(())
+}
+
+fn server_blocking(check: &Check) -> bool {
+    matches!(
+        check.name,
+        "VPX_TABLES_ROOT" | "VPX_TOOL_PROFILES" | "VPXTOOL_EMBEDDED"
+    ) && check.status != "ok"
+        && !(check.name == "VPXTOOL_EMBEDDED" && check.status == "warning")
+}
+
+fn first_server_failing_check(checks: &[Check]) -> Option<FailingCheck> {
+    checks
+        .iter()
+        .find(|check| server_blocking(check))
+        .map(|check| FailingCheck {
+            name: check.name,
+            code: check.code,
+            remedy: check.next_action,
+        })
 }
 
 pub(crate) fn extract_version(output: &str) -> Option<String> {
@@ -233,5 +264,36 @@ mod tests {
             Some("0.40.6".into())
         );
         assert_eq!(extract_version("version unavailable"), None);
+    }
+
+    #[test]
+    fn first_failing_check_names_the_remedy_and_ignores_optional_writes() {
+        let checks = vec![
+            Check::failed(
+                "VPX_TABLES_ROOT",
+                "TABLE_ROOT_UNSET",
+                "Set VPX_TABLES_ROOT to an existing readable directory.",
+            ),
+            Check::passed("VPXTOOL_EMBEDDED", Some("0.40.6".into())),
+            Check::warning(
+                "VPX_OUTPUT_ROOT",
+                "TABLE_ROOT_REQUIRED_FOR_WRITES",
+                "Restore an accessible VPX_TABLES_ROOT before enabling source writes.",
+            ),
+        ];
+        let failing = first_server_failing_check(&checks).expect("a blocking check");
+        assert_eq!(failing.name, "VPX_TABLES_ROOT");
+        assert_eq!(failing.code, "TABLE_ROOT_UNSET");
+        assert!(failing.remedy.contains("VPX_TABLES_ROOT"));
+
+        let ready = vec![
+            Check::passed("VPX_TABLES_ROOT", None),
+            Check::warning(
+                "VPXTOOL_EMBEDDED",
+                "VPXTOOL_VERSION_UNRECOGNIZED",
+                "Verify the embedded VPXTool version output and compatibility.",
+            ),
+        ];
+        assert!(first_server_failing_check(&ready).is_none());
     }
 }

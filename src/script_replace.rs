@@ -2,7 +2,7 @@
 //! workflow).
 //!
 //! `plan` prints a reviewed manifest; `apply` consumes it through the same
-//! gates as the MCP source-write path: `VPX_ENABLE_WRITES=1` and
+//! gates as the MCP source-write path: `VPX_ENABLE_MCP_WRITES=1` paired with
 //! `VPX_ENABLE_SOURCE_WRITES=1`, explicit `--approve`, a retained backup and
 //! the plan's SHA-256 bindings.
 use crate::{

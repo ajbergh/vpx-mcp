@@ -2,8 +2,10 @@
 //!
 //! An agent that only sees the command line finds the embedded VPXTool
 //! commands and can miss the MCP tools and vpx-mcp's own `--flag` CLI. This
-//! module prints the three surfaces, the write gates and a task table; the MCP
-//! column is checked against the live tool registry so it cannot drift.
+//! module prints the three surfaces, the write gates with the surface that
+//! enforces each variable and a task table; the MCP column is checked against
+//! the live tool registry so it cannot drift. The embedded VPXTool passthrough
+//! is explicitly ungated.
 use crate::server;
 use anyhow::{Result, bail};
 use serde::Serialize;
@@ -164,22 +166,54 @@ const SURFACES: [(&str, &str); 3] = [
     ),
     (
         "<vpxtool command> …",
-        "embedded VPXTool CLI, the commands `--help` lists (extractvbs, ls, romname, verify, …)",
+        "embedded VPXTool CLI, the commands `--help` lists (extractvbs, ls, romname, verify, …); ungated by the write variables below (importvbs writes with none set)",
     ),
 ];
 
-/// Environment variables that gate writes.
-const WRITE_GATES: [(&str, &str); 3] = [
-    ("VPX_ENABLE_WRITES", "host opt-in for reviewed table writes"),
-    (
-        "VPX_ENABLE_SOURCE_WRITES",
-        "host opt-in for source replacement (plan, approve, backup, replace)",
-    ),
-    (
-        "VPX_ENABLE_PROJECT_WRITES",
-        "host opt-in for project pipeline writes",
-    ),
+/// One write-gate variable, the surface that enforces it and what it allows.
+struct WriteGate {
+    variable: &'static str,
+    surface: &'static str,
+    summary: &'static str,
+    scope: &'static str,
+    pairs_with: &'static [&'static str],
+}
+
+/// Environment variables that gate writes, grouped by the surface that reads
+/// them. The embedded VPXTool passthrough reads none of them.
+const WRITE_GATES: &[WriteGate] = &[
+    WriteGate {
+        variable: "VPX_ENABLE_MCP_WRITES",
+        surface: "MCP server and --script-replace apply",
+        summary: "server opt-in for in-place source writes, paired with VPX_ENABLE_SOURCE_WRITES",
+        scope: "Server-side in-place source replacement, restore and table creation (vpx_apply_source_edit, vpx_restore_backup, vpx_create_table) and the CLI --script-replace apply, which share the source-write gate. Both VPX_ENABLE_MCP_WRITES=1 and VPX_ENABLE_SOURCE_WRITES=1 are required; neither alone enables a source write.",
+        pairs_with: &["VPX_ENABLE_SOURCE_WRITES"],
+    },
+    WriteGate {
+        variable: "VPX_ENABLE_SOURCE_WRITES",
+        surface: "MCP server and --script-replace apply",
+        summary: "source-replacement opt-in, paired with VPX_ENABLE_MCP_WRITES",
+        scope: "Paired with VPX_ENABLE_MCP_WRITES for in-place source writes (plan, approve, backup, replace); both must be exactly 1. This is not the local VPX_ENABLE_WRITES gate.",
+        pairs_with: &["VPX_ENABLE_MCP_WRITES"],
+    },
+    WriteGate {
+        variable: "VPX_ENABLE_WRITES",
+        surface: "vpx-mcp CLI and MCP copy-apply tools",
+        summary: "opt-in for local approval and copy-apply commands",
+        scope: "Local approval, apply and discard commands (--approve-reviewed-plan, --apply-transaction, --discard-transaction, --editor-import apply|discard) and copy-apply MCP tools (vpx_changeset_apply, vpx_merge_apply, vpx_project_apply_import). Not a substitute for the paired MCP source-write flags.",
+        pairs_with: &[],
+    },
+    WriteGate {
+        variable: "VPX_ENABLE_PROJECT_WRITES",
+        surface: "MCP server",
+        summary: "host opt-in for project pipeline writes",
+        scope: "Project initialization, extraction, assembly and working-copy creation. Never enables source-table replacement.",
+        pairs_with: &[],
+    },
 ];
+
+/// The embedded VPXTool passthrough is not gated by any write variable.
+const EMBEDDED_VPXTOOL_UNGATED: &str = "ungated: the embedded VPXTool passthrough (importvbs and other VPXTool commands) reads no VPX_ENABLE_* variable and writes with none of them set.";
 
 #[derive(Serialize)]
 struct SurfaceRow {
@@ -198,12 +232,27 @@ struct TaskRow {
 }
 
 #[derive(Serialize)]
+struct WriteGateRow {
+    variable: &'static str,
+    /// Compatibility alias for schema-version-1 consumers.
+    invocation: &'static str,
+    surface: &'static str,
+    /// Compatibility short summary for schema-version-1 consumers.
+    meaning: &'static str,
+    scope: &'static str,
+    pairs_with: &'static [&'static str],
+}
+
+#[derive(Serialize)]
 struct Capabilities {
     schema_version: u32,
     vpx_mcp_version: &'static str,
     embedded_vpxtool_version: &'static str,
     surfaces: Vec<SurfaceRow>,
-    write_gates: Vec<SurfaceRow>,
+    write_gates: Vec<WriteGateRow>,
+    /// The embedded VPXTool passthrough does not enforce any write gate.
+    embedded_vpxtool_ungated: bool,
+    embedded_vpxtool_note: &'static str,
     tasks: Vec<TaskRow>,
     /// Every tool the server registers in the full profile, sorted.
     mcp_tools: Vec<String>,
@@ -251,11 +300,17 @@ fn capabilities() -> Capabilities {
             .collect(),
         write_gates: WRITE_GATES
             .iter()
-            .map(|(invocation, meaning)| SurfaceRow {
-                invocation,
-                meaning,
+            .map(|gate| WriteGateRow {
+                variable: gate.variable,
+                invocation: gate.variable,
+                surface: gate.surface,
+                meaning: gate.summary,
+                scope: gate.scope,
+                pairs_with: gate.pairs_with,
             })
             .collect(),
+        embedded_vpxtool_ungated: true,
+        embedded_vpxtool_note: EMBEDDED_VPXTOOL_UNGATED,
         tasks,
         mcp_tools: registered,
     }
@@ -275,10 +330,16 @@ pub fn print_help_header() {
         println!("  {invocation:<20} {meaning}");
     }
     println!();
-    println!("Task table, write gates and the full list: vpx-mcp --capabilities");
-    println!("Full CLI reference: docs/CLI_REFERENCE.md");
-    println!("Writes need VPX_ENABLE_WRITES=1 and (for source changes)");
-    println!("VPX_ENABLE_SOURCE_WRITES=1, a reviewed plan, explicit approval and VPX_OUTPUT_ROOT.");
+    println!(
+        "Task table and write gates: vpx-mcp --capabilities (machine-readable: vpx-mcp --capabilities --json)"
+    );
+    println!("Full CLI reference: docs/CLI_REFERENCE.md (in the packaged docs/ folder)");
+    println!("Project and issues: https://github.com/ajbergh/vpx-mcp");
+    println!("Write gates apply per surface: MCP source writes need VPX_ENABLE_MCP_WRITES=1 and");
+    println!("VPX_ENABLE_SOURCE_WRITES=1 (plus a reviewed plan, approval and VPX_OUTPUT_ROOT);");
+    println!("local approval/copy commands need VPX_ENABLE_WRITES=1; project artifacts need");
+    println!("VPX_ENABLE_PROJECT_WRITES=1. The embedded VPXTool commands below are ungated:");
+    println!("importvbs writes a table with none of these variables set.");
     println!();
     println!("Embedded VPXTool commands:");
 }
@@ -305,10 +366,18 @@ pub fn cli(args: &[OsString]) -> Result<()> {
         println!("  {:<20} {}", surface.invocation, surface.meaning);
     }
     println!();
-    println!("Write gates (source writes also need a reviewed plan and approval)");
+    println!("Write gates by surface (source writes also need a reviewed plan and approval)");
     for gate in &data.write_gates {
-        println!("  {:<26} {}", gate.invocation, gate.meaning);
+        println!("  {:<26} {}", gate.variable, gate.surface);
+        println!("    {}", gate.scope);
+        if !gate.pairs_with.is_empty() {
+            println!("    pairs with: {}", gate.pairs_with.join(", "));
+        }
     }
+    println!(
+        "  {:<26} {}",
+        "embedded VPXTool", data.embedded_vpxtool_note
+    );
     println!();
     println!("Task -> surface");
     println!(
@@ -371,5 +440,31 @@ mod tests {
     fn capabilities_rejects_unknown_arguments() {
         assert!(cli(&[OsString::from("--deep")]).is_err());
         assert!(cli(&[]).is_ok());
+    }
+
+    #[test]
+    fn write_gates_name_every_variable_surface_and_the_ungated_passthrough() {
+        let data = capabilities();
+        let variables: Vec<&str> = data.write_gates.iter().map(|gate| gate.variable).collect();
+        assert_eq!(
+            variables,
+            [
+                "VPX_ENABLE_MCP_WRITES",
+                "VPX_ENABLE_SOURCE_WRITES",
+                "VPX_ENABLE_WRITES",
+                "VPX_ENABLE_PROJECT_WRITES",
+            ]
+        );
+        for gate in &data.write_gates {
+            assert!(!gate.surface.is_empty(), "{} has no surface", gate.variable);
+            assert!(!gate.scope.is_empty(), "{} has no scope", gate.variable);
+        }
+        let mcp = &data.write_gates[0];
+        assert_eq!(mcp.pairs_with, ["VPX_ENABLE_SOURCE_WRITES"]);
+        let source = &data.write_gates[1];
+        assert_eq!(source.pairs_with, ["VPX_ENABLE_MCP_WRITES"]);
+        assert!(data.embedded_vpxtool_ungated);
+        assert!(data.embedded_vpxtool_note.contains("ungated"));
+        assert!(data.embedded_vpxtool_note.contains("importvbs"));
     }
 }
