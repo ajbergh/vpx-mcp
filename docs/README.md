@@ -34,6 +34,7 @@ the latest builder work.
 | Check exact field and format support | [Capabilities](CAPABILITIES.md) |
 | Find an MCP tool by name | [Tool reference](TOOL_REFERENCE.md) |
 | Lint a script for Windows VBScript traps | [Script lint](SCRIPT_LINT.md) |
+| Audit table conventions (timers, layers, flasher names) | [Table conventions](TABLE_CONVENTIONS.md) |
 | Look up a command-line flag or environment variable | [CLI and environment reference](CLI_REFERENCE.md) |
 | Add PhotoCraft, Blender or an editor MCP beside VPX MCP | [Companion MCPs and tools](COMPANION_MCPS.md) |
 | Look up how Visual Pinball 10.9 works | [Visual Pinball 10.9 reference](vpinball/README.md) · [CinemaGI baked light](CINEMAGI.md) |

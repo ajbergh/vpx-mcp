@@ -252,7 +252,19 @@ fn player_session_runs_steps_and_emits_a_receipt_the_validator_accepts() -> anyh
         ]),
     );
     let (code, report, stderr) = run_session(&request, dir.path(), true)?;
-    assert_eq!(code, 0, "{stderr}");
+    if code != 0 {
+        // A locked or headless desktop refuses keyboard injection; the session
+        // then fails as an execution error naming the key step. Otherwise the
+        // steps must all succeed.
+        assert_eq!(code, 4, "{stderr} {report}");
+        assert!(
+            stderr.contains("SendInput did not accept")
+                && (stderr.contains("step 'coin1' failed")
+                    || stderr.contains("step 'start' failed")),
+            "session failed for another reason: {stderr} {report}"
+        );
+        return Ok(());
+    }
     assert_eq!(report["result"], "completed", "{report}");
     assert_eq!(report["runtime_tested"], false);
     let steps = report["steps"].as_array().expect("steps");
@@ -348,28 +360,26 @@ fn player_session_capture_step_records_captures_or_reports_a_capture_error() -> 
         ]),
     );
     let (code, report, stderr) = run_session(&request, dir.path(), true)?;
-    let captures = report["receipt"]["captures"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
     if code != 0 {
-        // A headless session can refuse the screen copy; that is reported, not
-        // hidden. Otherwise the capture has to be there.
-        let detail = report["steps"]
-            .as_array()
-            .and_then(|steps| steps.last())
-            .and_then(|step| step["detail"].as_str())
-            .unwrap_or_default()
-            .to_string();
+        // A headless or locked session can refuse the screen copy. The session
+        // then fails as an execution error naming the capture step; otherwise
+        // the capture has to be there.
+        assert_eq!(code, 4, "{stderr} {report}");
         assert!(
-            detail.contains("GetDC")
-                || detail.contains("BitBlt")
-                || detail.contains("GetDIBits")
-                || detail.contains("only implemented on Windows"),
+            stderr.contains("capture lcd/lcd1-")
+                && stderr.contains("failed")
+                && (stderr.contains("GetDC")
+                    || stderr.contains("BitBlt")
+                    || stderr.contains("GetDIBits")
+                    || stderr.contains("only implemented on Windows")),
             "session failed for another reason: {stderr} {report}"
         );
         return Ok(());
     }
+    let captures = report["receipt"]["captures"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     assert_eq!(captures.len(), 2, "{report}");
     for (index, capture) in captures.iter().enumerate() {
         assert_eq!(capture["window"], "desktop");

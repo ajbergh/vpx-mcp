@@ -4119,6 +4119,18 @@ impl VpxServer {
     }
 
     #[tool(
+        description = "VPW table-convention audit: timers with a 1 ms interval (warning) or a period below a 60 Hz frame (info), timers outside a named Timers layer, and flashers named `f1<sol#>` for a solenoid the script never registers with SolCallback. Each finding carries its fix and source citation; rules that could not run say why.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_audit_table_conventions(
+        &self,
+        Parameters(req): Parameters<TableRequest>,
+    ) -> Result<Json<crate::table_conventions::TableConventions>, ErrorData> {
+        self.native_read(req.path, NativeOp::AuditTableConventions)
+            .await
+    }
+
+    #[tool(
         description = "Copy a table into a labelled backup under VPX_OUTPUT_ROOT before a conversion. Refuses to clobber and records both SHA-256 digests; the table is only read.",
         annotations(read_only_hint = true)
     )]
