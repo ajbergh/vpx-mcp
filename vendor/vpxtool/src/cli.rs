@@ -239,7 +239,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 let path = path.unwrap_or("");
                 let expanded_path = path_exists(path)?;
                 crate::println!("extracting info for {}", expanded_path.display())?;
-                info_extract(&expanded_path)
+                info_extract(&expanded_path, sub_matches.get_flag(ARG_FORCE))
             }
             Some((CMD_INFO_IMPORT, sub_matches)) => {
                 let path = sub_matches.get_one::<String>("VPXPATH").map(|s| s.as_str());
@@ -401,7 +401,8 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                     .unwrap_or_default();
 
                 let expanded_path = path_exists(path)?;
-                let mut vpx_file = vpx::open(expanded_path)?;
+                let table = readable(&expanded_path)?;
+                let mut vpx_file = vpx::open(table.path())?;
                 let game_data = vpx_file.read_gamedata()?;
                 let code = game_data.code.string;
 
@@ -418,6 +419,10 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 let vbs_path_opt = sub_matches.get_one::<String>("VBSPATH").map(PathBuf::from);
 
                 let expanded_path = path_exists(path)?;
+                crate::eprintln!(
+                    "{}",
+                    "VPX_IMPORTVBS_WARNING: writes the table in place without a backup or a reviewed plan; prefer the reviewed script replacement when one is available".truecolor(255, 125, 0)
+                )?;
                 match importvbs(&expanded_path, vbs_path_opt) {
                     Ok(vbs_path) => {
                         crate::println!("IMPORTED {}", vbs_path.display())?;
@@ -470,7 +475,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 .unwrap_or_default();
 
             let expanded_path = path_exists(path)?;
-            ls(&expanded_path)?;
+            ls(readable(&expanded_path)?.path())?;
             Ok(ExitCode::SUCCESS)
         }
         Some((CMD_EXTRACT, sub_matches)) => {
@@ -562,9 +567,11 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 if force {
                     std::fs::remove_file(&vpx_path)?;
                 } else {
-                    let confirmed = confirm(
+                    let confirmed = confirm_or_fail(
                         format!("\"{}\" already exists.", vpx_path.display()),
                         "Do you want to overwrite it?".to_string(),
+                        "--force",
+                        false,
                     )?;
                     if !confirmed {
                         crate::println!("Aborted")?;
@@ -592,6 +599,10 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
         Some((CMD_IMPORT_VBS, sub_matches)) => {
             let path: &str = sub_matches.get_one::<String>("VPXPATH").unwrap().as_str();
             let expanded_path = path_exists(path)?;
+            crate::eprintln!(
+                "{}",
+                "VPX_IMPORTVBS_WARNING: writes the table in place without a backup or a reviewed plan; prefer the reviewed script replacement when one is available".truecolor(255, 125, 0)
+            )?;
             match importvbs(&expanded_path, None) {
                 Ok(vbs_path) => {
                     crate::println!("IMPORTED {}", vbs_path.display())?;
@@ -660,10 +671,13 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
             let json = sub_matches.get_flag("JSON");
             let results: Vec<VerifyReport> =
                 paths.iter().map(|path| verify_file(path, json)).collect();
-            let status = if results.iter().all(|check| check.valid) {
+            // 0 valid, 3 findings (MAC absent, MAC mismatch), 4 unreadable
+            let status = if results.iter().any(|check| check.error.is_some()) {
+                ExitCode::from(4)
+            } else if results.iter().all(|check| check.valid) {
                 ExitCode::SUCCESS
             } else {
-                ExitCode::FAILURE
+                ExitCode::from(3)
             };
             if json {
                 let json = serde_json::to_string_pretty(&results).map_err(io::Error::other)?;
@@ -671,8 +685,22 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 return Ok(status);
             }
             for check in results {
+                for warning in &check.warnings {
+                    crate::eprintln!(
+                        "{}",
+                        crate::gamedata_resilience::warning_line(warning).truecolor(255, 125, 0)
+                    )?;
+                }
                 if check.valid {
-                    crate::println!("{OK} {}", check.path)?;
+                    crate::println!(
+                        "[verify] {} ok mac={}{}",
+                        check.path,
+                        mac_state(&check),
+                        match &check.mac_basis {
+                            Some(basis) if basis != "as-stored" => format!(" basis={basis}"),
+                            _ => String::new(),
+                        }
+                    )?;
                     continue;
                 }
                 let reason = match (&check.error, &check.mac, &check.computed_mac) {
@@ -682,7 +710,13 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                     }
                     _ => "MAC stream not found".to_string(),
                 };
-                let warning = format!("{NOK} {} {}", check.path, reason).truecolor(255, 125, 0);
+                let warning = format!(
+                    "[verify] {} invalid mac={} {}",
+                    check.path,
+                    mac_state(&check),
+                    reason
+                )
+                .truecolor(255, 125, 0);
                 crate::eprintln!("{}", warning)?;
             }
             Ok(status)
@@ -892,7 +926,8 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                     .map(|s| s.as_str())
                     .unwrap_or_default();
                 let expanded_path = path_exists(path)?;
-                let mut vpx_file = vpx::open(expanded_path)?;
+                let table = readable(&expanded_path)?;
+                let mut vpx_file = vpx::open(table.path())?;
                 let game_data = vpx_file.read_gamedata()?;
                 let json = game_data_to_json(&game_data);
                 let pretty = serde_json::to_string_pretty(&json)?;
@@ -920,8 +955,26 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 .map(|s| s.as_str())
                 .unwrap_or_default();
             let expanded_path = path_exists(path)?;
-            if let Some(rom_name) = indexer::get_romname_from_vpx(&expanded_path)? {
-                crate::println!("{rom_name}")?;
+            let json = sub_matches.get_flag("JSON");
+            // The `cGameName` constant is reported for any controller, not only
+            // for a VPinMAME-requiring script.
+            let info = indexer::rom_info_from_vpx(&expanded_path)?;
+            if json {
+                let value = match &info {
+                    Some(info) => serde_json::to_value(info).map_err(io::Error::other)?,
+                    None => serde_json::json!({
+                        "rom": null,
+                        "source": null,
+                        "controller": crate::controller::Controller::None.as_str(),
+                        "pinmame": false,
+                    }),
+                };
+                crate::println!(
+                    "{}",
+                    serde_json::to_string_pretty(&value).map_err(io::Error::other)?
+                )?;
+            } else if let Some(info) = info {
+                crate::println!("{}", info.rom)?;
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -1187,6 +1240,14 @@ fn build_command() -> Command {
                     Command::new(CMD_INFO_EXTRACT)
                         .about("Extract information from a vpx file")
                         .arg(
+                            Arg::new(ARG_FORCE)
+                                .short('f')
+                                .long("force")
+                                .num_args(0)
+                                .default_value("false")
+                                .help("Overwrite an existing info.json without asking"),
+                        )
+                        .arg(
                             arg!(<VPXPATH> "The path to the vpx file")
                                 .required(true),
                         ),
@@ -1429,6 +1490,7 @@ fn build_command() -> Command {
         .subcommand(
             Command::new(CMD_IMPORT_VBS)
                 .about("Imports the vbs next to it into a vpx file")
+                .long_about("Replaces the script inside a vpx file with the .vbs file next to it (or the path given). Writes the table in place without a backup and without a reviewed plan; prefer the reviewed script replacement when one is available. Close Visual Pinball and any other tool that has the table open first: a locked table fails with exit code 2.")
                 .arg(
                     arg!(<VPXPATH> "The path(s) to the vpx file(s)")
                         .required(true)
@@ -1438,6 +1500,7 @@ fn build_command() -> Command {
         .subcommand(
             Command::new(CMD_VERIFY)
                 .about("Verify the structure of a vpx file")
+                .long_about("Checks that the vpx container and its streams can be read and compares the stored MAC signature with the MAC the content signs to. Valid means structure and signature only, not runtime or gameplay compatibility. Prints one line per file, `[verify] <path> ok mac=valid|absent|invalid`. Exit codes: 0 valid, 3 findings (MAC absent or mismatch), 4 unreadable.")
                 .arg(
                     Arg::new("JSON")
                         .long("json")
@@ -1846,9 +1909,15 @@ fn build_command() -> Command {
         )
         .subcommand(
             Command::new(CMD_ROMNAME)
-                .about("Prints the PinMAME ROM name from a vpx file")
-                .long_about("Extracts the PinMAME ROM name from a vpx file by searching for specific patterns in the table script. If the table is not PinMAME based, no output is produced.")
-                .arg(arg!(<VPXPATH> "The path to the vpx file").required(true)),
+                .about("Prints the ROM name from a vpx file")
+                .long_about("Extracts the ROM name from the table script's cGameName constant. The name is reported for any controller (VPinMAME, VPMU, Spike 2, UnSpike), not only for PinMAME-based tables. A table without a ROM constant produces no output and exits 0. With --json the controller detected in the script and whether VPinMAME helpers are used are reported too.")
+                .arg(arg!(<VPXPATH> "The path to the vpx file").required(true))
+                .arg(
+                    Arg::new("JSON")
+                        .long("json")
+                        .num_args(0)
+                        .help("Print {rom, source, controller, pinmame} as JSON"),
+                ),
         )
         .subcommand(
             Command::new(CMD_EXPORT)
@@ -2106,9 +2175,11 @@ fn handle_export_vpxz(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
             ));
         }
         if !force {
-            let confirmed = confirm(
+            let confirmed = confirm_or_fail(
                 format!("\"{}\" already exists.", output_path.display()),
                 "Do you want to overwrite it?".to_string(),
+                "--force",
+                false,
             )?;
             if !confirmed {
                 crate::println!("Aborted")?;
@@ -2627,7 +2698,8 @@ fn handle_images_list(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         .map(|s| s.as_str())
         .unwrap_or_default();
     let expanded_path = path_exists(path)?;
-    let mut vpx_file = vpx::open(&expanded_path)?;
+    let table = readable(&expanded_path)?;
+    let mut vpx_file = vpx::open(table.path())?;
     let images = vpx_file.read_images()?;
 
     let rows: Vec<Vec<String>> = images
@@ -2674,7 +2746,8 @@ fn handle_sounds_list(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         .map(|s| s.as_str())
         .unwrap_or_default();
     let expanded_path = path_exists(path)?;
-    let mut vpx_file = vpx::open(&expanded_path)?;
+    let table = readable(&expanded_path)?;
+    let mut vpx_file = vpx::open(table.path())?;
     let sounds = vpx_file.read_sounds()?;
 
     let rows: Vec<Vec<String>> = sounds
@@ -2751,7 +2824,8 @@ fn handle_collections_list(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         .map(|s| s.as_str())
         .unwrap_or_default();
     let expanded_path = path_exists(path)?;
-    let mut vpx_file = vpx::open(&expanded_path)?;
+    let table = readable(&expanded_path)?;
+    let mut vpx_file = vpx::open(table.path())?;
     let collections = vpx_file.read_collections()?;
 
     let rows: Vec<Vec<String>> = collections
@@ -2791,7 +2865,8 @@ fn handle_materials_list(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         .map(|s| s.as_str())
         .unwrap_or_default();
     let expanded_path = path_exists(path)?;
-    let mut vpx_file = vpx::open(&expanded_path)?;
+    let table = readable(&expanded_path)?;
+    let mut vpx_file = vpx::open(table.path())?;
     let gamedata = vpx_file.read_gamedata()?;
 
     // Build a uniform Vec<Vec<String>> from whichever material format is
@@ -2865,7 +2940,8 @@ fn handle_gameitems_list(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         .map(|s| s.as_str())
         .unwrap_or_default();
     let expanded_path = path_exists(path)?;
-    let mut vpx_file = vpx::open(&expanded_path)?;
+    let table = readable(&expanded_path)?;
+    let mut vpx_file = vpx::open(table.path())?;
     let gameitems = vpx_file.read_gameitems()?;
 
     let rows: Vec<Vec<String>> = gameitems
@@ -2933,7 +3009,7 @@ fn handle_gameitems_list(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
 fn extract_script_command(name: impl Into<Str>) -> Command {
     Command::new(name)
         .about("Extracts the script from a vpx file")
-        .long_about("Extracts the script from a vpx file by default into a vbs file next to it. Scripts placed next to the vpx file with the same name are considered sidecar scripts and will be picked up by Visual Pinball instead of the script inside the vpx file.")
+        .long_about("Extracts the script from a vpx file by default into a vbs file next to it. Scripts placed next to the vpx file with the same name are considered sidecar scripts and will be picked up by Visual Pinball instead of the script inside the vpx file. Close Visual Pinball and any other tool that has the table open first: a locked table fails with exit code 2.")
         .arg(
             Arg::new("FORCE")
                 .short('f')
@@ -3010,7 +3086,8 @@ fn handle_extractvbs(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         })
     });
 
-    match extractvbs(&expanded_vpx_path, vbs_path_opt, force) {
+    let table = readable(&expanded_vpx_path)?;
+    match extractvbs(table.path(), vbs_path_opt, force) {
         Ok(ExtractResult::Existed(vbs_path)) => {
             let warning = format!("EXISTED {}", vbs_path.display()).truecolor(255, 125, 0);
             crate::println!("{}", warning)?;
@@ -3171,7 +3248,8 @@ pub(crate) fn info_gather(vpx_file_path: &PathBuf) -> io::Result<String> {
             pack.table_info.unwrap_or_default(),
         )
     } else {
-        let mut vpx_file = vpx::open(vpx_file_path)?;
+        let table = readable(vpx_file_path)?;
+        let mut vpx_file = vpx::open(table.path())?;
         let version = vpx_file.read_version()?;
         // GameData also has a name field that we might want to display here
         // where is this shown in the UI?
@@ -3256,12 +3334,14 @@ pub(crate) fn info_gather(vpx_file_path: &PathBuf) -> io::Result<String> {
     Ok(buffer)
 }
 
-fn info_extract(vpx_file_path: &Path) -> io::Result<ExitCode> {
+fn info_extract(vpx_file_path: &Path, force: bool) -> io::Result<ExitCode> {
     let info_file_path = vpx_file_path.with_extension("info.json");
-    if info_file_path.exists() {
-        let confirmed = confirm(
+    if info_file_path.exists() && !force {
+        let confirmed = confirm_or_fail(
             format!("File \"{}\" already exists", info_file_path.display()),
             "Do you want to overwrite the existing file?".to_string(),
+            "--force",
+            false,
         )?;
         if !confirmed {
             crate::println!("Aborted")?;
@@ -3367,6 +3447,53 @@ pub fn confirm(msg: String, yes_no_question: String) -> io::Result<bool> {
     Ok(input.trim() == "y")
 }
 
+/// A table path the strict reader accepts, with any `GameData` repair reported
+/// on stderr. Read-only commands use this instead of the given path.
+fn readable(path: &Path) -> io::Result<crate::gamedata_resilience::ReadableTable> {
+    // A table held open by Visual Pinball or another command is reported with
+    // the lock named, instead of the misleading underlying message.
+    crate::open_with_retry(path, |path| vpx::open(path).map(|_| ()))?;
+    let table = crate::gamedata_resilience::readable_table(path)?;
+    for warning in table.warnings() {
+        crate::eprintln!("{}", crate::gamedata_resilience::warning_line(warning))?;
+    }
+    Ok(table)
+}
+
+/// Whether the process has an interactive terminal on stdin. A prompt without
+/// one would wait forever in an automated session.
+fn stdin_is_terminal() -> bool {
+    use std::io::IsTerminal;
+    io::stdin().is_terminal()
+}
+
+/// Asks a yes/no question, or fails with the flag that answers it when stdin is
+/// not a terminal. `flag` is the option that takes the answer, for example
+/// `--force`.
+fn confirm_or_fail(
+    msg: String,
+    yes_no_question: String,
+    flag: &str,
+    question_is_yes: bool,
+) -> io::Result<bool> {
+    if !stdin_is_terminal() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "{}; pass {} to {} (stdin is not a terminal)",
+                msg.trim_end_matches('.'),
+                flag,
+                if question_is_yes {
+                    "confirm"
+                } else {
+                    "overwrite"
+                }
+            ),
+        ));
+    }
+    confirm(msg, yes_no_question)
+}
+
 /// Which files `extract` writes; everything when nothing is set
 #[derive(Debug, Default, Clone)]
 pub struct ExtractFilter {
@@ -3418,8 +3545,13 @@ pub fn extract(
     let default_dir = vpx_file_path.with_extension("");
     let root_dir_path = output_dir.unwrap_or(default_dir.as_path());
 
-    // ask for confirmation if the directory exists
+    // ask for confirmation if the directory exists; without a terminal the
+    // prompt would wait forever, so the flag becomes mandatory
     if root_dir_path.exists() && !yes {
+        if !stdin_is_terminal() {
+            crate::eprintln!("output directory exists; pass --force to overwrite")?;
+            return Ok(ExitCode::from(2));
+        }
         let confirmed = confirm(
             format!("Directory \"{}\" already exists", root_dir_path.display()),
             "Do you want to remove the existing directory?".to_string(),
@@ -3436,7 +3568,8 @@ pub fn extract(
     root_dir.recursive(true);
     root_dir.create(root_dir_path)?;
     let result = {
-        let vpx = vpx::read(vpx_file_path)?;
+        let table = readable(vpx_file_path)?;
+        let vpx = vpx::read(table.path())?;
         expanded::write(&vpx, &root_dir_path, &options)
     };
     match result {
@@ -3476,7 +3609,8 @@ pub fn info_diff(vpx_file_path: &Path, config: Option<&ResolvedConfig>) -> io::R
 
 /// Runs the vpin consistency audit on a vpx file, see [`vpin::vpx::audit`]
 pub fn audit_table(vpx_file_path: &Path) -> io::Result<Vec<Finding>> {
-    let vpx = read_table(vpx_file_path)?;
+    let table = readable(vpx_file_path)?;
+    let vpx = read_table(table.path())?;
     let mut findings = vpin::vpx::audit::audit(&vpx);
     // most serious first, keeping the audit order within a severity
     findings.sort_by_key(|finding| std::cmp::Reverse(finding.severity()));
@@ -3519,9 +3653,11 @@ fn prepare_output(output: &Path, force: bool) -> io::Result<bool> {
         return Ok(true);
     }
     if !force
-        && !confirm(
+        && !confirm_or_fail(
             format!("\"{}\" already exists.", output.display()),
             "Do you want to overwrite it?".to_string(),
+            "--force",
+            false,
         )?
     {
         return Ok(false);
@@ -3625,8 +3761,10 @@ pub fn table_diff(
     with_script: bool,
     config: Option<&ResolvedConfig>,
 ) -> io::Result<TableDiff> {
-    let original = vpx::read(original_path)?;
-    let modified = vpx::read(modified_path)?;
+    let original_table = readable(original_path)?;
+    let modified_table = readable(modified_path)?;
+    let original = vpx::read(original_table.path())?;
+    let modified = vpx::read(modified_table.path())?;
     let changes = semantic::diff(&original, &modified);
     let script_changed = changes
         .iter()
@@ -3727,7 +3865,8 @@ pub fn script_diff(vpx_file_path: &Path, config: Option<&ResolvedConfig>) -> io:
     // set extension for PathBuf
     let vbs_path = vpx_file_path.with_extension("vbs");
     if vbs_path.exists() {
-        match vpx::open(vpx_file_path) {
+        let table = readable(vpx_file_path)?;
+        match vpx::open(table.path()) {
             Ok(mut vpx_file) => {
                 let gamedata = vpx_file.read_gamedata()?;
                 let script = gamedata.code;
@@ -3899,58 +4038,75 @@ struct VerifyReport {
     valid: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+    /// How the stored MAC was compared with the content, for example
+    /// `as-stored` or `code-length-residual-included`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mac_basis: Option<String>,
+    /// `GameData` repairs needed before the table could be read.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    warnings: Vec<crate::gamedata_resilience::GamedataWarning>,
 }
 
-/// The raw bytes a successful `verify_file` gathers before rendering to hex:
-/// the stored MAC (none when the table has none), the computed MAC, and the
-/// SHA-256 of the whole file (none when it was not requested)
-struct VerifyBytes {
-    mac: Option<Vec<u8>>,
-    computed_mac: Vec<u8>,
-    sha256: Option<String>,
+/// The MAC state of one file: `valid`, `absent` when the table has no stored
+/// MAC, `invalid` when a stored MAC does not match, and `unreadable` on error.
+fn mac_state(check: &VerifyReport) -> &'static str {
+    if check.error.is_some() {
+        "unreadable"
+    } else if check.mac.is_none() {
+        "absent"
+    } else if check.valid {
+        "valid"
+    } else {
+        "invalid"
+    }
 }
 
 fn verify_file(path: &str, with_sha: bool) -> VerifyReport {
     let hex = |bytes: Vec<u8>| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
-    let result = || -> io::Result<VerifyBytes> {
-        let resolved = path_exists(path)?;
-        let sha256 = if with_sha {
-            Some(crate::hash::sha256_file(&resolved)?)
-        } else {
-            None
-        };
-        let mut vpx_file = vpx::open(&resolved)?;
-        let mac = match vpx_file.read_mac() {
-            Ok(mac) => Some(mac),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e),
-        };
-        Ok(VerifyBytes {
-            mac,
-            computed_mac: vpx_file.compute_mac()?,
-            sha256,
-        })
-    }();
-    match result {
-        Ok(VerifyBytes {
-            mac,
-            computed_mac,
-            sha256,
-        }) => VerifyReport {
-            path: path.to_string(),
-            valid: mac.as_ref() == Some(&computed_mac),
-            mac: mac.map(hex),
-            computed_mac: Some(hex(computed_mac)),
-            sha256,
-            error: None,
-        },
-        Err(e) => VerifyReport {
-            path: path.to_string(),
-            mac: None,
-            computed_mac: None,
-            sha256: None,
-            valid: false,
-            error: Some(e.to_string()),
-        },
+    let resolved = match path_exists(path) {
+        Ok(resolved) => resolved,
+        Err(e) => {
+            return VerifyReport {
+                path: path.to_string(),
+                mac: None,
+                computed_mac: None,
+                sha256: None,
+                valid: false,
+                error: Some(e.to_string()),
+                mac_basis: None,
+                warnings: Vec::new(),
+            };
+        }
+    };
+    let sha256 = if with_sha {
+        match crate::hash::sha256_file(&resolved) {
+            Ok(sha256) => Some(sha256),
+            Err(e) => {
+                return VerifyReport {
+                    path: path.to_string(),
+                    mac: None,
+                    computed_mac: None,
+                    sha256: None,
+                    valid: false,
+                    error: Some(e.to_string()),
+                    mac_basis: None,
+                    warnings: Vec::new(),
+                };
+            }
+        }
+    } else {
+        None
+    };
+    let verification = crate::gamedata_resilience::verify_mac(&resolved);
+    VerifyReport {
+        path: path.to_string(),
+        valid: verification.valid,
+        mac: verification.stored.map(hex),
+        computed_mac: verification.computed.map(hex),
+        sha256,
+        error: verification.error,
+        mac_basis: (verification.basis != crate::gamedata_resilience::MacBasis::Unavailable)
+            .then(|| verification.basis.as_str().to_string()),
+        warnings: verification.warnings,
     }
 }

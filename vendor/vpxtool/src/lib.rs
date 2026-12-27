@@ -15,6 +15,8 @@ mod term_progress;
 
 pub mod config;
 
+pub mod controller;
+pub mod gamedata_resilience;
 pub mod indexer;
 pub mod menu;
 pub mod optimize;
@@ -73,7 +75,7 @@ pub fn strip_cr_lf(s: &str) -> String {
 
 fn path_exists(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     let path = path.as_ref();
-    match metadata(path) {
+    match open_with_retry(path, |path| metadata(path)) {
         Ok(md) => {
             if !md.is_file() && !md.is_dir() && md.is_symlink() {
                 Err(io::Error::new(
@@ -84,9 +86,54 @@ fn path_exists(path: impl AsRef<Path>) -> io::Result<PathBuf> {
                 Ok(path.to_path_buf())
             }
         }
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Err(error),
         Err(msg) => {
             let warning = format!("Failed to read metadata for {}: {}", path.display(), msg);
             Err(io::Error::new(io::ErrorKind::InvalidInput, warning))
+        }
+    }
+}
+
+/// How often a table held open by another process is retried before giving up.
+const LOCK_RETRIES: u32 = 3;
+const LOCK_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// True when an open failed because another process holds the file.
+///
+/// On Windows a table open in Visual Pinball or being read by another command
+/// reports a sharing violation (32), lock violation (33) or access denied (5);
+/// the wording of the underlying message ("cannot find the file specified") does
+/// not mention the lock.
+fn is_file_in_use(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(5) | Some(32) | Some(33))
+        || error.kind() == io::ErrorKind::PermissionDenied
+        || error.kind() == io::ErrorKind::WouldBlock
+}
+
+/// Opens a file, retrying briefly while another process holds it and reporting a
+/// clear message (kind `WouldBlock`, exit code 2) when it stays locked.
+pub(crate) fn open_with_retry<T>(
+    path: &Path,
+    open: impl Fn(&Path) -> io::Result<T>,
+) -> io::Result<T> {
+    let mut attempt = 0;
+    loop {
+        match open(path) {
+            Ok(value) => return Ok(value),
+            Err(error) if is_file_in_use(&error) => {
+                attempt += 1;
+                if attempt >= LOCK_RETRIES {
+                    return Err(io::Error::new(
+                        io::ErrorKind::WouldBlock,
+                        format!(
+                            "cannot open {}: file is in use by another process (Visual Pinball or another VPXTool command running?)",
+                            path.display()
+                        ),
+                    ));
+                }
+                std::thread::sleep(LOCK_RETRY_DELAY);
+            }
+            Err(error) => return Err(error),
         }
     }
 }

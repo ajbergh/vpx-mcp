@@ -3049,6 +3049,7 @@ name = "vpxtool"
 version = "0.40.6"
 dependencies = [
  "base64",
+ "cfb 0.16.0",
  "clap",
  "colored",
  "console",

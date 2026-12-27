@@ -352,6 +352,20 @@ fn execute(request: Request) -> Result<Value> {
     }
     let workspace = Workspace::new(&root)?;
     let path = workspace.resolve(&request.path)?;
+    // A table whose GameData `CODE` length is a few bytes short still opens in
+    // Visual Pinball. Read-only operations read a repaired temporary copy;
+    // operations that record or change the table identity use the file itself.
+    let repaired = if crate::gamedata_resilience::tolerates_code_length_residual(&request.op) {
+        crate::gamedata_resilience::readable_table(&path)
+            .ok()
+            .filter(|table| table.repaired())
+    } else {
+        None
+    };
+    let path = match &repaired {
+        Some(table) => table.path().to_path_buf(),
+        None => path,
+    };
     let resolve_scripts = |profile: Profile| {
         let table = dunce::canonicalize(&root)?.join(&request.path);
         script_sources::resolve(&table, &request.path, profile, &ScriptRoots::from_env()?)

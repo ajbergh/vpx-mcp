@@ -23,7 +23,7 @@ Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, 
 | `vpx_get_table_fingerprint` | `path` | Compute streaming SHA-256 and size of a source VPX for read-only change planning. Does not verify VPX integrity. |
 | `vpx_get_table_info` | `path` | Read embedded table metadata. |
 | `vpx_get_game_data` | `path` | Inspect global table settings. |
-| `vpx_get_rom_name` | `path` | Identify the table ROM name when available. |
+| `vpx_get_rom_name` | `path` | Identify the ROM name and the controller the script talks to. Reads the `cGameName` constant for any controller, not only VPinMAME, and returns `{ "rom", "source", "controller", "pinmame" }`: `rom` and `source` are null for a script without a ROM constant, `controller` is `pinmame`, `vpmu`, `spike2vpx`, `unspike`, `padspike2`, `spike2`, `none` or `unknown`, and `pinmame` tells whether VPinMAME helpers are used. |
 | `vpx_list_contents` | `path` | List paths in the extracted-table representation without extracting files. |
 | `vpx_verify_table` | `path` | Check VPX signature or MAC integrity. Does not prove runtime compatibility. |
 | `vpx_audit_table` | `path` | Report consistency and script findings; inspect exit status and output. |

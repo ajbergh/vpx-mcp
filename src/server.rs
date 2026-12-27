@@ -31,7 +31,7 @@ use rmcp::{
     ErrorData, Json, RoleServer, ServerHandler, handler::server::wrapper::Parameters,
     schemars::JsonSchema, service::RequestContext, tool, tool_handler, tool_router,
 };
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{env, path::PathBuf, sync::Arc};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -40,6 +40,20 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 struct TableRequest {
     /// Relative .vpx path from vpx_list_tables, including the file extension.
     path: String,
+}
+
+/// The ROM name of a table and how it was found.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RomNameReport {
+    /// The `cGameName` constant, or null when the script has none.
+    pub rom: Option<String>,
+    /// How the name was found; `cGameName` or null when there is none.
+    pub source: Option<String>,
+    /// Controller detected in the script text: pinmame, vpmu, spike2vpx, unspike, padspike2, spike2, none or unknown.
+    pub controller: String,
+    /// True when the script uses VPinMAME in any form.
+    pub pinmame: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -892,6 +906,23 @@ struct CreateLegacyMaterialRequest {
 struct ValidateLegacyMaterialRequest {
     path: String,
     plan: material_create::Plan,
+}
+
+/// Names and descriptions of every tool this build registers, read from the
+/// tool router so `--capabilities` cannot drift from the server.
+pub fn registered_tools() -> Vec<(String, String)> {
+    VpxServer::tool_routes()
+        .list_all()
+        .into_iter()
+        .map(|tool| {
+            (
+                tool.name.to_string(),
+                tool.description
+                    .map(|text| text.to_string())
+                    .unwrap_or_default(),
+            )
+        })
+        .collect()
 }
 
 #[derive(Clone)]
@@ -3834,14 +3865,33 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Identify the table ROM name when available.",
+        description = "Identify the table ROM name and the controller its script talks to. Reads the cGameName constant for any controller, not only VPinMAME.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_get_rom_name(
         &self,
         Parameters(req): Parameters<TableRequest>,
-    ) -> Result<Json<CommandReport>, ErrorData> {
-        self.inspect(Operation::RomName, req.path).await
+    ) -> Result<Json<RomNameReport>, ErrorData> {
+        let path = self.workspace.resolve(&req.path).map_err(invalid)?;
+        let report = self
+            .backend
+            .run(Operation::RomName, &[path])
+            .await
+            .map_err(internal)?;
+        if !report.exit_success || report.truncated {
+            return Err(internal(anyhow::anyhow!(
+                "Reading the ROM name failed (exit code {:?}): {}",
+                report.exit_code,
+                report.stderr.trim()
+            )));
+        }
+        let value = report
+            .json
+            .context("romname returned no JSON")
+            .map_err(internal)?;
+        let parsed: RomNameReport =
+            serde_json::from_value(value).map_err(|error| internal(error.into()))?;
+        Ok(Json(parsed))
     }
 
     #[tool(

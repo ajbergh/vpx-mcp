@@ -799,6 +799,38 @@ pub fn get_gamename_from_vpx(vpx_path: &Path) -> io::Result<Option<String>> {
     Ok(extract_game_name(&code))
 }
 
+/// Where a ROM name came from and which controller the script talks to.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RomName {
+    /// The ROM constant value, for example `acdr_087h`.
+    pub rom: String,
+    /// How the name was found; currently always `cGameName`.
+    pub source: String,
+    /// Controller detected from the script text, for example `vpmu`.
+    pub controller: String,
+    /// True when the script uses VPinMAME in any form (`LoadVPM`, `VPinMAME.Controller`).
+    pub pinmame: bool,
+}
+
+/// Reads the ROM name of a table from its `cGameName` constant, whatever
+/// controller the script creates.
+///
+/// Unlike [`get_romname_from_vpx`], which reports a name only for a
+/// VPinMAME-requiring script, this also answers for tables converted to another
+/// controller (VPMU, Spike 2, UnSpike) whose script still names a ROM.
+pub fn rom_info_from_vpx(vpx_path: &Path) -> io::Result<Option<RomName>> {
+    let code = read_script(vpx_path)?;
+    let Some(rom) = extract_game_name(&code) else {
+        return Ok(None);
+    };
+    Ok(Some(RomName {
+        rom,
+        source: "cGameName".to_string(),
+        controller: crate::controller::detect(&code).as_str().to_string(),
+        pinmame: requires_pinmame(&code),
+    }))
+}
+
 /// Pull every distinct VPReg.ini section key a script writes under, in
 /// first-seen order. A real table can use a mix of section names per
 /// `LoadValue(<arg>, "HighScoreN")` call: a constant (`cGameName`,
@@ -1436,7 +1468,9 @@ fn read_script(path: &Path) -> io::Result<String> {
     let embedded_code = if is_pack(path) {
         vpz::read_info(path)?.script.unwrap_or_default()
     } else {
-        vpx::open(path)?.read_gamedata()?.code.string
+        // A table whose GameData CODE length is a few bytes short still opens
+        // in Visual Pinball; read it with the same tolerance.
+        crate::gamedata_resilience::read_script(path)?.0
     };
     consider_sidecar_vbs(path, embedded_code)
 }
