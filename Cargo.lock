@@ -3030,6 +3030,7 @@ dependencies = [
  "dunce",
  "flate2",
  "image",
+ "regex",
  "rmcp",
  "rmcp-macros",
  "schemars",

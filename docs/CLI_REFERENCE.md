@@ -16,11 +16,15 @@ Conventions shared by every command:
   `3` findings (MAC absent or mismatch) and `4` unreadable.
 - Optional output paths must not exist yet (no-clobber); run/output folders are
   created where a command documents a "fresh" directory.
-- The MCP server and the `vpx-mcp` commands listed below never launch Visual
-  Pinball, PinMAME or a table script, and nothing uses the network. (The
-  embedded upstream VPXTool CLI also offers utility commands such as `capture`
-  and `frontend` that involve a player; those are upstream behaviour, outside
-  the MCP server's guarantee.)
+- The MCP server never launches Visual Pinball, PinMAME or a table script, and
+  nothing uses the network. The `vpx-mcp` commands listed below do not launch
+  the player either, with one exception: the **opt-in player commands**
+  (`--player-session`, `--player-log`, `--window-capture`) are CLI only, never
+  MCP tools, and `--player-session` launches the player only when
+  `VPX_ENABLE_PLAYER_SESSION=1` is set. Their output is a receipt (data), not a
+  certification. (The embedded upstream VPXTool CLI also offers utility
+  commands such as `capture` and `frontend` that involve a player; those are
+  upstream behaviour, outside the MCP server's guarantee.)
 
 ## Environment variables
 
@@ -37,6 +41,7 @@ Conventions shared by every command:
 | `VPX_ENABLE_MCP_WRITES` + `VPX_ENABLE_SOURCE_WRITES` | server | Both must be exactly `1` to enable in-place MCP source replacement, restore or table creation. |
 | `VPX_ENABLE_PROJECT_WRITES` | server | Exactly `1` to allow project initialization, extraction, assembly and working-copy creation. |
 | `VPX_ENABLE_WRITES` | CLI | Exactly `1` for `--approve-reviewed-plan`, `--apply-transaction`, `--discard-transaction` and the copy-apply MCP tools. Not a substitute for the MCP flags. |
+| `VPX_ENABLE_PLAYER_SESSION` | `--player-session` | Exactly `1` to let a session launch the player. The only opt-in that starts a process; never read by the MCP server. |
 | `VPX_VPW_RESOURCES_ROOT` | `--vpw-resources-doctor`, `--design-compile` | Unpacked VPW Example & Resource Table package used by `vpw-basic` and `vpw-modules` designs. |
 | `VPX_VPW_TABLES_ROOT`, `VPX_PLAYER_EXE` | `--vpw-resources-doctor` | Optional tables folder and player executable reported by the resource doctor. |
 | `VPX_BLENDER_EXE`, `BLENDER_EXECUTABLE` | `--blender-jobs` | Blender executable when `--blender` is not passed. |
@@ -111,6 +116,18 @@ Leave every write flag unset until you deliberately need it; see
 | `--runtime-control` | stdin → stdout: read player process and file state while a session you started is running. | [Development](DEVELOPMENT.md#runtime-control-record-phase-02) |
 | `--runtime-receipt` | stdin → stdout: validate a recorded player session into an evidence receipt (needs Visual Pinball 10.9 build 7328+). | `examples/runtime/strip-boot-and-input/` |
 | `--evidence-check` | stdin → stdout: check an evidence bundle against its requirements. | [Development](DEVELOPMENT.md#evidence-intake-phase-06) |
+
+## Opt-in player commands (CLI only, never MCP tools)
+
+These three commands observe a conversion run. They are not part of the MCP
+server and their output is data, not a certification.
+
+| Command | Purpose |
+| --- | --- |
+| `--player-log [--file <path>] [--from <offset>] [--lines N] [--filter <regex>] [--follow] [--settle-ms N] [--timeout-ms N] [--pid <pid>] [--patterns]` | Reads the player log (default `%APPDATA%\VPinballX\10.9\vpinball.log`, the path `--doctor` reports) and returns the complete lines added since a byte offset with `next_offset` bookkeeping (`rotated` when the file shrank). Key lines are extracted from the data table in `src/player_log.rs` (`script-error` with the parsed `line_number`, `controller-start`, `rom`, `nvram`, `node-frame` for `0x40`/`0x41` frames, `late-flip`); `--filter` selects any line by regular expression (pattern length ≤ 256), `--patterns` prints the table. `--follow` polls until `--timeout-ms` or until the process named by `--pid` exits. |
+| `--window-capture --window playfield\|scoreview\|lcd\|dmd\|desktop --out <fresh.png> [--table <vpx>] [--pid N] [--rect l,t,r,b] [--camera <text> --render-settings <text> --lighting-state <text>] [--json <fresh report>]` | Copies one screen region into a fresh PNG and reports its SHA-256, rectangle and the `basis` it was chosen with: `explicit` (`--rect`), `sidecar` (the `scoreview_left/top/right/bottom` rectangle of the table's `.ini`/`.nix` sidecar), `window` (the player window resolved by `--pid`), `desktop`, or `desktop-fallback` with a note when the sidecar or window is missing. The metadata `vpx_compare_screenshots` expects is recorded when all three flags are given and explicitly `null` otherwise. Windows only (GDI `BitBlt`). |
+| `--player-session --request <session.json> [--out-root <dir>] [--json <fresh report>]` | Launches `<player> -Play <table>` (needs `VPX_ENABLE_PLAYER_SESSION=1`), resolves the player window by pid and runs the request's steps: `wait_log` (literal pattern, timeout), `wait_window`, `key` (a named action from the request's own `keys` map — no free-form scancodes, `hold_ms`), `capture` (`window`, `frames`, `every_ms`, `out`, optional `metadata`), then `stop.max_seconds` / `kill_on_exit`. The report carries per-step results with timestamps, the log tail and a `receipt` whose `captures` list names every file, window, step, SHA-256 and metadata. Exit `0` completed, `3` timeout or crash, `2` invalid input (including a missing opt-in), `4` execution or output error. A generated stub player stands in for Visual Pinball in the tests; nothing in CI launches a real player. |
+| `--runtime-receipt` (extended) | Accepts an optional `captures` list (`file`, `window`, `step`, `sha256`, `metadata`) on the receipt, validates it and reports it. A receipt whose `source` is not `player` stays rejected — now also with `synthetic_captures` when it names captures. |
 
 ## Internal and compatibility adapters
 

@@ -41,6 +41,17 @@ Fixes for the defects recorded in [docs/VPMU_CONVERSION_WORKFLOW.md](docs/VPMU_C
 - **C7 `device-range` now runs.** `vpx_audit_conversion` / `--conversion-audit` matches the script's `cGameName` against the bundled controller profiles and checks `Controller.Switch`, `PulseSw`, `SolCallback`, `Controller.Lamp`, `Lampz.*` and `SetLamp` numbers against the profile range; without a matching profile the rule is still reported as not run, with the ROM it could not match.
 - Tool count 153 → 155 (145 read-only, ten write-capable).
 
+### Conversion workflow P2 — opt-in player session, log, capture, receipt (R1–R4)
+
+All four are CLI only, never MCP tools, and their output is data, not a certification.
+
+- **R2 `--player-log`**: reads the player log (default `%APPDATA%\VPinballX\10.9\vpinball.log`, the path `--doctor` reports, overridable with `--file`) and returns the complete lines added since `--from <offset>` with `next_offset` bookkeeping and a `rotated` flag. Key lines come from a data table (`KEY_PATTERNS`: `script-error` with the parsed line number, `controller-start`, `rom`, `nvram`, `node-frame` for `0x40`/`0x41` frames, `late-flip`); `--filter <regex>` (length-bounded) selects any line, `--patterns` prints the table, `--follow` polls until `--timeout-ms` or until the process named by `--pid` exits.
+- **R3 `--window-capture`**: copies one screen region to a fresh PNG — `--window playfield|scoreview|lcd|dmd|desktop` — using the ScoreView rectangle of the table's `.ini`/`.nix` sidecar for `scoreview`/`lcd`/`dmd` and the player window resolved by `--pid` for `playfield`, falling back to the desktop region with a note. Records the SHA-256, the rectangle, the `basis` and the `vpx_compare_screenshots` metadata (camera, render settings, lighting state) or explicitly `null`. Windows GDI via hand-written bindings in `src/win32.rs` (no new dependency).
+- **R1 `--player-session`**: opt-in through `VPX_ENABLE_PLAYER_SESSION=1`. Launches `<player> -Play <table>`, resolves the window by pid, runs `wait_log` / `wait_window` / `key` / `capture` steps (`key` only names actions from the request's own `keys` map — no free-form scancodes), honours `stop.max_seconds` and `kill_on_exit`, and reports per-step results with timestamps, the log tail and a receipt. Exit `0` completed, `3` timeout or crash.
+- **R4 receipt hand-off**: `--runtime-receipt` accepts an optional `captures` list (`file`, `window`, `step`, `sha256`, `metadata`), validates it and reports it; a receipt whose `source` is not `player` stays rejected and now also carries `synthetic_captures` when it names captures. The session's receipt validates unchanged.
+- Tests: CLI-level in `tests/vpmu_conversion_p2.rs` with a generated stub player executable (a batch file that writes a log line and sleeps) — no real Visual Pinball run in CI.
+- `--capabilities` (C8) task table gains rows for the device map, whole-script replacement from a file, the structure diff and the opt-in player commands.
+
 ## 0.2.0-beta.1 — third public beta (published 2026-12-26 as `v0.2.0-beta.1`)
 
 This beta rolls up every change since the published `0.1.0-beta.1`. The `0.1.0-beta.2` version bump merged in PR #72 was never tagged or published and is superseded by this release.

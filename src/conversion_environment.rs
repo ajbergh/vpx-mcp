@@ -164,6 +164,18 @@ fn roms(player: Option<&Path>, notes: &mut Vec<String>) -> Roms {
     }
 }
 
+/// Default `vpinball.log` path under `%APPDATA%\VPinballX` — the 10.9 build
+/// folder first, then the root, as `--doctor` reports it. `None` when `APPDATA`
+/// is not set.
+pub fn default_log_path() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|appdata| {
+        PathBuf::from(appdata)
+            .join("VPinballX")
+            .join("10.9")
+            .join("vpinball.log")
+    })
+}
+
 fn log_file(notes: &mut Vec<String>) -> LogFile {
     let candidates = std::env::var_os("APPDATA")
         .map(|appdata| {
@@ -217,6 +229,20 @@ fn scoreview_rect(path: &Path) -> Option<[i64; 4]> {
         }
     }
     Some([values[0]?, values[1]?, values[2]?, values[3]?])
+}
+
+/// ScoreView `[left, top, right, bottom]` of one table, from its `.ini`
+/// sidecar and then its `.nix` sidecar, when all four values are stored.
+pub fn table_scoreview_rect(table: &Path) -> Option<[i64; 4]> {
+    for extension in ["ini", "nix"] {
+        let sidecar = table.with_extension(extension);
+        if sidecar.is_file()
+            && let Some(rect) = scoreview_rect(&sidecar)
+        {
+            return Some(rect);
+        }
+    }
+    None
 }
 
 fn table_layouts(root: Option<&Path>, deep: bool) -> Vec<TableLayout> {

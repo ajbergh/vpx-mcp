@@ -10,6 +10,9 @@ use std::io::{Read, Write};
 const MAX_CLI_INPUT_BYTES: usize = 1024 * 1024;
 const MAX_STEPS: usize = 512;
 const MAX_EVENTS: usize = 20_000;
+const MAX_CAPTURES: usize = 256;
+/// Window regions a capture may name; the same names `--window-capture` takes.
+pub const CAPTURE_WINDOWS: [&str; 5] = ["playfield", "scoreview", "lcd", "dmd", "desktop"];
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -67,6 +70,27 @@ pub struct Receipt {
     pub includes: Vec<String>,
     #[serde(default)]
     pub events: Vec<Event>,
+    /// Captures the session took (`--player-session` `capture` steps). A
+    /// capture is data: it names a file, the window region it covers, the step
+    /// that took it, its SHA-256 and the metadata or null.
+    #[serde(default)]
+    pub captures: Vec<Capture>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Capture {
+    /// Captured image file, relative to the receipt.
+    pub file: String,
+    /// Window region: `playfield`, `scoreview`, `lcd`, `dmd` or `desktop`.
+    pub window: String,
+    /// Session step id that produced the capture.
+    pub step: String,
+    /// SHA-256 of the captured image file.
+    pub sha256: String,
+    /// Capture metadata (rectangle, basis, camera, render, lighting) or null.
+    #[serde(default)]
+    pub metadata: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -99,6 +123,9 @@ pub struct Report {
     pub missing_observations: Vec<String>,
     pub runtime_tested: bool,
     pub injected_diagnostics: bool,
+    /// Captures the receipt references, each with its file, window, step and
+    /// SHA-256. A capture is data, never a certification.
+    pub captures: Vec<CaptureSummary>,
     pub minimum_player_build: u32,
     pub scenario_player_build: u32,
     pub receipt_player_build: u32,
@@ -113,6 +140,16 @@ pub struct StepResult {
     pub matched: Option<u64>,
     pub deadline_ms: u64,
     pub within_deadline: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CaptureSummary {
+    pub file: String,
+    pub window: String,
+    pub step: String,
+    pub sha256: String,
+    /// Capture metadata or null; carried verbatim from the receipt.
+    pub metadata: Option<serde_json::Value>,
 }
 
 fn is_sha256(value: &str) -> bool {
@@ -180,6 +217,33 @@ fn validate(request: &Request) -> Result<()> {
             bail!("unsupported event kind '{}'", event.kind);
         }
     }
+    if request.receipt.captures.len() > MAX_CAPTURES {
+        bail!("receipt exceeds the {MAX_CAPTURES}-capture limit");
+    }
+    for capture in &request.receipt.captures {
+        if capture.file.trim().is_empty() || capture.file.chars().count() > 300 {
+            bail!("a capture needs a file name of 1–300 characters");
+        }
+        if capture.file.split(['/', '\\']).any(|part| part == "..") || capture.file.contains(':') {
+            bail!("capture file '{}' must be relative", capture.file);
+        }
+        if !CAPTURE_WINDOWS.contains(&capture.window.as_str()) {
+            bail!(
+                "unsupported capture window '{}'; expected one of {}",
+                capture.window,
+                CAPTURE_WINDOWS.join(", ")
+            );
+        }
+        if capture.step.trim().is_empty() || capture.step.chars().count() > 128 {
+            bail!("a capture needs a step id of 1–128 characters");
+        }
+        if !is_sha256(&capture.sha256) {
+            bail!(
+                "capture '{}' digest must be a lowercase SHA-256",
+                capture.file
+            );
+        }
+    }
     Ok(())
 }
 
@@ -213,6 +277,11 @@ pub fn evaluate(request: &Request) -> Result<Report> {
     let receipt = &request.receipt;
     if receipt.source != "player" {
         issues.push("synthetic_source");
+    }
+    // A receipt from a source other than `player` is never evidence, whatever
+    // captures it names; a capture list cannot make a mock receipt real.
+    if receipt.source != "player" && !receipt.captures.is_empty() {
+        issues.push("synthetic_captures");
     }
     if scenario.candidate_sha256 != receipt.candidate_sha256 {
         issues.push("stale_candidate");
@@ -288,6 +357,17 @@ pub fn evaluate(request: &Request) -> Result<Report> {
         missing_observations,
         runtime_tested: verdict == "replay_verified",
         injected_diagnostics: receipt.injected_diagnostics,
+        captures: receipt
+            .captures
+            .iter()
+            .map(|capture| CaptureSummary {
+                file: capture.file.clone(),
+                window: capture.window.clone(),
+                step: capture.step.clone(),
+                sha256: capture.sha256.clone(),
+                metadata: capture.metadata.clone(),
+            })
+            .collect(),
         minimum_player_build: MINIMUM_PLAYER_BUILD,
         scenario_player_build: scenario.player_build,
         receipt_player_build: receipt.player_build,

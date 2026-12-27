@@ -90,11 +90,30 @@ const TASKS: &[Task] = &[
         task: "replace the whole script (reviewed)",
         mcp: &[
             "vpx_plan_full_script",
+            "vpx_plan_script_replace",
             "vpx_plan_script_edit",
             "vpx_apply_source_edit",
         ],
-        cli: "—",
+        cli: "--script-replace plan|apply",
         embedded: "importvbs (no backup, no plan)",
+    },
+    Task {
+        task: "diff two scripts by structure",
+        mcp: &["vpx_diff_script_structure"],
+        cli: "--script-structure-diff",
+        embedded: "diff",
+    },
+    Task {
+        task: "plan and audit a device map",
+        mcp: &["vpx_plan_device_map", "vpx_validate_device_map"],
+        cli: "--device-map plan|audit",
+        embedded: "—",
+    },
+    Task {
+        task: "observe a player run (CLI only, opt-in)",
+        mcp: &[],
+        cli: "--player-session, --player-log, --window-capture",
+        embedded: "capture",
     },
     Task {
         task: "audit and compatibility",
