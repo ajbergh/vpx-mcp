@@ -603,15 +603,36 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 "{}",
                 "VPX_IMPORTVBS_WARNING: writes the table in place without a backup or a reviewed plan; prefer the reviewed script replacement when one is available".truecolor(255, 125, 0)
             )?;
-            match importvbs(&expanded_path, None) {
-                Ok(vbs_path) => {
-                    crate::println!("IMPORTED {}", vbs_path.display())?;
-                    Ok(ExitCode::SUCCESS)
+            if sub_matches.get_flag("DRY_RUN") {
+                // Report what would be written and change nothing.
+                let vbs_path = vpx::vbs_path_for(&expanded_path);
+                match vpx::read_script_file(&vbs_path) {
+                    Ok(script) => {
+                        crate::println!(
+                            "DRY RUN: would import {} ({} bytes) into {}",
+                            vbs_path.display(),
+                            script.string.len(),
+                            expanded_path.display()
+                        )?;
+                        Ok(ExitCode::SUCCESS)
+                    }
+                    Err(e) => {
+                        let warning = format!("Error reading the vbs to import: {e}").red();
+                        crate::eprintln!("{}", warning)?;
+                        Ok(ExitCode::FAILURE)
+                    }
                 }
-                Err(e) => {
-                    let warning = format!("Error importing vbs: {e}").red();
-                    crate::eprintln!("{}", warning)?;
-                    Ok(ExitCode::FAILURE)
+            } else {
+                match importvbs(&expanded_path, None) {
+                    Ok(vbs_path) => {
+                        crate::println!("IMPORTED {}", vbs_path.display())?;
+                        Ok(ExitCode::SUCCESS)
+                    }
+                    Err(e) => {
+                        let warning = format!("Error importing vbs: {e}").red();
+                        crate::eprintln!("{}", warning)?;
+                        Ok(ExitCode::FAILURE)
+                    }
                 }
             }
         }
@@ -1491,6 +1512,12 @@ fn build_command() -> Command {
             Command::new(CMD_IMPORT_VBS)
                 .about("Imports the vbs next to it into a vpx file")
                 .long_about("Replaces the script inside a vpx file with the .vbs file next to it (or the path given). Writes the table in place without a backup and without a reviewed plan; prefer the reviewed script replacement when one is available. Close Visual Pinball and any other tool that has the table open first: a locked table fails with exit code 2.")
+                .arg(
+                    Arg::new("DRY_RUN")
+                        .long("dry-run")
+                        .num_args(0)
+                        .help("Report what would be imported and change nothing"),
+                )
                 .arg(
                     arg!(<VPXPATH> "The path(s) to the vpx file(s)")
                         .required(true)

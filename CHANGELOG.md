@@ -26,6 +26,12 @@ Fixes for the defects recorded in [docs/VPMU_CONVERSION_WORKFLOW.md](docs/VPMU_C
 - **C9 labelled backup** (`vpx_create_backup`, `--backup-create <table> --label <text>`): copies the table to `VPX_OUTPUT_ROOT/labelled-backups/<label-slug>-<sha12>.vpx`, refuses to clobber, verifies the copy against the source digest, writes a JSON record with both digests, and never writes to the tables root.
 - **C10 `--doctor [--deep]`** adds a `conversion_environment` block: player executable from `VPX_PLAYER_EXE`, the `vpinball.log` location and mtime, script roots with `core.vbs`/`VPMKeys.vbs`, the ROM folder entry counts, `plugins` (`vpinmame`, `vpmu`) and per-table `.ini`/`.nix` sidecars with the ScoreView rectangle. It launches nothing and notes what is missing.
 
+### Conversion workflow C6 — whole-script replacement and structure diff
+
+- **`vpx_plan_script_replace` / `--script-replace plan`**: a whole-script replacement planned from a script file below `VPX_ASSETS_ROOT` instead of an inline string, so the size is bounded by the 8 MiB script limit rather than the 8 KiB `vpx_plan_full_script` cap. The manifest binds the table, the current script and the new script by SHA-256, records byte and line counts, `Option Explicit` presence and the Sub/Function summary (added/removed/unchanged), and carries only the file reference. It replays through the existing `vpx_validate_change_plan` → `vpx_apply_source_edit` transaction with the same gate, backup and verification; `--script-replace apply --table … --plan … --approve` is the CLI form of the same source-write path.
+- **`vpx_diff_script_structure` / `--script-structure-diff <a.vbs> <b.vbs>`**: per `Sub`/`Function`/global block `added`, `removed`, `changed` (with changed line count and the first differing line) or `unchanged`, plus the device-symbol delta (arguments added, removed or moved to another line) and an optional unified diff capped at 500 KB.
+- `importvbs` gains `--dry-run`, which reports what would be imported and changes nothing.
+
 ## 0.2.0-beta.1 — third public beta (published 2026-12-26 as `v0.2.0-beta.1`)
 
 This beta rolls up every change since the published `0.1.0-beta.1`. The `0.1.0-beta.2` version bump merged in PR #72 was never tagged or published and is superseded by this release.

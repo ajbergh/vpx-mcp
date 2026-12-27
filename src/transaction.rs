@@ -127,6 +127,9 @@ impl ReviewedPlan {
     pub(crate) fn needs_assets(&self) -> bool {
         match self {
             Self::Asset(_) | Self::AssetAppend(_) | Self::MeshEdit(_) => true,
+            // A file-based whole-script replacement reads the new script from
+            // the assets root when it is applied or replayed.
+            Self::Script(p) => p.script_file.is_some(),
             Self::Batch(p) => p.needs_assets(),
             Self::Sequence(p) => p.needs_assets(),
             _ => false,

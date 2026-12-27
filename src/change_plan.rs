@@ -56,6 +56,60 @@ pub struct Plan {
     pub old_text: String,
     pub new_text: String,
     pub apply_enabled: bool,
+    /// Binding to the caller's script file when the script is too large to
+    /// travel inside the manifest (`exact_full_script_replace_file`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script_file: Option<ScriptFile>,
+    /// Lexical before/after summary of a whole-script replacement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script_summary: Option<ScriptSummary>,
+}
+
+/// The caller's script file, resolved below the assets root.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptFile {
+    /// Path relative to VPX_ASSETS_ROOT.
+    pub path: String,
+    /// SHA-256 of the file's bytes at planning time.
+    pub sha256: String,
+    pub bytes: usize,
+    /// The planning request asked for whitespace simplification.
+    #[serde(default)]
+    pub simplify_whitespace: bool,
+}
+
+/// Lexical summary of the script before and after a whole-script replacement.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptSummary {
+    pub original_lines: usize,
+    pub proposed_lines: usize,
+    pub original_option_explicit: bool,
+    pub proposed_option_explicit: bool,
+    pub original_subs: usize,
+    pub proposed_subs: usize,
+    /// Sub/Function names added, removed and kept, sorted.
+    pub added_subs: Vec<String>,
+    pub removed_subs: Vec<String>,
+    pub unchanged_subs: Vec<String>,
+}
+
+/// Whole-script replacement from a script file instead of an inline string.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FileEdit {
+    /// SHA-256 of the complete source VPX from vpx_get_table_fingerprint.
+    pub expected_source_sha256: String,
+    /// Path of the new script relative to VPX_ASSETS_ROOT.
+    pub script_file: String,
+    /// Refuse when the table's current script does not have this SHA-256.
+    pub expected_script_sha256: Option<String>,
+    /// Refuse when the new script file does not have this SHA-256.
+    pub expected_new_sha256: Option<String>,
+    /// Collapse trailing whitespace per line and use CRLF line endings.
+    #[serde(default)]
+    pub simplify_whitespace: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -180,6 +234,8 @@ fn build_plan(relative: &str, source: Fingerprint, script: &str, edit: &Edit) ->
         old_text: edit.old_text.clone(),
         new_text: edit.new_text.clone(),
         apply_enabled: false,
+        script_file: None,
+        script_summary: None,
     };
     // Domain-separated, versioned content fingerprint. NOT a signed token,
     // stored transaction, authorization, or proof of user approval.
@@ -255,6 +311,8 @@ pub fn plan_full(path: &Path, relative: &str, edit: &FullEdit) -> Result<Plan> {
         old_text: old,
         new_text: edit.new_text.clone(),
         apply_enabled: false,
+        script_file: None,
+        script_summary: None,
     };
     let mut bytes = b"vpx-mcp-full-script-v1\0".to_vec();
     bytes.extend(serde_json::to_vec(&p)?);
@@ -268,6 +326,162 @@ pub fn plan_full(path: &Path, relative: &str, edit: &FullEdit) -> Result<Plan> {
     Ok(p)
 }
 
+/// Collapses trailing whitespace per line and uses CRLF line endings.
+fn simplify_whitespace(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.replace("\r\n", "\n").replace('\r', "\n").lines() {
+        out.push_str(line.trim_end());
+        out.push_str("\r\n");
+    }
+    out
+}
+
+fn option_explicit(text: &str) -> bool {
+    text.lines()
+        .any(|line| line.trim().eq_ignore_ascii_case("option explicit"))
+}
+
+fn declared_subs(text: &str) -> Result<std::collections::BTreeSet<String>> {
+    let mut names = std::collections::BTreeSet::new();
+    crate::script_analysis::scan_statements(text, |_, tokens| {
+        if let Some((name, _)) = crate::script_analysis::declaration(tokens) {
+            names.insert(name.to_ascii_lowercase());
+        }
+    })?;
+    Ok(names)
+}
+
+fn summary(old: &str, proposed: &str) -> Result<ScriptSummary> {
+    let before = declared_subs(old)?;
+    let after = declared_subs(proposed)?;
+    Ok(ScriptSummary {
+        original_lines: old.lines().count(),
+        proposed_lines: proposed.lines().count(),
+        original_option_explicit: option_explicit(old),
+        proposed_option_explicit: option_explicit(proposed),
+        original_subs: before.len(),
+        proposed_subs: after.len(),
+        added_subs: after.difference(&before).cloned().collect(),
+        removed_subs: before.difference(&after).cloned().collect(),
+        unchanged_subs: before.intersection(&after).cloned().collect(),
+    })
+}
+
+/// Whole-script replacement from a script file below `VPX_ASSETS_ROOT`.
+///
+/// The new script does not travel inside the manifest, so the size is bounded by
+/// the 8 MiB script limit instead of the 8 KiB inline limit. The plan binds the
+/// source table, the current script and the new script by SHA-256.
+pub fn plan_script_replace(path: &Path, relative: &str, edit: &FileEdit) -> Result<Plan> {
+    if !hash_format(&edit.expected_source_sha256) {
+        bail!("expected_source_sha256 must be a lowercase 64-character SHA-256");
+    }
+    for supplied in [&edit.expected_script_sha256, &edit.expected_new_sha256] {
+        if let Some(value) = supplied
+            && !hash_format(value)
+        {
+            bail!("expected script digests must be lowercase 64-character SHA-256");
+        }
+    }
+    let assets_root = crate::asset_plan::configured_root()?;
+    let file_path = crate::asset_plan::resolve_file(&assets_root, &edit.script_file)?;
+    let metadata = std::fs::metadata(&file_path)?;
+    if metadata.len() as usize > MAX_SCRIPT {
+        bail!("Script file exceeds the 8 MiB limit");
+    }
+    let raw = std::fs::read(&file_path)?;
+    let text = String::from_utf8(raw.clone()).context("Script file must be UTF-8")?;
+    if text.contains('\0') {
+        bail!("Script file contains a NUL byte");
+    }
+    let proposed = if edit.simplify_whitespace {
+        simplify_whitespace(&text)
+    } else {
+        text
+    };
+    if proposed.len() > MAX_SCRIPT {
+        bail!("Proposed script exceeds the 8 MiB limit");
+    }
+    if let Some(expected) = &edit.expected_new_sha256
+        && sha(proposed.as_bytes()) != *expected
+    {
+        bail!("Script file does not match expected_new_sha256");
+    }
+    let source = fingerprint(path)?;
+    if source.sha256 != edit.expected_source_sha256 {
+        bail!("Source fingerprint mismatch; inspect again");
+    }
+    let d = vpx::open(path)?.read_gamedata()?;
+    if d.locked.unwrap_or(0) & 1 != 0 {
+        bail!("Table is editor-locked; script replacement refused");
+    }
+    let old = d.code.string;
+    if old.len() > MAX_SCRIPT || old.contains('\0') {
+        bail!("Existing script exceeds the 8 MiB limit");
+    }
+    if let Some(expected) = &edit.expected_script_sha256
+        && sha(old.as_bytes()) != *expected
+    {
+        bail!("Table script does not match expected_script_sha256");
+    }
+    if old == proposed {
+        bail!("Proposed script is identical to the current script");
+    }
+    let mut p = Plan {
+        schema_version: 1,
+        plan_id: String::new(),
+        source_path: relative.into(),
+        source,
+        operation: "exact_full_script_replace_file".into(),
+        original_script_sha256: sha(old.as_bytes()),
+        proposed_script_sha256: sha(proposed.as_bytes()),
+        original_script_bytes: old.len(),
+        proposed_script_bytes: proposed.len(),
+        match_byte_offset: 0,
+        match_line: 1,
+        old_text: String::new(),
+        new_text: String::new(),
+        apply_enabled: false,
+        script_file: Some(ScriptFile {
+            path: edit.script_file.clone(),
+            sha256: sha(raw.as_slice()),
+            bytes: raw.len(),
+            simplify_whitespace: edit.simplify_whitespace,
+        }),
+        script_summary: Some(summary(&old, &proposed)?),
+    };
+    let mut bytes = b"vpx-mcp-script-replace-file-v1\0".to_vec();
+    bytes.extend(serde_json::to_vec(&p)?);
+    p.plan_id = sha(&bytes);
+    if serde_json::to_vec(&p)?.len() > 48 * 1024 {
+        bail!("Plan manifest exceeds the IPC policy limit");
+    }
+    if fingerprint(path)? != p.source {
+        bail!("Source changed during planning");
+    }
+    Ok(p)
+}
+
+/// Reads the bound script file again for applying or replaying a plan.
+pub(crate) fn script_file_text(plan: &Plan) -> Result<String> {
+    let file = plan
+        .script_file
+        .as_ref()
+        .context("Plan carries no script file binding")?;
+    let assets_root = crate::asset_plan::configured_root()?;
+    let path = crate::asset_plan::resolve_file(&assets_root, &file.path)?;
+    let raw = std::fs::read(&path)?;
+    if sha(raw.as_slice()) != file.sha256 || raw.len() != file.bytes {
+        bail!("Script file changed since the plan was made");
+    }
+    let text = String::from_utf8(raw).context("Script file must be UTF-8")?;
+    Ok(if file.simplify_whitespace {
+        simplify_whitespace(&text)
+    } else {
+        text
+    })
+}
+
 pub(crate) fn rebase(path: &Path, relative: &str, hash: String, p: &Plan) -> Result<Plan> {
     match p.operation.as_str() {
         "exact_full_script_replace" => plan_full(
@@ -279,6 +493,23 @@ pub(crate) fn rebase(path: &Path, relative: &str, hash: String, p: &Plan) -> Res
                 new_text: p.new_text.clone(),
             },
         ),
+        "exact_full_script_replace_file" => {
+            let file = p
+                .script_file
+                .clone()
+                .context("File-based script plan has no script file binding")?;
+            plan_script_replace(
+                path,
+                relative,
+                &FileEdit {
+                    expected_source_sha256: hash,
+                    script_file: file.path,
+                    expected_script_sha256: Some(p.original_script_sha256.clone()),
+                    expected_new_sha256: Some(file.sha256),
+                    simplify_whitespace: file.simplify_whitespace,
+                },
+            )
+        }
         "exact_script_fragment_replace" => plan(
             path,
             relative,
@@ -299,7 +530,9 @@ pub fn validate_plan(path: &Path, relative: &str, supplied: &Plan) -> Result<Pla
         || !hash_format(&supplied.plan_id)
         || !matches!(
             supplied.operation.as_str(),
-            "exact_script_fragment_replace" | "exact_full_script_replace"
+            "exact_script_fragment_replace"
+                | "exact_full_script_replace"
+                | "exact_full_script_replace_file"
         )
     {
         bail!("Unsupported or mismatched plan manifest");
@@ -320,6 +553,88 @@ pub fn validate_plan(path: &Path, relative: &str, supplied: &Plan) -> Result<Pla
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A script larger than the 8 KiB inline limit, to prove the file-based
+    /// replacement path carries no such cap.
+    fn larger_script(tag: &str) -> String {
+        let mut script = String::from("Option Explicit\r\nConst cGameName = \"acdr_087h\"\r\n");
+        for index in 0..400 {
+            script.push_str(&format!(
+                "Sub Block{index}()\r\n  Controller.Switch({index}) = True\r\n  ' {tag}\r\nEnd Sub\r\n"
+            ));
+        }
+        script
+    }
+
+    #[test]
+    fn a_script_file_plan_replaces_more_than_8_kib_and_round_trips() -> Result<()> {
+        let tables = tempfile::tempdir()?;
+        let assets = tempfile::tempdir()?;
+        let output = tempfile::tempdir()?;
+        let path = tables.path().join("Source.vpx");
+        vpx::new_minimal_vpx(&path)?;
+        let mut table = vpx::read(&path)?;
+        table.set_script("Option Explicit\r\nSub Old()\r\nEnd Sub\r\n".into());
+        vpx::write(&path, &table)?;
+        let before = fingerprint(&path)?;
+        let script = larger_script("converted");
+        assert!(script.len() > 8192, "fixture must exceed the inline limit");
+        std::fs::write(assets.path().join("vpmu.vbs"), &script)?;
+        // The asset root is read from the environment by the shared resolver.
+        unsafe { std::env::set_var("VPX_ASSETS_ROOT", assets.path()) };
+        let edit = FileEdit {
+            expected_source_sha256: before.sha256.clone(),
+            script_file: "vpmu.vbs".into(),
+            expected_script_sha256: Some(sha(b"Option Explicit\r\nSub Old()\r\nEnd Sub\r\n")),
+            expected_new_sha256: Some(sha(script.as_bytes())),
+            simplify_whitespace: false,
+        };
+        let plan = plan_script_replace(&path, "Source.vpx", &edit)?;
+        assert_eq!(plan.operation, "exact_full_script_replace_file");
+        assert_eq!(plan.proposed_script_bytes, script.len());
+        assert!(plan.old_text.is_empty() && plan.new_text.is_empty());
+        let summary = plan.script_summary.as_ref().expect("summary");
+        assert_eq!(summary.removed_subs, vec!["old"]);
+        assert_eq!(summary.added_subs.len(), 400);
+        assert!(summary.proposed_option_explicit);
+        assert!(serde_json::to_vec(&plan)?.len() < 48 * 1024);
+        // Validation recomputes the same manifest, and a wrong digest is refused.
+        assert_eq!(
+            validate_plan(&path, "Source.vpx", &plan)?.plan_id,
+            plan.plan_id
+        );
+        let mut mismatched = edit.clone();
+        mismatched.expected_new_sha256 = Some(sha(b"something else"));
+        assert!(plan_script_replace(&path, "Source.vpx", &mismatched).is_err());
+        // Apply through the reviewed copy path and re-extract the script.
+        let receipt =
+            crate::apply_plan::apply(tables.path(), output.path(), "new.vpx", &plan, |_| Ok(()))?;
+        assert_eq!(receipt.script_sha256, plan.proposed_script_sha256);
+        let published = output.path().join("new.vpx");
+        let (published_script, _) = crate::gamedata_resilience::read_script(&published)?;
+        assert_eq!(sha(published_script.as_bytes()), sha(script.as_bytes()));
+        assert_eq!(fingerprint(&path)?, before, "the source is untouched");
+        // A script identical to the current one and a stale source digest are refused.
+        std::fs::write(
+            assets.path().join("same.vbs"),
+            "Option Explicit\r\nSub Old()\r\nEnd Sub\r\n",
+        )?;
+        let unchanged = FileEdit {
+            expected_source_sha256: before.sha256.clone(),
+            script_file: "same.vbs".into(),
+            expected_script_sha256: None,
+            expected_new_sha256: None,
+            simplify_whitespace: false,
+        };
+        assert!(plan_script_replace(&path, "Source.vpx", &unchanged).is_err());
+        let stale = FileEdit {
+            expected_source_sha256: "0".repeat(64),
+            ..unchanged
+        };
+        assert!(plan_script_replace(&path, "Source.vpx", &stale).is_err());
+        unsafe { std::env::remove_var("VPX_ASSETS_ROOT") };
+        Ok(())
+    }
 
     #[test]
     fn full_script_initialization_is_hash_bound_and_replay_safe() -> Result<()> {

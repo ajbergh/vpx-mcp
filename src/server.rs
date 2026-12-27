@@ -44,6 +44,35 @@ struct TableRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct ScriptReplaceRequest {
+    /// Relative .vpx path from vpx_list_tables, including the file extension.
+    path: String,
+    /// SHA-256 of the complete source VPX from vpx_get_table_fingerprint.
+    expected_source_sha256: String,
+    /// New script path relative to VPX_ASSETS_ROOT, for example `vpmu.vbs`.
+    script_file: String,
+    /// Refuse when the table's current script does not have this SHA-256.
+    expected_script_sha256: Option<String>,
+    /// Refuse when the script file does not have this SHA-256.
+    expected_new_sha256: Option<String>,
+    /// Collapse trailing whitespace per line and use CRLF line endings.
+    #[serde(default)]
+    simplify_whitespace: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ScriptDiffRequest {
+    /// Relative .vpx path of the original table.
+    original_path: String,
+    /// Relative .vpx path of the modified table.
+    modified_path: String,
+    /// Include a unified diff with this many lines of context (max 500 KB).
+    unified: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CreateBackupRequest {
     /// Relative .vpx path from vpx_list_tables, including the file extension.
     path: String,
@@ -3690,6 +3719,76 @@ impl VpxServer {
     ) -> Result<Json<Plan>, ErrorData> {
         self.native_read(req.path, NativeOp::PlanFullScript(req.edit))
             .await
+    }
+
+    #[tool(
+        description = "Plan a whole-script replacement from a script file below VPX_ASSETS_ROOT, without the 8 KiB inline limit. Records both SHA-256 values, line counts, Option Explicit presence and the Sub/Function summary; apply it through vpx_validate_change_plan and vpx_apply_source_edit.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_script_replace(
+        &self,
+        Parameters(req): Parameters<ScriptReplaceRequest>,
+    ) -> Result<Json<Plan>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::PlanScriptReplace(change_plan::FileEdit {
+                expected_source_sha256: req.expected_source_sha256,
+                script_file: req.script_file,
+                expected_script_sha256: req.expected_script_sha256,
+                expected_new_sha256: req.expected_new_sha256,
+                simplify_whitespace: req.simplify_whitespace,
+            }),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Compare two script texts per Sub/Function/global block (added, removed, changed, unchanged) with the device-symbol delta. Optional bounded unified diff.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_diff_script_structure(
+        &self,
+        Parameters(req): Parameters<ScriptDiffRequest>,
+    ) -> Result<Json<crate::script_structure_diff::StructureDiff>, ErrorData> {
+        let original = self
+            .workspace
+            .resolve(&req.original_path)
+            .map_err(invalid)?;
+        let modified = self
+            .workspace
+            .resolve(&req.modified_path)
+            .map_err(invalid)?;
+        tokio::task::spawn_blocking(move || {
+            let original_text = crate::gamedata_resilience::read_script(&original)
+                .map(|(text, _)| text)
+                .map_err(|error| internal(error.into()))?;
+            let modified_text = crate::gamedata_resilience::read_script(&modified)
+                .map(|(text, _)| text)
+                .map_err(|error| internal(error.into()))?;
+            let name = |path: &std::path::Path| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            };
+            let source =
+                |path: &std::path::Path, text: &str| crate::script_structure_diff::ScriptSource {
+                    path: name(path),
+                    sha256: change_plan::sha(text.as_bytes()),
+                    bytes: text.len(),
+                    lines: text.lines().count(),
+                };
+            crate::script_structure_diff::diff_texts(
+                &source(&original, &original_text),
+                &original_text,
+                &source(&modified, &modified_text),
+                &modified_text,
+                req.unified,
+            )
+            .map_err(|error| internal(error.into()))
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map(Json)
     }
 
     #[tool(
