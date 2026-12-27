@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ajbergh/vpx-mcp/schemas/controller-profile-v1.schema.json",
+  "title": "VPX MCP controller profile v1",
+  "description": "Static controller-profile knowledge shipped in data/controller-profiles/: controller object, API vocabulary, ranges and cited emulator facts. A profile is not a device inventory. Optional switch_matrix, rest_switches and signature_notes carry cited switch semantics and callback signatures; a profile without a cited source is refused.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "system",
+    "controller",
+    "api_profile",
+    "sources"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "system": { "type": "string", "minLength": 1 },
+    "rom_family": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "controller": { "type": "string", "minLength": 1 },
+    "api_profile": { "type": "string", "minLength": 1 },
+    "ranges": { "$ref": "#/$defs/ranges" },
+    "manual_prefixes": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "switch_matrix": {
+      "description": "Optional per-system switch-matrix semantics and cited notes (for example spike2.vbs switch numbers or core.vbs callbacks).",
+      "oneOf": [
+        { "$ref": "#/$defs/switch_matrix" },
+        { "type": "null" }
+      ]
+    },
+    "rest_switches": {
+      "type": "array",
+      "description": "Switches that rest in a known state (trough, EOS, ...) rather than being playfield inputs. Surfaced by --conversion-audit and --device-map audit.",
+      "items": { "$ref": "#/$defs/rest_switch" }
+    },
+    "signature_notes": {
+      "type": "array",
+      "description": "Optional callback/helper signature notes, for example core.vbs collision signatures.",
+      "items": { "$ref": "#/$defs/signature_note" }
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Cited sources; a profile without one is refused.",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "notes": { "type": "string" }
+  },
+  "$defs": {
+    "ranges": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "switch": { "$ref": "#/$defs/range_pair" },
+        "driver": { "$ref": "#/$defs/range_pair" },
+        "lamp": { "$ref": "#/$defs/range_pair" }
+      }
+    },
+    "range_pair": {
+      "oneOf": [
+        {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "integer", "minimum": 0 }
+        },
+        { "type": "null" }
+      ]
+    },
+    "switch_matrix": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "system": { "type": "string" },
+        "sources": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "notes": { "type": "string" },
+        "entries": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/switch_matrix_entry" }
+        }
+      }
+    },
+    "switch_matrix_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["number"],
+      "properties": {
+        "number": { "type": "integer", "minimum": 0 },
+        "role": { "type": "string" },
+        "polarity": { "type": "string" },
+        "note": { "type": "string" },
+        "source": { "type": "string" }
+      }
+    },
+    "rest_switch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["number", "role"],
+      "properties": {
+        "number": { "type": "integer", "minimum": 0 },
+        "role": { "type": "string", "minLength": 1 },
+        "note": { "type": "string" },
+        "source": { "type": "string" }
+      }
+    },
+    "signature_note": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "signature"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "signature": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string" },
+        "note": { "type": "string" },
+        "source": { "type": "string" }
+      }
+    }
+  }
+}

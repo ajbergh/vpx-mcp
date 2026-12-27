@@ -203,6 +203,48 @@ pub fn audit(table: &Path) -> Result<ConversionAudit> {
                     });
                 }
             }
+
+            // rest-switch: a number the profile records as resting in a known
+            // state is not a playfield input, even though it is inside the
+            // controller range.
+            if !profile.rest_switches.is_empty() || profile.switch_matrix.is_some() {
+                rules_run.push("rest-switch".into());
+                for site in &symbols.sites {
+                    if device_kind(&site.kind) != Some("switch") {
+                        continue;
+                    }
+                    let Some(argument) = site.argument else {
+                        continue;
+                    };
+                    let Some(entry) = profile.rest_switch(argument) else {
+                        continue;
+                    };
+                    let matrix_note = profile
+                        .matrix_entry(argument)
+                        .map(|entry| entry.note.trim())
+                        .filter(|note| !note.is_empty())
+                        .or_else(|| (!entry.note.trim().is_empty()).then_some(entry.note.trim()));
+                    let detail = matrix_note
+                        .map(|note| format!(": {note}"))
+                        .unwrap_or_default();
+                    findings.push(Finding {
+                        rule: "rest-switch".into(),
+                        severity: "info".into(),
+                        line: Some(site.line),
+                        message: format!(
+                            "{} uses switch {argument}, which profile {} records as a rest-state switch ({}) rather than a playfield input{detail}",
+                            site.pattern, profile.id, entry.role
+                        ),
+                    });
+                }
+            }
+
+            // signature-note: surface a profile callback/helper signature that
+            // collides with a name declared or registered by the script.
+            if !profile.signature_notes.is_empty() {
+                rules_run.push("signature-note".into());
+                findings.extend(signature_note_findings(profile, &symbols, &declared));
+            }
         }
         None => rules_not_run.push(NotRun {
             rule: "device-range".into(),
@@ -225,6 +267,48 @@ pub fn audit(table: &Path) -> Result<ConversionAudit> {
         rules_run,
         rules_not_run,
     })
+}
+
+/// Info findings for profile signature notes whose name appears as a declared
+/// handler or a registered callback target in the script.
+fn signature_note_findings(
+    profile: &crate::controller_profiles::ControllerProfile,
+    symbols: &script_symbols::SymbolTable,
+    declared: &BTreeSet<String>,
+) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for note in &profile.signature_notes {
+        let name = note.name.to_ascii_lowercase();
+        let registered = symbols.sites.iter().find(|site| {
+            site.handler
+                .as_deref()
+                .is_some_and(|handler| handler.eq_ignore_ascii_case(&note.name))
+        });
+        if !declared.contains(&name) && registered.is_none() {
+            continue;
+        }
+        let line = registered.map(|site| site.line);
+        let kind = if note.kind.trim().is_empty() {
+            "callback"
+        } else {
+            note.kind.trim()
+        };
+        let detail = if note.note.trim().is_empty() {
+            String::new()
+        } else {
+            format!(" - {}", note.note.trim())
+        };
+        findings.push(Finding {
+            rule: "signature-note".into(),
+            severity: "info".into(),
+            line,
+            message: format!(
+                "profile {} notes {kind} {}{}{}",
+                profile.id, note.name, note.signature, detail
+            ),
+        });
+    }
+    findings
 }
 
 /// Device kind a symbol site numbers, as the controller profile names it.
@@ -411,6 +495,43 @@ Sub Init()\r\n  Set Controller = CreateObject(\"VPMU.Controller\")\r\n\
         assert!(rules.contains(&"conversion-controller-mix"), "{rules:?}");
         assert!(rules.contains(&"handler-target-missing"), "{rules:?}");
         assert!(rules.contains(&"lamp-target-missing"), "{rules:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn rest_switches_and_signature_notes_are_surfaced() -> Result<()> {
+        let script = "Option Explicit\r\nConst cGameName = \"acdr_087h\"\r\n\
+Sub Init()\r\n  Set Controller = CreateObject(\"VPMU.Controller\")\r\n\
+  Controller.Switch(11) = True\r\n  Controller.Switch(9) = True\r\nEnd Sub\r\n\
+Sub SolAutoPlunger(Enabled)\r\nEnd Sub\r\n";
+        let path = table(script, &[])?;
+        let report = audit(&path)?;
+        let rest: Vec<&Finding> = report
+            .findings
+            .iter()
+            .filter(|finding| finding.rule == "rest-switch")
+            .collect();
+        assert_eq!(rest.len(), 1, "{:?}", report.findings);
+        assert_eq!(rest[0].severity, "info");
+        assert_eq!(rest[0].line, Some(5));
+        assert!(rest[0].message.contains("eos"), "{}", rest[0].message);
+        // Switch 9 is an ordinary playfield input and is not flagged.
+        assert!(
+            rest.iter()
+                .all(|finding| !finding.message.contains("switch 9"))
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|finding| finding.rule == "signature-note"
+                    && finding.severity == "info"
+                    && finding.message.contains("SolAutoPlunger")),
+            "{:?}",
+            report.findings
+        );
+        assert!(report.rules_run.contains(&"rest-switch".to_string()));
+        assert!(report.rules_run.contains(&"signature-note".to_string()));
         Ok(())
     }
 

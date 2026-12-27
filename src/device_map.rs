@@ -738,9 +738,30 @@ fn finding(
     number: Option<u32>,
     object: Option<&str>,
 ) -> AuditFinding {
+    finding_severity(code, "warning", message, kind, number, object)
+}
+
+fn info_finding(
+    code: &str,
+    message: String,
+    kind: Option<&str>,
+    number: Option<u32>,
+    object: Option<&str>,
+) -> AuditFinding {
+    finding_severity(code, "info", message, kind, number, object)
+}
+
+fn finding_severity(
+    code: &str,
+    severity: &str,
+    message: String,
+    kind: Option<&str>,
+    number: Option<u32>,
+    object: Option<&str>,
+) -> AuditFinding {
     AuditFinding {
         code: code.to_string(),
-        severity: "warning".into(),
+        severity: severity.into(),
         message,
         kind: kind.map(str::to_string),
         number,
@@ -852,16 +873,58 @@ pub fn audit(
     if cross_check {
         for (kind, used_numbers) in &used {
             for number in used_numbers {
+                let rest_role = if matches!(kind.as_str(), "switch" | "pulse") {
+                    profile
+                        .and_then(|profile| profile.rest_switch(*number))
+                        .map(|entry| entry.role.as_str())
+                } else {
+                    None
+                };
+                if let Some(role) = rest_role {
+                    let profile_id = profile.map(|profile| profile.id.as_str()).unwrap_or("");
+                    findings.push(info_finding(
+                        "rest-switch",
+                        format!(
+                            "switch {number} is used by the script; profile {profile_id} records it as a rest-state switch ({role}), not a playfield input"
+                        ),
+                        Some("switch"),
+                        Some(*number),
+                        None,
+                    ));
+                }
                 if !numbers
                     .get(kind)
                     .is_some_and(|mapped| mapped.contains(number))
                 {
+                    let suffix = rest_role
+                        .map(|role| format!(" (rest-state switch: {role})"))
+                        .unwrap_or_default();
                     findings.push(finding(
                         "number-unmapped",
-                        format!("{kind} {number} is used by the script but has no map row"),
+                        format!("{kind} {number} is used by the script but has no map row{suffix}"),
                         Some(kind),
                         Some(*number),
                         None,
+                    ));
+                }
+            }
+        }
+        if let Some(profile) = profile {
+            for note in &profile.signature_notes {
+                if script
+                    .to_ascii_lowercase()
+                    .contains(&note.name.to_ascii_lowercase())
+                {
+                    notes.push(format!(
+                        "profile {} signature note: {} {} ({})",
+                        profile.id,
+                        note.name,
+                        note.signature,
+                        if note.kind.trim().is_empty() {
+                            "callback"
+                        } else {
+                            note.kind.trim()
+                        }
                     ));
                 }
             }
@@ -1697,6 +1760,69 @@ Sub SolLFlipper(Enabled)\r\nEnd Sub\r\n";
                 .findings
                 .iter()
                 .any(|finding| finding.code == "stale-table")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn audit_reports_rest_switches_and_signature_notes() -> Result<()> {
+        let script = "Option Explicit\r\nConst cGameName = \"acdr_087h\"\r\n\
+Sub Init()\r\n  Set Controller = CreateObject(\"VPMU.Controller\")\r\n\
+  Controller.Switch(9) = True\r\n  Controller.Switch(11) = True\r\nEnd Sub\r\n\
+Sub SolAutoPlunger(Enabled)\r\nEnd Sub\r\n";
+        let path = table(script, &[("Sw9", 271.0, 1330.0)])?;
+        let index = table_index(&path)?;
+        let map = DeviceMap {
+            schema_version: 1,
+            table: TableRef {
+                path: "Map.vpx".into(),
+                sha256: index.table.sha256.clone(),
+            },
+            script_sha256: Some(sha256(script.as_bytes())),
+            controller: Some("vpmu".into()),
+            inventory_sha256: None,
+            system: Some("spike3".into()),
+            rom: Some("acdr_087h".into()),
+            transform: None,
+            rows: vec![MapRow {
+                kind: "switch".into(),
+                number: 9,
+                manual: None,
+                name: None,
+                object: "Sw9".into(),
+                object_type: None,
+                match_basis: "explicit".into(),
+                confidence: Some("high".into()),
+                distance_units: None,
+                note: String::new(),
+            }],
+            accepted_by: String::new(),
+            generated_by: "test".into(),
+        };
+        let profile = crate::controller_profiles::find("spike3-acdc-087")?;
+        let report = audit(&path, &map, Some(&profile), None, false)?;
+        let rest: Vec<&AuditFinding> = report
+            .findings
+            .iter()
+            .filter(|finding| finding.code == "rest-switch")
+            .collect();
+        assert_eq!(rest.len(), 1, "{:?}", report.findings);
+        assert_eq!(rest[0].severity, "info");
+        assert_eq!(rest[0].number, Some(11));
+        assert!(rest[0].message.contains("rest-state switch (eos)"));
+        // The existing number-unmapped finding is kept and names the rest state.
+        assert!(report.findings.iter().any(|finding| {
+            finding.code == "number-unmapped"
+                && finding.number == Some(11)
+                && finding.message.contains("rest-state switch")
+        }));
+        assert!(
+            report
+                .notes
+                .iter()
+                .any(|note| note.contains("SolAutoPlunger") && note.contains("(p, e)")),
+            "{:?}",
+            report.notes
         );
         Ok(())
     }
