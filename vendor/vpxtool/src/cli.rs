@@ -424,10 +424,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                     "VPX_IMPORTVBS_WARNING: writes the table in place without a backup or a reviewed plan; prefer the reviewed script replacement when one is available".truecolor(255, 125, 0)
                 )?;
                 match importvbs(&expanded_path, vbs_path_opt) {
-                    Ok(vbs_path) => {
-                        crate::println!("IMPORTED {}", vbs_path.display())?;
-                        Ok(ExitCode::SUCCESS)
-                    }
+                    Ok(vbs_path) => report_imported_script(&vbs_path, &expanded_path),
                     Err(e) => {
                         let warning = format!("Error importing vbs: {e}").red();
                         crate::eprintln!("{}", warning)?;
@@ -608,10 +605,13 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 let vbs_path = vpx::vbs_path_for(&expanded_path);
                 match vpx::read_script_file(&vbs_path) {
                     Ok(script) => {
+                        let bytes: Vec<u8> = script.into();
+                        let sha256 = crate::hash::sha256_bytes(&bytes);
                         crate::println!(
-                            "DRY RUN: would import {} ({} bytes) into {}",
+                            "DRY RUN: would import {} ({} bytes, sha256={}) into {} (nothing written)",
                             vbs_path.display(),
-                            script.string.len(),
+                            bytes.len(),
+                            sha256,
                             expanded_path.display()
                         )?;
                         Ok(ExitCode::SUCCESS)
@@ -624,10 +624,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 }
             } else {
                 match importvbs(&expanded_path, None) {
-                    Ok(vbs_path) => {
-                        crate::println!("IMPORTED {}", vbs_path.display())?;
-                        Ok(ExitCode::SUCCESS)
-                    }
+                    Ok(vbs_path) => report_imported_script(&vbs_path, &expanded_path),
                     Err(e) => {
                         let warning = format!("Error importing vbs: {e}").red();
                         crate::eprintln!("{}", warning)?;
@@ -1467,7 +1464,8 @@ fn build_command() -> Command {
         )
         .subcommand(
             Command::new(CMD_LS)
-                .about("Show the vpx file contents")
+                .about("Show the vpx container layout")
+                .long_about("Lists the container layout of a vpx file: the entry paths `extract` writes relative to its output directory, such as gamedata.json, images/<name>.<ext> and gameitems/<name>.json. This is a path listing of the container layout, not a dump of the extracted contents or table values, so do not compare `ls` output one-to-one with an `extract` directory dump or an `extract --only` result.")
                 .arg(
                     arg!(<VPXPATH> "The path to the vpx file")
                         .required(true),
@@ -1476,6 +1474,7 @@ fn build_command() -> Command {
         .subcommand(
             Command::new(CMD_EXTRACT)
                 .about("Extracts a vpx file")
+                .long_about("Extracts the contents of a vpx file into a directory. Without -o/--output-dir it writes a folder named after the table next to the table, inside the tables folder, and warns with the resolved directory; pass -o to choose another location. -f/--force overwrites an existing directory without asking.")
                 .arg(
                     Arg::new("FORCE")
                         .short('f')
@@ -1488,14 +1487,14 @@ fn build_command() -> Command {
                         .short('o')
                         .long("output-dir")
                         .num_args(1)
-                        .help("Directory to extract into. Defaults to a folder named after the vpx, next to it."),
+                        .help("Directory to extract into. Defaults to a folder named after the vpx, next to it; a warning names that resolved path when this option is omitted."),
                 )
                 .arg(
                     Arg::new("ONLY")
                         .long("only")
                         .value_name("GLOB")
                         .action(ArgAction::Append)
-                        .help("Only write the files matching this glob, on the path relative to the output directory as `ls` prints it, for example gamedata.json or 'gameitems/*.json'. A * does not cross a directory separator. Repeatable"),
+                        .help("Only write the files matching this glob, on the path relative to the output directory as `ls` prints the container layout, for example gamedata.json or 'gameitems/*.json'. A * does not cross a directory separator. Repeatable"),
                 )
                 .arg(
                     Arg::new("NO_MEDIA")
@@ -3088,6 +3087,37 @@ fn new(vpx_file_path: &str) -> io::Result<()> {
     vpx::new_minimal_vpx(vpx_file_path)
 }
 
+/// Reads the script back from the table after a write and prints its size and
+/// SHA-256 alongside `IMPORTED <path>`. Read-only: the table is only opened for
+/// reading.
+fn report_imported_script(vbs_path: &Path, table_path: &Path) -> io::Result<ExitCode> {
+    let readback = (|| -> io::Result<(usize, String)> {
+        let table = readable(table_path)?;
+        let mut vpx_file = vpx::open(table.path())?;
+        let gamedata = vpx_file.read_gamedata()?;
+        let bytes: Vec<u8> = gamedata.code.into();
+        let sha256 = crate::hash::sha256_bytes(&bytes);
+        Ok((bytes.len(), sha256))
+    })();
+    match readback {
+        Ok((bytes, sha256)) => {
+            crate::println!(
+                "IMPORTED {} script_bytes={} script_sha256={}",
+                vbs_path.display(),
+                bytes,
+                sha256
+            )?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(e) => {
+            crate::println!("IMPORTED {}", vbs_path.display())?;
+            let warning = format!("Error reading back the imported script: {e}").red();
+            crate::eprintln!("{}", warning)?;
+            Ok(ExitCode::FAILURE)
+        }
+    }
+}
+
 fn handle_extractvbs(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
     let force = sub_matches.get_flag("FORCE");
     let vpx_path = sub_matches.get_one::<String>("VPXPATH").map(PathBuf::from);
@@ -3587,6 +3617,14 @@ pub fn extract(
             crate::println!("Aborted")?;
             return Ok(ExitCode::FAILURE);
         }
+    }
+    if output_dir.is_none() {
+        let warning = format!(
+            "VPX_EXTRACT_DEFAULT_DIR: writing next to the table into {}; pass -o/--output-dir to choose another folder",
+            root_dir_path.display()
+        )
+        .truecolor(255, 125, 0);
+        crate::eprintln!("{}", warning)?;
     }
     if root_dir_path.exists() {
         std::fs::remove_dir_all(root_dir_path)?;

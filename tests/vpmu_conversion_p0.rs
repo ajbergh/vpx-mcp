@@ -4,6 +4,7 @@
 //! Every fixture is a generated table; no proprietary asset is used. The tests
 //! run the built `vpx-mcp` executable, so they cover the embedded VPXTool
 //! surface an agent reaches by default.
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -327,4 +328,98 @@ fn capabilities_lists_surfaces_tasks_and_write_gates() -> anyhow::Result<()> {
         );
     }
     Ok(())
+}
+
+/// FR-08: `importvbs` prints the script byte count and SHA-256 read back from
+/// the table after writing, keeps the warning, and `--dry-run` reports the
+/// same values for the script it would import without touching the table.
+#[test]
+fn importvbs_reports_the_readback_script_size_and_sha256() -> anyhow::Result<()> {
+    let path = table("Import.vpx", NO_ROM_SCRIPT, 0)?;
+    let vbs = path.with_extension("vbs");
+    let script = "Option Explicit\r\n' imported script\r\nSub Main()\r\nEnd Sub\r\n";
+    std::fs::write(&vbs, script)?;
+    let expected_sha = format!("{:x}", Sha256::digest(script.as_bytes()));
+    let expected = format!(
+        "IMPORTED {} script_bytes={} script_sha256={}",
+        vbs.display(),
+        script.len(),
+        expected_sha
+    );
+
+    let before = std::fs::read(&path)?;
+    let dry = run(&["importvbs", "--dry-run", path.to_str().unwrap()]);
+    assert!(dry.status.success(), "{}", text(&dry.stderr));
+    assert_eq!(std::fs::read(&path)?, before, "dry-run changes nothing");
+    let dry_stdout = text(&dry.stdout);
+    assert!(
+        dry_stdout.contains(&format!(
+            "({} bytes, sha256={})",
+            script.len(),
+            expected_sha
+        )),
+        "{dry_stdout}"
+    );
+    assert!(dry_stdout.contains("nothing written"), "{dry_stdout}");
+
+    let imported = run(&["importvbs", path.to_str().unwrap()]);
+    assert!(imported.status.success(), "{}", text(&imported.stderr));
+    assert!(
+        text(&imported.stderr).contains("VPX_IMPORTVBS_WARNING"),
+        "{}",
+        text(&imported.stderr)
+    );
+    assert!(
+        text(&imported.stdout).contains(&expected),
+        "{}",
+        text(&imported.stdout)
+    );
+    Ok(())
+}
+
+/// FR-10: without `-o`, `extract` warns with the resolved next-to-table
+/// directory and mentions `-o`; an explicit `-o` does not emit that warning.
+#[test]
+fn extract_warns_with_the_resolved_default_directory() -> anyhow::Result<()> {
+    let path = table("DefaultDir.vpx", VPMU_SCRIPT, 0)?;
+    let default_dir = path.with_extension("");
+    let output = run(&["extract", path.to_str().unwrap()]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains("VPX_EXTRACT_DEFAULT_DIR"), "{stderr}");
+    assert!(
+        stderr.contains(&default_dir.display().to_string()),
+        "{stderr}"
+    );
+    assert!(stderr.contains("-o"), "{stderr}");
+    assert!(default_dir.join("gamedata.json").exists());
+
+    let custom = path.parent().unwrap().join("custom-out");
+    let explicit = run(&[
+        "extract",
+        "-o",
+        custom.to_str().unwrap(),
+        path.to_str().unwrap(),
+    ]);
+    assert!(explicit.status.success(), "{}", text(&explicit.stderr));
+    assert!(
+        !text(&explicit.stderr).contains("VPX_EXTRACT_DEFAULT_DIR"),
+        "{}",
+        text(&explicit.stderr)
+    );
+    assert!(custom.join("gamedata.json").exists());
+    Ok(())
+}
+
+/// FR-15: `ls` help explains that it lists the container layout, not a dump.
+#[test]
+fn ls_help_lists_the_container_layout_not_a_dump() {
+    for args in [["help", "ls"], ["ls", "--help"]] {
+        let output = run(&args);
+        let stdout = text(&output.stdout);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert!(stdout.contains("container layout"), "{stdout}");
+        assert!(stdout.contains("not a dump"), "{stdout}");
+        assert!(stdout.contains("extract --only"), "{stdout}");
+    }
 }
