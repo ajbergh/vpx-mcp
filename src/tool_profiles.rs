@@ -99,7 +99,10 @@ fn is_authoring_tool(name: &str) -> bool {
         || name.starts_with("vpx_merge_")
         || matches!(
             name,
-            "vpx_create_table" | "vpx_get_write_capabilities" | "vpx_restore_backup"
+            "vpx_create_table"
+                | "vpx_get_write_capabilities"
+                | "vpx_restore_backup"
+                | "vpx_create_backup"
         )
 }
 
@@ -182,6 +185,10 @@ fn is_inspection_tool(name: &str) -> bool {
         || name.starts_with("vpx_list_")
         || name.starts_with("vpx_read_")
         || name.starts_with("vpx_compare_")
+        || name.starts_with("vpx_describe_")
+        || name.starts_with("vpx_extract_")
+        || name.starts_with("vpx_export_")
+        || name.starts_with("vpx_diff_")
 }
 
 #[cfg(test)]

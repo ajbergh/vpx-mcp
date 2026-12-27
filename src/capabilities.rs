@@ -47,9 +47,27 @@ const TASKS: &[Task] = &[
     },
     Task {
         task: "controller and ROM name",
-        mcp: &["vpx_get_rom_name"],
-        cli: "—",
+        mcp: &["vpx_get_rom_name", "vpx_describe_controller"],
+        cli: "--describe-controller",
         embedded: "romname",
+    },
+    Task {
+        task: "script device numbers",
+        mcp: &["vpx_extract_script_symbols"],
+        cli: "--script-symbols",
+        embedded: "—",
+    },
+    Task {
+        task: "object positions",
+        mcp: &["vpx_export_object_index"],
+        cli: "--object-index",
+        embedded: "extract --only 'gameitems/*.json'",
+    },
+    Task {
+        task: "read an image payload",
+        mcp: &["vpx_export_image"],
+        cli: "--export-image",
+        embedded: "extract --only images/…",
     },
     Task {
         task: "list table objects and assets",
@@ -83,10 +101,11 @@ const TASKS: &[Task] = &[
         mcp: &[
             "vpx_audit_table",
             "vpx_audit_structured",
+            "vpx_audit_conversion",
             "vpx_analyze_compatibility",
             "vpx_list_compatibility_rules",
         ],
-        cli: "--analyze-compatibility",
+        cli: "--analyze-compatibility, --conversion-audit",
         embedded: "audit",
     },
     Task {
@@ -94,9 +113,10 @@ const TASKS: &[Task] = &[
         mcp: &[
             "vpx_list_backups",
             "vpx_inspect_backup",
+            "vpx_create_backup",
             "vpx_restore_backup",
         ],
-        cli: "—",
+        cli: "--backup-create",
         embedded: "—",
     },
 ];

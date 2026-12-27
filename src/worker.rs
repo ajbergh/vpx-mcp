@@ -42,6 +42,24 @@ const DEADLINE: Duration = Duration::from_secs(120);
 #[serde(tag = "operation", content = "arguments", rename_all = "snake_case")]
 pub enum NativeOp {
     Summary,
+    DescribeController,
+    ConversionAudit,
+    ScriptSymbols {
+        profile: String,
+        offset: usize,
+        limit: usize,
+    },
+    ObjectIndex {
+        types: Vec<String>,
+        include_points: bool,
+        offset: usize,
+        limit: usize,
+    },
+    ExportImage {
+        name: String,
+        /// File name below `VPX_OUTPUT_ROOT`.
+        out: String,
+    },
     Fingerprint,
     PlanScriptEdit(Edit),
     PlanFullScript(change_plan::FullEdit),
@@ -87,6 +105,9 @@ pub enum NativeOp {
     ValidateSequence(crate::sequence_plan::Plan),
     ApplySource(source_write::Request),
     ListBackups(backup::Query),
+    CreateBackup {
+        label: String,
+    },
     InspectBackup {
         backup_directory: String,
     },
@@ -240,7 +261,10 @@ impl Worker {
     pub async fn run<T: DeserializeOwned>(&self, path: String, op: NativeOp) -> Result<T> {
         let writing = matches!(
             &op,
-            NativeOp::ApplySource(_) | NativeOp::RestoreBackup(_) | NativeOp::CreateTable(_)
+            NativeOp::ApplySource(_)
+                | NativeOp::RestoreBackup(_)
+                | NativeOp::CreateTable(_)
+                | NativeOp::CreateBackup { .. }
         );
         let request = serde_json::to_vec(&Request { path, op })?;
         if request.len() > MAX_REQUEST {
@@ -372,6 +396,36 @@ fn execute(request: Request) -> Result<Value> {
     };
     let value = match request.op {
         NativeOp::Summary => serde_json::to_value(native::summary(&path)?)?,
+        NativeOp::DescribeController => {
+            serde_json::to_value(crate::controller_description::describe_table(&path)?)?
+        }
+        NativeOp::ConversionAudit => serde_json::to_value(crate::conversion_audit::audit(&path)?)?,
+        NativeOp::ScriptSymbols {
+            profile,
+            offset,
+            limit,
+        } => serde_json::to_value(crate::script_symbols::extract_table(
+            &path, &profile, offset, limit,
+        )?)?,
+        NativeOp::ObjectIndex {
+            types,
+            include_points,
+            offset,
+            limit,
+        } => serde_json::to_value(crate::object_index::index(
+            &path,
+            &crate::object_index::Query {
+                types,
+                include_points,
+                offset,
+                limit,
+            },
+        )?)?,
+        NativeOp::ExportImage { name, out } => {
+            let root = crate::source_write::output_root(&root)?;
+            let out = crate::workspace::output_file(&root, &out)?;
+            serde_json::to_value(crate::image_export::export(&path, &name, &out)?)?
+        }
         NativeOp::Fingerprint => serde_json::to_value(change_plan::fingerprint(&path)?)?,
         NativeOp::PlanScriptEdit(edit) => {
             serde_json::to_value(change_plan::plan(&path, &request.path, &edit)?)?
@@ -459,6 +513,11 @@ fn execute(request: Request) -> Result<Value> {
             serde_json::to_value(source_write::apply_from_env(&root, &request.path, &req)?)?
         }
         NativeOp::ListBackups(q) => serde_json::to_value(backup::list(&root, &request.path, &q)?)?,
+        NativeOp::CreateBackup { label } => serde_json::to_value(crate::labelled_backup::create(
+            &root,
+            &request.path,
+            &label,
+        )?)?,
         NativeOp::InspectBackup { backup_directory } => {
             serde_json::to_value(backup::inspect(&root, &request.path, &backup_directory)?)?
         }

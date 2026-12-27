@@ -44,6 +44,8 @@ EXPECTED = {
     'vpx_compare_player_versions',
     'vpx_compare_compatibility_findings', 'vpx_analyze_compatibility', 'vpx_compare_table_compatibility', 'vpx_list_compatibility_rules',
     'vpx_audit_cabinet_dependencies',
+    'vpx_describe_controller', 'vpx_extract_script_symbols', 'vpx_export_object_index', 'vpx_export_image',
+    'vpx_audit_conversion', 'vpx_create_backup',
     'vpx_changeset_create', 'vpx_changeset_inspect', 'vpx_changeset_validate',
     'vpx_changeset_reverse', 'vpx_changeset_apply',
     'vpx_merge_analyze', 'vpx_merge_plan', 'vpx_merge_validate',
@@ -1997,6 +1999,8 @@ def main():
             assert {t['path'] for t in tables} == {original.name, modified.name}, tables
             structured_tools = {
                 'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary',
+                'vpx_export_image', 'vpx_describe_controller', 'vpx_extract_script_symbols',
+                'vpx_export_object_index', 'vpx_audit_conversion', 'vpx_create_backup',
                 'vpx_read_script_page', 'vpx_search_script', 'vpx_find_game_items', 'vpx_get_game_item',
                 'vpx_read_vpinball_reference',
                 'vpx_get_object_properties', 'vpx_collection_catalog', 'vpx_get_collection_members',
@@ -2064,6 +2068,18 @@ def main():
                     assert report['exit_success'], report
             summary = client.call('vpx_table_summary', {'path': original.name})
             assert summary['schema_version'] == 1 and 'stored_game_items' in summary, summary
+            assert summary['warnings'] == [], summary
+            # Conversion read-side tools answer for a minimal table.
+            controller = client.call('vpx_describe_controller', {'path': original.name})
+            assert controller['schema_version'] == 1 and controller['controller'] == 'none', controller
+            symbols = client.call('vpx_extract_script_symbols', {'path': original.name})
+            assert symbols['schema_version'] == 1 and symbols['total_sites'] == 0, symbols
+            index = client.call('vpx_export_object_index', {'path': original.name})
+            assert index['counts']['total'] == summary['stored_game_items'], index['counts']
+            audit = client.call('vpx_audit_conversion', {'path': original.name})
+            assert audit['schema_version'] == 1 and audit['findings'] == [], audit
+            assert {item['rule'] for item in audit['rules_not_run']} == {
+                'device-range', 'device-unmapped'}, audit
             page = client.call('vpx_read_script_page', {'path': original.name, 'limit': 1})
             assert page['total_lines'] == summary['script_lines'], page
             search = client.call('vpx_search_script', {'path': original.name, 'query': 'unlikely_very_unique_token'})
