@@ -64,6 +64,19 @@ pub enum NativeOp {
     PlanScriptEdit(Edit),
     PlanFullScript(change_plan::FullEdit),
     PlanScriptReplace(change_plan::FileEdit),
+    PlanDeviceMap {
+        inventory: String,
+        hints: std::collections::BTreeMap<String, String>,
+        transform: Option<[f32; 4]>,
+        screen: Option<String>,
+        max_distance: Option<f32>,
+        ambiguity_margin: Option<f32>,
+    },
+    AuditDeviceMap {
+        map: String,
+        profile: Option<String>,
+        inventory: Option<String>,
+    },
     ValidateChangePlan(Plan),
     PlanPropertyEdit(property_plan::Edit),
     ValidatePropertyPlan(property_plan::Plan),
@@ -437,6 +450,56 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::PlanScriptReplace(edit) => serde_json::to_value(
             change_plan::plan_script_replace(&path, &request.path, &edit)?,
         )?,
+        NativeOp::PlanDeviceMap {
+            inventory,
+            hints,
+            transform,
+            screen,
+            max_distance,
+            ambiguity_margin,
+        } => {
+            let assets = crate::asset_plan::configured_root()?;
+            let (parsed, sha) = crate::device_map::read_inventory(&assets, &inventory)?;
+            let mut options = crate::device_map::PlanOptions {
+                hints,
+                ..Default::default()
+            };
+            if let Some(values) = transform {
+                options.transform = Some((values[0], values[1], values[2], values[3]));
+            }
+            if let Some(screen) = screen {
+                options.screen = screen;
+            }
+            if let Some(limit) = max_distance {
+                options.max_distance = limit;
+            }
+            if let Some(margin) = ambiguity_margin {
+                options.ambiguity_margin = margin;
+            }
+            serde_json::to_value(crate::device_map::plan(&path, &parsed, &sha, &options)?)?
+        }
+        NativeOp::AuditDeviceMap {
+            map,
+            profile,
+            inventory,
+        } => {
+            let assets = crate::asset_plan::configured_root()?;
+            let parsed_map = crate::device_map::read_map(&assets, &map)?;
+            let profile = match profile {
+                Some(id) => Some(crate::controller_profiles::find(&id)?),
+                None => None,
+            };
+            let inventory = match inventory {
+                Some(relative) => Some(crate::device_map::read_inventory(&assets, &relative)?.0),
+                None => None,
+            };
+            serde_json::to_value(crate::device_map::audit(
+                &path,
+                &parsed_map,
+                profile.as_ref(),
+                inventory.as_ref(),
+            )?)?
+        }
         NativeOp::ValidateChangePlan(plan) => {
             serde_json::to_value(change_plan::validate_plan(&path, &request.path, &plan)?)?
         }

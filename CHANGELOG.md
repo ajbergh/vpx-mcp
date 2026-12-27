@@ -32,6 +32,15 @@ Fixes for the defects recorded in [docs/VPMU_CONVERSION_WORKFLOW.md](docs/VPMU_C
 - **`vpx_diff_script_structure` / `--script-structure-diff <a.vbs> <b.vbs>`**: per `Sub`/`Function`/global block `added`, `removed`, `changed` (with changed line count and the first differing line) or `unchanged`, plus the device-symbol delta (arguments added, removed or moved to another line) and an optional unified diff capped at 500 KB.
 - `importvbs` gains `--dry-run`, which reports what would be imported and changes nothing.
 
+### Conversion workflow C4 — device inventory, device map and controller profiles
+
+- **`vpx_plan_device_map`**: proposes `device → object` rows for a table from an emulator device inventory (`vpx-device-inventory-v1`, read below `VPX_ASSETS_ROOT`, SHA-256 recorded, never edited). Nearest object of an acceptable type per device, with `distance_units`, up to three `alternatives`, and explicit `unresolved` (`no-coordinates`, `beyond-threshold`, `no-object-of-acceptable-type`, wrong screen) and `ambiguous` lists. Reviewer `hints` (`{"switch.9": "Sw9"}`) override the coordinates; the transform is supplied (`transform`) or derived from the table size. It never writes a map.
+- **`vpx_validate_device_map`**: checks a device map (`vpx-device-map-v1`) against the table and the script's symbol table with stable codes — `stale-table`, `stale-script`, `object-missing`, `object-shared`, `object-type-mismatch`, `number-unmapped`, `number-unused`, `duplicate-manual-reference`, `device-range` (when a controller profile is given) and `device-missing-row` (when the inventory is given). `notes` states what could not be checked.
+- **Controller profiles** (`data/controller-profiles/`, bundled in the binary, `--list-controller-profiles`): id, system, ROM family, controller, API profile, switch/driver/lamp ranges, manual-reference prefixes and cited sources. Only profiles with a cited source are accepted; a profile is never a device inventory.
+- Tool count 153 → 155 (145 read-only, ten write-capable).
+
+Still open for C4: the two JSON schema files under `schemas/` (`device-inventory-v1`, `device-map-v1`) and the `--device-map plan|audit` CLI form.
+
 ## 0.2.0-beta.1 — third public beta (published 2026-12-26 as `v0.2.0-beta.1`)
 
 This beta rolls up every change since the published `0.1.0-beta.1`. The `0.1.0-beta.2` version bump merged in PR #72 was never tagged or published and is superseded by this release.
