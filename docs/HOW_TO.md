@@ -548,6 +548,19 @@ Each hit reports its chapter, line, the nearest heading and the text. To read a 
 
 Chapters are `overview`, `physics`, `rendering`, `scripting`, `api`, `formats` and `changelog`; the response lists them with their line counts. The text is vpx-mcp's own summary of the upstream Visual Pinball docs at a pinned commit, not the upstream documents, and it is static reference only: confirm anything table-specific with the tools above and the running player. See [the reference folder](vpinball/README.md).
 
+## 11. Convert a table to another emulated system
+
+The full checklist for an emulator-system conversion (for example SAM/VPinMAME to VPMU/Spike 3) is [VPX MCP changes for emulator-system conversion workflows](VPMU_CONVERSION_WORKFLOW.md); its §5 is the runnable session. With `VPX_TABLES_ROOT` and `VPX_OUTPUT_ROOT` set:
+
+1. **Describe and back up.** `vpx-mcp --describe-controller <table> --json controller.json` reports the controller object the script creates, its `cGameName` and, when a bundled controller profile matches the ROM, a `system_hint`. `vpx-mcp --backup-create <table> --label "pre-conversion" --json backup.json` keeps a labelled copy under `VPX_OUTPUT_ROOT/labelled-backups`. MCP: `vpx_describe_controller`, `vpx_create_backup`.
+2. **Read both sides.** `vpx-mcp --script-symbols <table> --json before.symbols.json` lists every numbered `Controller.Switch`, `PulseSw`, `SolCallback`, `Lampz.*` site with its line and enclosing `Sub`; `vpx-mcp --object-index <table> --out objects.json` gives every game item with `(name, type, x, y)`. MCP: `vpx_extract_script_symbols`, `vpx_export_object_index`.
+3. **Join devices to objects.** Export the target system's device inventory (`schemas/device-inventory-v1.schema.json`) and run `vpx-mcp --device-map plan <table> --inventory inventory.json --sample switch.9=Sw9 --sample switch.22=Sw22 --json map.plan.json`. A plan never writes a map: review `rows`, `unresolved` and `ambiguous`, add `--hint kind.number=Object` where a human decides, and write the map you accept (`schemas/device-map-v1.schema.json`). `vpx-mcp --device-map audit <table> --map map.json` checks it against the table, the script symbols and the bundled profile matching the map's ROM. MCP: `vpx_plan_device_map`, `vpx_validate_device_map`.
+4. **Rewrite the script outside vpx-mcp**, then replace it through the reviewed path: `vpx-mcp --script-replace plan --table <table> --vbs new.vbs --json plan.json`, then `vpx-mcp --script-replace apply --table <table> --plan plan.json --approve` with `VPX_ENABLE_WRITES=1` and `VPX_ENABLE_SOURCE_WRITES=1` (backup kept, digests re-verified). `vpx-mcp --script-structure-diff old.vbs new.vbs --json diff.json` shows per-`Sub` change classes and the symbol delta.
+5. **Check statically.** `vpx-mcp --conversion-audit <table>` runs the conversion rules (`conversion-controller-mix`, `handler-target-missing`, `lamp-target-missing`, `rom-constant-unresolved`, and `device-range` when a bundled controller profile matches the ROM; exit `3` on findings). `vpx-mcp --device-map audit <table> --map map.json --expect-converted` re-checks the map against the converted script: the script digest difference is the conversion, so `stale-script` becomes a note and the symbol cross-check uses the current script. `vpx-mcp --verify-table <table> --json > verify.json` checks structure and MAC.
+6. **Optionally observe a run** (CLI only, opt-in): with `VPX_ENABLE_PLAYER_SESSION=1`, `vpx-mcp --player-session --request session.json --json report.json --runtime-request receipt.json`, then `vpx-mcp --player-log --json log.json` and `vpx-mcp --runtime-receipt < receipt.json`. `vpx-mcp --window-capture --window scoreview --table <table> --out lcd.png` copies the ScoreView rectangle from the table's `.ini`/`.nix` sidecar. The receipt is data, not a certification.
+
+Nothing here proves gameplay correctness: the audits are static, `verify` covers structure and MAC only, and a receipt records what a session observed. A device map records the rows a reviewer accepted; `--expect-converted` only states that the script digest difference to the map is the conversion itself.
+
 ## Scan compatibility offline
 
 Point the scanner at an authorized table directory, a player application directory and the resolved preferences directory. The aliases identify the real search roots for that deployment. Missing roots make effective-script checks incomplete. A standalone scan needs no VPXTool. MCP uses the same request with `vpx_analyze_compatibility`.
@@ -576,7 +589,8 @@ For optional community matching, configure `VPX_COMMUNITY_INDEX` to an absolute 
 ## Where to go next
 
 - [Documentation index](README.md) — every guide by task.
-- [Tool reference](TOOL_REFERENCE.md) — all 145 tools and input conventions.
+- [Tool reference](TOOL_REFERENCE.md) — all 155 tools and input conventions.
+- [Convert a table to another emulated system](#11-convert-a-table-to-another-emulated-system) — the workflow changes and the runnable session behind it.
 - [Capabilities](CAPABILITIES.md) — fields, formats and limits behind each tool.
 - [Reviewed writes and recovery](WRITES_AND_RECOVERY.md) — publishing and rollback.
 - [CLI and environment reference](CLI_REFERENCE.md) — command-line builders and variables.

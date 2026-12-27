@@ -41,6 +41,15 @@ Fixes for the defects recorded in [docs/VPMU_CONVERSION_WORKFLOW.md](docs/VPMU_C
 - **C7 `device-range` now runs.** `vpx_audit_conversion` / `--conversion-audit` matches the script's `cGameName` against the bundled controller profiles and checks `Controller.Switch`, `PulseSw`, `SolCallback`, `Controller.Lamp`, `Lampz.*` and `SetLamp` numbers against the profile range; without a matching profile the rule is still reported as not run, with the ROM it could not match.
 - Tool count 153 → 155 (145 read-only, ten write-capable).
 
+### Conversion workflow — the §5 session is runnable as written
+
+- **`--device-map plan|audit` take the table positionally** (or as `--table <vpx>`), matching the command forms in the workflow document's worked session.
+- **`--device-map audit --expect-converted`** (and `expect_converted` on `vpx_validate_device_map`): the script digest differs from the map's `script_sha256` on purpose after the conversion, so `stale-script` becomes a note and the symbol cross-check runs against the current script. Without the flag a changed script stays a finding.
+- **`--player-session --runtime-request <fresh file>`** writes the `{schema_version, scenario, receipt}` document `--runtime-receipt` reads, so `vpx-mcp --player-session --request session.json --json report.json --runtime-request receipt.json` followed by `vpx-mcp --runtime-receipt < receipt.json` works without rebuilding the request. The scenario is built from the request's planned steps and cumulative deadlines (never from what the session observed); a capture step is observed as its frame count.
+- **`--player-log --json <fresh file>`** writes the report beside stdout and refuses to clobber, like the other commands.
+- **`--doctor --json`** is accepted (doctor always printed JSON; unknown arguments are still refused).
+- Documentation: §5 of `docs/VPMU_CONVERSION_WORKFLOW.md` now matches the implemented flags (`--verify-table --json > verify.json`, `--conversion-audit` for the C7 rules instead of the compatibility scan, the receipt hand-off above), with notes on each. New [How-to §11](docs/HOW_TO.md#11-convert-a-table-to-another-emulated-system) walks the conversion in six steps and links the workflow document from the documentation index; HOW_TO's stale tool count is corrected to 155.
+
 ### Conversion workflow P2 — opt-in player session, log, capture, receipt (R1–R4)
 
 All four are CLI only, never MCP tools, and their output is data, not a certification.

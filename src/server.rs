@@ -76,6 +76,11 @@ struct DeviceMapAuditRequest {
     profile: Option<String>,
     /// Inventory path relative to VPX_ASSETS_ROOT, for missing-row findings.
     inventory: Option<String>,
+    /// True when the script digest difference to the map's `script_sha256` is
+    /// the conversion itself: `stale-script` becomes a note and the symbol
+    /// cross-check uses the current script.
+    #[serde(default)]
+    expect_converted: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -3815,6 +3820,7 @@ impl VpxServer {
                 map: req.map,
                 profile: req.profile,
                 inventory: req.inventory,
+                expect_converted: req.expect_converted.unwrap_or(false),
             },
         )
         .await

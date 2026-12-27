@@ -352,3 +352,88 @@ fn a_fit_without_enough_correspondences_is_an_execution_error() -> anyhow::Resul
     assert!(text(&output.stderr).contains("at least two samples"));
     Ok(())
 }
+
+#[test]
+fn device_map_takes_the_table_positionally_and_expect_converted_excuses_a_new_script()
+-> anyhow::Result<()> {
+    let table = table()?;
+    let inventory = inventory(&table)?;
+    // The positional table form docs/VPMU_CONVERSION_WORKFLOW.md §5 uses.
+    let plan_output = run(&[
+        "--device-map",
+        "plan",
+        table.to_str().unwrap(),
+        "--inventory",
+        inventory.to_str().unwrap(),
+        "--transform",
+        "1000,2000,0,0",
+        "--hint",
+        "lamp.1=l41",
+    ]);
+    assert_eq!(
+        plan_output.status.code(),
+        Some(0),
+        "{}",
+        text(&plan_output.stderr)
+    );
+    let plan = json(&plan_output);
+    assert_eq!(plan["rows"].as_array().unwrap().len(), 4, "{plan}");
+
+    // A map accepted against the *source* script: the table now carries the
+    // converted one, so the script digest no longer matches.
+    let mut map = map_from_plan(&plan, &table, "human: accepted for the source script");
+    map["script_sha256"] = serde_json::json!("f".repeat(64));
+    let map_path = table.with_extension("converted-map.json");
+    std::fs::write(&map_path, serde_json::to_vec_pretty(&map)?)?;
+
+    let stale = run(&[
+        "--device-map",
+        "audit",
+        table.to_str().unwrap(),
+        "--map",
+        map_path.to_str().unwrap(),
+    ]);
+    assert_eq!(stale.status.code(), Some(3), "{}", text(&stale.stderr));
+    let stale = json(&stale);
+    assert_eq!(stale["status"], "findings", "{stale}");
+    assert!(
+        stale["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["code"] == "stale-script"),
+        "{stale}"
+    );
+
+    // `--expect-converted` says the difference is the conversion: no finding,
+    // a note instead, and the symbol cross-check still runs.
+    let converted = run(&[
+        "--device-map",
+        "audit",
+        table.to_str().unwrap(),
+        "--map",
+        map_path.to_str().unwrap(),
+        "--expect-converted",
+    ]);
+    assert_eq!(
+        converted.status.code(),
+        Some(0),
+        "{}",
+        text(&converted.stderr)
+    );
+    let converted = json(&converted);
+    assert_eq!(converted["status"], "clean", "{converted}");
+    assert_eq!(converted["rows_checked"], 4, "{converted}");
+    assert!(
+        converted["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|note| note
+                .as_str()
+                .unwrap_or_default()
+                .contains("--expect-converted")),
+        "{converted}"
+    );
+    Ok(())
+}

@@ -27,6 +27,7 @@ the latest builder work.
 | --- | --- |
 | Explore a table without changing it | [How-to: inspect and diagnose](HOW_TO.md#1-inspect-and-diagnose-a-table) |
 | Tune physics, geometry or rendering | [How-to guide](HOW_TO.md) |
+| Convert a table to another emulated system (VPMU / Spike 3) | [How-to: conversion](HOW_TO.md#11-convert-a-table-to-another-emulated-system) · [Conversion workflow changes](VPMU_CONVERSION_WORKFLOW.md) |
 | Build a new table subsystem | [How-to: dependency-aware authoring](HOW_TO.md#8-build-a-subsystem-in-one-reviewed-sequence) |
 | Import or export 3D models | [How-to: primitive meshes](HOW_TO.md#7-import-inspect-and-export-primitive-meshes) |
 | Save a separate edited copy or enable source editing | [Reviewed writes and recovery](WRITES_AND_RECOVERY.md) |
@@ -49,7 +50,6 @@ the latest builder work.
 | Build from VPW Basic or a blank table | [From-scratch roadmap](VPX-FROM-SCRATCH-2026-12-24.md) · [Progress record](VPX-FROM-SCRATCH-PROGRESS-2026-12-25.md) · [Codex prompts](VPX-FROM-SCRATCH-2026-12-24-CODEX.md) |
 | Start a release candidate phase | [Codex prompts](ROADMAP_PROMPTS.md) |
 | See what is next | [Roadmap](ROADMAP.md) |
-| Plan emulator-system conversion support (VPMU / Spike 3 case) | [Conversion workflow changes](VPMU_CONVERSION_WORKFLOW.md) |
 
 ## History and archives
 
