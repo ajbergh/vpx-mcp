@@ -30,10 +30,12 @@ mod compatibility_rules;
 mod consistency;
 mod controller_adapter;
 mod controller_description;
+mod controller_profiles;
 mod conversion_audit;
 mod conversion_environment;
 mod coverage_diff;
 mod design;
+mod device_map;
 mod doctor;
 mod editor_import;
 mod editor_review;
@@ -447,6 +449,13 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--script-structure-diff" {
             let exit_code = script_structure_diff::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--list-controller-profiles" {
+            let exit_code = controller_profiles::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }

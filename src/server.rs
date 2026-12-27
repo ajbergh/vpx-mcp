@@ -44,6 +44,38 @@ struct TableRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct DeviceMapPlanRequest {
+    /// Relative .vpx path from vpx_list_tables.
+    path: String,
+    /// Device inventory path relative to VPX_ASSETS_ROOT.
+    inventory: String,
+    /// `kind.number` → object name, for rows a reviewer decides.
+    hints: Option<std::collections::BTreeMap<String, String>>,
+    /// Explicit `[a, b, tx, ty]` transform; otherwise derived from the table size.
+    transform: Option<[f32; 4]>,
+    /// Screen the inventory coordinates use (default `device-test`).
+    screen: Option<String>,
+    /// Nearest-object distance limit in table units (default 60).
+    max_distance: Option<f32>,
+    /// Relative margin under which a second candidate makes a row ambiguous.
+    ambiguity_margin: Option<f32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DeviceMapAuditRequest {
+    /// Relative .vpx path from vpx_list_tables.
+    path: String,
+    /// Device map path relative to VPX_ASSETS_ROOT.
+    map: String,
+    /// Bundled controller profile id, for the `device-range` check.
+    profile: Option<String>,
+    /// Inventory path relative to VPX_ASSETS_ROOT, for missing-row findings.
+    inventory: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ScriptReplaceRequest {
     /// Relative .vpx path from vpx_list_tables, including the file extension.
     path: String,
@@ -3738,6 +3770,47 @@ impl VpxServer {
                 expected_new_sha256: req.expected_new_sha256,
                 simplify_whitespace: req.simplify_whitespace,
             }),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Propose device → object rows for a table from an emulator device inventory (vpx-device-inventory-v1) below VPX_ASSETS_ROOT. Reports candidates with distance, alternatives, unresolved and ambiguous rows; never writes a map.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_plan_device_map(
+        &self,
+        Parameters(req): Parameters<DeviceMapPlanRequest>,
+    ) -> Result<Json<crate::device_map::DeviceMapPlan>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::PlanDeviceMap {
+                inventory: req.inventory,
+                hints: req.hints.unwrap_or_default(),
+                transform: req.transform,
+                screen: req.screen,
+                max_distance: req.max_distance,
+                ambiguity_margin: req.ambiguity_margin,
+            },
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Check a device map (vpx-device-map-v1) below VPX_ASSETS_ROOT against the table, the script symbols and optionally a controller profile. Findings carry stable codes; stale digests, missing or shared objects, type mismatches and unmapped numbers are reported.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_validate_device_map(
+        &self,
+        Parameters(req): Parameters<DeviceMapAuditRequest>,
+    ) -> Result<Json<crate::device_map::DeviceMapAudit>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::AuditDeviceMap {
+                map: req.map,
+                profile: req.profile,
+                inventory: req.inventory,
+            },
         )
         .await
     }
