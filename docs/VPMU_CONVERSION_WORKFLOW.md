@@ -717,16 +717,28 @@ No MCP tool exposes this command.
 
 ### R2. `vpx-mcp --player-log`
 
-`--player-log [--follow] [--settle-ms N] [--filter <regex>] [--from <offset>] [--json]`.
+`--player-log [--follow] [--settle-ms N] [--filter <regex>] [--from <offset>] [--since-last <text>] [--json]`.
 
 * Defaults to `%APPDATA%\VPinballX\<build>\vpinball.log` (value from C10),
   overridable with `--file`.
 * Returns new lines since offset with byte offset bookkeeping (the session
   did `FileStream`/offset reads by hand), plus extracted key lines:
-  script/runtime errors with line numbers, controller start / ROM name,
-  NVRAM restore/commit, emulator frame traffic (`0x40`/`0x41` node frames from
-  VPMU, “Late flip”). Key-line patterns are a data table; unknown lines pass
-  through when selected by `--filter`.
+  script/runtime errors with line numbers and columns (`line_number`, `column`;
+  including `Runtime error on line N, col C:` / `Compile error on line …`),
+  controller start / ROM name, NVRAM restore/commit (including `Spike 3: nvram:`
+  lines), emulator frame traffic (`0x40`/`0x41` node frames and `Spike 3: node:`
+  lines from VPMU, “Late flip”). Key-line patterns are a data table; unknown
+  lines pass through when selected by `--filter`.
+* `--since-last <text>` (alias `--session <text>`) windows an accumulating log
+  across sessions: the window starts after the last complete line containing
+  the marker (the marker line itself is excluded). The marker is a literal
+  ASCII case-insensitive substring of 1–256 characters with no line breaks,
+  searched in at most the last 8 MiB. It cannot be combined with `--from`
+  (invalid input, exit 2). A missing marker reports `marker_found: false` and
+  falls back to offset 0. The marker is resolved once at call start and
+  `--follow` continues from that effective start (a later rotation still
+  restarts from 0). The report names the requested `from_offset`, effective
+  `window_start`, `since_last` and `marker_found`.
 * `--follow` exits on timeout or when the player process exits.
 
 ### R3. Window-scoped capture
@@ -1212,7 +1224,7 @@ Every item below is squash-merged to `main`; each row names the files, tools and
 | C8 `--capabilities` | **implemented** | `src/capabilities.rs`, task table with the MCP column read from the live tool registry, `--capabilities [--json]`, header before the VPXTool help. |
 | C9 labelled backup | **implemented** | `src/labelled_backup.rs`, `vpx_create_backup`, `--backup-create`. Restoring a labelled backup is a verified copy back over the table (the record carries both digests). |
 | C10 doctor | **implemented** | `src/conversion_environment.rs` on `--doctor [--deep]`: player, log, script roots, ROM counts, plugins, table sidecars with the ScoreView rectangle, and notes for what is missing. |
-| R1–R4 player session, log, capture, receipt | **implemented (CLI only, opt-in)** | `src/player_log.rs` (`--player-log`: byte-offset window with `next_offset`/`rotated`, key-line data table `KEY_PATTERNS`, bounded `--filter` regex, `--follow` until `--timeout-ms` or `--pid` exit, `--patterns`), `src/window_capture.rs` (`--window-capture --window playfield\|scoreview\|lcd\|dmd\|desktop`: `basis` `explicit`/`sidecar`/`window`/`desktop`/`desktop-fallback`, ScoreView rectangle from `TableEnvironment::scoreview_rect`, metadata or `null`), `src/player_session.rs` (`--player-session --request …`: `<player> -Play <table>`, window resolved by pid, steps `wait_log`/`wait_window`/`key`/`capture`, named actions from the request's own `keys` map, `stop.max_seconds`/`kill_on_exit`, report with per-step timestamps, log tail and an R4 `receipt`; `--runtime-request <fresh file>` writes the `{schema_version, scenario, receipt}` document `--runtime-receipt` reads, the scenario built from the request's planned steps and cumulative deadlines), `src/win32.rs` (hand-written `SendInput`, `EnumWindows`/`GetWindowRect`, GDI `BitBlt`/`GetDIBits`, `OpenProcess`; `#[cfg(windows)]` with stubs elsewhere), `src/runtime_receipt.rs` (optional `captures`; `synthetic_captures` for a non-`player` source). Opt-in through `VPX_ENABLE_PLAYER_SESSION=1`; none of these is an MCP tool. Tests: `src/player_log.rs`, `src/window_capture.rs`, `tests/runtime_receipt.rs`, `tests/vpmu_conversion_p2.rs` with a generated stub player (no real Visual Pinball run). |
+| R1–R4 player session, log, capture, receipt | **implemented (CLI only, opt-in)** | `src/player_log.rs` (`--player-log`: byte-offset window with `next_offset`/`rotated`, `--since-last`/`--session` marker window reported as `window_start`/`marker_found`, key-line data table `KEY_PATTERNS` with parsed `line_number`/`column` and Spike 3 node/nvram needles, bounded `--filter` regex, `--follow` until `--timeout-ms` or `--pid` exit, `--patterns`), `src/window_capture.rs` (`--window-capture --window playfield\|scoreview\|lcd\|dmd\|desktop`: `basis` `explicit`/`sidecar`/`window`/`desktop`/`desktop-fallback`, ScoreView rectangle from `TableEnvironment::scoreview_rect`, metadata or `null`), `src/player_session.rs` (`--player-session --request …`: `<player> -Play <table>`, window resolved by pid, steps `wait_log`/`wait_window`/`key`/`capture`, named actions from the request's own `keys` map, `stop.max_seconds`/`kill_on_exit`, report with per-step timestamps, log tail and an R4 `receipt`; `--runtime-request <fresh file>` writes the `{schema_version, scenario, receipt}` document `--runtime-receipt` reads, the scenario built from the request's planned steps and cumulative deadlines), `src/win32.rs` (hand-written `SendInput`, `EnumWindows`/`GetWindowRect`, GDI `BitBlt`/`GetDIBits`, `OpenProcess`; `#[cfg(windows)]` with stubs elsewhere), `src/runtime_receipt.rs` (optional `captures`; `synthetic_captures` for a non-`player` source). Opt-in through `VPX_ENABLE_PLAYER_SESSION=1`; none of these is an MCP tool. Tests: `src/player_log.rs`, `src/window_capture.rs`, `tests/runtime_receipt.rs`, `tests/vpmu_conversion_p2.rs` with a generated stub player (no real Visual Pinball run). |
 
 No item of this document is open: every D-, C- and R-item is implemented. The two intentional deviations — the C7 rules live in the conversion audit instead of the compatibility catalog, and `device-range` runs only when a bundled controller profile matches the script's ROM — are stated in their rows.
 

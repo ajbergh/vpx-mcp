@@ -2,7 +2,8 @@
 //!
 //! CLI only and never an MCP tool: the server never launches the player, and
 //! this command only reads the file the player writes. It returns the lines
-//! added since a byte offset with offset bookkeeping, extracts key lines whose
+//! added since a byte offset with offset bookkeeping, or since the last line
+//! containing a `--since-last` session marker, extracts key lines whose
 //! patterns are a data table (`KEY_PATTERNS`) and lets `--filter` select lines
 //! the table does not know. `--follow` polls until a timeout or until the
 //! player process named by `--pid` has exited.
@@ -21,6 +22,8 @@ pub const MAX_LINES: usize = 5000;
 const MAX_READ_BYTES: u64 = 8 * 1024 * 1024;
 /// Largest accepted `--filter` pattern.
 const MAX_FILTER_LEN: usize = 256;
+/// Largest accepted `--since-last` session marker.
+const MAX_MARKER_LEN: usize = 256;
 /// Longest line text kept; longer lines are cut and marked with `…`.
 const MAX_LINE_BYTES: usize = 2048;
 /// Defaults for `--follow`.
@@ -47,11 +50,13 @@ pub const KEY_PATTERNS: &[KeyPattern] = &[
         needles: &[
             "vbscript runtime error",
             "vbscript compilation error",
+            "runtime error on line",
+            "compile error on line",
             "microsoft vbscript",
             "script error",
             "game script",
         ],
-        note: "script or runtime error, usually carrying a line number",
+        note: "script or runtime error, usually carrying a line number and column",
     },
     KeyPattern {
         kind: "controller-start",
@@ -72,13 +77,13 @@ pub const KEY_PATTERNS: &[KeyPattern] = &[
     },
     KeyPattern {
         kind: "nvram",
-        needles: &["nvram"],
-        note: "NVRAM restore or commit",
+        needles: &["nvram", "spike 3: nvram:"],
+        note: "NVRAM restore or commit (including Spike 3 nvram lines)",
     },
     KeyPattern {
         kind: "node-frame",
-        needles: &["0x40", "0x41", "node frame"],
-        note: "VPMU node frame traffic (0x40/0x41 frames)",
+        needles: &["0x40", "0x41", "node frame", "spike 3: node:"],
+        note: "VPMU node frame traffic (0x40/0x41 frames, Spike 3 node lines)",
     },
     KeyPattern {
         kind: "late-flip",
@@ -104,6 +109,8 @@ pub struct KeyLine {
     pub offset: u64,
     /// Line number parsed from the message, when it carries one.
     pub line_number: Option<u32>,
+    /// Column parsed from `col <n>` / `column <n>`, when it carries one.
+    pub column: Option<u32>,
     pub text: String,
 }
 
@@ -114,7 +121,14 @@ pub struct Report {
     pub file: String,
     pub exists: bool,
     pub size: u64,
+    /// Requested `--from` offset (`0` when `--since-last` resolved the window).
     pub from_offset: u64,
+    /// Effective byte offset where the returned window starts.
+    pub window_start: u64,
+    /// `--since-last` marker text, when requested.
+    pub since_last: Option<String>,
+    /// True when the `--since-last` marker was found; `None` without one.
+    pub marker_found: Option<bool>,
     /// Offset to pass as `--from` next time.
     pub next_offset: u64,
     /// True when the file was shorter than `from_offset` and was read again
@@ -140,6 +154,8 @@ pub struct Options {
     /// Log file; the default is `%APPDATA%\VPinballX\10.9\vpinball.log`.
     pub file: Option<PathBuf>,
     pub from: u64,
+    /// Literal marker; the window starts after its last complete line.
+    pub since_last: Option<String>,
     pub filter: Option<String>,
     pub lines: usize,
     pub follow: bool,
@@ -154,6 +170,7 @@ impl Default for Options {
         Self {
             file: None,
             from: 0,
+            since_last: None,
             filter: None,
             lines: DEFAULT_LINES,
             follow: false,
@@ -174,28 +191,39 @@ pub fn keys_for(text: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// First `line <n>` / `line: <n>` number in a message.
-pub fn line_number(text: &str) -> Option<u32> {
+fn number_after_marker(text: &str, markers: &[&str]) -> Option<u32> {
     let lower = text.to_ascii_lowercase();
     let bytes = lower.as_bytes();
-    let mut index = 0usize;
-    while let Some(found) = lower[index..].find("line") {
-        let mut cursor = index + found + 4;
-        while cursor < bytes.len() && matches!(bytes[cursor], b' ' | b':' | b'=' | b'#') {
-            cursor += 1;
+    for marker in markers {
+        let mut index = 0usize;
+        while let Some(found) = lower[index..].find(marker) {
+            let mut cursor = index + found + marker.len();
+            while cursor < bytes.len() && matches!(bytes[cursor], b' ' | b':' | b'=' | b'#') {
+                cursor += 1;
+            }
+            let start = cursor;
+            while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
+                cursor += 1;
+            }
+            if cursor > start
+                && let Ok(value) = lower[start..cursor].parse::<u32>()
+            {
+                return Some(value);
+            }
+            index += found + marker.len();
         }
-        let start = cursor;
-        while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
-            cursor += 1;
-        }
-        if cursor > start
-            && let Ok(value) = lower[start..cursor].parse::<u32>()
-        {
-            return Some(value);
-        }
-        index += found + 4;
     }
     None
+}
+
+/// First `line <n>` / `line: <n>` number in a message.
+pub fn line_number(text: &str) -> Option<u32> {
+    number_after_marker(text, &["line"])
+}
+
+/// First `col <n>` / `column <n>` number in a message.
+pub fn column_number(text: &str) -> Option<u32> {
+    number_after_marker(text, &["column", "col"])
 }
 
 fn cut(text: String) -> String {
@@ -247,6 +275,14 @@ fn read_new(path: &Path, from: u64, max_bytes: u64) -> Result<(Vec<(u64, String)
 }
 
 fn compile_filter(options: &Options) -> Result<Option<regex::Regex>> {
+    if let Some(marker) = &options.since_last {
+        let chars = marker.chars().count();
+        if chars == 0 || chars > MAX_MARKER_LEN || marker.chars().any(|c| c == '\r' || c == '\n') {
+            bail!(
+                "--since-last marker must contain 1–{MAX_MARKER_LEN} characters and no line breaks"
+            );
+        }
+    }
     if options.lines == 0 || options.lines > MAX_LINES {
         bail!("--lines must be between 1 and {MAX_LINES}");
     }
@@ -269,6 +305,83 @@ fn compile_filter(options: &Options) -> Result<Option<regex::Regex>> {
     }
 }
 
+struct Window {
+    start: u64,
+    marker_found: Option<bool>,
+}
+
+/// Resolve the effective window start. `--since-last` searches at most the
+/// last `MAX_READ_BYTES` of the file for the last complete line containing the
+/// marker and starts after that line; a missing marker falls back to offset 0.
+fn resolve_window(path: &Path, options: &Options) -> Result<Window> {
+    let Some(marker) = &options.since_last else {
+        return Ok(Window {
+            start: options.from,
+            marker_found: None,
+        });
+    };
+    let size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+    if size == 0 || !path.is_file() {
+        return Ok(Window {
+            start: 0,
+            marker_found: Some(false),
+        });
+    }
+    let scan_start = size.saturating_sub(MAX_READ_BYTES);
+    let mut file =
+        std::fs::File::open(path).with_context(|| format!("Cannot open {}", path.display()))?;
+    file.seek(SeekFrom::Start(scan_start))?;
+    let wanted = (size - scan_start) as usize;
+    let mut buffer = vec![0u8; wanted];
+    let mut read = 0usize;
+    while read < wanted {
+        let count = file.read(&mut buffer[read..])?;
+        if count == 0 {
+            break;
+        }
+        read += count;
+    }
+    buffer.truncate(read);
+    let needle = marker.to_ascii_lowercase();
+    let mut line_start = if scan_start == 0 {
+        0usize
+    } else {
+        match buffer.iter().position(|byte| *byte == b'\n') {
+            Some(index) => index + 1,
+            None => {
+                return Ok(Window {
+                    start: 0,
+                    marker_found: Some(false),
+                });
+            }
+        }
+    };
+    let mut found: Option<u64> = None;
+    for index in line_start..buffer.len() {
+        if buffer[index] == b'\n' {
+            let mut end = index;
+            if end > line_start && buffer[end - 1] == b'\r' {
+                end -= 1;
+            }
+            let line = String::from_utf8_lossy(&buffer[line_start..end]);
+            if line.to_ascii_lowercase().contains(&needle) {
+                found = Some(scan_start + index as u64 + 1);
+            }
+            line_start = index + 1;
+        }
+    }
+    match found {
+        Some(start) => Ok(Window {
+            start,
+            marker_found: Some(true),
+        }),
+        None => Ok(Window {
+            start: 0,
+            marker_found: Some(false),
+        }),
+    }
+}
+
 /// Reads the log. The default file is `%APPDATA%\VPinballX\10.9\vpinball.log`.
 pub fn read(options: &Options) -> Result<Report> {
     let regex = compile_filter(options)?;
@@ -278,8 +391,9 @@ pub fn read(options: &Options) -> Result<Report> {
             "APPDATA is not set; pass --file with the path of the player's vpinball.log",
         )?,
     };
+    let window = resolve_window(&path, options)?;
     let deadline = Instant::now() + Duration::from_millis(options.timeout_ms);
-    let mut offset = options.from;
+    let mut offset = window.start;
     let mut rotated = false;
     let mut timed_out = false;
     let mut collected: Vec<(u64, String)> = Vec::new();
@@ -316,15 +430,16 @@ pub fn read(options: &Options) -> Result<Report> {
     for (offset, text) in &collected {
         let keys = keys_for(text);
         if !keys.is_empty() {
-            let line_number = if keys.contains(&"script-error") {
-                line_number(text)
+            let (line_number, column) = if keys.contains(&"script-error") {
+                (line_number(text), column_number(text))
             } else {
-                None
+                (None, None)
             };
             key_lines.push(KeyLine {
                 kind: keys[0],
                 offset: *offset,
                 line_number,
+                column,
                 text: text.clone(),
             });
         }
@@ -355,6 +470,9 @@ pub fn read(options: &Options) -> Result<Report> {
         exists,
         size,
         from_offset: options.from,
+        window_start: window.start,
+        since_last: options.since_last.clone(),
+        marker_found: window.marker_found,
         next_offset: offset,
         rotated,
         followed: options.follow,
@@ -410,6 +528,7 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             // Argument-shaped failures are invalid input, a read failure is not.
             if message.contains("APPDATA is not set")
                 || message.contains("--filter")
+                || message.contains("--since-last")
                 || message.contains("--lines")
                 || message.contains("--timeout-ms")
                 || message.contains("--settle-ms")
@@ -449,6 +568,7 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
 fn parse(args: Vec<std::ffi::OsString>) -> Result<(Options, Option<PathBuf>)> {
     let mut options = Options::default();
     let mut json = None;
+    let mut from_set = false;
     let mut args = args.into_iter();
     while let Some(value) = args.next() {
         let text = value
@@ -462,10 +582,12 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<(Options, Option<PathBuf>)> {
         match text.as_str() {
             "--file" => options.file = Some(PathBuf::from(next("--file")?)),
             "--from" => {
+                from_set = true;
                 options.from = next("--from")?
                     .parse()
                     .context("--from must be a byte offset")?
             }
+            "--since-last" | "--session" => options.since_last = Some(next("--since-last")?),
             "--filter" => options.filter = Some(next("--filter")?),
             "--lines" => {
                 options.lines = next("--lines")?
@@ -489,6 +611,9 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<(Options, Option<PathBuf>)> {
             }
             other => bail!("unknown option {other}"),
         }
+    }
+    if from_set && options.since_last.is_some() {
+        bail!("--from and --since-last cannot be combined");
     }
     Ok((options, json))
 }
@@ -514,6 +639,21 @@ mod tests {
             Some(1934)
         );
         assert_eq!(line_number("no digits here"), None);
+        let decisive = "Runtime error on line 1, col 0: Wrong number of arguments or invalid property assignment: 'SolAutoPlunger'";
+        assert!(keys_for(decisive).contains(&"script-error"));
+        assert_eq!(line_number(decisive), Some(1));
+        assert_eq!(column_number(decisive), Some(0));
+        assert!(
+            keys_for("Compile error on line 7, column 12: expected end of statement")
+                .contains(&"script-error")
+        );
+        assert_eq!(
+            column_number("Compile error on line 7, column 12: bad"),
+            Some(12)
+        );
+        assert_eq!(column_number("no column here"), None);
+        assert!(keys_for("Spike 3: node: 12 34").contains(&"node-frame"));
+        assert!(keys_for("Spike 3: nvram: power down").contains(&"nvram"));
     }
 
     #[test]
@@ -594,7 +734,56 @@ mod tests {
     }
 
     #[test]
-    fn the_filter_length_is_bounded() {
+    fn since_last_starts_after_the_last_marker_and_reports_it() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("vpinball.log");
+        let prefix = "Runtime error on line 9, col 9: old session\nStarting script\nold noise\nStarting script\n";
+        let body = "Runtime error on line 1, col 0: Wrong number of arguments or invalid property assignment: 'SolAutoPlunger'\nSpike 3: node: 12 34\nSpike 3: nvram: power down\nplain noise\n";
+        std::fs::write(&path, format!("{prefix}{body}"))?;
+        let report = read(&Options {
+            file: Some(path.clone()),
+            since_last: Some("Starting script".into()),
+            ..Default::default()
+        })?;
+        assert_eq!(report.marker_found, Some(true));
+        assert_eq!(report.since_last.as_deref(), Some("Starting script"));
+        assert_eq!(report.from_offset, 0);
+        assert_eq!(report.window_start, prefix.len() as u64);
+        assert_eq!(report.total_lines, 4);
+        assert_eq!(
+            report.lines[0].text,
+            "Runtime error on line 1, col 0: Wrong number of arguments or invalid property assignment: 'SolAutoPlunger'"
+        );
+        let script_errors: Vec<&KeyLine> = report
+            .key_lines
+            .iter()
+            .filter(|line| line.kind == "script-error")
+            .collect();
+        assert_eq!(script_errors.len(), 1);
+        assert_eq!(script_errors[0].line_number, Some(1));
+        assert_eq!(script_errors[0].column, Some(0));
+        assert!(
+            report
+                .key_lines
+                .iter()
+                .any(|line| line.kind == "node-frame")
+        );
+        assert!(report.key_lines.iter().any(|line| line.kind == "nvram"));
+
+        // A missing marker falls back to the file start and says so.
+        let missing = read(&Options {
+            file: Some(path),
+            since_last: Some("never appears".into()),
+            ..Default::default()
+        })?;
+        assert_eq!(missing.marker_found, Some(false));
+        assert_eq!(missing.window_start, 0);
+        assert_eq!(missing.total_lines, 8);
+        Ok(())
+    }
+
+    #[test]
+    fn the_filter_length_and_marker_are_bounded() {
         let options = Options {
             filter: Some("x".repeat(MAX_FILTER_LEN + 1)),
             ..Default::default()
@@ -605,5 +794,21 @@ mod tests {
             ..Default::default()
         };
         assert!(compile_filter(&options).is_err());
+        for marker in [
+            String::new(),
+            "x".repeat(MAX_MARKER_LEN + 1),
+            "line one\nline two".into(),
+        ] {
+            let options = Options {
+                since_last: Some(marker),
+                ..Default::default()
+            };
+            assert!(compile_filter(&options).is_err());
+        }
+        let options = Options {
+            since_last: Some("Starting script".into()),
+            ..Default::default()
+        };
+        assert!(compile_filter(&options).is_ok());
     }
 }

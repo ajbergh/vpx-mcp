@@ -185,6 +185,168 @@ fn player_log_reads_a_file_with_offsets_and_key_lines() -> anyhow::Result<()> {
 }
 
 #[test]
+fn player_log_matches_runtime_errors_spike3_and_since_last_windows() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let prefix = "Runtime error on line 9, col 9: old session\nStarting script\nold noise\nStarting script\n";
+    let body = "Runtime error on line 1, col 0: Wrong number of arguments or invalid property assignment: 'SolAutoPlunger'\nSpike 3: node: 12 34\nSpike 3: nvram: power down\nCompile error on line 7, column 12: expected end of statement\n";
+    std::fs::write(&log, format!("{prefix}{body}"))?;
+
+    let output = run(&[
+        "--player-log",
+        "--file",
+        log.to_str().unwrap(),
+        "--since-last",
+        "Starting script",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(report["marker_found"], true, "{report}");
+    assert_eq!(report["since_last"], "Starting script");
+    assert_eq!(report["from_offset"], 0);
+    assert_eq!(report["window_start"], prefix.len() as u64);
+    assert_eq!(report["total_lines"], 4, "{report}");
+    assert_eq!(
+        report["lines"][0]["text"],
+        "Runtime error on line 1, col 0: Wrong number of arguments or invalid property assignment: 'SolAutoPlunger'"
+    );
+    let key_lines = report["key_lines"].as_array().expect("key lines");
+    let script_errors: Vec<&serde_json::Value> = key_lines
+        .iter()
+        .filter(|line| line["kind"] == "script-error")
+        .collect();
+    assert_eq!(script_errors.len(), 2, "{key_lines:?}");
+    assert_eq!(script_errors[0]["line_number"], 1);
+    assert_eq!(script_errors[0]["column"], 0);
+    assert_eq!(script_errors[1]["line_number"], 7);
+    assert_eq!(script_errors[1]["column"], 12);
+    assert!(
+        key_lines.iter().any(|line| line["kind"] == "node-frame"
+            && line["text"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Spike 3: node:")),
+        "{key_lines:?}"
+    );
+    assert!(
+        key_lines.iter().any(|line| line["kind"] == "nvram"
+            && line["text"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Spike 3: nvram:")),
+        "{key_lines:?}"
+    );
+
+    // A missing marker is reported and falls back to the file start.
+    let missing = run(&[
+        "--player-log",
+        "--file",
+        log.to_str().unwrap(),
+        "--since-last",
+        "never appears",
+    ]);
+    assert_eq!(missing.status.code(), Some(0), "{}", text(&missing.stderr));
+    let missing: serde_json::Value = serde_json::from_slice(&missing.stdout)?;
+    assert_eq!(missing["marker_found"], false, "{missing}");
+    assert_eq!(missing["window_start"], 0);
+    assert_eq!(missing["total_lines"], 8);
+
+    // `--session` is the same option; marker resolution also applies before
+    // `--follow` continues.
+    let followed = run(&[
+        "--player-log",
+        "--file",
+        log.to_str().unwrap(),
+        "--session",
+        "Starting script",
+        "--follow",
+        "--timeout-ms",
+        "0",
+    ]);
+    assert_eq!(
+        followed.status.code(),
+        Some(0),
+        "{}",
+        text(&followed.stderr)
+    );
+    let followed: serde_json::Value = serde_json::from_slice(&followed.stdout)?;
+    assert_eq!(followed["followed"], true, "{followed}");
+    assert_eq!(followed["marker_found"], true, "{followed}");
+    assert_eq!(followed["window_start"], prefix.len() as u64);
+    assert_eq!(followed["total_lines"], 4, "{followed}");
+
+    let conflict = run(&[
+        "--player-log",
+        "--file",
+        log.to_str().unwrap(),
+        "--from",
+        "0",
+        "--since-last",
+        "Starting script",
+    ]);
+    assert_eq!(
+        conflict.status.code(),
+        Some(2),
+        "{}",
+        text(&conflict.stderr)
+    );
+    let conflict_error = text(&conflict.stderr);
+    assert!(
+        conflict_error.contains("VPX_PLAYER_LOG_INVALID_INPUT")
+            && conflict_error.contains("cannot be combined"),
+        "{conflict_error}"
+    );
+
+    for marker in [String::new(), "x".repeat(257), "a\nb".into()] {
+        let invalid = run(&[
+            "--player-log",
+            "--file",
+            log.to_str().unwrap(),
+            "--since-last",
+            &marker,
+        ]);
+        assert_eq!(invalid.status.code(), Some(2), "{}", text(&invalid.stderr));
+        assert!(text(&invalid.stderr).contains("VPX_PLAYER_LOG_INVALID_INPUT"));
+    }
+
+    // The pattern table remains data and lists the added needles.
+    let patterns = run(&["--player-log", "--patterns"]);
+    assert_eq!(patterns.status.code(), Some(0));
+    let table: serde_json::Value = serde_json::from_slice(&patterns.stdout)?;
+    let needles = |kind: &str| -> Vec<String> {
+        table["key_patterns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|pattern| pattern["kind"] == kind)
+            .and_then(|pattern| pattern["needles"].as_array())
+            .unwrap()
+            .iter()
+            .map(|needle| needle.as_str().unwrap_or_default().to_string())
+            .collect()
+    };
+    for needle in ["runtime error on line", "compile error on line"] {
+        assert!(
+            needles("script-error").iter().any(|item| item == needle),
+            "{table}"
+        );
+    }
+    assert!(
+        needles("node-frame")
+            .iter()
+            .any(|item| item == "spike 3: node:"),
+        "{table}"
+    );
+    assert!(
+        needles("nvram")
+            .iter()
+            .any(|item| item == "spike 3: nvram:"),
+        "{table}"
+    );
+    Ok(())
+}
+
+#[test]
 fn doctor_accepts_the_json_flag_and_still_refuses_unknown_arguments() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let mut command = Command::new(binary());
