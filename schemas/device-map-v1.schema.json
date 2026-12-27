@@ -62,6 +62,7 @@
       "properties": {
         "kind": { "enum": ["switch", "driver", "lamp"] },
         "number": { "type": "integer", "minimum": 0 },
+        "old_number": { "type": ["integer", "null"], "minimum": 0, "description": "Source-system device number the current script uses for this object; optional explicit old-number anchor for script renumbering (C11). When absent, the anchor is derived from the script symbol table." },
         "manual": { "type": ["string", "null"] },
         "name": { "type": ["string", "null"] },
         "object": { "type": "string", "minLength": 1, "description": "Table object the device is bound to." },

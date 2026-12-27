@@ -116,7 +116,7 @@ impl<'a, T> Collector<'a, T> {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
 pub(crate) enum Token<'a> {
     Word(&'a str),
     Number(&'a str),
@@ -157,19 +157,29 @@ fn scan<'a>(source: &'a str, visit: impl FnMut(usize, &[Token<'a>])) -> Result<(
     scan_statements(source, visit).map(|_| ())
 }
 
-/// Return false if EOF interrupts a continued statement. Existing lexical
-/// consumers still receive that final statement for backwards compatibility.
-pub(crate) fn scan_statements<'a>(
+/// Like `scan_statements`, but reports each token with its absolute byte span in
+/// `source`. Used by planners that rewrite a token in place.
+pub(crate) fn scan_statements_offsets<'a>(
     source: &'a str,
-    mut visit: impl FnMut(usize, &[Token<'a>]),
+    mut visit: impl FnMut(usize, &[(Token<'a>, usize, usize)]),
 ) -> Result<bool> {
     if source.len() > MAX_SCRIPT {
         bail!("Decoded script exceeds 8 MiB analysis limit");
     }
-    let mut tokens = Vec::new();
+    let mut tokens: Vec<(Token<'a>, usize, usize)> = Vec::new();
     let mut statement_line = 1;
-    for (line_index, line) in source.lines().enumerate() {
-        let line_no = line_index + 1;
+    let mut line_start = 0usize;
+    let mut line_no = 0usize;
+    for chunk in source.split_inclusive('\n') {
+        line_no += 1;
+        let had_newline = chunk.ends_with('\n');
+        let mut line = chunk;
+        if had_newline {
+            line = &line[..line.len() - 1];
+            if line.ends_with('\r') {
+                line = &line[..line.len() - 1];
+            }
+        }
         let bytes = line.as_bytes();
         let mut i = 0;
         let mut continued = false;
@@ -201,6 +211,7 @@ pub(crate) fn scan_statements<'a>(
             if tokens.is_empty() {
                 statement_line = line_no;
             }
+            let token_start = i;
             let token = if b == b'"' {
                 i += 1;
                 let mut value = String::new();
@@ -236,8 +247,8 @@ pub(crate) fn scan_statements<'a>(
                 let s = &line[start..i];
                 if s.eq_ignore_ascii_case("rem")
                     && (tokens.is_empty()
-                        || keyword(tokens.last(), "then")
-                        || keyword(tokens.last(), "else"))
+                        || keyword(tokens.last().map(|(token, _, _)| token), "then")
+                        || keyword(tokens.last().map(|(token, _, _)| token), "else"))
                 {
                     break;
                 }
@@ -257,7 +268,7 @@ pub(crate) fn scan_statements<'a>(
                     Token::Other
                 }
             };
-            tokens.push(token);
+            tokens.push((token, line_start + token_start, line_start + i));
             if tokens.len() > MAX_STATEMENT_TOKENS {
                 bail!("Script statement exceeds token limit");
             }
@@ -266,12 +277,27 @@ pub(crate) fn scan_statements<'a>(
             visit(statement_line, &tokens);
             tokens.clear();
         }
+        line_start += chunk.len();
     }
     if !tokens.is_empty() {
         visit(statement_line, &tokens);
         return Ok(false);
     }
     Ok(true)
+}
+
+/// Return false if EOF interrupts a continued statement. Existing lexical
+/// consumers still receive that final statement for backwards compatibility.
+pub(crate) fn scan_statements<'a>(
+    source: &'a str,
+    mut visit: impl FnMut(usize, &[Token<'a>]),
+) -> Result<bool> {
+    let mut owned: Vec<Token<'a>> = Vec::new();
+    scan_statements_offsets(source, |line, tokens| {
+        owned.clear();
+        owned.extend(tokens.iter().map(|(token, _, _)| token.clone()));
+        visit(line, &owned);
+    })
 }
 
 pub(crate) fn declaration<'a>(tokens: &[Token<'a>]) -> Option<(&'a str, &'static str)> {

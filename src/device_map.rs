@@ -181,7 +181,13 @@ pub struct TableRef {
 pub struct MapRow {
     /// switch, driver or lamp.
     pub kind: String,
+    /// Device number in the target system.
     pub number: u32,
+    /// Source-system device number the current script uses for this object.
+    /// Optional explicit anchor for script renumbering (C11); when absent the
+    /// old number is derived from the script symbol table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_number: Option<u32>,
     #[serde(default)]
     pub manual: Option<String>,
     #[serde(default)]
@@ -1578,6 +1584,7 @@ Sub SolLFlipper(Enabled)\r\nEnd Sub\r\n";
         let row = |kind: &str, number: u32, manual: Option<&str>, object: &str| MapRow {
             kind: kind.to_string(),
             number,
+            old_number: None,
             manual: manual.map(str::to_string),
             name: None,
             object: object.to_string(),

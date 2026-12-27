@@ -81,6 +81,8 @@ mod runtime_control;
 mod runtime_receipt;
 mod script_analysis;
 mod script_dialect;
+mod script_edit;
+mod script_renumber;
 mod script_replace;
 mod script_sources;
 mod script_structure_diff;
@@ -467,6 +469,20 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--script-replace" {
             let exit_code = script_replace::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--script-edit" {
+            let exit_code = script_edit::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--script-renumber" {
+            let exit_code = script_renumber::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }
