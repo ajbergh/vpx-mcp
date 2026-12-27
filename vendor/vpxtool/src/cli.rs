@@ -475,6 +475,9 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 .map(|s| s.as_str())
                 .unwrap_or_default();
 
+            if sub_matches.get_flag("STREAMS") {
+                return handle_ls_streams(path);
+            }
             let expanded_path = path_exists(path)?;
             ls(readable(&expanded_path)?.path())?;
             Ok(ExitCode::SUCCESS)
@@ -1481,6 +1484,12 @@ fn build_command() -> Command {
             Command::new(CMD_LS)
                 .about("Show the vpx container layout")
                 .long_about("Lists the container layout of a vpx file: the entry paths `extract` writes relative to its output directory, such as gamedata.json, images/<name>.<ext> and gameitems/<name>.json. This is a path listing of the container layout, not a dump of the extracted contents or table values, so do not compare `ls` output one-to-one with an `extract` directory dump or an `extract --only` result.")
+                .arg(
+                    Arg::new("STREAMS")
+                        .long("streams")
+                        .action(ArgAction::SetTrue)
+                        .help("List the raw CFB streams with stored sizes and SHA-256 digests instead of extracted paths"),
+                )
                 .arg(
                     arg!(<VPXPATH> "The path to the vpx file")
                         .required(true),
@@ -3506,6 +3515,74 @@ pub fn ls(vpx_file_path: &Path) -> io::Result<()> {
     expanded::extract_directory_list(vpx_file_path)?
         .iter()
         .try_for_each(|file_path| crate::println!("{}", file_path))
+}
+
+/// `ls --streams <VPXPATH>`: bounded raw CFB stream inventory, read-only.
+/// Exit 0 on success, 2 for a missing or locked input, 4 for an unreadable or
+/// unsupported container.
+fn handle_ls_streams(path: &str) -> io::Result<ExitCode> {
+    let expanded_path = match path_exists(path) {
+        Ok(path) => path,
+        Err(error) => {
+            crate::eprintln!("{}", format!("{error}").red())?;
+            return Ok(ExitCode::from(2));
+        }
+    };
+    let inventory = match crate::streams::list_streams(&expanded_path) {
+        Ok(inventory) => inventory,
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+            crate::eprintln!("{}", format!("{error}").red())?;
+            return Ok(ExitCode::from(2));
+        }
+        Err(error) => {
+            crate::eprintln!("{}", format!("{error}").red())?;
+            return Ok(ExitCode::from(4));
+        }
+    };
+    let rows: Vec<Vec<String>> = inventory
+        .streams
+        .iter()
+        .map(|row| {
+            vec![
+                row.path.clone(),
+                row.stored_bytes.to_string(),
+                row.sha256.clone(),
+            ]
+        })
+        .collect();
+    let headers = ["PATH", "STORED_BYTES", "SHA-256"];
+    let aligns = [ColAlign::Left, ColAlign::Right, ColAlign::Left];
+    print_aligned_table(&headers, &aligns, &rows)?;
+    if inventory.truncated {
+        let reason = inventory
+            .truncation_reason
+            .as_deref()
+            .unwrap_or("limit reached");
+        crate::eprintln!(
+            "{}",
+            format!(
+                "VPX_STREAMS_TRUNCATED: showing {} of {} streams ({reason})",
+                inventory.returned_streams, inventory.total_streams
+            )
+            .truecolor(255, 125, 0)
+        )?;
+    }
+    if inventory.path_truncated {
+        let shortened = inventory
+            .streams
+            .iter()
+            .filter(|row| row.path_truncated)
+            .count();
+        crate::eprintln!(
+            "{}",
+            format!(
+                "VPX_STREAMS_TRUNCATED: {shortened} path(s) shortened to {} bytes",
+                inventory.limits.max_path_bytes
+            )
+            .truecolor(255, 125, 0)
+        )?;
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 pub fn confirm(msg: String, yes_no_question: String) -> io::Result<bool> {

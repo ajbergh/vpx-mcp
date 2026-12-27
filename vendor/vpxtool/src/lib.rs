@@ -24,6 +24,7 @@ pub mod script_sidecar;
 
 pub mod cli;
 pub mod scores;
+pub mod streams;
 pub mod vpinball_config;
 pub mod vpxz;
 

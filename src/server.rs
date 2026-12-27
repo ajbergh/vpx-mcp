@@ -4254,6 +4254,17 @@ impl VpxServer {
     }
 
     #[tool(
+        description = "List every raw CFB stream in a VPX table with its stored size and SHA-256, sorted by path. Bounded to 4096 streams, 512-byte paths and 256 MiB hashed, with explicit limits and truncation flags. Read-only; reads stored bytes without GameData repair and refuses unreadable or non-VPX containers.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn vpx_list_streams(
+        &self,
+        Parameters(req): Parameters<TableRequest>,
+    ) -> Result<Json<crate::streams::StreamInventory>, ErrorData> {
+        self.native_read(req.path, NativeOp::ListStreams).await
+    }
+
+    #[tool(
         description = "Check VPX signature or MAC integrity; the embedded JSON report carries `sidecar_script` when a `<table>.vbs` beside the table overrides the embedded script. Does not prove runtime compatibility.",
         annotations(read_only_hint = true)
     )]

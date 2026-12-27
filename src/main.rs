@@ -91,6 +91,7 @@ mod sequence_stage;
 mod server;
 mod sidecar_script;
 mod source_write;
+mod streams;
 mod strip;
 mod structured_audit;
 mod table_conventions;
