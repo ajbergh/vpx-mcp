@@ -34,6 +34,20 @@ fn stub(dir: &Path, log: &Path) -> anyhow::Result<PathBuf> {
     Ok(path)
 }
 
+/// A stub player that rewrites an NVRAM file once it has started, so the
+/// session can show an NVRAM digest change without running an emulator.
+fn mutating_stub(dir: &Path, log: &Path, nvram: &Path) -> anyhow::Result<PathBuf> {
+    let path = dir.join("stub-mutating-player.cmd");
+    let body = format!(
+        "@echo off\r\necho VPMU controller start for %2>>\"{}\"\r\necho GameName acdr_087h>>\"{}\"\r\necho after-session>\"{}\"\r\nping -n 15 127.0.0.1 >nul\r\n",
+        log.display(),
+        log.display(),
+        nvram.display()
+    );
+    std::fs::write(&path, body)?;
+    Ok(path)
+}
+
 fn session_request(stub: &Path, log: &Path, steps: serde_json::Value) -> serde_json::Value {
     serde_json::json!({
         "schema_version": 1,
@@ -747,5 +761,207 @@ fn window_capture_reports_invalid_input_and_refuses_to_clobber() -> anyhow::Resu
     ]);
     assert_eq!(partial_metadata.status.code(), Some(2));
     assert!(text(&partial_metadata.stderr).contains("must be given together"));
+    Ok(())
+}
+
+fn validate_runtime_request(dir: &Path) -> anyhow::Result<serde_json::Value> {
+    let runtime_request: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("session.runtime.json"))?)?;
+    let mut child = Command::new(binary())
+        .arg("--runtime-receipt")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(&serde_json::to_vec(&runtime_request)?)?;
+    let output = child.wait_with_output()?;
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+#[test]
+fn player_session_records_nvram_evidence_before_and_after_the_session() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let nvram = dir.path().join("stub_rom.nv");
+    std::fs::write(&nvram, b"before-session")?;
+    let stub = mutating_stub(dir.path(), &log, &nvram)?;
+    let mut request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "boot", "kind": "wait_log", "pattern": "acdr_087h", "timeout_ms": 15000 }
+        ]),
+    );
+    request["nvram"] = serde_json::json!(nvram.display().to_string());
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 0, "{stderr} {report}");
+    let evidence = &report["nvram"];
+    assert_eq!(evidence["path"], nvram.display().to_string());
+    assert_eq!(evidence["source"], "request");
+    assert_eq!(evidence["before"]["exists"], true);
+    assert_eq!(evidence["before"]["size"], 14, "{evidence}");
+    assert_eq!(
+        evidence["before"]["sha256"].as_str().map(str::len),
+        Some(64)
+    );
+    assert_eq!(evidence["after"]["exists"], true);
+    assert_eq!(evidence["changed"], true, "{evidence}");
+    assert_eq!(evidence["state"], "changed", "{evidence}");
+    assert_ne!(evidence["before"]["sha256"], evidence["after"]["sha256"]);
+    assert_eq!(report["receipt"]["nvram"], evidence.clone());
+    // The stop path is recorded too, and the legacy `kill_on_exit` request is
+    // still used unchanged.
+    assert_eq!(report["stop"]["requested"], "kill", "{report}");
+    assert_eq!(report["receipt"]["stop"], report["stop"]);
+    assert_eq!(report["stop"]["killed"], true, "{report}");
+    assert_eq!(
+        std::fs::read(&nvram)?,
+        b"after-session\r\n",
+        "the session must never write the NVRAM file itself"
+    );
+
+    let validated = validate_runtime_request(dir.path())?;
+    assert_eq!(validated["verdict"], "replay_verified", "{validated}");
+    assert_eq!(validated["nvram"]["state"], "changed", "{validated}");
+    assert_eq!(validated["stop"]["requested"], "kill", "{validated}");
+    Ok(())
+}
+
+#[test]
+fn player_session_resolves_nvram_like_doctor_and_records_the_close_path() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let nvram_dir = dir.path().join("PinMAME").join("nvram");
+    std::fs::create_dir_all(&nvram_dir)?;
+    let nvram = nvram_dir.join("stub_rom.nv");
+    std::fs::write(&nvram, b"initial")?;
+    let stub = mutating_stub(dir.path(), &log, &nvram)?;
+    let mut request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "boot", "kind": "wait_log", "pattern": "acdr_087h", "timeout_ms": 15000 }
+        ]),
+    );
+    request["rom"] = serde_json::json!("stub_rom");
+    request["stop"] =
+        serde_json::json!({ "max_seconds": 30, "mode": "close", "close_wait_ms": 250 });
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 0, "{stderr} {report}");
+    assert_eq!(report["nvram"]["source"], "player_pinmame", "{report}");
+    assert_eq!(
+        report["nvram"]["path"],
+        nvram.display().to_string(),
+        "{report}"
+    );
+    assert_eq!(report["nvram"]["changed"], true, "{report}");
+    assert_eq!(report["stop"]["requested"], "close", "{report}");
+    assert_eq!(report["receipt"]["stop"], report["stop"]);
+    let path = report["stop"]["path"].as_str().expect("stop path");
+    assert!(
+        ["closed", "closed_then_killed", "killed"].contains(&path),
+        "unexpected close path: {report}"
+    );
+    if report["stop"]["close_sent"] == true {
+        assert_ne!(path, "killed", "{report}");
+    } else {
+        assert_eq!(path, "killed", "{report}");
+    }
+    let validated = validate_runtime_request(dir.path())?;
+    assert_eq!(validated["verdict"], "replay_verified", "{validated}");
+    assert_eq!(validated["stop"]["requested"], "close", "{validated}");
+    Ok(())
+}
+
+#[test]
+fn player_session_key_delivery_postmessage_is_available_per_step_and_as_default()
+-> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = stub(dir.path(), &log)?;
+    let mut request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "boot", "kind": "wait_log", "pattern": "acdr_087h", "timeout_ms": 15000 },
+            { "id": "coin1", "kind": "key", "name": "insert_coin", "hold_ms": 20, "delivery": "postmessage" },
+            { "id": "start", "kind": "key", "name": "start", "hold_ms": 20 }
+        ]),
+    );
+    request["key_delivery"] = serde_json::json!("postmessage");
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    if code != 0 {
+        // A headless or locked desktop can have no visible window to post to;
+        // the session then fails as an execution error naming the key step.
+        assert_eq!(code, 4, "{stderr} {report}");
+        assert!(
+            stderr.contains("postmessage") && stderr.contains("failed"),
+            "session failed for another reason: {stderr} {report}"
+        );
+        return Ok(());
+    }
+    assert_eq!(report["result"], "completed", "{report}");
+    let steps = report["steps"].as_array().expect("steps");
+    for id in ["coin1", "start"] {
+        let step = steps
+            .iter()
+            .find(|step| step["id"] == id)
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        assert_eq!(step["ok"], true, "{step}");
+        assert!(
+            step["detail"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("delivery postmessage"),
+            "{step}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn player_session_refuses_bad_stop_modes_and_key_deliveries() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = stub(dir.path(), &log)?;
+
+    let mut bad_stop = session_request(
+        &stub,
+        &log,
+        serde_json::json!([{ "id": "boot", "kind": "wait_window", "timeout_ms": 50 }]),
+    );
+    bad_stop["stop"] = serde_json::json!({ "mode": "explode" });
+    let (code, _, stderr) = run_session(&bad_stop, dir.path(), true)?;
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("stop.mode must be"), "{stderr}");
+
+    let mut bad_delivery = session_request(
+        &stub,
+        &log,
+        serde_json::json!([{ "id": "k", "kind": "key", "name": "start", "delivery": "mouse" }]),
+    );
+    bad_delivery["stop"] = serde_json::json!({ "max_seconds": 30 });
+    let (code, _, stderr) = run_session(&bad_delivery, dir.path(), true)?;
+    assert_eq!(code, 2, "{stderr}");
+    assert!(
+        stderr.contains("delivery must be sendinput or postmessage"),
+        "{stderr}"
+    );
+
+    let mut unknown_field = session_request(
+        &stub,
+        &log,
+        serde_json::json!([{ "id": "boot", "kind": "wait_window", "timeout_ms": 50 }]),
+    );
+    unknown_field["mystery"] = serde_json::json!(true);
+    let (code, _, stderr) = run_session(&unknown_field, dir.path(), true)?;
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("unknown field"), "{stderr}");
     Ok(())
 }

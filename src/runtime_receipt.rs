@@ -50,6 +50,54 @@ pub struct Step {
     pub deadline_ms: u64,
 }
 
+/// How the session stopped the player. Data: the requested mode and the path
+/// the worker actually took (`already_exited`, `closed`, `closed_then_killed`,
+/// `killed`, `left_running` or `still_running`).
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct StopEvidence {
+    /// `kill`, `close` or `leave`.
+    pub requested: String,
+    /// The stop path the session took.
+    pub path: String,
+    /// True when `WM_CLOSE` was posted to the resolved player window.
+    pub close_sent: bool,
+    /// True when the session terminated the player process.
+    pub killed: bool,
+    /// True when the player had already exited before the stop ran.
+    pub exited_by_itself: bool,
+    /// How long the close path waited for the player before fallback.
+    pub close_wait_ms: u64,
+}
+
+/// Size and SHA-256 of one NVRAM file at one point in time. The digest is of
+/// the raw bytes: no NVRAM format is parsed or claimed, so both PinMAME NVRAM
+/// files and VPMU `.nv` files can be recorded read-only.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct NvramSnapshot {
+    pub exists: bool,
+    pub size: Option<u64>,
+    pub sha256: Option<String>,
+}
+
+/// NVRAM evidence before and after a session, as data only.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct NvramEvidence {
+    /// Resolved NVRAM file path, or null when none could be resolved.
+    pub path: Option<String>,
+    /// How the path was resolved (`request`, `VPX_NVRAM_DIR`, `player_pinmame`,
+    /// `player_nvram`, `VPinballX.ini`, `appdata_pinmame` or `unresolved`).
+    pub source: String,
+    pub before: NvramSnapshot,
+    pub after: NvramSnapshot,
+    /// True when existence, size or SHA-256 changed between the two reads.
+    pub changed: bool,
+    /// `unresolved`, `missing`, `created`, `removed`, `unchanged` or `changed`.
+    pub state: String,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Receipt {
@@ -75,6 +123,12 @@ pub struct Receipt {
     /// that took it, its SHA-256 and the metadata or null.
     #[serde(default)]
     pub captures: Vec<Capture>,
+    /// Which stop path the session took, when recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<StopEvidence>,
+    /// NVRAM size/SHA-256 before and after the session, when recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nvram: Option<NvramEvidence>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -126,6 +180,12 @@ pub struct Report {
     /// Captures the receipt references, each with its file, window, step and
     /// SHA-256. A capture is data, never a certification.
     pub captures: Vec<CaptureSummary>,
+    /// Stop path recorded in the receipt, or null for a receipt without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<StopEvidence>,
+    /// NVRAM evidence recorded in the receipt, or null for a receipt without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nvram: Option<NvramEvidence>,
     pub minimum_player_build: u32,
     pub scenario_player_build: u32,
     pub receipt_player_build: u32,
@@ -215,6 +275,54 @@ fn validate(request: &Request) -> Result<()> {
     for event in &request.receipt.events {
         if !matches!(event.kind.as_str(), "input" | "observation" | "note") {
             bail!("unsupported event kind '{}'", event.kind);
+        }
+    }
+    if let Some(stop) = &request.receipt.stop {
+        if !matches!(stop.requested.as_str(), "kill" | "close" | "leave") {
+            bail!("unsupported stop.requested '{}'", stop.requested);
+        }
+        if !matches!(
+            stop.path.as_str(),
+            "already_exited"
+                | "closed"
+                | "closed_then_killed"
+                | "killed"
+                | "left_running"
+                | "still_running"
+        ) {
+            bail!("unsupported stop.path '{}'", stop.path);
+        }
+        if stop.close_wait_ms > 60_000 {
+            bail!("stop.close_wait_ms must not exceed 60000");
+        }
+    }
+    if let Some(nvram) = &request.receipt.nvram {
+        if let Some(path) = &nvram.path
+            && (path.trim().is_empty() || path.chars().count() > 1024 || path.contains('\0'))
+        {
+            bail!("nvram.path must be 1-1024 characters");
+        }
+        if nvram.source.trim().is_empty() || nvram.source.chars().count() > 128 {
+            bail!("nvram.source must be 1-128 characters");
+        }
+        if !matches!(
+            nvram.state.as_str(),
+            "unresolved" | "missing" | "created" | "removed" | "unchanged" | "changed"
+        ) {
+            bail!("unsupported nvram.state '{}'", nvram.state);
+        }
+        for (label, snapshot) in [("before", &nvram.before), ("after", &nvram.after)] {
+            if !snapshot.exists && (snapshot.size.is_some() || snapshot.sha256.is_some()) {
+                bail!("nvram.{label} must not carry a size or digest when the file is absent");
+            }
+            if let Some(digest) = &snapshot.sha256
+                && !is_sha256(digest)
+            {
+                bail!("nvram.{label} digest must be a lowercase SHA-256");
+            }
+            if snapshot.exists && snapshot.size.is_none() {
+                bail!("nvram.{label} needs a size when the file exists");
+            }
         }
     }
     if request.receipt.captures.len() > MAX_CAPTURES {
@@ -368,6 +476,8 @@ pub fn evaluate(request: &Request) -> Result<Report> {
                 metadata: capture.metadata.clone(),
             })
             .collect(),
+        stop: receipt.stop.clone(),
+        nvram: receipt.nvram.clone(),
         minimum_player_build: MINIMUM_PLAYER_BUILD,
         scenario_player_build: scenario.player_build,
         receipt_player_build: receipt.player_build,
@@ -420,5 +530,116 @@ pub fn cli() -> u8 {
             eprintln!("VPX_RECEIPT_OUTPUT_IO: unable to write report to stdout");
             4
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request() -> Request {
+        serde_json::from_value(serde_json::json!({
+            "schema_version": 1,
+            "scenario": {
+                "id": "session:Stub",
+                "candidate_sha256": "a".repeat(64),
+                "effective_script_sha256": "b".repeat(64),
+                "player_build": 7328,
+                "platform": "windows",
+                "steps": []
+            },
+            "receipt": {
+                "source": "player",
+                "candidate_sha256": "a".repeat(64),
+                "effective_script_sha256": "b".repeat(64),
+                "player_build": 7328,
+                "platform": "windows",
+                "result": "completed",
+                "injected_diagnostics": false
+            }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn stop_and_nvram_evidence_are_accepted_and_reported_as_data() {
+        let mut request = request();
+        request.receipt.stop = Some(StopEvidence {
+            requested: "close".into(),
+            path: "closed".into(),
+            close_sent: true,
+            killed: false,
+            exited_by_itself: false,
+            close_wait_ms: 5000,
+        });
+        request.receipt.nvram = Some(NvramEvidence {
+            path: Some("D:/PinMAME/nvram/acdr_087h.nv".into()),
+            source: "request".into(),
+            before: NvramSnapshot {
+                exists: true,
+                size: Some(4),
+                sha256: Some("c".repeat(64)),
+            },
+            after: NvramSnapshot {
+                exists: true,
+                size: Some(8),
+                sha256: Some("d".repeat(64)),
+            },
+            changed: true,
+            state: "changed".into(),
+        });
+        let report = evaluate(&request).unwrap();
+        assert_eq!(report.verdict, "replay_verified");
+        assert_eq!(
+            report.stop.as_ref().map(|stop| stop.path.as_str()),
+            Some("closed")
+        );
+        assert_eq!(
+            report.nvram.as_ref().map(|nvram| nvram.state.as_str()),
+            Some("changed")
+        );
+    }
+
+    #[test]
+    fn malformed_stop_and_nvram_evidence_is_rejected_by_the_importer() {
+        let mut bad_stop = request();
+        bad_stop.receipt.stop = Some(StopEvidence {
+            requested: "close".into(),
+            path: "vanished".into(),
+            close_sent: false,
+            killed: false,
+            exited_by_itself: false,
+            close_wait_ms: 100,
+        });
+        assert!(
+            validate(&bad_stop)
+                .unwrap_err()
+                .to_string()
+                .contains("unsupported stop.path")
+        );
+
+        let mut bad_nvram = request();
+        bad_nvram.receipt.nvram = Some(NvramEvidence {
+            path: None,
+            source: "unresolved".into(),
+            before: NvramSnapshot {
+                exists: false,
+                size: Some(1),
+                sha256: None,
+            },
+            after: NvramSnapshot {
+                exists: false,
+                size: None,
+                sha256: None,
+            },
+            changed: false,
+            state: "missing".into(),
+        });
+        assert!(
+            validate(&bad_nvram)
+                .unwrap_err()
+                .to_string()
+                .contains("must not carry a size")
+        );
     }
 }

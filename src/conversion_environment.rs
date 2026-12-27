@@ -13,6 +13,8 @@ const MAX_SCRIPT_ROOTS: usize = 16;
 const MAX_ROM_ENTRIES: usize = 50_000;
 const MAX_TABLES: usize = 400;
 const MAX_SIDECAR_BYTES: u64 = 256 * 1024;
+const MAX_INI_BYTES: u64 = 1024 * 1024;
+const MAX_NVRAM_ENTRIES: usize = 50_000;
 
 #[derive(Debug, Serialize)]
 pub struct Player {
@@ -52,6 +54,15 @@ pub struct Plugins {
 }
 
 #[derive(Debug, Serialize)]
+pub struct Nvram {
+    /// NVRAM folder (`...\nvram`) of the player's PinMAME/VPMU installation.
+    pub root: Option<String>,
+    /// Where the folder was resolved from: `VPX_NVRAM_DIR`, `player_pinmame`,
+    /// `player_nvram`, `VPinballX.ini`, `appdata_pinmame` or `none`.
+    pub source: &'static str,
+}
+
+#[derive(Debug, Serialize)]
 pub struct TableLayout {
     pub table: String,
     pub ini: Option<String>,
@@ -71,6 +82,7 @@ pub struct ConversionEnvironment {
     pub script_roots: Vec<ScriptRoot>,
     pub roms: Roms,
     pub plugins: Plugins,
+    pub nvram: Nvram,
     pub table_layouts: Vec<TableLayout>,
     pub notes: Vec<String>,
 }
@@ -166,6 +178,128 @@ fn roms(player: Option<&Path>, notes: &mut Vec<String>) -> Roms {
         entries,
         vpmu_roms,
     }
+}
+
+/// Reads `PinMAMEPath = ...` from a `VPinballX.ini` candidate, bounded.
+fn pinmame_path_from_ini(path: &Path) -> Option<PathBuf> {
+    use std::io::Read;
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_INI_BYTES)
+        .read_to_string(&mut text)
+        .ok()?;
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim().eq_ignore_ascii_case("pinmamepath") {
+            let value = value.trim();
+            if !value.is_empty() {
+                return Some(PathBuf::from(value));
+            }
+        }
+    }
+    None
+}
+
+fn nvram_dir_from(
+    player: Option<&Path>,
+    env_dir: Option<&Path>,
+    ini_candidates: &[PathBuf],
+    appdata: Option<&Path>,
+) -> Option<(PathBuf, &'static str)> {
+    if let Some(dir) = env_dir.filter(|path| path.is_dir()) {
+        return Some((dir.to_path_buf(), "VPX_NVRAM_DIR"));
+    }
+    if let Some(directory) = player.and_then(Path::parent) {
+        for name in ["PinMAME", "pinmame", "PinMame"] {
+            let base = directory.join(name);
+            if base.is_dir() {
+                return Some((base.join("nvram"), "player_pinmame"));
+            }
+        }
+        let direct = directory.join("nvram");
+        if direct.is_dir() {
+            return Some((direct, "player_nvram"));
+        }
+    }
+    for ini in ini_candidates {
+        if let Some(pinmame) = pinmame_path_from_ini(ini)
+            && (pinmame.is_dir() || pinmame.join("nvram").is_dir())
+        {
+            return Some((pinmame.join("nvram"), "VPinballX.ini"));
+        }
+    }
+    if let Some(base) = appdata.map(|appdata| appdata.join("VPinballX")) {
+        for candidate in [
+            base.join("10.9").join("PinMAME").join("nvram"),
+            base.join("PinMAME").join("nvram"),
+            base.join("10.9").join("pinmame").join("nvram"),
+            base.join("10.9").join("nvram"),
+        ] {
+            if candidate.is_dir() {
+                return Some((candidate, "appdata_pinmame"));
+            }
+        }
+    }
+    None
+}
+
+/// Resolves the player's NVRAM folder the same way `--doctor` reports the rest
+/// of the conversion environment: `VPX_NVRAM_DIR`, then the PinMAME folder
+/// next to the player executable, then `PinMAMEPath` in `VPinballX.ini` and
+/// finally `%APPDATA%\VPinballX` candidates. Read-only.
+pub fn nvram_dir(player: Option<&Path>) -> Option<(PathBuf, &'static str)> {
+    let env_dir = env_path("VPX_NVRAM_DIR");
+    let appdata = env_path("APPDATA");
+    let ini_candidates = appdata
+        .as_ref()
+        .map(|appdata| {
+            let base = appdata.join("VPinballX");
+            vec![
+                base.join("10.9").join("VPinballX.ini"),
+                base.join("VPinballX.ini"),
+            ]
+        })
+        .unwrap_or_default();
+    nvram_dir_from(
+        player,
+        env_dir.as_deref(),
+        &ini_candidates,
+        appdata.as_deref(),
+    )
+}
+
+/// Resolves one ROM's NVRAM file (`<rom>.nv`) under the doctor-resolved NVRAM
+/// folder. VPMU and PinMAME both keep `.nv` files there; the file is only read
+/// for its size and SHA-256, never parsed or written. `None` when no folder is
+/// found or the ROM name is not a plain file stem.
+pub fn resolve_nvram_file(rom: &str, player: Option<&Path>) -> Option<(PathBuf, &'static str)> {
+    if rom.is_empty()
+        || rom.chars().count() > 128
+        || !rom
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
+        || rom.contains("..")
+    {
+        return None;
+    }
+    let (directory, source) = nvram_dir(player)?;
+    let candidate = directory.join(format!("{rom}.nv"));
+    if candidate.is_file() {
+        return Some((candidate, source));
+    }
+    let wanted = format!("{rom}.nv");
+    if let Ok(entries) = std::fs::read_dir(&directory) {
+        for entry in entries.flatten().take(MAX_NVRAM_ENTRIES) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.eq_ignore_ascii_case(&wanted) {
+                return Some((entry.path(), source));
+            }
+        }
+    }
+    Some((candidate, source))
 }
 
 /// Default `vpinball.log` path under `%APPDATA%\VPinballX` — the 10.9 build
@@ -318,6 +452,22 @@ pub fn probe(tables_root: Option<&Path>, deep: bool) -> ConversionEnvironment {
     let log = log_file(&mut notes);
     let roms = roms(player_path.as_deref(), &mut notes);
     let plugins = plugins(player_path.as_deref());
+    let nvram = match nvram_dir(player_path.as_deref()) {
+        Some((root, source)) => Nvram {
+            root: Some(root.display().to_string()),
+            source,
+        },
+        None => {
+            notes.push(
+                "no NVRAM folder found via VPX_NVRAM_DIR, the player's PinMAME folder or VPinballX.ini PinMAMEPath"
+                    .into(),
+            );
+            Nvram {
+                root: None,
+                source: "none",
+            }
+        }
+    };
     let table_layouts = table_layouts(tables_root, deep);
     for layout in &table_layouts {
         if let Some(sidecar) = &layout.sidecar_script {
@@ -333,6 +483,7 @@ pub fn probe(tables_root: Option<&Path>, deep: bool) -> ConversionEnvironment {
         script_roots,
         roms,
         plugins,
+        nvram,
         table_layouts,
         notes,
     }
@@ -354,6 +505,57 @@ mod tests {
         assert_eq!(scoreview_rect(&ini), Some([2260, 0, 3440, 760]));
         std::fs::write(&ini, "ScoreView_Left = 2260\n").unwrap();
         assert_eq!(scoreview_rect(&ini), None);
+    }
+
+    #[test]
+    fn nvram_dir_prefers_the_player_pinmame_folder_and_reads_ini_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let player = dir.path().join("VPinballX_BGFX64.exe");
+        std::fs::write(&player, b"fixture").unwrap();
+        let pinmame = dir.path().join("PinMAME");
+        std::fs::create_dir_all(pinmame.join("nvram")).unwrap();
+        let (root, source) = nvram_dir_from(Some(&player), None, &[], None).unwrap();
+        assert_eq!(root, pinmame.join("nvram"));
+        assert_eq!(source, "player_pinmame");
+
+        // An explicit environment directory wins over the player layout.
+        let explicit = dir.path().join("custom-nvram");
+        std::fs::create_dir_all(&explicit).unwrap();
+        let (root, source) = nvram_dir_from(Some(&player), Some(&explicit), &[], None).unwrap();
+        assert_eq!(root, explicit);
+        assert_eq!(source, "VPX_NVRAM_DIR");
+
+        // Without a local PinMAME folder, PinMAMEPath in VPinballX.ini is used.
+        let other = tempfile::tempdir().unwrap();
+        let ini_pinmame = other.path().join("PinMAME");
+        std::fs::create_dir_all(ini_pinmame.join("nvram")).unwrap();
+        let ini = other.path().join("VPinballX.ini");
+        std::fs::write(
+            &ini,
+            format!("[Plugin.VPMU]\nPinMAMEPath = {}\n", ini_pinmame.display()),
+        )
+        .unwrap();
+        let lone_player = other.path().join("lone/VPinballX_BGFX64.exe");
+        std::fs::create_dir_all(lone_player.parent().unwrap()).unwrap();
+        std::fs::write(&lone_player, b"fixture").unwrap();
+        let (root, source) = nvram_dir_from(Some(&lone_player), None, &[ini], None).unwrap();
+        assert_eq!(root, ini_pinmame.join("nvram"));
+        assert_eq!(source, "VPinballX.ini");
+    }
+
+    #[test]
+    fn nvram_file_resolution_accepts_only_plain_rom_stems() {
+        let dir = tempfile::tempdir().unwrap();
+        let nvram = dir.path().join("nvram");
+        std::fs::create_dir_all(&nvram).unwrap();
+        std::fs::write(nvram.join("acdr_087h.nv"), b"nv-data").unwrap();
+        let exe = dir.path().join("VPinballX_BGFX64.exe");
+        std::fs::write(&exe, b"fixture").unwrap();
+        let (path, source) = resolve_nvram_file("acdr_087h", Some(&exe)).unwrap();
+        assert_eq!(path, nvram.join("acdr_087h.nv"));
+        assert_eq!(source, "player_nvram");
+        assert!(resolve_nvram_file("../acdr_087h", Some(&exe)).is_none());
+        assert!(resolve_nvram_file("acdr/087h", Some(&exe)).is_none());
     }
 
     #[test]

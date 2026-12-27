@@ -648,6 +648,7 @@ found the rest by trial.
   "script_roots": [ { "alias": "app", "path": "…\\scripts", "core_vbs": true, "vpmkeys_vbs": true } ],
   "roms": { "root": "…\\roms", "entries": 412, "vpmu_roms": 3 },
   "plugins": { "vpinmame": true, "vpmu": true },
+  "nvram": { "root": "…\\PinMAME\\nvram", "source": "player_pinmame" },
   "table_layouts": [ { "table": "…", "ini": "…", "scoreview_rect": [2260, 0, 3440, 760], "sidecar_script": { "file": "Table.vbs", "bytes": 1234, "sha256": "…" } } ],
   "notes": [ "no VPX_SCRIPT_ROOTS set; effective-script resolution will use embedded text only" ]
 }
@@ -684,15 +685,17 @@ request schema:
   "candidate_sha256": "…",
   "effective_script_sha256": "…",
   "player": { "exe": "D:/VPinballX-10.9.0/VPinballX_BGFX64.exe", "build": "…" },
+  "key_delivery": "postmessage",
+  "rom": "acdr_087h",
   "steps": [
     { "id": "boot", "kind": "wait_log", "pattern": "acdr_087h", "timeout_ms": 30000 },
     { "id": "coin1", "kind": "key", "name": "insert_coin", "hold_ms": 80 },
     { "id": "coin2", "kind": "key", "name": "insert_coin", "hold_ms": 80 },
-    { "id": "start", "kind": "key", "name": "start", "hold_ms": 80 },
+    { "id": "start", "kind": "key", "name": "start", "hold_ms": 80, "delivery": "sendinput" },
     { "id": "flip_l", "kind": "key", "name": "flipper_left", "hold_ms": 400 },
     { "id": "lcd1", "kind": "capture", "window": "scoreview", "frames": 10, "every_ms": 1000, "out": "lcd" }
   ],
-  "stop": { "max_seconds": 120, "kill_on_exit": true }
+  "stop": { "max_seconds": 120, "mode": "close", "close_wait_ms": 5000 }
 }
 ```
 
@@ -701,17 +704,38 @@ Behaviour:
 * Launch `<player> -Play <table>` (exact argument form verified by the
   session), record pid and start time, never guess the window: resolve the
   player window by pid.
-* `key` steps use `SendInput` scancodes with the table's key codes; the
-  session's codes (coin 5, start 1, left flipper 37, right flipper 39) come
-  from a named key map in the request, not from VPX MCP defaults.
+* `key` steps use the table's key codes; the session's codes (coin 5, start 1,
+  left flipper 37, right flipper 39) come from a named key map in the request,
+  not from VPX MCP defaults. Delivery defaults to `sendinput` (`SendInput`
+  scancodes after focusing the player window) and can be set per step with
+  `delivery` or for the whole request with `key_delivery`; `postmessage` posts
+  `WM_KEYDOWN`/`WM_KEYUP` to the resolved player window without activating it.
+  **Neither delivery mode guarantees the player is the foreground window**; a
+  fallback such as an in-script key driver may still be needed in a locked or
+  remote session.
 * `wait_log` and `wait_window` steps poll the log file (R2) and the process.
   Script/runtime errors from the log become `steps[].failed` with the text.
 * `capture` steps save PNGs into a fresh output folder and optionally a
   contact-sheet grid (the session wrote `seq_grid.jpg`), with pixel-metric
   comparison to an earlier run via the existing `vpx_compare_screenshots`
   code path if the caller supplies metadata.
-* Terminate: after `max_seconds`, on request end, or on process exit; report
-  exit code and the log tail.
+* Stop: `stop.mode` selects `kill` (default, legacy `kill_on_exit: true`),
+  `close` or `leave` (`kill_on_exit: false` stays `leave`). `close` posts
+  `WM_CLOSE` to the resolved player window and waits `close_wait_ms` (default
+  5000, max 60000) so the player can commit NVRAM (`Spike 3: nvram: power
+  down`); if the player does not exit or no window is resolved, the session
+  falls back to kill. The report and receipt record `stop` (`requested`,
+  `path`, `close_sent`, `killed`, `exited_by_itself`, `close_wait_ms`).
+* NVRAM evidence: with an explicit `nvram` file path or a `rom` (otherwise
+  resolved from the table script), the session records the file's path,
+  resolution source and size/SHA-256 before and after the run, plus `changed`
+  and `state`. The path is resolved like `--doctor` (`VPX_NVRAM_DIR`, the
+  player's PinMAME `nvram` folder, `PinMAMEPath` in `VPinballX.ini`,
+  `%APPDATA%\VPinballX`). The digest reads raw bytes only — never written,
+  parsed or claimed as a format — so PinMAME NVRAM files and VPMU `.nv` files
+  are covered without using the PinMAME-only embedded `nvram` command.
+* After `max_seconds`, request end or process exit, report the exit code, stop
+  path, NVRAM evidence and the log tail.
 * Emit a receipt in the shape `--runtime-receipt` already validates (R4).
 
 **Not included:** navigating menus, editing, any automation of table logic.
@@ -762,8 +786,10 @@ Extend `capture` (and R1 `capture` steps) with `--window playfield|scoreview|lcd
 `--runtime-receipt` (`src/runtime_receipt.rs`) already validates
 `{scenario, receipt}` with steps, deadlines and observations. Align R1's
 receipt with that schema (source `player`, candidate and script SHA-256,
-player build, platform, per-step results with timestamps) so the existing
-`--evidence-check` and receipt validation work unchanged. A mock or
+player build, platform, per-step results with timestamps, plus the optional
+`stop` path record and `nvram` before/after size and SHA-256 evidence) so the
+existing `--evidence-check` and receipt validation work unchanged. The
+importer validates and reports `stop` and `nvram` as data; a mock or
 self-reported receipt stays rejected as evidence exactly as today.
 
 ---
