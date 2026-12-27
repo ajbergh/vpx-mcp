@@ -250,3 +250,54 @@ fn invalid_requests_use_a_stable_exit_code() -> Result<()> {
     assert!(stderr.contains("duplicate scenario step id"), "{stderr}");
     Ok(())
 }
+
+#[test]
+fn captures_are_validated_and_a_mock_receipt_stays_rejected() -> Result<()> {
+    // A player receipt may reference captures; they are reported as data.
+    let mut with_capture = request();
+    with_capture["receipt"]["captures"] = json!([{
+        "file": "lcd/lcd1-00.png",
+        "window": "scoreview",
+        "step": "lcd1",
+        "sha256": digest("c"),
+        "metadata": { "rect": [2260, 0, 3440, 760], "basis": "sidecar" }
+    }]);
+    let (code, report, stderr) = run(&with_capture)?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(report["verdict"], "replay_verified", "{report}");
+    assert_eq!(report["captures"].as_array().map(Vec::len), Some(1));
+    assert_eq!(report["captures"][0]["window"], "scoreview");
+    assert_eq!(report["captures"][0]["step"], "lcd1");
+    assert_eq!(report["captures"][0]["metadata"]["basis"], "sidecar");
+
+    // A mock receipt stays rejected even when captures are attached.
+    let mut mock = with_capture.clone();
+    mock["receipt"]["source"] = json!("mock");
+    let (code, report, _) = run(&mock)?;
+    assert_eq!(code, 0);
+    assert_eq!(report["verdict"], "rejected", "{report}");
+    let issues = report["issues"].as_array().expect("issues");
+    assert!(issues.contains(&json!("synthetic_source")), "{issues:?}");
+    assert!(issues.contains(&json!("synthetic_captures")), "{issues:?}");
+
+    // A capture with an unknown window or a bad digest is invalid input.
+    let mut bad_window = with_capture.clone();
+    bad_window["receipt"]["captures"][0]["window"] = json!("cabinet");
+    let (code, _, stderr) = run(&bad_window)?;
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("VPX_RECEIPT_INVALID_INPUT"), "{stderr}");
+    assert!(stderr.contains("unsupported capture window"), "{stderr}");
+
+    let mut bad_digest = with_capture.clone();
+    bad_digest["receipt"]["captures"][0]["sha256"] = json!("not-a-digest");
+    let (code, _, stderr) = run(&bad_digest)?;
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("lowercase SHA-256"), "{stderr}");
+
+    let mut traversal = with_capture;
+    traversal["receipt"]["captures"][0]["file"] = json!("../outside.png");
+    let (code, _, stderr) = run(&traversal)?;
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("must be relative"), "{stderr}");
+    Ok(())
+}

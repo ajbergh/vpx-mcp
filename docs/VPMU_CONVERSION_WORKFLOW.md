@@ -1,7 +1,7 @@
 # VPX MCP changes for emulator-system conversion workflows
 
 
-**Status:** partly implemented — see [§12 Implementation status](#12-implementation-status).
+**Status:** implemented — see [§12 Implementation status](#12-implementation-status).
 The proposal was written from the 2026-12-26 session that
 converted *AC/DC LUCI Premium (Stern 2013) v1.3* (Stern SAM via VPinMAME,
 ROM `acd_170h`) to run VPMU's Spike 3 emulation (ROM `acdr_087h`, AC/DC
@@ -1171,7 +1171,7 @@ invocation), `vendor/vpxtool/src/indexer.rs` (`get_romname_from_vpx`,
 
 ## 12. Implementation status
 
-Delivered on branch `vpmu/p0-defects` (P0) and `vpmu/p1-conversion-tools` (P1a, P1b), stacked on `main`.
+Every item below is squash-merged to `main`; each row names the files, tools and tests it lives in.
 
 | Item | Status | Where it lives |
 | --- | --- | --- |
@@ -1191,8 +1191,8 @@ Delivered on branch `vpmu/p0-defects` (P0) and `vpmu/p1-conversion-tools` (P1a, 
 | C8 `--capabilities` | **implemented** | `src/capabilities.rs`, task table with the MCP column read from the live tool registry, `--capabilities [--json]`, header before the VPXTool help. |
 | C9 labelled backup | **implemented** | `src/labelled_backup.rs`, `vpx_create_backup`, `--backup-create`. Restoring a labelled backup is a verified copy back over the table (the record carries both digests). |
 | C10 doctor | **implemented** | `src/conversion_environment.rs` on `--doctor [--deep]`: player, log, script roots, ROM counts, plugins, table sidecars with the ScoreView rectangle, and notes for what is missing. |
-| R1–R4 player session, log, capture, receipt | **not implemented** | CLI-only, opt-in player session worker, log reader, window-scoped capture and receipt hand-off remain open. |
+| R1–R4 player session, log, capture, receipt | **implemented (CLI only, opt-in)** | `src/player_log.rs` (`--player-log`: byte-offset window with `next_offset`/`rotated`, key-line data table `KEY_PATTERNS`, bounded `--filter` regex, `--follow` until `--timeout-ms` or `--pid` exit, `--patterns`), `src/window_capture.rs` (`--window-capture --window playfield\|scoreview\|lcd\|dmd\|desktop`: `basis` `explicit`/`sidecar`/`window`/`desktop`/`desktop-fallback`, ScoreView rectangle from `TableEnvironment::scoreview_rect`, metadata or `null`), `src/player_session.rs` (`--player-session --request …`: `<player> -Play <table>`, window resolved by pid, steps `wait_log`/`wait_window`/`key`/`capture`, named actions from the request's own `keys` map, `stop.max_seconds`/`kill_on_exit`, report with per-step timestamps, log tail and an R4 `receipt`), `src/win32.rs` (hand-written `SendInput`, `EnumWindows`/`GetWindowRect`, GDI `BitBlt`/`GetDIBits`, `OpenProcess`; `#[cfg(windows)]` with stubs elsewhere), `src/runtime_receipt.rs` (optional `captures`; `synthetic_captures` for a non-`player` source). Opt-in through `VPX_ENABLE_PLAYER_SESSION=1`; none of these is an MCP tool. Tests: `src/player_log.rs`, `src/window_capture.rs`, `tests/runtime_receipt.rs`, `tests/vpmu_conversion_p2.rs` with a generated stub player (no real Visual Pinball run). |
 
-Open items in the order of §11: R1–R4 (player session, log reader, window-scoped capture, receipt hand-off), all CLI-only and opt-in.
+No item of this document is open: every D-, C- and R-item is implemented. The two intentional deviations — the C7 rules live in the conversion audit instead of the compatibility catalog, and `device-range` runs only when a bundled controller profile matches the script's ROM — are stated in their rows.
 
 ---
