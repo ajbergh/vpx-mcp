@@ -125,10 +125,7 @@ fn apply_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
     };
     let sidecar_script = crate::sidecar_script::find(&table);
     if let Some(sidecar) = &sidecar_script {
-        eprintln!(
-            "{}",
-            crate::sidecar_script::warning_line(&table, sidecar)
-        );
+        eprintln!("{}", crate::sidecar_script::warning_line(&table, sidecar));
     }
     let applied = Applied {
         schema_version: 1,

@@ -153,7 +153,7 @@ controller profiles (C4), `--conversion-audit` (C7), `--script-lint` and `--tabl
 (field-report slices), `--backup-create` (C9), `--doctor` conversion environment (C10) and the §5
 session hand-off (`--runtime-request`).
 
-The items below are still open. Sizes are rough: **S** a focused change with tests, **M** a new
+**Status (2026-12-27):** FR-01 through FR-16 are implemented, tested and merged on `main` (see the [CHANGELOG](../CHANGELOG.md) Unreleased section for the per-item behaviour and evidence; tool count is 159). FR-17 remains deferred as described below. FR-18 is prepared: the next beta cut only has to copy the closed-item list recorded in CHANGELOG into the beta notes together with the version bump. Sizes are rough: **S** a focused change with tests, **M** a new
 module or CLI surface, **L** a new contract.
 
 | ID | Item | Size | Requirement |
@@ -175,4 +175,4 @@ module or CLI surface, **L** a new contract.
 | FR-15 | `ls` versus `extract --only` | S | `ls` lists the container layout, not a dump; document that in the `ls` help and `CLI_REFERENCE.md` so a dump and a listing are not compared one-to-one. |
 | FR-16 | Emulator facts in controller profiles | M | The report needed `spike2.vbs` switch numbers, `core.vbs` callbacks, Spike 3 EOS polarity (switches 11/12) and the rest-switch list (trough 15–20, EOS 11/12, 24, 1024). Extend the [controller profile](../data/controller-profiles/) contract (§6.3) with optional `switch_matrix`, `rest_switches` and signature notes so `--conversion-audit` and `--device-map audit` can say when a number is a rest-state switch, not a playfield input. |
 | FR-17 | Headless emulator probe | — | **Deferred, not planned.** Booting the ROM through `vpmu64.dll` without VPX (the report's `_s3_probe.py`) is emulator territory outside the static `.vpx` charter; if ever added it would be an opt-in CLI command like R1–R3, never an MCP tool. |
-| FR-18 | Next beta notes | S | The build used for the report predates the conversion-workflow work. When the next beta is cut, its notes should list which report items it closes (R1–R4, C4, C6, C7, `--script-lint`, `--table-conventions`) so the field binary and the notes agree. |
+| FR-18 | Next beta notes | S | **Ready at the next beta cut.** The build used for the report predates the conversion-workflow work. The next beta notes must list which report items it closes (R1–R4, C4, C6, C7, `--script-lint`, `--table-conventions`, plus the FR-01–FR-16 items recorded in the CHANGELOG Unreleased section) so the field binary and the notes agree. |
