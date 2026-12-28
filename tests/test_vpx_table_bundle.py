@@ -83,13 +83,13 @@ class TableBundleTests(unittest.TestCase):
         (workflows / "validate.yml").write_text(
             "jobs:\n  review:\n    uses: "
             "ajbergh/vpx-mcp/.github/workflows/vpx-table-ci.yml@"
-            "ddba48a059b09336c5a588f29fffa92f0684d6bc\n",
+            "76dcc716c06951ccfb3a8f4257b516408d451134\n",
             encoding="utf-8",
         )
         (workflows / "release.yml").write_text(
             "jobs:\n  release:\n    uses: "
             "ajbergh/vpx-mcp/.github/workflows/vpx-table-release.yml@"
-            "ddba48a059b09336c5a588f29fffa92f0684d6bc\n",
+            "76dcc716c06951ccfb3a8f4257b516408d451134\n",
             encoding="utf-8",
         )
         (scripts / "trusted-pipeline.json").write_text(
@@ -97,8 +97,8 @@ class TableBundleTests(unittest.TestCase):
                 {
                     "schema_version": 1,
                     "workflow_repository": "ajbergh/vpx-mcp",
-                    "workflow_revision": "ddba48a059b09336c5a588f29fffa92f0684d6bc",
-                    "release_workflow_revision": "ddba48a059b09336c5a588f29fffa92f0684d6bc",
+                    "workflow_revision": "76dcc716c06951ccfb3a8f4257b516408d451134",
+                    "release_workflow_revision": "76dcc716c06951ccfb3a8f4257b516408d451134",
                     "target": "10.9",
                 },
                 indent=2,
@@ -196,23 +196,23 @@ class TableBundleTests(unittest.TestCase):
 
     def test_rollback_chain_crosses_embedded_to_external_backend(self):
         candidate = bundle.load_bundle(ROOT / "scripts" / "vpx-table-bundle.json")
-        self.assertEqual(candidate["bundle_version"], "7")
+        self.assertEqual(candidate["bundle_version"], "8")
         self.assertEqual(
             candidate["bundle_revision"],
-            "76dcc716c06951ccfb3a8f4257b516408d451134",
+            "073859e67bf619c2ba9a3d359eea96dd53aca4b8",
         )
         self.assertEqual(
             candidate["engine"]["revision"],
             "7b249ac29f19bceaa6b837e3fab4f1b8d9f0a2d8",
         )
-        self.assertEqual(candidate["previous"]["bundle_version"], "6")
+        self.assertEqual(candidate["previous"]["bundle_version"], "7")
         self.assertEqual(
             candidate["previous"]["bundle_revision"],
-            "ddba48a059b09336c5a588f29fffa92f0684d6bc",
+            "76dcc716c06951ccfb3a8f4257b516408d451134",
         )
         current = bundle.rollback_plan(candidate)
         legacy = bundle.rollback_plan(candidate, "2")
-        self.assertEqual(current["rollback_bundle_version"], "6")
+        self.assertEqual(current["rollback_bundle_version"], "7")
         self.assertEqual(current["vpxtool_backend"], "embedded")
         self.assertEqual(legacy["rollback_bundle_version"], "2")
         self.assertEqual(legacy["vpxtool_backend"], "external")
@@ -222,7 +222,7 @@ class TableBundleTests(unittest.TestCase):
             bundle.rollback_plan(candidate, "1")
 
         incomplete = copy.deepcopy(candidate)
-        del incomplete["previous"]["previous"]["previous"]["previous"]["vpxtool"][
+        del incomplete["previous"]["previous"]["previous"]["previous"]["previous"]["vpxtool"][
             "windows_x64_archive_sha256"
         ]
         with self.assertRaisesRegex(bundle.BundleError, "archive digest"):
@@ -262,8 +262,8 @@ class TableBundleTests(unittest.TestCase):
                 self.assertEqual(
                     plan["callers_before"],
                     {
-                        "validation_workflow": "ddba48a059b09336c5a588f29fffa92f0684d6bc",
-                        "release_workflow": "ddba48a059b09336c5a588f29fffa92f0684d6bc",
+                        "validation_workflow": "76dcc716c06951ccfb3a8f4257b516408d451134",
+                        "release_workflow": "76dcc716c06951ccfb3a8f4257b516408d451134",
                     },
                 )
                 self.assertEqual(
@@ -286,7 +286,7 @@ class TableBundleTests(unittest.TestCase):
                 self.assertFalse(plan["automatic_merge"])
                 self.assertFalse(plan["automatic_publication"])
                 self.assertIn("Cargo.lock", plan["pull_request"]["body"])
-                self.assertEqual(before["workflow_revision"], "ddba48a059b09336c5a588f29fffa92f0684d6bc")
+                self.assertEqual(before["workflow_revision"], "76dcc716c06951ccfb3a8f4257b516408d451134")
 
                 applied = self.prepare_consumer(
                     checkout, consumer, candidate, workflow_checkout, binary, write=True
@@ -364,7 +364,7 @@ class TableBundleTests(unittest.TestCase):
             validate_path = checkout / ".github" / "workflows" / "validate.yml"
             validate_path.write_text(
                 validate_path.read_text(encoding="utf-8").replace(
-                    "ddba48a059b09336c5a588f29fffa92f0684d6bc", SHA40
+                    "76dcc716c06951ccfb3a8f4257b516408d451134", SHA40
                 ),
                 encoding="utf-8",
             )
@@ -496,7 +496,7 @@ class TableBundleTests(unittest.TestCase):
                 if duplicate:
                     caller_path.write_bytes(caller + caller)
                 else:
-                    caller_path.write_bytes(caller.replace(b"ddba48a0", b"aaaaaaaa"))
+                    caller_path.write_bytes(caller.replace(b"76dcc716", b"aaaaaaaa"))
                 git(checkout, "add", ".github/workflows/validate.yml")
                 git(checkout, "commit", "-q", "-m", "invalid caller fixture")
                 git(
