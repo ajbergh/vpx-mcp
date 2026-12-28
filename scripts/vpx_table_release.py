@@ -1014,6 +1014,7 @@ def command_build_and_package() -> None:
                     deployment_package,
                     deployment_package,
                     profile,
+                    sides=("candidate",),
                 )
             except table_ci.ValidationError as error:
                 raise ReleaseError(

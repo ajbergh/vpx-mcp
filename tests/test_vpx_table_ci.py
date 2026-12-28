@@ -334,6 +334,157 @@ class TableCiTests(unittest.TestCase):
                     project, "runtime", profile, ".", SHA_B
                 )
 
+    def _deployment_package_v2(
+        self, root, profile=None, base_sha=SHA_A, head_sha=SHA_B
+    ):
+        profile = profile or {
+            "id": "windows-7328",
+            "player_build": 7328,
+            "platform": "windows",
+        }
+        package = root / "runtime"
+        scripts = {}
+        roots = {}
+        contents = {
+            "base": {
+                "application": ("Example.vbs", b"' base application fixture\r\n"),
+                "preferences": ("Preferences.vbs", b"' base preferences fixture\r\n"),
+            },
+            "head": {
+                "application": ("Example.vbs", b"' head application fixture\r\n"),
+                "preferences": ("Preferences.vbs", b"' head preferences fixture\r\n"),
+            },
+        }
+        for side in ("base", "head"):
+            roots[side] = {}
+            scripts[side] = {}
+            for role in ("application", "preferences"):
+                directory = package / side / role
+                directory.mkdir(parents=True)
+                name, payload = contents[side][role]
+                script = directory / name
+                script.write_bytes(payload)
+                scripts[side][role] = script
+                inventory = table_ci._script_root_inventory(directory)
+                roots[side][role] = {
+                    "path": f"{side}/{role}",
+                    "inventory_sha256": inventory["inventory_sha256"],
+                }
+        manifest = {
+            "schema_version": 2,
+            "project_path": ".",
+            "base_sha": base_sha,
+            "head_sha": head_sha,
+            "profile": profile,
+            "roots": roots,
+        }
+        (package / "deployment-package.json").write_text(
+            json.dumps(manifest), encoding="utf-8"
+        )
+        return package, profile, roots, scripts
+
+    def _script_identity(self, roots, script):
+        evidence = [
+            {
+                "role": role,
+                "alias": role,
+                "status": root["status"],
+                "inventory_sha256": root["inventory_sha256"],
+                "script_count": root["script_count"],
+                "total_bytes": root["total_bytes"],
+            }
+            for role, root in roots.items()
+        ]
+        return {
+            "origin": "tablename",
+            "root_alias": "application",
+            "search_step": "application",
+            "relative_file": script.name,
+            "selected_sha256": table_ci.file_digest(script),
+            "selected_bytes": script.stat().st_size,
+            "root_evidence": evidence,
+        }
+
+    def test_deployment_package_v2_binds_separate_base_and_head_roots(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project = pathlib.Path(temp)
+            package_path, profile, _, scripts = self._deployment_package_v2(project)
+            package = table_ci.load_deployment_package(
+                project, "runtime", profile, ".", SHA_B, SHA_A
+            )
+            self.assertEqual(package["schema_version"], 2)
+            self.assertEqual(package["base_sha"], SHA_A)
+            self.assertEqual(package["head_sha"], SHA_B)
+            self.assertNotEqual(
+                package["base_roots"]["application"]["path"],
+                package["roots"]["application"]["path"],
+            )
+            base_identity = self._script_identity(
+                package["base_roots"], scripts["base"]["application"]
+            )
+            head_identity = self._script_identity(
+                package["roots"], scripts["head"]["application"]
+            )
+            table_ci.verify_deployment_script_evidence(
+                {
+                    "profile": profile,
+                    "effective_scripts": [base_identity, head_identity],
+                },
+                package,
+                package,
+                profile,
+            )
+            # Release validates only the candidate/head side against head roots.
+            table_ci.verify_deployment_script_evidence(
+                {
+                    "profile": profile,
+                    "effective_scripts": [head_identity, head_identity],
+                },
+                package,
+                package,
+                profile,
+                sides=("candidate",),
+            )
+            # Reusing head evidence for the base side is refused for v2.
+            with self.assertRaisesRegex(table_ci.ValidationError, "base application"):
+                table_ci.verify_deployment_script_evidence(
+                    {
+                        "profile": profile,
+                        "effective_scripts": [head_identity, head_identity],
+                    },
+                    package,
+                    package,
+                    profile,
+                )
+            with self.assertRaisesRegex(table_ci.ValidationError, "base revision"):
+                table_ci.load_deployment_package(
+                    project, "runtime", profile, ".", SHA_B, SHA_C
+                )
+            # Root path traversal is refused.
+            manifest_path = package_path / "deployment-package.json"
+            original_manifest = manifest_path.read_text(encoding="utf-8")
+            manifest = json.loads(original_manifest)
+            manifest["roots"]["base"]["application"]["path"] = "../outside"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaises(table_ci.ValidationError):
+                table_ci.load_deployment_package(
+                    project, "runtime", profile, ".", SHA_B, SHA_A
+                )
+            manifest = json.loads(original_manifest)
+            del manifest["roots"]["head"]["preferences"]
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(table_ci.ValidationError, "head"):
+                table_ci.load_deployment_package(
+                    project, "runtime", profile, ".", SHA_B, SHA_A
+                )
+            manifest_path.write_text(original_manifest, encoding="utf-8")
+            package = table_ci.load_deployment_package(
+                project, "runtime", profile, ".", SHA_B, SHA_A
+            )
+            scripts["base"]["application"].write_bytes(b"' tampered base script\r\n")
+            with self.assertRaisesRegex(table_ci.ValidationError, "base application root changed"):
+                table_ci.verify_deployment_package_unchanged(package)
+
     def test_pull_request_uses_exact_fork_shas_and_keeps_merge_ref_separate(self):
         event = {
             "pull_request": {
@@ -1033,6 +1184,210 @@ class TableCiTests(unittest.TestCase):
             )
             output_values = pathlib.Path(environment["GITHUB_OUTPUT"]).read_text()
             self.assertIn("candidate_allowed=true", output_values)
+
+    def test_review_command_passes_separate_base_and_head_roots_for_v2_package(self):
+        with tempfile.TemporaryDirectory() as temp:
+            workspace = pathlib.Path(temp) / "workspace"
+            base_checkout = pathlib.Path(temp) / "base"
+            head_checkout = pathlib.Path(temp) / "head"
+            manifest_text = (
+                '[toolchain]\nvpx_target = "10.9"\n'
+                '[build]\ndirectory = "build"\nfilename = "Example.vpx"\n'
+            )
+            for project in (base_checkout, head_checkout):
+                project.mkdir(parents=True)
+                (project / "vpx-project.toml").write_text(manifest_text, encoding="utf-8")
+            output = head_checkout / "build" / "Example.vpx"
+            output.parent.mkdir()
+            output.write_bytes(b"authorized generated candidate bytes")
+            (head_checkout / "PLAYTEST.md").write_text(
+                "# Generated deployment checklist\n", encoding="utf-8"
+            )
+            profile = {
+                "id": "windows-7328",
+                "player_build": 7328,
+                "platform": "windows",
+            }
+            package_path, _, _, scripts = self._deployment_package_v2(
+                head_checkout, profile, SHA_A, SHA_B
+            )
+            package = table_ci.load_deployment_package(
+                head_checkout, "runtime", profile, ".", SHA_B, SHA_A
+            )
+
+            def identity(roots, script):
+                value = copy.deepcopy(sample_report()["effective_scripts"][0])
+                value.update(self._script_identity(roots, script))
+                value["embedded_sha256"] = HASH_B
+                return value
+
+            base_identity = identity(
+                package["base_roots"], scripts["base"]["application"]
+            )
+            head_identity = identity(
+                package["roots"], scripts["head"]["application"]
+            )
+            raw = sample_report()
+            raw["policy_outcome"] = "review_ready"
+            raw["exit_code"] = 0
+            raw["base"]["project_path"] = "."
+            raw["candidate"]["project_path"] = "."
+            raw["base"]["revision"] = SHA_A
+            raw["candidate"]["revision"] = SHA_B
+            raw["candidate"]["manifest_sha256"] = table_ci.file_digest(
+                head_checkout / "vpx-project.toml"
+            )
+            raw["candidate"]["output_sha256"] = table_ci.file_digest(output)
+            raw["context"] = {
+                "id": "deployment",
+                "mandatory_evidence": [
+                    {"id": name, "status": "observed", "detail": "generated fixture"}
+                    for name in (
+                        "source-tree",
+                        "clean-build",
+                        "comparison-evidence",
+                        "effective-script-search",
+                        "application-root-base",
+                        "preferences-root-base",
+                        "application-root-candidate",
+                        "preferences-root-candidate",
+                    )
+                ],
+                "external_inputs": [
+                    "vpxtool",
+                    "application-root",
+                    "preferences-root",
+                ],
+                "package_profile_complete": True,
+                "candidate_authorized": True,
+            }
+            raw["effective_scripts"] = [base_identity, head_identity]
+            revisions_path = pathlib.Path(temp) / "revisions.json"
+            revisions_path.write_text(
+                json.dumps({
+                    "event_name": "push",
+                    "base_sha": SHA_A,
+                    "head_sha": SHA_B,
+                    "merge_ref_sha": None,
+                    "base_repository": "table-owner/table",
+                    "head_repository": "table-owner/table",
+                    "is_fork": False,
+                    "event_ref": "refs/heads/main",
+                }),
+                encoding="utf-8",
+            )
+            runner_temp = pathlib.Path(temp) / "runner-temp"
+            runner_temp.mkdir()
+            environment = {
+                "GITHUB_WORKSPACE": str(workspace),
+                "INPUT_REPORT_JSON": "reports/review.json",
+                "INPUT_REPORT_MARKDOWN": "reports/review.md",
+                "REVISIONS_JSON": str(revisions_path),
+                "BASE_CHECKOUT": str(base_checkout),
+                "HEAD_CHECKOUT": str(head_checkout),
+                "PROJECT_PATH": ".",
+                "TRUSTED_WORKFLOW_ROOT": str(temp),
+                "INPUT_PROFILE_ID": profile["id"],
+                "INPUT_PLAYER_BUILD": str(profile["player_build"]),
+                "INPUT_PLATFORM": profile["platform"],
+                "INPUT_TARGET": "10.9",
+                "INPUT_REVIEW_POLICY": "advisory",
+                "INPUT_REVIEW_CONTEXT": "deployment",
+                "INPUT_DEPLOYMENT_PACKAGE_PATH": "runtime",
+                "INPUT_EXPECTED_SCOPE": "",
+                "REUSABLE_WORKFLOW_SHA": SHA_D,
+                "GITHUB_OUTPUT": str(pathlib.Path(temp) / "outputs.txt"),
+                "GITHUB_REPOSITORY": "table-owner/table",
+                "GITHUB_RUN_ID": "123",
+                "GITHUB_SERVER_URL": "https://github.com",
+                "RUNNER_TEMP": str(runner_temp),
+                "CANDIDATE_ARTIFACT_POLICY": "allow",
+            }
+            reviewed_command = {}
+
+            def verified_project(checkout, _revision, project_path):
+                self.assertEqual(project_path, ".")
+                return pathlib.Path(checkout).resolve()
+
+            def argument(command, flag):
+                return command[command.index(flag) + 1]
+
+            def run_review(command, **_kwargs):
+                reviewed_command.update(
+                    {
+                        "base_application": argument(command, "--base-application-root"),
+                        "base_preferences": argument(command, "--base-preferences-root"),
+                        "candidate_application": argument(command, "--candidate-application-root"),
+                        "candidate_preferences": argument(command, "--candidate-preferences-root"),
+                    }
+                )
+                raw_json = pathlib.Path(command[command.index("--json") + 1])
+                raw_markdown = pathlib.Path(command[command.index("--markdown") + 1])
+                raw_json.write_text(json.dumps(raw), encoding="utf-8")
+                raw_markdown.write_text(
+                    "PRIVATE RAW REVIEW CONTENT MUST NOT BE PUBLISHED", encoding="utf-8"
+                )
+                return subprocess.CompletedProcess(command, 0, b"", b"")
+
+            with (
+                patch.dict(table_ci.os.environ, environment, clear=True),
+                patch.object(table_ci, "load_pins", return_value=trusted_pins()),
+                patch.object(
+                    table_ci,
+                    "configured_tools",
+                    return_value=table_ci.VerifiedTools(
+                        pathlib.Path(temp) / "engine", HASH_A
+                    ),
+                ),
+                patch.object(table_ci, "verify_checkout", side_effect=verified_project),
+                patch.object(table_ci, "select_affected_projects", return_value=["."]),
+                patch.object(table_ci.subprocess, "run", side_effect=run_review),
+            ):
+                table_ci.command_review()
+
+            self.assertEqual(
+                reviewed_command["base_application"],
+                str(package["base_roots"]["application"]["path"]),
+            )
+            self.assertEqual(
+                reviewed_command["candidate_application"],
+                str(package["roots"]["application"]["path"]),
+            )
+            self.assertEqual(
+                reviewed_command["base_preferences"],
+                str(package["base_roots"]["preferences"]["path"]),
+            )
+            self.assertEqual(
+                reviewed_command["candidate_preferences"],
+                str(package["roots"]["preferences"]["path"]),
+            )
+            self.assertNotEqual(
+                reviewed_command["base_application"],
+                reviewed_command["candidate_application"],
+            )
+            result = json.loads((workspace / "reports" / "review.json").read_text())
+            project_report = result["projects"][0]
+            deployment_package = project_report["deployment_package"]
+            self.assertEqual(deployment_package["schema_version"], 2)
+            self.assertEqual(deployment_package["base_sha"], SHA_A)
+            self.assertEqual(deployment_package["head_sha"], SHA_B)
+            self.assertEqual(
+                deployment_package["roots"]["base"]["application"]["inventory_sha256"],
+                package["base_roots"]["application"]["inventory_sha256"],
+            )
+            self.assertEqual(
+                deployment_package["roots"]["head"]["application"]["inventory_sha256"],
+                package["roots"]["application"]["inventory_sha256"],
+            )
+            self.assertNotIn(str(package_path), json.dumps(result))
+            output_values = pathlib.Path(environment["GITHUB_OUTPUT"]).read_text()
+            self.assertIn("candidate_allowed=true", output_values)
+            markdown = (workspace / "reports" / "review.md").read_text(encoding="utf-8")
+            self.assertIn("base.application", markdown)
+            self.assertIn("head.application", markdown)
+            self.assertNotIn(
+                "PRIVATE RAW REVIEW CONTENT MUST NOT BE PUBLISHED", markdown
+            )
 
     def test_candidate_project_selection_is_exact_and_rejects_missing_duplicate_or_stale(self):
         revisions = table_ci.Revisions(

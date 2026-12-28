@@ -405,6 +405,12 @@
       }
     },
     "DeploymentPackage": {
+      "oneOf": [
+        { "$ref": "#/$defs/DeploymentPackageV1" },
+        { "$ref": "#/$defs/DeploymentPackageV2" }
+      ]
+    },
+    "DeploymentPackageV1": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -421,15 +427,46 @@
         "project_path": { "type": "string", "minLength": 1 },
         "head_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
         "profile": { "$ref": "#/$defs/Profile" },
+        "roots": { "$ref": "#/$defs/DeploymentRoots" }
+      }
+    },
+    "DeploymentPackageV2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "manifest_sha256",
+        "project_path",
+        "base_sha",
+        "head_sha",
+        "profile",
+        "roots"
+      ],
+      "properties": {
+        "schema_version": { "const": 2 },
+        "manifest_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "project_path": { "type": "string", "minLength": 1 },
+        "base_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "head_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "profile": { "$ref": "#/$defs/Profile" },
         "roots": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["application", "preferences"],
+          "required": ["base", "head"],
           "properties": {
-            "application": { "$ref": "#/$defs/DeploymentRoot" },
-            "preferences": { "$ref": "#/$defs/DeploymentRoot" }
+            "base": { "$ref": "#/$defs/DeploymentRoots" },
+            "head": { "$ref": "#/$defs/DeploymentRoots" }
           }
         }
+      }
+    },
+    "DeploymentRoots": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["application", "preferences"],
+      "properties": {
+        "application": { "$ref": "#/$defs/DeploymentRoot" },
+        "preferences": { "$ref": "#/$defs/DeploymentRoot" }
       }
     },
     "DeploymentRoot": {

@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ajbergh/vpx-mcp/schemas/deployment-package-v2.schema.json",
+  "title": "VPX MCP deployment package manifest v2",
+  "description": "Revision-bound deployment package manifest with separate base and head runtime roots. The package directory lives beneath the configured project at head; each declared root path is relative to that package directory and is inventory-hashed without executing scripts. Version 1 remains accepted when one head-bound root set must serve both revisions.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "project_path",
+    "base_sha",
+    "head_sha",
+    "profile",
+    "roots"
+  ],
+  "properties": {
+    "schema_version": { "const": 2 },
+    "project_path": { "type": "string", "minLength": 1 },
+    "base_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "head_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "player_build", "platform"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "player_build": { "type": "integer", "minimum": 1 },
+        "platform": { "enum": ["windows", "linux", "macos"] }
+      }
+    },
+    "roots": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base", "head"],
+      "properties": {
+        "base": { "$ref": "#/$defs/roots" },
+        "head": { "$ref": "#/$defs/roots" }
+      }
+    }
+  },
+  "$defs": {
+    "roots": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["application", "preferences"],
+      "properties": {
+        "application": { "$ref": "#/$defs/declaration" },
+        "preferences": { "$ref": "#/$defs/declaration" }
+      }
+    },
+    "declaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "inventory_sha256"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Normalized path relative to the deployment package directory, for example base/application or head/preferences."
+        },
+        "inventory_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    }
+  }
+}
