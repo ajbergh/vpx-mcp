@@ -965,3 +965,61 @@ fn player_session_refuses_bad_stop_modes_and_key_deliveries() -> anyhow::Result<
     assert!(stderr.contains("unknown field"), "{stderr}");
     Ok(())
 }
+
+#[test]
+fn player_session_rejects_out_of_range_scancodes() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = stub(dir.path(), &log)?;
+    for bad in [0u16, 0x100] {
+        let mut request = session_request(
+            &stub,
+            &log,
+            serde_json::json!([{ "id": "boot", "kind": "wait_window", "timeout_ms": 50 }]),
+        );
+        request["keys"] = serde_json::json!({ "start": bad });
+        let (code, _, stderr) = run_session(&request, dir.path(), true)?;
+        assert_eq!(code, 2, "{stderr}");
+        assert!(
+            stderr.contains("scancode must be between 1 and 255"),
+            "{stderr}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn player_session_refuses_an_existing_report_before_launching_the_player() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = stub(dir.path(), &log)?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([{ "id": "boot", "kind": "wait_window", "timeout_ms": 50 }]),
+    );
+    let request_path = dir.path().join("session.json");
+    std::fs::write(&request_path, serde_json::to_vec_pretty(&request)?)?;
+    let report_path = dir.path().join("existing.json");
+    std::fs::write(&report_path, b"{}")?;
+    let output = Command::new(binary())
+        .arg("--player-session")
+        .arg("--request")
+        .arg(&request_path)
+        .arg("--json")
+        .arg(&report_path)
+        .arg("--out-root")
+        .arg(dir.path())
+        .env("VPX_ENABLE_PLAYER_SESSION", "1")
+        .output()?;
+    assert_eq!(output.status.code(), Some(4), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stderr).contains("VPX_PLAYER_SESSION_OUTPUT_ERROR")
+            && text(&output.stderr).contains("already exists"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert!(!log.exists(), "the player stub must not have run");
+    assert_eq!(std::fs::read(&report_path)?, b"{}");
+    Ok(())
+}

@@ -138,7 +138,7 @@ const TASKS: &[Task] = &[
     Task {
         task: "observe a player run (CLI only, opt-in)",
         mcp: &[],
-        cli: "--player-session, --player-log, --window-capture",
+        cli: "--player-session (needs VPX_ENABLE_PLAYER_SESSION=1), --player-log, --window-capture",
         embedded: "capture",
     },
     Task {
@@ -196,14 +196,14 @@ struct WriteGate {
 const WRITE_GATES: &[WriteGate] = &[
     WriteGate {
         variable: "VPX_ENABLE_MCP_WRITES",
-        surface: "MCP server and --script-replace apply",
+        surface: "MCP server, --script-replace apply and --script-edit apply",
         summary: "server opt-in for in-place source writes, paired with VPX_ENABLE_SOURCE_WRITES",
-        scope: "Server-side in-place source replacement, restore and table creation (vpx_apply_source_edit, vpx_restore_backup, vpx_create_table) and the CLI --script-replace apply, which share the source-write gate. Both VPX_ENABLE_MCP_WRITES=1 and VPX_ENABLE_SOURCE_WRITES=1 are required; neither alone enables a source write.",
+        scope: "Server-side in-place source replacement, restore and table creation (vpx_apply_source_edit, vpx_restore_backup, vpx_create_table) and the CLI --script-replace apply and --script-edit apply, which share the source-write gate. Both VPX_ENABLE_MCP_WRITES=1 and VPX_ENABLE_SOURCE_WRITES=1 are required; neither alone enables a source write.",
         pairs_with: &["VPX_ENABLE_SOURCE_WRITES"],
     },
     WriteGate {
         variable: "VPX_ENABLE_SOURCE_WRITES",
-        surface: "MCP server and --script-replace apply",
+        surface: "MCP server, --script-replace apply and --script-edit apply",
         summary: "source-replacement opt-in, paired with VPX_ENABLE_MCP_WRITES",
         scope: "Paired with VPX_ENABLE_MCP_WRITES for in-place source writes (plan, approve, backup, replace); both must be exactly 1. This is not the local VPX_ENABLE_WRITES gate.",
         pairs_with: &["VPX_ENABLE_MCP_WRITES"],
@@ -347,8 +347,12 @@ pub fn print_help_header() {
     );
     println!("Full CLI reference: docs/CLI_REFERENCE.md (in the packaged docs/ folder)");
     println!("Project and issues: https://github.com/ajbergh/vpx-mcp");
-    println!("Write gates apply per surface: MCP source writes need VPX_ENABLE_MCP_WRITES=1 and");
-    println!("VPX_ENABLE_SOURCE_WRITES=1 (plus a reviewed plan, approval and VPX_OUTPUT_ROOT);");
+    println!(
+        "Write gates apply per surface: MCP source writes (and --script-replace apply/--script-edit apply)"
+    );
+    println!(
+        "need VPX_ENABLE_MCP_WRITES=1 and VPX_ENABLE_SOURCE_WRITES=1 (plus a reviewed plan, approval and VPX_OUTPUT_ROOT);"
+    );
     println!("local approval/copy commands need VPX_ENABLE_WRITES=1; project artifacts need");
     println!("VPX_ENABLE_PROJECT_WRITES=1. The embedded VPXTool commands below are ungated:");
     println!("importvbs writes a table with none of these variables set.");

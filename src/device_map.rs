@@ -293,7 +293,7 @@ pub struct DeviceMapPlan {
 }
 
 /// Which table object types may stand for each device kind.
-fn acceptable_types(kind: &str) -> &'static [&'static str] {
+pub(crate) fn acceptable_types(kind: &str) -> &'static [&'static str] {
     match kind {
         "switch" => &["Trigger", "HitTarget", "Kicker"],
         "driver" => &["Flipper", "Kicker", "Wall", "Primitive"],
@@ -775,17 +775,21 @@ fn finding_severity(
     }
 }
 
+fn map_symbol_kind(symbol_kind: &str) -> Option<&'static str> {
+    match symbol_kind {
+        "switch" | "pulse" => Some("switch"),
+        "driver" => Some("driver"),
+        "lamp" | "setlamp" => Some("lamp"),
+        _ => None,
+    }
+}
+
 fn used_numbers(script: &str) -> Result<BTreeMap<String, BTreeSet<u32>>> {
-    let symbols = crate::script_symbols::extract(
-        script,
-        "vpm-compatible",
-        0,
-        crate::script_symbols::MAX_LIMIT,
-    )?;
+    let sites = crate::script_symbols::all_sites(script, "vpm-compatible")?;
     let mut used: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
-    for site in &symbols.sites {
-        if let Some(argument) = site.argument {
-            used.entry(site.kind.clone()).or_default().insert(argument);
+    for site in &sites {
+        if let (Some(argument), Some(kind)) = (site.argument, map_symbol_kind(&site.kind)) {
+            used.entry(kind.to_string()).or_default().insert(argument);
         }
     }
     Ok(used)
@@ -876,34 +880,68 @@ pub fn audit(
     if profile.is_none() {
         notes.push("no controller profile supplied; device-range was not checked".into());
     }
+    let mut accepted_numbers = numbers.clone();
+    for row in &map.rows {
+        if let Some(old_number) = row.old_number {
+            accepted_numbers
+                .entry(row.kind.clone())
+                .or_default()
+                .insert(old_number);
+        }
+    }
+    let callback_names = if profile.is_some() {
+        crate::script_symbols::callback_names(&script)?
+    } else {
+        BTreeSet::new()
+    };
     if cross_check {
+        let mut rest_reported: BTreeSet<u32> = BTreeSet::new();
         for (kind, used_numbers) in &used {
             for number in used_numbers {
-                let rest_role = if matches!(kind.as_str(), "switch" | "pulse") {
-                    profile
-                        .and_then(|profile| profile.rest_switch(*number))
-                        .map(|entry| entry.role.as_str())
+                let rest_state = if matches!(kind.as_str(), "switch" | "pulse") {
+                    profile.and_then(|profile| {
+                        profile.rest_state(*number).map(|state| {
+                            (
+                                profile.id.clone(),
+                                state.role.to_string(),
+                                state.polarity.to_string(),
+                                state.note.to_string(),
+                            )
+                        })
+                    })
                 } else {
                     None
                 };
-                if let Some(role) = rest_role {
-                    let profile_id = profile.map(|profile| profile.id.as_str()).unwrap_or("");
+                if let Some((profile_id, role, polarity, note)) = &rest_state
+                    && rest_reported.insert(*number)
+                {
+                    let polarity = if polarity.trim().is_empty() {
+                        String::new()
+                    } else {
+                        format!(", polarity {}", polarity.trim())
+                    };
+                    let detail = if note.trim().is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {}", note.trim())
+                    };
                     findings.push(info_finding(
                         "rest-switch",
                         format!(
-                            "switch {number} is used by the script; profile {profile_id} records it as a rest-state switch ({role}), not a playfield input"
+                            "switch {number} is used by the script; profile {profile_id} records it as a rest-state switch ({role}{polarity}), not a playfield input{detail}"
                         ),
                         Some("switch"),
                         Some(*number),
                         None,
                     ));
                 }
-                if !numbers
+                if !accepted_numbers
                     .get(kind)
                     .is_some_and(|mapped| mapped.contains(number))
                 {
-                    let suffix = rest_role
-                        .map(|role| format!(" (rest-state switch: {role})"))
+                    let suffix = rest_state
+                        .as_ref()
+                        .map(|(_, role, _, _)| format!(" (rest-state switch: {role})"))
                         .unwrap_or_default();
                     findings.push(finding(
                         "number-unmapped",
@@ -917,12 +955,9 @@ pub fn audit(
         }
         if let Some(profile) = profile {
             for note in &profile.signature_notes {
-                if script
-                    .to_ascii_lowercase()
-                    .contains(&note.name.to_ascii_lowercase())
-                {
+                if callback_names.contains(&note.name.to_ascii_lowercase()) {
                     notes.push(format!(
-                        "profile {} signature note: {} {} ({})",
+                        "profile {} signature note: {} {} ({}){}",
                         profile.id,
                         note.name,
                         note.signature,
@@ -930,22 +965,44 @@ pub fn audit(
                             "callback"
                         } else {
                             note.kind.trim()
+                        },
+                        if note.note.trim().is_empty() {
+                            String::new()
+                        } else {
+                            format!(" - {}", note.note.trim())
                         }
                     ));
                 }
             }
         }
-        for (kind, mapped) in &numbers {
-            for number in mapped {
-                if !used.get(kind).is_some_and(|used| used.contains(number)) {
-                    findings.push(finding(
-                        "number-unused",
-                        format!("{kind} {number} is mapped but never used by the script"),
-                        Some(kind),
-                        Some(*number),
-                        None,
-                    ));
-                }
+        let mut seen_targets: BTreeSet<(String, u32)> = BTreeSet::new();
+        for row in &map.rows {
+            if !seen_targets.insert((row.kind.clone(), row.number)) {
+                continue;
+            }
+            let used_row = used.get(&row.kind).is_some_and(|numbers_used| {
+                numbers_used.contains(&row.number)
+                    || map
+                        .rows
+                        .iter()
+                        .filter(|other| other.kind == row.kind && other.number == row.number)
+                        .any(|other| {
+                            other
+                                .old_number
+                                .is_some_and(|old| numbers_used.contains(&old))
+                        })
+            });
+            if !used_row {
+                findings.push(finding(
+                    "number-unused",
+                    format!(
+                        "{} {} is mapped but never used by the script",
+                        row.kind, row.number
+                    ),
+                    Some(&row.kind),
+                    Some(row.number),
+                    None,
+                ));
             }
         }
     }
@@ -970,10 +1027,10 @@ pub fn audit(
     }
     Ok(DeviceMapAudit {
         schema_version: 1,
-        status: if findings.is_empty() {
-            "clean".into()
-        } else {
+        status: if findings.iter().any(|finding| finding.severity != "info") {
             "findings".into()
+        } else {
+            "clean".into()
         },
         table_sha256: table_sha,
         script_sha256: Some(script_sha),
@@ -1063,6 +1120,7 @@ fn audit_row(
     if let Some(profile) = profile
         && let Some(range) = profile.ranges.for_kind(&row.kind)
         && !range.contains(row.number)
+        && !(row.kind == "switch" && profile.rest_state(row.number).is_some())
     {
         findings.push(finding(
             "device-range",
@@ -1217,7 +1275,15 @@ fn run_audit(options: &AuditCli) -> std::result::Result<u8, CliFailure> {
         options.expect_converted,
     )
     .map_err(|error| CliFailure::Execution(format!("{error:#}")))?;
-    let exit = if report.findings.is_empty() { 0 } else { 3 };
+    let exit = if report
+        .findings
+        .iter()
+        .any(|finding| finding.severity != "info")
+    {
+        3
+    } else {
+        0
+    };
     emit(&report, options.json.as_deref(), exit)
 }
 
@@ -1886,6 +1952,157 @@ Sub SolAutoPlunger(Enabled)\r\nEnd Sub\r\n";
             "{:?}",
             report.notes
         );
+        Ok(())
+    }
+
+    #[test]
+    fn audit_accepts_old_number_anchors_and_pulse_setlamp_symbol_kinds() -> Result<()> {
+        let script = "Option Explicit\r\nConst cGameName = \"acdr_087h\"\r\n\
+Sub Init()\r\n  Set Controller = CreateObject(\"VPMU.Controller\")\r\n\
+  Controller.Switch(21) = True\r\n  PulseSw 22\r\n\
+  SolCallback(19) = \"SolLFlipper\"\r\n  Lampz.MassAssign(41) = \"l41\"\r\n\
+  SetLamp 41, 1\r\nEnd Sub\r\nSub SolLFlipper(Enabled)\r\nEnd Sub\r\n";
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("Old.vpx");
+        vpin::vpx::new_minimal_vpx(&path)?;
+        let mut file = vpin::vpx::read(&path)?;
+        file.set_script(script.to_string());
+        for name in ["Sw21", "Sw22"] {
+            let mut trigger = vpin::vpx::gameitem::trigger::Trigger::default();
+            trigger.name = name.to_string();
+            file.add_game_item(vpin::vpx::gameitem::GameItemEnum::Trigger(trigger));
+        }
+        let mut flipper = vpin::vpx::gameitem::flipper::Flipper::default();
+        flipper.name = "LeftFlipper".to_string();
+        file.add_game_item(vpin::vpx::gameitem::GameItemEnum::Flipper(flipper));
+        let mut light = vpin::vpx::gameitem::light::Light::default();
+        light.name = "l41".to_string();
+        file.add_game_item(vpin::vpx::gameitem::GameItemEnum::Light(light));
+        vpin::vpx::write(&path, &file)?;
+        let make = |kind: &str, number: u32, old: u32, object: &str| MapRow {
+            kind: kind.into(),
+            number,
+            old_number: Some(old),
+            manual: None,
+            name: None,
+            object: object.into(),
+            object_type: None,
+            match_basis: "explicit".into(),
+            confidence: Some("high".into()),
+            distance_units: None,
+            note: String::new(),
+        };
+        let map = DeviceMap {
+            schema_version: 1,
+            table: TableRef {
+                path: "Old.vpx".into(),
+                sha256: sha256(&std::fs::read(&path)?),
+            },
+            script_sha256: Some(sha256(script.as_bytes())),
+            controller: Some("vpmu".into()),
+            inventory_sha256: None,
+            system: Some("spike3".into()),
+            rom: Some("acdr_087h".into()),
+            transform: None,
+            rows: vec![
+                make("switch", 9, 21, "Sw21"),
+                make("switch", 8, 22, "Sw22"),
+                make("driver", 3, 19, "LeftFlipper"),
+                make("lamp", 7, 41, "l41"),
+            ],
+            accepted_by: String::new(),
+            generated_by: "test".into(),
+        };
+        let profile = crate::controller_profiles::find("spike3-acdc-087")?;
+        let report = audit(&path, &map, Some(&profile), None, false)?;
+        assert!(
+            report.findings.is_empty(),
+            "pre-renumber map should audit clean: {:?}",
+            report.findings
+        );
+        assert_eq!(report.status, "clean");
+        Ok(())
+    }
+
+    #[test]
+    fn rest_switch_findings_are_reported_once_and_rest_state_is_exempt_from_range() -> Result<()> {
+        let script = "Option Explicit\r\nConst cGameName = \"acdr_087h\"\r\n\
+Sub Init()\r\n  Set Controller = CreateObject(\"VPMU.Controller\")\r\n\
+  Controller.Switch(11) = True\r\n  PulseSw 11\r\n  Controller.Switch(1024) = True\r\nEnd Sub\r\n";
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("Rest.vpx");
+        vpin::vpx::new_minimal_vpx(&path)?;
+        let mut file = vpin::vpx::read(&path)?;
+        file.set_script(script.to_string());
+        for name in ["Sw11", "Sw1024"] {
+            let mut trigger = vpin::vpx::gameitem::trigger::Trigger::default();
+            trigger.name = name.to_string();
+            file.add_game_item(vpin::vpx::gameitem::GameItemEnum::Trigger(trigger));
+        }
+        vpin::vpx::write(&path, &file)?;
+        let map = DeviceMap {
+            schema_version: 1,
+            table: TableRef {
+                path: "Rest.vpx".into(),
+                sha256: sha256(&std::fs::read(&path)?),
+            },
+            script_sha256: Some(sha256(script.as_bytes())),
+            controller: Some("vpmu".into()),
+            inventory_sha256: None,
+            system: Some("spike3".into()),
+            rom: Some("acdr_087h".into()),
+            transform: None,
+            rows: [("Sw11", 11), ("Sw1024", 1024)]
+                .iter()
+                .map(|(object, number)| MapRow {
+                    kind: "switch".into(),
+                    number: *number,
+                    old_number: None,
+                    manual: None,
+                    name: None,
+                    object: (*object).into(),
+                    object_type: None,
+                    match_basis: "explicit".into(),
+                    confidence: Some("high".into()),
+                    distance_units: None,
+                    note: String::new(),
+                })
+                .collect(),
+            accepted_by: String::new(),
+            generated_by: "test".into(),
+        };
+        let profile = crate::controller_profiles::find("spike3-acdc-087")?;
+        let report = audit(&path, &map, Some(&profile), None, false)?;
+        let rest: Vec<&AuditFinding> = report
+            .findings
+            .iter()
+            .filter(|finding| finding.code == "rest-switch")
+            .collect();
+        assert_eq!(
+            rest.len(),
+            2,
+            "one per switch number: {:?}",
+            report.findings
+        );
+        assert_eq!(rest[0].number, Some(11));
+        assert_eq!(rest[1].number, Some(1024));
+        assert!(
+            report
+                .findings
+                .iter()
+                .all(|finding| finding.code != "device-range"),
+            "documented rest switches are exempt from device-range: {:?}",
+            report.findings
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .all(|finding| finding.severity == "info"),
+            "only info findings remain: {:?}",
+            report.findings
+        );
+        assert_eq!(report.status, "clean");
         Ok(())
     }
 }

@@ -294,6 +294,32 @@ fn script_replace_apply_reports_a_remaining_sidecar_script() -> anyhow::Result<(
         .env("VPX_OUTPUT_ROOT", &output)
         .env("VPX_ASSETS_ROOT", &assets)
         .env("VPX_ENABLE_WRITES", "1")
+        .output()?;
+    assert_eq!(
+        applied.status.code(),
+        Some(4),
+        "the legacy VPX_ENABLE_WRITES gate alone must not authorise source writes: {}",
+        text(&applied.stderr)
+    );
+    assert!(
+        text(&applied.stderr).contains("Source writes disabled"),
+        "{}",
+        text(&applied.stderr)
+    );
+
+    let applied = Command::new(binary())
+        .args([
+            "--script-replace",
+            "apply",
+            "--table",
+            table.to_str().unwrap(),
+            "--plan",
+            plan_path.to_str().unwrap(),
+            "--approve",
+        ])
+        .env("VPX_TABLES_ROOT", &tables)
+        .env("VPX_OUTPUT_ROOT", &output)
+        .env("VPX_ASSETS_ROOT", &assets)
         .env("VPX_ENABLE_MCP_WRITES", "1")
         .env("VPX_ENABLE_SOURCE_WRITES", "1")
         .output()?;
@@ -567,6 +593,48 @@ fn importvbs_reports_the_readback_script_size_and_sha256() -> anyhow::Result<()>
         "{}",
         text(&imported.stdout)
     );
+
+    // An explicit second script file is imported instead of the sidecar.
+    let explicit_table = table("ExplicitImport.vpx", NO_ROM_SCRIPT, 0)?;
+    let sidecar = explicit_table.with_extension("vbs");
+    std::fs::write(&sidecar, "' sidecar content\r\n")?;
+    let other = explicit_table.with_file_name("other-script.vbs");
+    let other_script = "Option Explicit\r\n' explicit content\r\nSub Main()\r\nEnd Sub\r\n";
+    std::fs::write(&other, other_script)?;
+    let before_explicit = std::fs::read(&explicit_table)?;
+    let dry_explicit = run(&[
+        "importvbs",
+        "--dry-run",
+        explicit_table.to_str().unwrap(),
+        other.to_str().unwrap(),
+    ]);
+    assert!(
+        dry_explicit.status.success(),
+        "{}",
+        text(&dry_explicit.stderr)
+    );
+    assert!(
+        text(&dry_explicit.stdout).contains(&format!(
+            "({} bytes, sha256={:x})",
+            other_script.len(),
+            Sha256::digest(other_script.as_bytes())
+        )),
+        "{}",
+        text(&dry_explicit.stdout)
+    );
+    assert_eq!(std::fs::read(&explicit_table)?, before_explicit);
+    let imported_explicit = run(&[
+        "importvbs",
+        explicit_table.to_str().unwrap(),
+        other.to_str().unwrap(),
+    ]);
+    assert!(
+        imported_explicit.status.success(),
+        "{}",
+        text(&imported_explicit.stderr)
+    );
+    let imported_script = vpin::vpx::read(&explicit_table)?.gamedata.code.string;
+    assert_eq!(imported_script, other_script);
     Ok(())
 }
 
@@ -614,5 +682,7 @@ fn ls_help_lists_the_container_layout_not_a_dump() {
         assert!(stdout.contains("container layout"), "{stdout}");
         assert!(stdout.contains("not a dump"), "{stdout}");
         assert!(stdout.contains("extract --only"), "{stdout}");
+        assert!(stdout.contains("table file stem"), "{stdout}");
+        assert!(stdout.contains("without the table-stem prefix"), "{stdout}");
     }
 }

@@ -59,6 +59,42 @@ fn execution(context: impl fmt::Display) -> RenumberFailure {
     RenumberFailure::Execution(context.to_string())
 }
 
+fn absolute_lexical(path: &Path) -> std::path::PathBuf {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(path)
+    };
+    if let (Some(parent), Some(name)) = (absolute.parent(), absolute.file_name())
+        && let Ok(parent) = dunce::canonicalize(parent)
+    {
+        return parent.join(name);
+    }
+    absolute
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    let left = absolute_lexical(left)
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    let right = absolute_lexical(right)
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    left == right
+}
+
+/// Refuses an output path that is the table's own `<table>.vbs` sidecar, which
+/// Visual Pinball would load instead of the embedded script.
+fn refuse_table_sidecar(output: &Path, table: &Path) -> std::result::Result<(), RenumberFailure> {
+    if same_path(output, &table.with_extension("vbs")) {
+        return Err(RenumberFailure::Refused(format!(
+            "output {} would be the table's sidecar script and Visual Pinball would load it instead of the embedded script; choose another output path",
+            output.display()
+        )));
+    }
+    Ok(())
+}
+
 /// One old→new device mapping used by the plan.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -203,6 +239,7 @@ enum AnchorOutcome {
 fn anchor_row(
     row: &MapRow,
     located: &[LocatedSite],
+    object_types: &BTreeMap<String, String>,
 ) -> std::result::Result<AnchorOutcome, RenumberFailure> {
     let compatible: Vec<&LocatedSite> = located
         .iter()
@@ -242,8 +279,30 @@ fn anchor_row(
     if let Some(number) = trailing_number(&row.object)
         && used(number)
     {
-        candidates.insert(number);
-        by_suffix = true;
+        // A trailing number is only corroborated when the row's object exists
+        // in the table with an acceptable type for this device kind.
+        let lower = row.object.to_ascii_lowercase();
+        match object_types.get(&lower) {
+            Some(object_type)
+                if crate::device_map::acceptable_types(&row.kind)
+                    .contains(&object_type.as_str()) =>
+            {
+                candidates.insert(number);
+                by_suffix = true;
+            }
+            Some(object_type) => {
+                return Err(RenumberFailure::Refused(format!(
+                    "device map row {} {} names object '{}' which is a {}, not an acceptable {} object; set old_number explicitly or fix the object",
+                    row.kind, row.number, row.object, object_type, row.kind
+                )));
+            }
+            None => {
+                return Err(RenumberFailure::Refused(format!(
+                    "device map row {} {} names object '{}' which is not in the table; its trailing number {number} cannot anchor the old number; set old_number explicitly or fix the object",
+                    row.kind, row.number, row.object
+                )));
+            }
+        }
     }
     match candidates.len() {
         0 => Ok(AnchorOutcome::Unused),
@@ -292,6 +351,7 @@ pub fn plan(
     output_label: &str,
 ) -> std::result::Result<RenumberReport, RenumberFailure> {
     let before = sha256_file(table)?;
+    refuse_table_sidecar(output, table)?;
     let (script, warnings) = crate::gamedata_resilience::read_script(table)
         .map_err(|error| execution(format!("Cannot read the embedded script: {error}")))?;
     if script.len() > MAX_SCRIPT {
@@ -336,6 +396,17 @@ pub fn plan(
     }
     let located = script_symbols::locate(&script, "vpm-compatible")
         .map_err(|error| execution(format!("{error:#}")))?;
+    let mut object_types: BTreeMap<String, String> = BTreeMap::new();
+    if let Ok(mut file) = vpin::vpx::open(table)
+        && let Ok(items) = file.read_gameitems()
+    {
+        for item in &items {
+            object_types.insert(
+                item.name().to_ascii_lowercase(),
+                item.type_name().to_string(),
+            );
+        }
+    }
     let mut unresolved: Vec<String> = Vec::new();
     for entry in &located {
         if mapped_kind(&entry.site.kind).is_some()
@@ -369,7 +440,7 @@ pub fn plan(
     let mut targets: BTreeMap<String, BTreeMap<u32, u32>> = BTreeMap::new();
     let mut unused_rows = 0usize;
     for row in &map.rows {
-        let (old, basis) = match anchor_row(row, &located)? {
+        let (old, basis) = match anchor_row(row, &located, &object_types)? {
             AnchorOutcome::Unused => {
                 unused_rows += 1;
                 continue;
@@ -403,9 +474,9 @@ pub fn plan(
     }
 
     let mut missing: Vec<String> = Vec::new();
-    let mut replacements: Vec<((usize, usize), u32, Change)> = Vec::new();
+    let mut replacements: Vec<((usize, usize), u32, usize)> = Vec::new();
     let mut unchanged_sites = 0usize;
-    for entry in &located {
+    for (site_index, entry) in located.iter().enumerate() {
         let Some(map_kind) = mapped_kind(&entry.site.kind) else {
             continue;
         };
@@ -430,19 +501,7 @@ pub fn plan(
                 entry.site.kind, entry.site.line
             ))
         })?;
-        replacements.push((
-            span,
-            mapping.new,
-            Change {
-                line: entry.site.line,
-                kind: entry.site.kind.clone(),
-                map_kind: map_kind.to_string(),
-                old: argument,
-                new: mapping.new,
-                pattern: entry.site.pattern.clone(),
-                sub: entry.site.sub.clone(),
-            },
-        ));
+        replacements.push((span, mapping.new, site_index));
     }
     if !missing.is_empty() {
         let shown = missing.len().min(MAX_ISSUES);
@@ -549,7 +608,19 @@ pub fn plan(
     let changes: Vec<Change> = replacements
         .iter()
         .take(MAX_CHANGES)
-        .map(|(_, _, change)| change.clone())
+        .filter_map(|(_, new, index)| {
+            let entry = located.get(*index)?;
+            let map_kind = mapped_kind(&entry.site.kind)?;
+            Some(Change {
+                line: entry.site.line,
+                kind: entry.site.kind.clone(),
+                map_kind: map_kind.to_string(),
+                old: entry.site.argument?,
+                new: *new,
+                pattern: entry.site.pattern.clone(),
+                sub: entry.site.sub.clone(),
+            })
+        })
         .collect();
     let changed_sites = replacements.len();
     let changes_truncated = changed_sites > changes.len();
@@ -695,10 +766,25 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
         );
         return 4;
     }
+    if let Some(json) = &options.json {
+        if same_path(&options.out, json) {
+            eprintln!(
+                "VPX_SCRIPT_RENUMBER_INVALID_INPUT: --out and --json must name different fresh files"
+            );
+            return 2;
+        }
+        if json.exists() {
+            eprintln!(
+                "VPX_SCRIPT_RENUMBER_OUTPUT_ERROR: {} already exists",
+                json.display()
+            );
+            return 4;
+        }
+    }
     let outcome = (|| -> std::result::Result<RenumberReport, RenumberFailure> {
         let (root, relative) = rooted_assets(&options.map)?;
         let map = crate::device_map::read_map(&root, &relative)
-            .map_err(|error| execution(format!("{error:#}")))?;
+            .map_err(|error| RenumberFailure::InvalidInput(format!("{error:#}")))?;
         let label = options.out.to_string_lossy().into_owned();
         plan(
             &table,
@@ -735,14 +821,8 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
         }
     };
     if let Some(path) = &options.json {
-        if path.exists() {
-            eprintln!(
-                "VPX_SCRIPT_RENUMBER_OUTPUT_ERROR: {} already exists",
-                path.display()
-            );
-            return 4;
-        }
         if let Err(error) = write_fresh(path, &format!("{text}\n")) {
+            let _ = std::fs::remove_file(&options.out);
             eprintln!("VPX_SCRIPT_RENUMBER_OUTPUT_ERROR: {error}");
             return 4;
         }
@@ -844,6 +924,16 @@ Sub SolLFlipper(Enabled)\r\n  If Enabled Then PulseSw 22 Else PulseSw 22\r\nEnd 
         vpin::vpx::new_minimal_vpx(&path)?;
         let mut table = vpin::vpx::read(&path)?;
         table.set_script(script.to_string());
+        for name in ["Sw21", "Sw22"] {
+            let mut trigger = vpin::vpx::gameitem::trigger::Trigger::default();
+            trigger.name = name.to_string();
+            table.add_game_item(vpin::vpx::gameitem::GameItemEnum::Trigger(trigger));
+        }
+        for name in ["l41", "CoinLamp", "OtherLamp"] {
+            let mut light = vpin::vpx::gameitem::light::Light::default();
+            light.name = name.to_string();
+            table.add_game_item(vpin::vpx::gameitem::GameItemEnum::Light(light));
+        }
         vpin::vpx::write(&path, &table)?;
         Ok(path)
     }

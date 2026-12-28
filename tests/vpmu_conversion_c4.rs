@@ -491,7 +491,12 @@ Sub Init()\r\n  Set Controller = CreateObject(\"VPMU.Controller\")\r\n\
   Controller.Switch(11) = True\r\nEnd Sub\r\n";
     let path = table_with_script(script, &[])?;
     let output = run(&["--conversion-audit", path.to_str().unwrap()]);
-    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "info-only findings do not fail the audit: {}",
+        text(&output.stderr)
+    );
     let report = json(&output);
     let rest: Vec<&serde_json::Value> = report["findings"]
         .as_array()
@@ -515,6 +520,14 @@ Sub Init()\r\n  Set Controller = CreateObject(\"VPMU.Controller\")\r\n\
             .iter()
             .any(|rule| rule == "rest-switch")
     );
+
+    // A warning finding still fails the audit with exit 3.
+    let warning_script = "Option Explicit\r\nConst cGameName = \"acdr_087h\"\r\n\
+Sub Init()\r\n  Set Controller = CreateObject(\"VPMU.Controller\")\r\n\
+  SolCallback(19) = \"MissingHandler\"\r\nEnd Sub\r\n";
+    let path = table_with_script(warning_script, &[])?;
+    let output = run(&["--conversion-audit", path.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
     Ok(())
 }
 

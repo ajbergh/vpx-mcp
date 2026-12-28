@@ -696,10 +696,16 @@ exist; the table is only read.
   the same new number (non-unique targets are refused).
 * At least one site must actually change number (zero changes is refused).
 * Only the integer literal tokens at the matched sites are rewritten; all other
-  bytes and line endings are preserved. The rewritten script is re-scanned to
-  verify every mapped-kind argument, then written to the fresh file. The report
-  contains `mappings`, `changes`, the C6 `structure` diff (with `symbols`) and
-  the mirrored `symbol_delta`; `applied` and `runtime_tested` are always false.
+  decoded text and line endings are preserved, and the fresh file is written as
+  UTF-8 (a Latin-1 table script is decoded and re-encoded as UTF-8). The output
+  path may not be the table's own `<table>.vbs` sidecar, which Visual Pinball
+  would load instead of the embedded script. `PulseSw 22 + 1` and other
+  expressions are refused as unresolved rather than rewritten in part, and
+  every API site in a compound statement is checked. The rewritten script is
+  re-scanned to verify every mapped-kind argument, then written to the fresh
+  file. The report contains `mappings`, `changes`, the C6 `structure` diff (with
+  `symbols`) and the mirrored `symbol_delta` (computed from the full site list,
+  not a page); `applied` and `runtime_tested` are always false.
 * CLI exit codes: `0` plan written, `3` refused mapping (nothing written), `2`
   invalid input, `4` execution/output error (including an existing output).
 
@@ -809,7 +815,9 @@ No MCP tool exposes this command.
   across sessions: the window starts after the last complete line containing
   the marker (the marker line itself is excluded). The marker is a literal
   ASCII case-insensitive substring of 1–256 characters with no line breaks,
-  searched in at most the last 8 MiB. It cannot be combined with `--from`
+  searched in the last 8 MiB extended back to the previous line boundary so a
+  marker line crossing it is found, and a marker on the final unterminated
+  line starts the window at the end of the file. It cannot be combined with `--from`
   (invalid input, exit 2). A missing marker reports `marker_found: false` and
   falls back to offset 0. The marker is resolved once at call start and
   `--follow` continues from that effective start (a later rotation still
@@ -881,7 +889,8 @@ vpx-mcp --device-map audit $T --map map.json            # after writing the acce
 
 # 6. reviewed replace + structure review + audits
 vpx-mcp --script-replace plan --table $T --vbs vpmu.vbs --json replace.plan.json
-$env:VPX_ENABLE_WRITES = "1"
+$env:VPX_ENABLE_MCP_WRITES = "1"
+$env:VPX_ENABLE_SOURCE_WRITES = "1"
 vpx-mcp --script-replace apply --table $T --plan replace.plan.json --approve
 vpx-mcp --script-structure-diff luci.vbs vpmu.vbs --json diff.json
 vpx-mcp --script-symbols $T --json after.symbols.json
@@ -1075,10 +1084,18 @@ which script API vocabulary it accepts. A profile is small and reviewable:
   `signature_notes` lists callback/helper signatures (`name`, `signature`,
   optional `kind`/`note`/`source`). Every entry carries or inherits a citation
   from `sources`; where a fact is uncertain, leave it out or mark in the note
-  that it needs a source. `--conversion-audit` and `--device-map audit` report a
-  used `rest_switches` number as a `rest-switch` info finding (and say why it
-  is a rest state, not a playfield input) and surface matching
-  `signature_notes`.
+  that it needs a source. Duplicate matrix numbers, duplicate signature names,
+  empty required strings, whitespace-only fields and a `switch_matrix.system`
+  that disagrees with `system` are refused by both the parser and
+  `schemas/controller-profile-v1.schema.json`. `--conversion-audit` and
+  `--device-map audit` resolve a rest-state role from `rest_switches` or a
+  rest-role `switch_matrix` entry (`eos`, `trough`, or a role starting with
+  `rest`), include documented `polarity` when present, report a used rest-state
+  switch as a `rest-switch` info finding (per script site in the conversion
+  audit, once per switch in the device-map audit), exempt documented rest-state
+  switches from `device-range`, and surface `signature_notes` only for exact
+  declared procedure or callback-handler names. Info findings do not change the
+  audit exit status or clean/findings status.
 * SAM/VPinMAME needs no profile to be *described* (controller detection is
   lexical), but a SAM range profile may be added the same way if a reliable
   source exists. Don't invent ranges: a missing range means the `device-range`
@@ -1329,14 +1346,14 @@ Every item below is squash-merged to `main`; each row names the files, tools and
 | C1 controller description | **implemented** | `src/controller_description.rs`, `vpx_describe_controller`, `--describe-controller`. `system_hint` stays `unknown` without a controller profile. |
 | C2 script symbols | **implemented** | `src/script_symbols.rs` with the vocabulary as a data table (`RULES`), profiles `vpm-compatible` and `plain-light`, `vpx_extract_script_symbols`, `--script-symbols`. Every occurrence in a compound statement is counted; expressions are `unresolved`. |
 | C3 object index | **implemented** | `src/object_index.rs` with an explicit position rule per `GameItemEnum` variant, `vpx_export_object_index`, `--object-index`. |
-| C4 device inventory/map | **implemented** | `src/device_map.rs` (`vpx_plan_device_map`, `vpx_validate_device_map`, `--device-map plan\|audit`), `schemas/device-inventory-v1.schema.json` and `schemas/device-map-v1.schema.json`, `src/controller_profiles.rs` with `data/controller-profiles/spike3-acdc-087.json` (`--list-controller-profiles`). The inventory reader accepts every §6.1 field (`source`, `screens`, per-device `node`/`index`/`wired`, `gi`, `sounds`) and maps switches, drivers and lamps only. The screen-to-table transform is supplied (`--transform`), **fitted** by least squares from correspondence samples (`--sample kind.number=Object`, reporting `basis: "fitted"`, `samples`, `rms_units`) or derived from the table size. `audit` and `--device-map plan` never write a map; the table may be positional or `--table`; `audit` exits `3` on findings, uses the bundled profile matching the map's ROM when `--profile`/`profile` is absent, and `--expect-converted` (MCP `expect_converted`) turns `stale-script` into a note when the script digest difference is the conversion itself. `device-range` also runs inside `vpx_audit_conversion` when a profile matches the script's ROM (see C7). The profile contract (§6.3) also carries optional `switch_matrix`, `rest_switches` and `signature_notes` (schema `schemas/controller-profile-v1.schema.json`): the bundled Spike 3 profile records the field-report EOS 11/12 and rest-switch list (trough 15–20, 24, 1024) with citations, and both audits report a used rest-state switch as a new `rest-switch` info finding without changing existing finding ids or exit codes. Tests: `src/device_map.rs`, `src/conversion_audit.rs`, `tests/vpmu_conversion_c4.rs`. |
+| C4 device inventory/map | **implemented** | `src/device_map.rs` (`vpx_plan_device_map`, `vpx_validate_device_map`, `--device-map plan\|audit`), `schemas/device-inventory-v1.schema.json` and `schemas/device-map-v1.schema.json`, `src/controller_profiles.rs` with `data/controller-profiles/spike3-acdc-087.json` (`--list-controller-profiles`). The inventory reader accepts every §6.1 field (`source`, `screens`, per-device `node`/`index`/`wired`, `gi`, `sounds`) and maps switches, drivers and lamps only. The screen-to-table transform is supplied (`--transform`), **fitted** by least squares from correspondence samples (`--sample kind.number=Object`, reporting `basis: "fitted"`, `samples`, `rms_units`) or derived from the table size. `audit` and `--device-map plan` never write a map; the table may be positional or `--table`; `audit` exits `3` on findings, uses the bundled profile matching the map's ROM when `--profile`/`profile` is absent, and `--expect-converted` (MCP `expect_converted`) turns `stale-script` into a note when the script digest difference is the conversion itself. `device-range` also runs inside `vpx_audit_conversion` when a profile matches the script's ROM (see C7). The profile contract (§6.3) also carries optional `switch_matrix`, `rest_switches` and `signature_notes` (schema `schemas/controller-profile-v1.schema.json`): the bundled Spike 3 profile records the field-report EOS 11/12 and rest-switch list (trough 15–20, 24, 1024) with citations, and both audits report a used rest-state switch as a `rest-switch` info finding (per script site in the conversion audit, once per switch in the device-map audit; documented rest-state switches are exempt from `device-range`). Info findings are reported without changing the exit status or clean/findings status; warning findings keep exit `3`. Tests: `src/device_map.rs`, `src/conversion_audit.rs`, `tests/vpmu_conversion_c4.rs`. |
 | C5 image export | **implemented** | `src/image_export.rs`, `vpx_export_image`, `--export-image` (stored bytes, no re-encode, ambiguous and linked images refused). |
 | C6 whole-script replace + structure diff | **implemented** | `change_plan::plan_script_replace` (operation `exact_full_script_replace_file`, script bound by file below `VPX_ASSETS_ROOT`, applied through `apply_stage`), `src/script_replace.rs` (`--script-replace plan\|apply`, apply behind `VPX_ENABLE_MCP_WRITES=1` + `VPX_ENABLE_SOURCE_WRITES=1` and `--approve`, with backup and re-verified digests), `src/script_structure_diff.rs` (`vpx_diff_script_structure`, `--script-structure-diff`), `importvbs --dry-run`. The embedded `importvbs` keeps working and prints `VPX_IMPORTVBS_WARNING` naming the missing backup and plan. |
 | C7 conversion audit rules | **implemented, as a conversion audit** | `src/conversion_audit.rs` (`vpx_audit_conversion`, `--conversion-audit`) reports `conversion-controller-mix`, `handler-target-missing`, `lamp-target-missing`, `rom-constant-unresolved` and says why `device-range`/`device-unmapped` did not run. **Deviation:** the rules are not in the compatibility catalog — that catalog is a pinned, digested data bundle of player-version detectors (`data/compatibility-rules-v2.json`, `compatibility-detectors-v1.json`) and carries neither table objects nor the symbol table; adding rules there would need new detectors in the bundled data. |
 | C8 `--capabilities` | **implemented** | `src/capabilities.rs`, task table with the MCP column read from the live tool registry, `--capabilities [--json]`, header before the VPXTool help. |
 | C9 labelled backup | **implemented** | `src/labelled_backup.rs`, `vpx_create_backup`, `--backup-create`. Restoring a labelled backup is a verified copy back over the table (the record carries both digests). |
 | C10 doctor | **implemented** | `src/conversion_environment.rs` on `--doctor [--deep]`: player, log, script roots, ROM counts, plugins, table sidecars with the ScoreView rectangle and `sidecar_script` when a `<table>.vbs` overrides the embedded script, and notes for what is missing. |
-| FR-06 `core.vbs` collisions | **implemented** | `script.core-vbs-collision` in `src/script_dialect.rs` reads `core.vbs`, `spike2.vbs` and `VPMKeys.vbs` from `VPX_SCRIPT_ROOTS` (bounded), compares declaration names and parameter signatures (names ignored for the call shape; count/optional/array/ByRef compared), reports both signature mismatches and same-signature collisions, and lists the rule in `rules_not_run` when no configured folder has one of the scripts. Tests: `src/script_dialect.rs`, `tests/script_lint.rs`. |
+| FR-06 `core.vbs` collisions | **implemented** | `script.core-vbs-collision` in `src/script_dialect.rs` reads `core.vbs`, `spike2.vbs` and `VPMKeys.vbs` from `VPX_SCRIPT_ROOTS` (at most 16 folders, 4 MiB per file, lossy decode for Windows-1252 bytes), compares declaration names and parameter signatures (names ignored for the call shape; count/optional/array compared; an omitted direction defaults to ByRef), reports signature mismatches, direction-only differences and same-signature collisions, and lists the rule in `rules_not_run` (with the reason) when no configured folder has the scripts or a configured file cannot be read. Property Get/Let/Set accessors are compared only with the same accessor kind. Tests: `src/script_dialect.rs`, `tests/script_lint.rs`. |
 | FR-07 sidecar-script warning | **implemented** | `vpxtool::script_sidecar` (`vendor/vpxtool/src/script_sidecar.rs`, re-exported by `src/sidecar_script.rs`) detects `<table>.vbs` beside the table, its size and bounded SHA-256. Reported as `sidecar_script` by `verify --json` / `--verify-table`, `vpx_table_summary` and `--doctor` (`conversion_environment.table_layouts[].sidecar_script` plus a note); `importvbs` and `--script-replace apply` emit `VPX_SIDECAR_SCRIPT_WARNING` on stderr and `apply` carries `sidecar_script` in its JSON receipt. Tests: `vendor/vpxtool/src/script_sidecar.rs`, `src/native.rs`, `src/conversion_environment.rs`, `tests/vpmu_conversion_p0.rs`, `tests/vpmu_conversion_p2.rs`. |
 | C11 script renumber plan | **implemented** | `src/script_renumber.rs` (`vpx_plan_script_renumber`, `--script-renumber plan`), `script_symbols::locate` byte spans, optional `old_number` in `schemas/device-map-v1.schema.json`; old→new derivation and fail-closed refusals documented in §3 C11. `--script-edit plan\|apply` lives in `src/script_edit.rs`. Tests: `src/script_renumber.rs`, `tests/vpmu_conversion_c11.rs`. |
 | R1–R4 player session, log, capture, receipt | **implemented (CLI only, opt-in)** | `src/player_log.rs` (`--player-log`: byte-offset window with `next_offset`/`rotated`, `--since-last`/`--session` marker window reported as `window_start`/`marker_found`, key-line data table `KEY_PATTERNS` with parsed `line_number`/`column` and Spike 3 node/nvram needles, bounded `--filter` regex, `--follow` until `--timeout-ms` or `--pid` exit, `--patterns`), `src/window_capture.rs` (`--window-capture --window playfield\|scoreview\|lcd\|dmd\|desktop`: `basis` `explicit`/`sidecar`/`window`/`desktop`/`desktop-fallback`, ScoreView rectangle from `TableEnvironment::scoreview_rect`, metadata or `null`), `src/player_session.rs` (`--player-session --request …`: `<player> -Play <table>`, window resolved by pid, steps `wait_log`/`wait_window`/`key`/`capture`, named actions from the request's own `keys` map, `stop.max_seconds`/`kill_on_exit`, report with per-step timestamps, log tail and an R4 `receipt`; `--runtime-request <fresh file>` writes the `{schema_version, scenario, receipt}` document `--runtime-receipt` reads, the scenario built from the request's planned steps and cumulative deadlines), `src/win32.rs` (hand-written `SendInput`, `EnumWindows`/`GetWindowRect`, GDI `BitBlt`/`GetDIBits`, `OpenProcess`; `#[cfg(windows)]` with stubs elsewhere), `src/runtime_receipt.rs` (optional `captures`; `synthetic_captures` for a non-`player` source). Opt-in through `VPX_ENABLE_PLAYER_SESSION=1`; none of these is an MCP tool. Tests: `src/player_log.rs`, `src/window_capture.rs`, `tests/runtime_receipt.rs`, `tests/vpmu_conversion_p2.rs` with a generated stub player (no real Visual Pinball run). |

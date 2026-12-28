@@ -34,7 +34,7 @@ command = 'C:\Tools\VPXMCP\vpx-mcp.exe'
 VPX_TABLES_ROOT = 'D:\VPX-Development\Tables'
 ```
 
-The archive contains the full `docs/` folder (including the `docs/CLI_REFERENCE.md` named by `vpx-mcp.exe --help`, `docs/CAPABILITIES.md` and `docs/TROUBLESHOOTING.md`), client examples for VS Code and Claude Desktop, plus the read-only setup preview and table-project starter. `vpx-mcp.exe --capabilities --json` lists the same surfaces and write gates in machine-readable form; the project URL is in the `--help` header. See [Getting started](GETTING_STARTED.md) for setup and [How-to](HOW_TO.md) for first inspection prompts. Confirm the server advertises 145 tools (135 read-only and ten write-capable), list the tables and check that source writes are disabled.
+The archive contains the `docs/` folder (including the `docs/CLI_REFERENCE.md` named by `vpx-mcp.exe --help`, `docs/CAPABILITIES.md` and `docs/TROUBLESHOOTING.md`; `docs/history` is excluded), client examples for VS Code and Claude Desktop, plus the read-only setup preview and table-project starter. `vpx-mcp.exe --capabilities --json` lists the same surfaces and write gates in machine-readable form; the project URL is in the `--help` header. See [Getting started](GETTING_STARTED.md) for setup and [How-to](HOW_TO.md) for first inspection prompts. Confirm the server advertises 159 tools (149 read-only and ten write-capable), list the tables and check that source writes are disabled.
 
 ## Known limitations
 

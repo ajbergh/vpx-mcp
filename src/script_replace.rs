@@ -116,19 +116,30 @@ fn plan_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
             return Ok(4);
         }
     };
-    let text = serde_json::to_string_pretty(&plan)?;
-    if let Some(path) = &options.json {
-        if path.exists() {
-            eprintln!(
-                "VPX_SCRIPT_REPLACE_OUTPUT_ERROR: {} already exists",
-                path.display()
-            );
+    let text = match serde_json::to_string_pretty(&plan) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("VPX_SCRIPT_REPLACE_OUTPUT_ERROR: {error}");
             return Ok(4);
         }
-        std::fs::write(path, format!("{text}\n"))?;
+    };
+    if let Some(path) = &options.json {
+        if let Err(error) = write_fresh(path, &format!("{text}\n")) {
+            eprintln!("VPX_SCRIPT_REPLACE_OUTPUT_ERROR: {error}");
+            return Ok(4);
+        }
     }
     println!("{text}");
     Ok(0)
+}
+
+fn write_fresh(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    file.write_all(text.as_bytes())
 }
 
 struct ApplyOptions {

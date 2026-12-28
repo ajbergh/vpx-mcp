@@ -30,6 +30,8 @@ const DEFAULT_CLOSE_WAIT_MS: u64 = 5_000;
 const MAX_CLOSE_WAIT_MS: u64 = 60_000;
 const MAX_NVRAM_PATH_CHARS: usize = 1024;
 const MAX_ROM_CHARS: usize = 128;
+/// Largest NVRAM file digested; larger or special files are reported unreadable.
+const MAX_NVRAM_BYTES: u64 = 64 * 1024 * 1024;
 /// Lines kept for the log tail of the report.
 const LOG_TAIL_LINES: usize = 40;
 /// Poll interval of the wait loops.
@@ -323,6 +325,11 @@ fn validate(request: &Request) -> Result<()> {
             && !rom.contains("..");
         if !valid {
             bail!("rom must be 1-{MAX_ROM_CHARS} characters of a plain ROM name");
+        }
+    }
+    for (name, scancode) in &request.keys {
+        if *scancode == 0 || *scancode > 0xFF {
+            bail!("key '{name}' scancode must be between 1 and 255 (a set-1 scancode)");
         }
     }
     let mut seen = std::collections::BTreeSet::new();
@@ -698,11 +705,18 @@ fn resolve_nvram(request: &Request) -> NvramTarget {
         .rom
         .clone()
         .or_else(|| rom_from_table(&request.table));
+    // `--doctor` resolves the player from `VPX_PLAYER_EXE`; the session uses
+    // the same player when it is set and exists, and otherwise the player it
+    // launches.
+    let env_player = std::env::var_os("VPX_PLAYER_EXE")
+        .map(PathBuf::from)
+        .filter(|path| path.is_file());
+    let player = env_player
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(&request.player.exe));
     if let Some(rom) = rom
-        && let Some((path, source)) = crate::conversion_environment::resolve_nvram_file(
-            &rom,
-            Some(Path::new(&request.player.exe)),
-        )
+        && let Some((path, source)) =
+            crate::conversion_environment::resolve_nvram_file(&rom, Some(&player))
     {
         return NvramTarget {
             path: Some(path),
@@ -725,21 +739,53 @@ fn nvram_snapshot(path: Option<&Path>) -> NvramSnapshot {
             sha256: None,
         };
     };
-    let Ok(mut file) = std::fs::File::open(path) else {
+    let metadata = match std::fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return NvramSnapshot {
+                exists: false,
+                size: None,
+                sha256: None,
+            };
+        }
+        Err(_) => {
+            return NvramSnapshot {
+                exists: true,
+                size: Some(0),
+                sha256: None,
+            };
+        }
+    };
+    if !metadata.is_file() || metadata.len() > MAX_NVRAM_BYTES {
         return NvramSnapshot {
-            exists: false,
-            size: None,
+            exists: true,
+            size: Some(metadata.len()),
+            sha256: None,
+        };
+    }
+    let Ok(file) = std::fs::File::open(path) else {
+        return NvramSnapshot {
+            exists: true,
+            size: Some(metadata.len()),
             sha256: None,
         };
     };
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     let mut size = 0u64;
+    let mut reader = file.take(MAX_NVRAM_BYTES + 1);
     loop {
-        match file.read(&mut buffer) {
+        match reader.read(&mut buffer) {
             Ok(0) => break,
             Ok(read) => {
                 size += read as u64;
+                if size > MAX_NVRAM_BYTES {
+                    return NvramSnapshot {
+                        exists: true,
+                        size: Some(size),
+                        sha256: None,
+                    };
+                }
                 hasher.update(&buffer[..read]);
             }
             Err(_) => {
@@ -764,8 +810,12 @@ fn nvram_evidence(
     after: &NvramSnapshot,
 ) -> NvramEvidence {
     let changed = before != after;
+    let unreadable =
+        (before.exists && before.sha256.is_none()) || (after.exists && after.sha256.is_none());
     let state = if target.path.is_none() {
         "unresolved"
+    } else if unreadable {
+        "unreadable"
     } else {
         match (before.exists, after.exists) {
             (false, false) => "missing",
@@ -782,6 +832,25 @@ fn nvram_evidence(
         after: after.clone(),
         changed,
         state: state.to_string(),
+    }
+}
+
+fn classify_result(
+    timed_out: bool,
+    player_gone: bool,
+    exited_by_itself: bool,
+    stop: &StopEvidence,
+    exit_code: Option<i32>,
+) -> &'static str {
+    if timed_out {
+        return "timeout";
+    }
+    let graceful_close = stop.path == "closed";
+    let nonzero_exit = exit_code.is_some_and(|code| code != 0);
+    if player_gone || ((exited_by_itself || graceful_close) && nonzero_exit) {
+        "crash"
+    } else {
+        "completed"
     }
 }
 
@@ -1115,13 +1184,7 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     if let Some((id, detail)) = hard_failure {
         bail!("step '{id}' failed: {detail}");
     }
-    let result = if timed_out {
-        "timeout"
-    } else if player_gone || (exited_by_itself && exit_code.is_some_and(|code| code != 0)) {
-        "crash"
-    } else {
-        "completed"
-    };
+    let result = classify_result(timed_out, player_gone, exited_by_itself, &stop, exit_code);
     let receipt = Receipt {
         source: "player".to_string(),
         candidate_sha256: request.candidate_sha256.clone(),
@@ -1201,6 +1264,26 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
         eprintln!("VPX_PLAYER_SESSION_INVALID_INPUT: {error:#}");
         return 2;
     }
+    // Refuse existing outputs before launching the player, so a failed output
+    // check cannot still change player or NVRAM state.
+    if let Some(path) = &options.json
+        && path.exists()
+    {
+        eprintln!(
+            "VPX_PLAYER_SESSION_OUTPUT_ERROR: {} already exists",
+            path.display()
+        );
+        return 4;
+    }
+    if let Some(path) = &options.runtime_request
+        && path.exists()
+    {
+        eprintln!(
+            "VPX_PLAYER_SESSION_OUTPUT_ERROR: {} already exists",
+            path.display()
+        );
+        return 4;
+    }
     let out_root = options
         .out_root
         .clone()
@@ -1233,14 +1316,7 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
         }
     };
     if let Some(path) = &options.json {
-        if path.exists() {
-            eprintln!(
-                "VPX_PLAYER_SESSION_OUTPUT_ERROR: {} already exists",
-                path.display()
-            );
-            return 4;
-        }
-        if let Err(error) = std::fs::write(path, format!("{text}\n")) {
+        if let Err(error) = write_fresh_output(path, &format!("{text}\n")) {
             eprintln!("VPX_PLAYER_SESSION_OUTPUT_ERROR: {error}");
             return 4;
         }
@@ -1249,13 +1325,6 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
     // document `--runtime-receipt` reads, so the session hands its receipt
     // over without the caller rebuilding it.
     if let Some(path) = &options.runtime_request {
-        if path.exists() {
-            eprintln!(
-                "VPX_PLAYER_SESSION_OUTPUT_ERROR: {} already exists",
-                path.display()
-            );
-            return 4;
-        }
         let scenario = match scenario(&request) {
             Ok(scenario) => scenario,
             Err(error) => {
@@ -1270,7 +1339,7 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
         });
         match serde_json::to_string_pretty(&runtime) {
             Ok(text) => {
-                if let Err(error) = std::fs::write(path, format!("{text}\n")) {
+                if let Err(error) = write_fresh_output(path, &format!("{text}\n")) {
                     eprintln!("VPX_PLAYER_SESSION_OUTPUT_ERROR: {error}");
                     return 4;
                 }
@@ -1283,6 +1352,16 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
     }
     println!("{text}");
     if report.result == "completed" { 0 } else { 3 }
+}
+
+/// Creates a fresh output file without clobbering an existing file.
+fn write_fresh_output(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    file.write_all(text.as_bytes())
 }
 
 struct Options {
@@ -1532,5 +1611,80 @@ mod tests {
         );
         let unknown = request(json!({}), json!({ "not_a_field": 1 }));
         assert!(parsed(unknown).is_err());
+    }
+
+    #[test]
+    fn key_scancodes_are_limited_to_set_one_bytes() {
+        for bad in [0u16, 0x100, 0x300] {
+            let invalid = parsed(request(json!({}), json!({ "keys": { "start": bad } }))).unwrap();
+            let error = validate(&invalid).unwrap_err().to_string();
+            assert!(
+                error.contains("scancode must be between 1 and 255"),
+                "{error}"
+            );
+        }
+        let valid = parsed(request(
+            json!({}),
+            json!({ "keys": { "start": 1, "flipper": 255 } }),
+        ))
+        .unwrap();
+        validate(&valid).unwrap();
+    }
+
+    #[test]
+    fn non_zero_exit_after_wm_close_is_a_crash() {
+        let stop = StopEvidence {
+            requested: "close".into(),
+            path: "closed".into(),
+            close_sent: true,
+            killed: false,
+            exited_by_itself: false,
+            close_wait_ms: 5000,
+        };
+        assert_eq!(
+            classify_result(false, false, false, &stop, Some(7)),
+            "crash"
+        );
+        assert_eq!(
+            classify_result(false, false, false, &stop, Some(0)),
+            "completed"
+        );
+        let killed = StopEvidence {
+            path: "killed".into(),
+            killed: true,
+            close_sent: false,
+            ..stop.clone()
+        };
+        assert_eq!(
+            classify_result(false, false, false, &killed, Some(7)),
+            "completed"
+        );
+        assert_eq!(
+            classify_result(true, false, false, &stop, Some(0)),
+            "timeout"
+        );
+    }
+
+    #[test]
+    fn unreadable_nvram_is_not_reported_as_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("stub.nv");
+        std::fs::write(&path, b"bytes").unwrap();
+        let target = NvramTarget {
+            path: Some(path.clone()),
+            source: "request".into(),
+        };
+        let unreadable = NvramSnapshot {
+            exists: true,
+            size: Some(5),
+            sha256: None,
+        };
+        let evidence = nvram_evidence(&target, &unreadable, &unreadable);
+        assert_eq!(evidence.state, "unreadable");
+        assert!(!evidence.changed);
+        // A directory named as the explicit NVRAM path exists but is not a regular file.
+        let directory = nvram_snapshot(Some(dir.path()));
+        assert!(directory.exists);
+        assert_eq!(directory.sha256, None);
     }
 }

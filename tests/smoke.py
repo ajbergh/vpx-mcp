@@ -2098,7 +2098,7 @@ def main():
             audit = client.call('vpx_audit_conversion', {'path': original.name})
             assert audit['schema_version'] == 1 and audit['findings'] == [], audit
             assert {item['rule'] for item in audit['rules_not_run']} == {
-                'device-range', 'device-unmapped'}, audit
+                'device-range', 'rest-switch', 'signature-note', 'device-unmapped'}, audit
             dialect = client.call('vpx_audit_script_dialect', {'path': original.name})
             assert dialect['schema_version'] == 1 and dialect['findings'] == [], dialect
             assert {item['rule'] for item in dialect['rules_not_run']} == {

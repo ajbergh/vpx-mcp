@@ -91,7 +91,7 @@ mod imp {
     const WM_CLOSE: u32 = 0x0010;
     const WM_KEYDOWN: u32 = 0x0100;
     const WM_KEYUP: u32 = 0x0101;
-    const MAPVK_VSC_TO_VK_EX: u32 = 4;
+    const MAPVK_VSC_TO_VK_EX: u32 = 3;
 
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -333,25 +333,28 @@ mod imp {
     /// LPARAM for `WM_KEYDOWN` / `WM_KEYUP`: scan code in bits 16-23 and the
     /// previous/transition bits set on release.
     fn key_lparam(scancode: u16, key_up: bool) -> isize {
-        let mut lparam = 1isize | ((scancode as isize) << 16);
+        let mut lparam = 1isize | (((scancode & 0xFF) as isize) << 16);
         if key_up {
             lparam |= (1isize << 30) | (1isize << 31);
         }
         lparam
     }
 
+    fn virtual_key_for_scancode(scancode: u16) -> Result<u32> {
+        // SAFETY: `MapVirtualKeyW` reads the keyboard layout and has no
+        // pointer arguments.
+        let virtual_key = unsafe { MapVirtualKeyW(u32::from(scancode), MAPVK_VSC_TO_VK_EX) };
+        if virtual_key == 0 {
+            bail!("no virtual-key mapping for scancode {scancode:#04x}");
+        }
+        Ok(virtual_key)
+    }
+
     pub fn post_key_scancode(handle: isize, scancode: u16, key_up: bool) -> Result<()> {
         if handle == 0 {
             bail!("PostMessage key delivery needs a player window handle");
         }
-        // SAFETY: the window handle comes from `find_window`; no pointers and
-        // no ownership are involved.
-        let virtual_key = unsafe { MapVirtualKeyW(u32::from(scancode), MAPVK_VSC_TO_VK_EX) };
-        let virtual_key = if virtual_key == 0 {
-            u32::from(scancode)
-        } else {
-            virtual_key
-        };
+        let virtual_key = virtual_key_for_scancode(scancode)?;
         let message = if key_up { WM_KEYUP } else { WM_KEYDOWN };
         let lparam = key_lparam(scancode, key_up);
         // SAFETY: `PostMessageW` copies the message parameters into the target
@@ -387,6 +390,18 @@ mod imp {
                 key_lparam(0x04, true),
                 0x0004_0001 | (1isize << 30) | (1isize << 31)
             );
+            assert_eq!(
+                key_lparam(0x01E, false),
+                0x001E_0001,
+                "bits above the scan code byte must not leak into lParam"
+            );
+        }
+
+        #[test]
+        fn postmessage_maps_scancodes_to_virtual_keys() {
+            assert_eq!(MAPVK_VSC_TO_VK_EX, 3, "MAPVK_VSC_TO_VK_EX is mode 3");
+            assert_eq!(virtual_key_for_scancode(0x1E).unwrap(), 0x41, "scancode A");
+            assert_eq!(virtual_key_for_scancode(0x02).unwrap(), 0x31, "scancode 1");
         }
     }
 

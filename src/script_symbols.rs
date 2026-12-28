@@ -9,13 +9,15 @@ use crate::script_analysis::{Token, declaration, scan_statements};
 use anyhow::{Result, bail};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Default page size and ceiling for one page of sites.
 pub const DEFAULT_LIMIT: usize = 200;
 pub const MAX_LIMIT: usize = 2000;
 /// At most this many argument keys are indexed in `by_argument`.
 const MAX_ARGUMENT_KEYS: usize = 5000;
+/// At most this many sites `locate` will collect before refusing the script.
+const MAX_LOCATED_SITES: usize = 200_000;
 /// Largest script accepted, matching the compatibility scanner.
 const MAX_SCRIPT: usize = 8 * 1024 * 1024;
 
@@ -381,12 +383,50 @@ fn match_rule_offsets(
             continue;
         }
         let (argument_tokens, open, argument_index) = if rule.slot == ArgumentSlot::AfterVerb {
-            // The device number is the first argument; the rest of the
-            // statement is not part of the call.
-            let Some(argument) = tokens.get(index + 1) else {
-                continue;
-            };
-            (std::slice::from_ref(argument), None, Some(index + 1))
+            // The device number is the first argument expression; later
+            // arguments (and a following `Else` branch in a compound line) are
+            // not part of it. A parenthesised call form is also accepted.
+            let start = index + 1;
+            if matches!(tokens.get(start), Some(Token::Symbol(b'('))) {
+                let Some((arg_start, arg_end)) = parenthesised_range(tokens, start) else {
+                    continue;
+                };
+                let mut end = arg_start;
+                let mut depth = 0usize;
+                while end < arg_end {
+                    match &tokens[end] {
+                        Token::Symbol(b'(') => depth += 1,
+                        Token::Symbol(b')') => depth = depth.saturating_sub(1),
+                        Token::Symbol(b',') if depth == 0 => break,
+                        _ => {}
+                    }
+                    end += 1;
+                }
+                (&tokens[arg_start..end], None, Some(arg_start))
+            } else {
+                let mut end = start;
+                let mut depth = 0usize;
+                while end < tokens.len() {
+                    match &tokens[end] {
+                        Token::Symbol(b'(') => depth += 1,
+                        Token::Symbol(b')') => depth = depth.saturating_sub(1),
+                        Token::Symbol(b',') if depth == 0 => break,
+                        Token::Word(word)
+                            if depth == 0
+                                && (word.eq_ignore_ascii_case("else")
+                                    || word.eq_ignore_ascii_case("elseif")) =>
+                        {
+                            break;
+                        }
+                        _ => {}
+                    }
+                    end += 1;
+                }
+                if end <= start {
+                    continue;
+                }
+                (&tokens[start..end], None, Some(start))
+            }
         } else {
             let open = index + 1;
             let object_matches = if rule.object.is_empty() {
@@ -474,6 +514,7 @@ pub(crate) fn locate(script: &str, profile: &str) -> Result<Vec<LocatedSite>> {
         .filter(|rule| rule.profile == profile)
         .collect();
     let mut sites: Vec<LocatedSite> = Vec::new();
+    let mut too_many = false;
     let mut current_sub: Option<String> = None;
     crate::script_analysis::scan_statements_offsets(script, |line, spanned| {
         let tokens: Vec<Token<'_>> = spanned.iter().map(|(token, _, _)| token.clone()).collect();
@@ -502,13 +543,19 @@ pub(crate) fn locate(script: &str, profile: &str) -> Result<Vec<LocatedSite>> {
                 continue;
             }
             for (mut site, span) in matched {
+                if sites.len() >= MAX_LOCATED_SITES {
+                    too_many = true;
+                    return;
+                }
                 site.line = line;
                 site.sub = current_sub.clone();
                 sites.push(LocatedSite { site, span });
             }
-            break;
         }
     })?;
+    if too_many {
+        bail!("script has more than {MAX_LOCATED_SITES} controller API sites");
+    }
     sites.sort_by_key(|located| located.site.line);
     Ok(sites)
 }
@@ -561,7 +608,6 @@ pub fn extract(script: &str, profile: &str, offset: usize, limit: usize) -> Resu
                 *counts.entry(site.kind.clone()).or_insert(0) += 1;
                 sites.push(site);
             }
-            break;
         }
     })?;
     sites.sort_by_key(|site| site.line);
@@ -600,6 +646,38 @@ pub fn extract(script: &str, profile: &str, offset: usize, limit: usize) -> Resu
         by_argument,
         by_argument_truncated,
     })
+}
+
+/// Every vocabulary site in a script, unpaged, bounded by `MAX_LOCATED_SITES`.
+pub(crate) fn all_sites(script: &str, profile: &str) -> Result<Vec<Site>> {
+    Ok(locate(script, profile)?
+        .into_iter()
+        .map(|located| located.site)
+        .collect())
+}
+
+/// Declared procedure names plus callback handlers registered by the script,
+/// lowercased, for exact signature-note matching. Lamp object names and other
+/// non-callback registrations are excluded.
+pub(crate) fn callback_names(script: &str) -> Result<BTreeSet<String>> {
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    scan_statements(script, |_, tokens| {
+        if let Some((name, _)) = declaration(tokens) {
+            names.insert(name.to_ascii_lowercase());
+        }
+    })?;
+    for entry in locate(script, "vpm-compatible")? {
+        if matches!(entry.site.kind.as_str(), "driver" | "event")
+            && let Some(handler) = site_handler(&entry.site)
+        {
+            names.insert(handler.to_ascii_lowercase());
+        }
+    }
+    Ok(names)
+}
+
+fn site_handler(site: &Site) -> Option<&str> {
+    site.handler.as_deref()
 }
 
 /// Reads the table, extracts its symbol table and reports any `GameData` repair.
@@ -827,6 +905,45 @@ End Sub\n";
         assert_eq!(table.sites[0].argument, Some(12));
         assert_eq!(table.sites[0].access, "write");
         assert_eq!(table.sites[1].access, "read");
+        Ok(())
+    }
+
+    #[test]
+    fn after_verb_expressions_are_unresolved_and_compound_lines_keep_every_site() -> Result<()> {
+        let table = extract(
+            "Sub A\n  PulseSw 22 + 1\n  SetLamp 41 + 1, 1\nEnd Sub\n",
+            "vpm-compatible",
+            0,
+            DEFAULT_LIMIT,
+        )?;
+        assert_eq!(table.counts.get("unresolved"), Some(&2), "{table:?}");
+        assert!(table.sites.iter().all(|site| site.unresolved));
+        assert_eq!(table.sites[0].expression.as_deref(), Some("22 + 1"));
+        assert_eq!(table.sites[1].expression.as_deref(), Some("41 + 1"));
+        let located = locate("Sub A\n  PulseSw 22 + 1\nEnd Sub\n", "vpm-compatible")?;
+        assert_eq!(located.len(), 1);
+        assert_eq!(located[0].span, None);
+
+        let compound = extract(
+            "Sub A\n  If Enabled Then PulseSw 22 Else SetLamp 41, 1\nEnd Sub\n",
+            "vpm-compatible",
+            0,
+            DEFAULT_LIMIT,
+        )?;
+        assert_eq!(compound.counts.get("pulse"), Some(&1), "{compound:?}");
+        assert_eq!(compound.counts.get("setlamp"), Some(&1), "{compound:?}");
+        assert_eq!(compound.total_sites, 2);
+        assert_eq!(compound.sites[0].argument, Some(22));
+        assert_eq!(compound.sites[1].argument, Some(41));
+
+        let called = extract(
+            "Sub A\n  Call PulseSw(22)\nEnd Sub\n",
+            "vpm-compatible",
+            0,
+            DEFAULT_LIMIT,
+        )?;
+        assert_eq!(called.counts.get("pulse"), Some(&1), "{called:?}");
+        assert_eq!(called.sites[0].argument, Some(22));
         Ok(())
     }
 }

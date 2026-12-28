@@ -297,6 +297,63 @@ Sub KeyHelper(only)\r\nEnd Sub\r\n";
 }
 
 #[test]
+fn latin1_core_script_still_reports_collisions_and_sixteen_root_limit_is_reported()
+-> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    // A Windows-1252/ Latin-1 comment byte must not make the rule fail open.
+    let mut core = Vec::new();
+    core.extend_from_slice(b"' caf\xe9\r\nSub SolAutoPlunger(p, e)\r\nEnd Sub\r\n");
+    std::fs::write(dir.path().join("core.vbs"), &core)?;
+    let path = table(
+        "Latin1.vpx",
+        "Sub SolAutoPlunger(Enabled)\r\nEnd Sub\r\n",
+        None,
+    )?;
+    let roots = serde_json::json!({ "app": dir.path().display().to_string() });
+    let output = Command::new(binary())
+        .arg("--script-lint")
+        .arg(path.to_str().unwrap())
+        .env("VPX_SCRIPT_ROOTS", roots.to_string())
+        .output()?;
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    let report = json(&output);
+    assert!(
+        rules_of(&report).contains(&"script.core-vbs-collision".to_string()),
+        "{report}"
+    );
+
+    // More than 16 aliases is refused with a reason instead of silently
+    // scanning an alphabetical subset.
+    let mut many = serde_json::Map::new();
+    for index in 0..17 {
+        many.insert(
+            format!("alias{index:02}"),
+            serde_json::Value::String(format!("C:/roots/{index}")),
+        );
+    }
+    let output = Command::new(binary())
+        .arg("--script-lint")
+        .arg(path.to_str().unwrap())
+        .env(
+            "VPX_SCRIPT_ROOTS",
+            serde_json::Value::Object(many).to_string(),
+        )
+        .output()?;
+    let report = json(&output);
+    let reasons: Vec<&str> = report["rules_not_run"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| entry["reason"].as_str())
+        .collect();
+    assert!(
+        reasons.iter().any(|reason| reason.contains("at most 16")),
+        "{reasons:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn script_lint_rejects_invalid_input() {
     let none = run(&["--script-lint"]);
     assert_eq!(none.status.code(), Some(2));

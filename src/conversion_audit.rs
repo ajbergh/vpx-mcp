@@ -83,7 +83,7 @@ pub fn audit(table: &Path) -> Result<ConversionAudit> {
         bail!("Decoded script exceeds 8 MiB analysis limit");
     }
     let description = describe(&script, None)?;
-    let symbols = script_symbols::extract(&script, "vpm-compatible", 0, script_symbols::MAX_LIMIT)?;
+    let sites = script_symbols::all_sites(&script, "vpm-compatible")?;
     let declared = declared_names(&script)?;
     let targets = lamp_targets(table)?;
     let mut findings: Vec<Finding> = Vec::new();
@@ -114,7 +114,7 @@ pub fn audit(table: &Path) -> Result<ConversionAudit> {
 
     // handler-target-missing
     rules_run.push("handler-target-missing".to_string());
-    for site in &symbols.sites {
+    for site in &sites {
         let Some(handler) = &site.handler else {
             continue;
         };
@@ -135,7 +135,7 @@ pub fn audit(table: &Path) -> Result<ConversionAudit> {
 
     // lamp-target-missing
     rules_run.push("lamp-target-missing".to_string());
-    for site in &symbols.sites {
+    for site in &sites {
         if site.kind != "lamp" {
             continue;
         }
@@ -184,13 +184,18 @@ pub fn audit(table: &Path) -> Result<ConversionAudit> {
     match &profile {
         Some(profile) => {
             rules_run.push("device-range".into());
-            for site in &symbols.sites {
+            for site in &sites {
                 let (Some(argument), Some(kind)) = (site.argument, device_kind(&site.kind)) else {
                     continue;
                 };
                 let Some(range) = profile.ranges.for_kind(kind) else {
                     continue;
                 };
+                // Documented rest-state switches (for example Spike 3 switch
+                // 1024) are legitimate even when outside the playfield range.
+                if kind == "switch" && profile.rest_state(argument).is_some() {
+                    continue;
+                }
                 if !range.contains(argument) {
                     findings.push(Finding {
                         rule: "device-range".into(),
@@ -207,54 +212,75 @@ pub fn audit(table: &Path) -> Result<ConversionAudit> {
             // rest-switch: a number the profile records as resting in a known
             // state is not a playfield input, even though it is inside the
             // controller range.
-            if !profile.rest_switches.is_empty() || profile.switch_matrix.is_some() {
+            if profile.has_rest_states() {
                 rules_run.push("rest-switch".into());
-                for site in &symbols.sites {
+                for site in &sites {
                     if device_kind(&site.kind) != Some("switch") {
                         continue;
                     }
                     let Some(argument) = site.argument else {
                         continue;
                     };
-                    let Some(entry) = profile.rest_switch(argument) else {
+                    let Some(state) = profile.rest_state(argument) else {
                         continue;
                     };
-                    let matrix_note = profile
-                        .matrix_entry(argument)
-                        .map(|entry| entry.note.trim())
-                        .filter(|note| !note.is_empty())
-                        .or_else(|| (!entry.note.trim().is_empty()).then_some(entry.note.trim()));
-                    let detail = matrix_note
-                        .map(|note| format!(": {note}"))
-                        .unwrap_or_default();
+                    let polarity = if state.polarity.trim().is_empty() {
+                        String::new()
+                    } else {
+                        format!(", polarity {}", state.polarity.trim())
+                    };
+                    let detail = if state.note.trim().is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {}", state.note.trim())
+                    };
                     findings.push(Finding {
                         rule: "rest-switch".into(),
                         severity: "info".into(),
                         line: Some(site.line),
                         message: format!(
-                            "{} uses switch {argument}, which profile {} records as a rest-state switch ({}) rather than a playfield input{detail}",
-                            site.pattern, profile.id, entry.role
+                            "{} uses switch {argument}, which profile {} records as a rest-state switch ({}{polarity}) rather than a playfield input{detail}",
+                            site.pattern, profile.id, state.role
                         ),
                     });
                 }
+            } else {
+                rules_not_run.push(NotRun {
+                    rule: "rest-switch".into(),
+                    reason: format!(
+                        "profile {} carries no rest_switches or rest-state switch_matrix entries",
+                        profile.id
+                    ),
+                });
             }
 
             // signature-note: surface a profile callback/helper signature that
             // collides with a name declared or registered by the script.
             if !profile.signature_notes.is_empty() {
                 rules_run.push("signature-note".into());
-                findings.extend(signature_note_findings(profile, &symbols, &declared));
+                let callback_names = script_symbols::callback_names(&script)?;
+                findings.extend(signature_note_findings(profile, &sites, &callback_names));
+            } else {
+                rules_not_run.push(NotRun {
+                    rule: "signature-note".into(),
+                    reason: format!("profile {} carries no signature_notes", profile.id),
+                });
             }
         }
-        None => rules_not_run.push(NotRun {
-            rule: "device-range".into(),
-            reason: match &description.rom {
+        None => {
+            let reason = match &description.rom {
                 Some(rom) => {
                     format!("no bundled controller profile matches ROM '{}'", rom.name)
                 }
                 None => "the script names no ROM constant a profile could match".into(),
-            },
-        }),
+            };
+            for rule in ["device-range", "rest-switch", "signature-note"] {
+                rules_not_run.push(NotRun {
+                    rule: rule.into(),
+                    reason: reason.clone(),
+                });
+            }
+        }
     }
     rules_not_run.push(NotRun {
         rule: "device-unmapped".into(),
@@ -269,24 +295,26 @@ pub fn audit(table: &Path) -> Result<ConversionAudit> {
     })
 }
 
-/// Info findings for profile signature notes whose name appears as a declared
-/// handler or a registered callback target in the script.
+/// Info findings for profile signature notes whose name is declared as a
+/// procedure or registered as a callback handler in the script.
 fn signature_note_findings(
     profile: &crate::controller_profiles::ControllerProfile,
-    symbols: &script_symbols::SymbolTable,
-    declared: &BTreeSet<String>,
+    sites: &[script_symbols::Site],
+    callback_names: &BTreeSet<String>,
 ) -> Vec<Finding> {
     let mut findings = Vec::new();
     for note in &profile.signature_notes {
         let name = note.name.to_ascii_lowercase();
-        let registered = symbols.sites.iter().find(|site| {
-            site.handler
-                .as_deref()
-                .is_some_and(|handler| handler.eq_ignore_ascii_case(&note.name))
-        });
-        if !declared.contains(&name) && registered.is_none() {
+        if !callback_names.contains(&name) {
             continue;
         }
+        let registered = sites.iter().find(|site| {
+            matches!(site.kind.as_str(), "driver" | "event")
+                && site
+                    .handler
+                    .as_deref()
+                    .is_some_and(|handler| handler.eq_ignore_ascii_case(&note.name))
+        });
         let line = registered.map(|site| site.line);
         let kind = if note.kind.trim().is_empty() {
             "callback"
@@ -358,7 +386,15 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
         }
     }
     println!("{text}");
-    if report.findings.is_empty() { 0 } else { 3 }
+    if report
+        .findings
+        .iter()
+        .any(|finding| finding.severity != "info")
+    {
+        3
+    } else {
+        0
+    }
 }
 
 struct Options {
@@ -545,6 +581,80 @@ Sub SolAutoPlunger(Enabled)\r\nEnd Sub\r\n";
                 .findings
                 .iter()
                 .any(|finding| finding.rule == "rom-constant-unresolved")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rest_switch_1024_is_exempt_from_device_range_and_unknown_roms_report_not_run() -> Result<()>
+    {
+        let script = "Option Explicit\r\nConst cGameName = \"acdr_087h\"\r\n\
+Sub Init()\r\n  Set Controller = CreateObject(\"VPMU.Controller\")\r\n\
+  Controller.Switch(1024) = True\r\nEnd Sub\r\n";
+        let path = table(script, &[])?;
+        let report = audit(&path)?;
+        assert!(
+            report
+                .findings
+                .iter()
+                .all(|finding| finding.rule != "device-range"),
+            "documented rest switch 1024 is exempt: {:?}",
+            report.findings
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|finding| finding.rule == "rest-switch" && finding.severity == "info")
+        );
+
+        let no_profile = "Option Explicit\r\nConst cGameName = \"t1_170h\"\r\n\
+Sub Init()\r\n  Set Controller = CreateObject(\"VPMU.Controller\")\r\n\
+  Controller.Switch(11) = True\r\n  SolCallback(19) = \"SolAutoPlunger\"\r\nEnd Sub\r\n\
+Sub SolAutoPlunger(Enabled)\r\nEnd Sub\r\n";
+        let path = table(no_profile, &[])?;
+        let report = audit(&path)?;
+        for rule in ["device-range", "rest-switch", "signature-note"] {
+            assert!(
+                report
+                    .rules_not_run
+                    .iter()
+                    .any(|not_run| not_run.rule == rule),
+                "{rule} should report why it did not run: {:?}",
+                report.rules_not_run
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn signature_notes_match_declared_or_callback_names_not_lamp_targets_or_comments() -> Result<()>
+    {
+        let lamp_only = "Option Explicit\r\nConst cGameName = \"acdr_087h\"\r\n\
+Sub Init()\r\n  Set Controller = CreateObject(\"VPMU.Controller\")\r\n\
+  Lampz.MassAssign(41) = \"SolAutoPlunger\"\r\nEnd Sub\r\n";
+        let path = table(lamp_only, &[])?;
+        let report = audit(&path)?;
+        assert!(
+            report
+                .findings
+                .iter()
+                .all(|finding| finding.rule != "signature-note"),
+            "a lamp target named SolAutoPlunger is not a callback: {:?}",
+            report.findings
+        );
+        let comment_only = "Option Explicit\r\nConst cGameName = \"acdr_087h\"\r\n\
+Sub Init()\r\n  Set Controller = CreateObject(\"VPMU.Controller\")\r\n\
+  ' SolAutoPlunger is only mentioned in a comment\r\nEnd Sub\r\n";
+        let path = table(comment_only, &[])?;
+        let report = audit(&path)?;
+        assert!(
+            report
+                .findings
+                .iter()
+                .all(|finding| finding.rule != "signature-note"),
+            "a comment is not a declaration: {:?}",
+            report.findings
         );
         Ok(())
     }

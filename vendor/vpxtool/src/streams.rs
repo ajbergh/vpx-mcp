@@ -18,6 +18,9 @@ pub const MAX_ENUMERATED_STREAMS: usize = 100_000;
 pub const MAX_PATH_BYTES: usize = 512;
 /// Maximum total stream bytes hashed in one inventory.
 pub const MAX_BYTES_READ: u64 = 256 * 1024 * 1024;
+/// Maximum serialized JSON size of the returned rows, leaving headroom for the
+/// inventory envelope under the 4 MiB native-worker response limit.
+const MAX_SERIALIZED_ROW_BYTES: usize = 3_000_000;
 
 /// Limits applied to one stream inventory.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -63,7 +66,8 @@ pub struct StreamInventory {
     pub bytes_read: u64,
     /// True when a limit stopped the inventory before all streams were listed.
     pub truncated: bool,
-    /// `stream_count` or `byte_budget` when `truncated`; otherwise null.
+    /// `stream_count`, `response_budget` or `byte_budget` when `truncated`;
+    /// otherwise null.
     pub truncation_reason: Option<String>,
     /// True when at least one returned path was shortened.
     pub path_truncated: bool,
@@ -96,6 +100,17 @@ fn bounded_path(path: &str, max: usize) -> (String, bool) {
 /// `/GameStg` storage. A table whose `GameStg/GameData` is malformed still
 /// lists; the stored bytes are hashed without parsing or repair.
 pub fn list_streams_with_limits(path: &Path, limits: &StreamLimits) -> io::Result<StreamInventory> {
+    list_streams_with_budget(path, limits, MAX_SERIALIZED_ROW_BYTES)
+}
+
+/// Lists the CFB streams with an explicit serialized-row budget. The native
+/// worker rejects responses above 4 MiB, so the default budget leaves headroom
+/// for the inventory envelope.
+pub fn list_streams_with_budget(
+    path: &Path,
+    limits: &StreamLimits,
+    serialized_budget: usize,
+) -> io::Result<StreamInventory> {
     if limits.max_streams == 0 || limits.max_enumerated_streams == 0 || limits.max_path_bytes == 0 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -148,6 +163,7 @@ pub fn list_streams_with_limits(path: &Path, limits: &StreamLimits) -> io::Resul
 
     let mut streams = Vec::new();
     let mut bytes_read = 0u64;
+    let mut serialized_rows = 0usize;
     let mut truncation_reason = None;
     for (index, entry) in discovered.iter().enumerate() {
         if index >= limits.max_streams {
@@ -159,6 +175,21 @@ pub fn list_streams_with_limits(path: &Path, limits: &StreamLimits) -> io::Resul
             .filter(|total| *total <= limits.max_bytes_read);
         if next_read.is_none() {
             truncation_reason = Some("byte_budget".to_string());
+            break;
+        }
+        let (display, path_truncated) = bounded_path(&entry.display, limits.max_path_bytes);
+        let probe = StreamEntry {
+            path: display.clone(),
+            path_truncated,
+            stored_bytes: entry.stored_bytes,
+            sha256: "0".repeat(64),
+        };
+        let serialized_len = serde_json::to_vec(&probe)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?
+            .len()
+            + usize::from(!streams.is_empty());
+        if serialized_rows.saturating_add(serialized_len) > serialized_budget {
+            truncation_reason = Some("response_budget".to_string());
             break;
         }
         let mut stream = compound.open_stream(&entry.path)?;
@@ -188,7 +219,7 @@ pub fn list_streams_with_limits(path: &Path, limits: &StreamLimits) -> io::Resul
             ));
         }
         bytes_read += read_total;
-        let (display, path_truncated) = bounded_path(&entry.display, limits.max_path_bytes);
+        serialized_rows += serialized_len;
         let digest: String = hasher
             .finalize()
             .iter()

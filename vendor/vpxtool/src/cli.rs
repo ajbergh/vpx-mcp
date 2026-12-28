@@ -602,6 +602,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
         Some((CMD_EXTRACT_VBS, sub_matches)) => handle_extractvbs(sub_matches),
         Some((CMD_IMPORT_VBS, sub_matches)) => {
             let path: &str = sub_matches.get_one::<String>("VPXPATH").unwrap().as_str();
+            let vbs_path_opt = sub_matches.get_one::<String>("VBSPATH").map(PathBuf::from);
             let expanded_path = path_exists(path)?;
             crate::eprintln!(
                 "{}",
@@ -609,7 +610,9 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
             )?;
             if sub_matches.get_flag("DRY_RUN") {
                 // Report what would be written and change nothing.
-                let vbs_path = vpx::vbs_path_for(&expanded_path);
+                let vbs_path = vbs_path_opt
+                    .clone()
+                    .unwrap_or_else(|| vpx::vbs_path_for(&expanded_path));
                 match vpx::read_script_file(&vbs_path) {
                     Ok(script) => {
                         let bytes: Vec<u8> = script.into();
@@ -630,12 +633,13 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                     }
                 }
             } else {
-                match importvbs(&expanded_path, None) {
+                match importvbs(&expanded_path, vbs_path_opt) {
                     Ok(vbs_path) => {
                         let result = report_imported_script(&vbs_path, &expanded_path)?;
                         warn_sidecar_script(&expanded_path)?;
                         Ok(result)
                     }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => Err(e),
                     Err(e) => {
                         let warning = format!("Error importing vbs: {e}").red();
                         crate::eprintln!("{}", warning)?;
@@ -1483,7 +1487,7 @@ fn build_command() -> Command {
         .subcommand(
             Command::new(CMD_LS)
                 .about("Show the vpx container layout")
-                .long_about("Lists the container layout of a vpx file: the entry paths `extract` writes relative to its output directory, such as gamedata.json, images/<name>.<ext> and gameitems/<name>.json. This is a path listing of the container layout, not a dump of the extracted contents or table values, so do not compare `ls` output one-to-one with an `extract` directory dump or an `extract --only` result.")
+                .long_about("Lists the container layout of a vpx file: the entry paths `extract` writes, prefixed with the table file stem and joined with the platform separator (for example `Table\\gamedata.json` and `Table\\gameitems\\<name>.json`). This is a path listing of the container layout, not a dump of the extracted contents or table values, so do not compare `ls` output one-to-one with an `extract` directory dump; `extract --only` matches paths relative to the output directory without the table-stem prefix.")
                 .arg(
                     Arg::new("STREAMS")
                         .long("streams")
@@ -1518,7 +1522,7 @@ fn build_command() -> Command {
                         .long("only")
                         .value_name("GLOB")
                         .action(ArgAction::Append)
-                        .help("Only write the files matching this glob, on the path relative to the output directory as `ls` prints the container layout, for example gamedata.json or 'gameitems/*.json'. A * does not cross a directory separator. Repeatable"),
+                        .help("Only write the files matching this glob, relative to the output directory without the table-stem prefix `ls` prints, for example gamedata.json or 'gameitems/*.json'. A * does not cross a directory separator. Repeatable"),
                 )
                 .arg(
                     Arg::new("NO_MEDIA")
@@ -1534,7 +1538,7 @@ fn build_command() -> Command {
         .subcommand(
             Command::new(CMD_IMPORT_VBS)
                 .about("Imports the vbs next to it into a vpx file")
-                .long_about("Replaces the script inside a vpx file with the .vbs file next to it (or the path given). Writes the table in place without a backup and without a reviewed plan; prefer the reviewed script replacement when one is available. Close Visual Pinball and any other tool that has the table open first: a locked table fails with exit code 2.")
+                .long_about("Replaces the script inside a vpx file with the .vbs file next to it, or with the script file named as the optional second argument. Writes the table in place without a backup and without a reviewed plan; prefer the reviewed script replacement when one is available. Close Visual Pinball and any other tool that has the table open first: a locked table fails with exit code 2.")
                 .arg(
                     Arg::new("DRY_RUN")
                         .long("dry-run")
@@ -1542,9 +1546,12 @@ fn build_command() -> Command {
                         .help("Report what would be imported and change nothing"),
                 )
                 .arg(
-                    arg!(<VPXPATH> "The path(s) to the vpx file(s)")
-                        .required(true)
-                        .num_args(1..),
+                    arg!(<VPXPATH> "The path to the vpx file")
+                        .required(true),
+                )
+                .arg(
+                    arg!([VBSPATH] "The .vbs file to import; defaults to the .vbs file next to the table")
+                        .required(false),
                 ),
         )
         .subcommand(
@@ -3135,6 +3142,9 @@ fn report_imported_script(vbs_path: &Path, table_path: &Path) -> io::Result<Exit
         }
         Err(e) => {
             crate::println!("IMPORTED {}", vbs_path.display())?;
+            if e.kind() == io::ErrorKind::WouldBlock {
+                return Err(e);
+            }
             let warning = format!("Error reading back the imported script: {e}").red();
             crate::eprintln!("{}", warning)?;
             Ok(ExitCode::FAILURE)

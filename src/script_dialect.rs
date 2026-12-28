@@ -296,9 +296,11 @@ fn reserved_parameter(tokens: &[Token<'_>]) -> Option<String> {
 struct ProcedureParams {
     /// Rendered parameter list including parentheses, for example `(p, e)`.
     display: String,
-    /// Call-shape key: parameter count plus optional/array/ByRef markers, with
-    /// parameter names ignored because VBScript calls are positional.
+    /// Full shape key: parameter count plus optional/array/ByVal/ByRef markers.
     key: String,
+    /// Call-shape key: parameter count plus optional/array markers, ignoring
+    /// parameter direction because it does not change call-site arity.
+    call_key: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -359,32 +361,34 @@ fn render_tokens(tokens: &[&Token<'_>]) -> String {
     out.trim().to_string()
 }
 
-fn parameter_shape(tokens: &[&Token<'_>]) -> String {
+fn parameter_shape(tokens: &[&Token<'_>]) -> (String, String) {
     let mut words = BTreeSet::new();
     for token in tokens {
         if let Token::Word(word) = token {
             words.insert(word.to_ascii_lowercase());
         }
     }
-    let mut shape = String::new();
+    let mut call_shape = String::new();
     if words.contains("optional") {
-        shape.push_str("optional ");
+        call_shape.push_str("optional ");
     }
     if words.contains("paramarray") {
-        shape.push_str("paramarray ");
+        call_shape.push_str("paramarray ");
     }
     if tokens
         .iter()
         .any(|token| matches!(token, Token::Symbol(b'(')))
     {
-        shape.push_str("array ");
+        call_shape.push_str("array ");
     }
+    let mut shape = call_shape.clone();
+    // VBScript parameters are ByRef unless marked ByVal.
     if words.contains("byval") {
         shape.push_str("byval");
-    } else if words.contains("byref") {
+    } else {
         shape.push_str("byref");
     }
-    shape
+    (shape, call_shape)
 }
 
 /// Parameter signature of a procedure declaration block. Names are ignored for
@@ -397,6 +401,7 @@ fn declaration_params(tokens: &[Token<'_>]) -> ProcedureParams {
         return ProcedureParams {
             display: "()".to_string(),
             key: "0[]".to_string(),
+            call_key: "0[]".to_string(),
         };
     };
     let mut depth = 0usize;
@@ -433,9 +438,30 @@ fn declaration_params(tokens: &[Token<'_>]) -> ProcedureParams {
             .collect::<Vec<_>>()
             .join(", ")
     );
-    let shapes: Vec<String> = params.iter().map(|param| parameter_shape(param)).collect();
-    let key = format!("{}[{}]", params.len(), shapes.join(","));
-    ProcedureParams { display, key }
+    let shapes: Vec<(String, String)> = params.iter().map(|param| parameter_shape(param)).collect();
+    let key = format!(
+        "{}[{}]",
+        params.len(),
+        shapes
+            .iter()
+            .map(|(shape, _)| shape.as_str())
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let call_key = format!(
+        "{}[{}]",
+        params.len(),
+        shapes
+            .iter()
+            .map(|(_, call)| call.as_str())
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    ProcedureParams {
+        display,
+        key,
+        call_key,
+    }
 }
 
 fn declaration_with_params<'a>(
@@ -626,17 +652,32 @@ fn lint_script(
             if let Some(declarations) = system.and_then(|declarations| declarations.get(&lower)) {
                 let own = format!("{} {}{}", kind_label(kind), name, params.display);
                 for declaration in declarations {
+                    let own_property = kind.starts_with("property_");
+                    let external_property = declaration.kind.starts_with("property_");
+                    if own_property && external_property && kind != declaration.kind {
+                        // Property Get/Let/Set accessors legitimately coexist
+                        // under one property name.
+                        continue;
+                    }
                     let external = format!(
                         "{} {}{}",
                         kind_label(declaration.kind),
                         name,
                         declaration.params.display
                     );
-                    let message = if kind != declaration.kind
-                        || params.key != declaration.params.key
-                    {
+                    let message = if kind != declaration.kind {
                         format!(
                             "'{name}' is declared here as {own} but {} declares {external}; the table loads and a call fails at runtime with \"Wrong number of arguments or invalid property assignment: '{name}'\"",
+                            declaration.script
+                        )
+                    } else if params.call_key != declaration.params.call_key {
+                        format!(
+                            "'{name}' is declared here as {own} but {} declares {external}; the table loads and a call fails at runtime with \"Wrong number of arguments or invalid property assignment: '{name}'\"",
+                            declaration.script
+                        )
+                    } else if params.key != declaration.params.key {
+                        format!(
+                            "'{name}' is declared here as {own} but {} declares {external}; the parameter passing direction differs (ByVal/ByRef)",
                             declaration.script
                         )
                     } else {
@@ -775,47 +816,107 @@ fn check_object_names(names: &[String], findings: &mut Vec<Finding>) {
     }
 }
 
-fn read_bounded_text(path: &Path, limit: u64) -> Option<String> {
-    let file = std::fs::File::open(path).ok()?;
-    let mut text = String::new();
-    {
-        use std::io::Read;
-        file.take(limit).read_to_string(&mut text).ok()?;
+fn read_bounded_text(path: &Path, limit: u64) -> std::result::Result<String, String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|error| format!("cannot open: {error}"))?;
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("cannot read: {error}"))?;
+    if bytes.len() as u64 > limit {
+        return Err(format!("is larger than the {limit}-byte limit"));
     }
-    Some(text)
+    // Windows VBScript files are commonly Windows-1252/Latin-1; a lossy decode
+    // keeps declarations ASCII-readable instead of failing the whole rule open.
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 #[derive(Debug, Default)]
 struct RootDeclarations {
     plugin: Option<BTreeSet<String>>,
     system: Option<SystemDeclarations>,
+    plugin_reason: Option<String>,
+    system_reason: Option<String>,
+}
+
+fn roots_unavailable(reason: String) -> RootDeclarations {
+    RootDeclarations {
+        plugin: None,
+        system: None,
+        plugin_reason: Some(reason.clone()),
+        system_reason: Some(reason),
+    }
 }
 
 fn scan_script_roots() -> Result<RootDeclarations> {
     let Some(value) = std::env::var_os(SCRIPT_ROOTS_ENV) else {
         return Ok(RootDeclarations::default());
     };
-    let Ok(roots) = serde_json::from_str::<BTreeMap<String, String>>(&value.to_string_lossy())
-    else {
-        return Ok(RootDeclarations::default());
+    let text = value.to_string_lossy();
+    if text.len() > 16 * 1024 {
+        return Ok(roots_unavailable(format!(
+            "{SCRIPT_ROOTS_ENV} is larger than 16 KiB; the script-root namespace was not checked"
+        )));
+    }
+    let Ok(roots) = serde_json::from_str::<BTreeMap<String, String>>(&text) else {
+        return Ok(roots_unavailable(format!(
+            "{SCRIPT_ROOTS_ENV} is not a JSON object of alias to absolute path; the script-root namespace was not checked"
+        )));
     };
+    if roots.len() > 16 {
+        return Ok(roots_unavailable(format!(
+            "{SCRIPT_ROOTS_ENV} names {} folders; at most 16 are supported; the script-root namespace was not checked",
+            roots.len()
+        )));
+    }
     scan_script_roots_from(&roots)
 }
 
 fn scan_script_roots_from(roots: &BTreeMap<String, String>) -> Result<RootDeclarations> {
-    let mut result = RootDeclarations::default();
-    for root in roots.values().take(16) {
+    if roots.len() > 16 {
+        return Ok(roots_unavailable(format!(
+            "{SCRIPT_ROOTS_ENV} names {} folders; at most 16 are supported; the script-root namespace was not checked",
+            roots.len()
+        )));
+    }
+    if roots.values().any(|path| !Path::new(path).is_absolute()) {
+        return Ok(roots_unavailable(format!(
+            "{SCRIPT_ROOTS_ENV} must map aliases to absolute directories; the script-root namespace was not checked"
+        )));
+    }
+    let mut plugin = BTreeSet::new();
+    let mut plugin_found = false;
+    let mut plugin_problem: Option<String> = None;
+    let mut system: SystemDeclarations = BTreeMap::new();
+    let mut system_found = false;
+    let mut system_problem: Option<String> = None;
+    for root in roots.values() {
         let root = Path::new(root);
         let plugin_path = root.join("globalplugin.vbs");
         if plugin_path.is_file() {
-            let names = result.plugin.get_or_insert_with(BTreeSet::new);
-            if let Some(text) = read_bounded_text(&plugin_path, MAX_PLUGIN) {
-                scan_statements(&text, |_, tokens| {
-                    if let Some((name, _)) = declaration(tokens) {
-                        names.insert(name.to_ascii_lowercase());
+            plugin_found = true;
+            if plugin_problem.is_none() {
+                match read_bounded_text(&plugin_path, MAX_PLUGIN) {
+                    Ok(text) => {
+                        let mut scanned = BTreeSet::new();
+                        match scan_statements(&text, |_, tokens| {
+                            if let Some((name, _)) = declaration(tokens) {
+                                scanned.insert(name.to_ascii_lowercase());
+                            }
+                        }) {
+                            Ok(_) => plugin.extend(scanned),
+                            Err(error) => {
+                                plugin_problem = Some(format!(
+                                    "{} cannot be scanned: {error:#}",
+                                    plugin_path.display()
+                                ));
+                            }
+                        }
                     }
-                })
-                .with_context(|| format!("Cannot scan {}", plugin_path.display()))?;
+                    Err(error) => {
+                        plugin_problem = Some(format!("{} {error}", plugin_path.display()));
+                    }
+                }
             }
         }
         for script in SYSTEM_SCRIPTS {
@@ -823,27 +924,57 @@ fn scan_script_roots_from(roots: &BTreeMap<String, String>) -> Result<RootDeclar
             if !path.is_file() {
                 continue;
             }
-            let declarations = result.system.get_or_insert_with(BTreeMap::new);
-            let Some(text) = read_bounded_text(&path, MAX_SYSTEM_SCRIPT) else {
-                continue;
-            };
-            scan_statements(&text, |_, tokens| {
-                if let Some((name, kind, params)) = declaration_with_params(tokens) {
-                    let entry = declarations.entry(name.to_ascii_lowercase()).or_default();
-                    let declaration = SystemDeclaration {
-                        script,
-                        kind,
-                        params,
-                    };
-                    if !entry.contains(&declaration) {
-                        entry.push(declaration);
+            system_found = true;
+            if system_problem.is_none() {
+                match read_bounded_text(&path, MAX_SYSTEM_SCRIPT) {
+                    Ok(text) => {
+                        let mut scanned: SystemDeclarations = BTreeMap::new();
+                        match scan_statements(&text, |_, tokens| {
+                            if let Some((name, kind, params)) = declaration_with_params(tokens) {
+                                let entry = scanned.entry(name.to_ascii_lowercase()).or_default();
+                                let declaration = SystemDeclaration {
+                                    script,
+                                    kind,
+                                    params,
+                                };
+                                if !entry.contains(&declaration) {
+                                    entry.push(declaration);
+                                }
+                            }
+                        }) {
+                            Ok(_) => {
+                                for (name, declarations) in scanned {
+                                    let entry = system.entry(name).or_default();
+                                    for declaration in declarations {
+                                        if !entry.contains(&declaration) {
+                                            entry.push(declaration);
+                                        }
+                                    }
+                                }
+                            }
+                            Err(error) => {
+                                system_problem = Some(format!(
+                                    "{} cannot be scanned: {error:#}",
+                                    path.display()
+                                ));
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        system_problem = Some(format!("{} {error}", path.display()));
                     }
                 }
-            })
-            .with_context(|| format!("Cannot scan {}", path.display()))?;
+            }
         }
     }
-    Ok(result)
+    Ok(RootDeclarations {
+        plugin: (plugin_found && plugin_problem.is_none()).then_some(plugin),
+        plugin_reason: plugin_problem
+            .map(|problem| format!("{problem}; the plugin namespace was not checked")),
+        system: (system_found && system_problem.is_none()).then_some(system),
+        system_reason: system_problem
+            .map(|problem| format!("{problem}; the system-script namespace was not checked")),
+    })
 }
 
 /// Lints the embedded script of a table.
@@ -863,19 +994,25 @@ pub fn audit(table: &Path) -> Result<ScriptDialect> {
     check_object_names(&names, &mut findings);
     let mut rules_not_run = Vec::new();
     if plugin.is_none() {
+        let reason = roots.plugin_reason.unwrap_or_else(|| {
+            format!(
+                "{SCRIPT_ROOTS_ENV} names no folder with a globalplugin.vbs; the plugin namespace was not checked"
+            )
+        });
         rules_not_run.push(NotRun {
             rule: "script.globalplugin-collision".to_string(),
-            reason: format!(
-                "{SCRIPT_ROOTS_ENV} names no folder with a globalplugin.vbs; the plugin namespace was not checked"
-            ),
+            reason,
         });
     }
     if system.is_none() {
+        let reason = roots.system_reason.unwrap_or_else(|| {
+            format!(
+                "{SCRIPT_ROOTS_ENV} names no folder with a core.vbs, spike2.vbs or VPMKeys.vbs; the system-script namespace was not checked"
+            )
+        });
         rules_not_run.push(NotRun {
             rule: "script.core-vbs-collision".to_string(),
-            reason: format!(
-                "{SCRIPT_ROOTS_ENV} names no folder with a core.vbs, spike2.vbs or VPMKeys.vbs; the system-script namespace was not checked"
-            ),
+            reason,
         });
     }
     let rules_run: Vec<String> = RULES
@@ -1273,5 +1410,79 @@ Sub Other(bOn)\r\n  Dim local\r\nEnd Sub\r\n";
             assert!(matches!(rule.severity, "warning" | "info"));
         }
         assert_eq!(rows().len(), RULES.len());
+    }
+
+    #[test]
+    fn byref_default_and_property_accessors_compare_correctly() -> Result<()> {
+        let system = system_map(
+            "core.vbs",
+            "Sub SolAutoPlunger(ByRef p, ByRef e)\r\nEnd Sub\r\nSub Direction(ByVal x)\r\nEnd Sub\r\nProperty Get Foo()\r\nEnd Property\r\nProperty Let Foo(v)\r\nEnd Property\r\n",
+        );
+        // An omitted direction defaults to ByRef: same signature, no arity error.
+        let mut findings = Vec::new();
+        lint_script(
+            "Sub SolAutoPlunger(p, e)\r\nEnd Sub\r\n",
+            None,
+            Some(&system),
+            &mut findings,
+        )?;
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(
+            findings[0].message.contains("same signature"),
+            "{}",
+            findings[0].message
+        );
+
+        // A direction-only difference is reported as such, not as wrong arity.
+        let mut findings = Vec::new();
+        lint_script(
+            "Sub Direction(ByRef x)\r\nEnd Sub\r\n",
+            None,
+            Some(&system),
+            &mut findings,
+        )?;
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(
+            findings[0].message.contains("passing direction differs"),
+            "{}",
+            findings[0].message
+        );
+        assert!(!findings[0].message.contains("Wrong number of arguments"));
+
+        // Property Get and Property Let of the same name coexist; only the
+        // matching accessor is compared against the table's Property Get.
+        let mut findings = Vec::new();
+        lint_script(
+            "Property Get Foo()\r\nEnd Property\r\n",
+            None,
+            Some(&system),
+            &mut findings,
+        )?;
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(
+            findings[0].message.contains("same signature"),
+            "{}",
+            findings[0].message
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn more_than_sixteen_script_roots_are_reported_not_silently_skipped() -> Result<()> {
+        let roots: BTreeMap<String, String> = (0..17)
+            .map(|index| (format!("alias{index:02}"), format!("C:/roots/{index}")))
+            .collect();
+        let scanned = scan_script_roots_from(&roots)?;
+        assert!(scanned.plugin.is_none());
+        assert!(scanned.system.is_none());
+        assert!(
+            scanned
+                .system_reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("at most 16")),
+            "{:?}",
+            scanned.system_reason
+        );
+        Ok(())
     }
 }

@@ -3,9 +3,9 @@
 //!
 //! `plan` prints a reviewed manifest for one exact unique fragment; `apply`
 //! consumes it through the same gates as `--script-replace apply`:
-//! `VPX_ENABLE_WRITES=1`/`VPX_ENABLE_SOURCE_WRITES=1` (the shared source-write
-//! gate), explicit `--approve`, a retained backup and the plan's SHA-256
-//! bindings.
+//! `VPX_ENABLE_MCP_WRITES=1` paired with `VPX_ENABLE_SOURCE_WRITES=1` (the
+//! shared source-write gate), explicit `--approve`, a retained backup and the
+//! plan's SHA-256 bindings.
 use crate::{
     change_plan::{self, Edit, Plan},
     script_replace::{Applied, root_and_relative},
@@ -72,19 +72,30 @@ fn plan_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
             return Ok(4);
         }
     };
-    let text = serde_json::to_string_pretty(&plan)?;
-    if let Some(path) = &options.json {
-        if path.exists() {
-            eprintln!(
-                "VPX_SCRIPT_EDIT_OUTPUT_ERROR: {} already exists",
-                path.display()
-            );
+    let text = match serde_json::to_string_pretty(&plan) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("VPX_SCRIPT_EDIT_OUTPUT_ERROR: {error}");
             return Ok(4);
         }
-        std::fs::write(path, format!("{text}\n"))?;
+    };
+    if let Some(path) = &options.json {
+        if let Err(error) = write_fresh(path, &format!("{text}\n")) {
+            eprintln!("VPX_SCRIPT_EDIT_OUTPUT_ERROR: {error}");
+            return Ok(4);
+        }
     }
     println!("{text}");
     Ok(0)
+}
+
+fn write_fresh(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    file.write_all(text.as_bytes())
 }
 
 struct ApplyOptions {

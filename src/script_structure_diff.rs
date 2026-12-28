@@ -297,11 +297,12 @@ fn normalized_lines(text: &str) -> Vec<String> {
 }
 
 fn symbol_delta(original: &str, modified: &str) -> Result<Vec<SymbolDelta>> {
-    let before = script_symbols::extract(original, "vpm-compatible", 0, script_symbols::MAX_LIMIT)?;
-    let after = script_symbols::extract(modified, "vpm-compatible", 0, script_symbols::MAX_LIMIT)?;
-    let index = |table: &script_symbols::SymbolTable| {
+    let before = script_symbols::locate(original, "vpm-compatible")?;
+    let after = script_symbols::locate(modified, "vpm-compatible")?;
+    let index = |sites: &[script_symbols::LocatedSite]| {
         let mut map: BTreeMap<String, BTreeMap<u32, usize>> = BTreeMap::new();
-        for site in &table.sites {
+        for located in sites {
+            let site = &located.site;
             if let Some(argument) = site.argument {
                 map.entry(site.kind.clone())
                     .or_default()
@@ -715,6 +716,26 @@ Sub Added()\r\nEnd Sub\r\n";
             .expect("Added block");
         assert_eq!(added.status, "removed");
         assert_eq!(added.original_lines, Some(2));
+        Ok(())
+    }
+
+    #[test]
+    fn symbol_delta_is_not_truncated_at_the_symbol_page_limit() -> Result<()> {
+        let mut original = String::from("Sub Big()\r\n");
+        for _ in 0..2000 {
+            original.push_str("  Controller.Switch(21) = True\r\n");
+        }
+        original.push_str("  Controller.Switch(22) = True\r\nEnd Sub\r\n");
+        let modified = original.replace("Switch(22)", "Switch(8)");
+        let (a, b) = sources(&original, &modified);
+        let diff = diff_texts(&a, &original, &b, &modified, None)?;
+        let switch = diff
+            .symbols
+            .iter()
+            .find(|delta| delta.kind == "switch")
+            .expect("switch delta beyond the 2,000-site page limit");
+        assert_eq!(switch.added, vec![8]);
+        assert_eq!(switch.removed, vec![22]);
         Ok(())
     }
 }

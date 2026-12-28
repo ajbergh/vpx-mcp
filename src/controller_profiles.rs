@@ -189,6 +189,53 @@ impl ControllerProfile {
             .iter()
             .find(|entry| entry.number == number)
     }
+
+    /// Rest-state knowledge for a switch number, from `rest_switches` or a
+    /// rest-role `switch_matrix` entry. Polarity and note are carried when
+    /// documented.
+    pub fn rest_state(&self, number: u32) -> Option<RestState<'_>> {
+        let matrix = self.matrix_entry(number);
+        if let Some(entry) = self.rest_switch(number) {
+            let note = if !entry.note.trim().is_empty() {
+                entry.note.as_str()
+            } else {
+                matrix.map(|entry| entry.note.as_str()).unwrap_or("")
+            };
+            return Some(RestState {
+                role: entry.role.as_str(),
+                note,
+                polarity: matrix.map(|entry| entry.polarity.as_str()).unwrap_or(""),
+            });
+        }
+        let entry = matrix?;
+        rest_role(&entry.role).then_some(RestState {
+            role: entry.role.as_str(),
+            note: entry.note.as_str(),
+            polarity: entry.polarity.as_str(),
+        })
+    }
+
+    /// True when the profile carries any rest-state switch knowledge.
+    pub fn has_rest_states(&self) -> bool {
+        !self.rest_switches.is_empty()
+            || self
+                .switch_matrix
+                .as_ref()
+                .is_some_and(|matrix| matrix.entries.iter().any(|entry| rest_role(&entry.role)))
+    }
+}
+
+/// Rest-state semantics carried by one profile for one switch number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RestState<'a> {
+    pub role: &'a str,
+    pub note: &'a str,
+    pub polarity: &'a str,
+}
+
+fn rest_role(role: &str) -> bool {
+    let role = role.trim().to_ascii_lowercase();
+    role == "eos" || role == "trough" || role.starts_with("rest")
 }
 
 /// Parses and checks one profile.
@@ -203,8 +250,24 @@ fn validate(profile: &ControllerProfile) -> Result<()> {
     if profile.schema_version != 1 {
         bail!("Profile {} has an unsupported schema_version", profile.id);
     }
-    if profile.id.trim().is_empty() || profile.id.len() > 64 {
+    if profile.id.trim().is_empty() || profile.id.chars().count() > 64 {
         bail!("Profile id must contain 1–64 characters");
+    }
+    for (label, value) in [
+        ("system", &profile.system),
+        ("controller", &profile.controller),
+        ("api_profile", &profile.api_profile),
+    ] {
+        if value.trim().is_empty() {
+            bail!("Profile {} has an empty {label}", profile.id);
+        }
+    }
+    if profile
+        .rom_family
+        .iter()
+        .any(|family| family.trim().is_empty())
+    {
+        bail!("Profile {} has an empty rom_family entry", profile.id);
     }
     if profile.sources.is_empty()
         || profile
@@ -229,16 +292,50 @@ fn validate(profile: &ControllerProfile) -> Result<()> {
         }
     }
     if let Some(matrix) = &profile.switch_matrix {
+        if !matrix.system.trim().is_empty()
+            && !matrix
+                .system
+                .trim()
+                .eq_ignore_ascii_case(profile.system.trim())
+        {
+            bail!(
+                "Profile {} switch_matrix.system '{}' does not match the profile system '{}'",
+                profile.id,
+                matrix.system,
+                profile.system
+            );
+        }
         if matrix.sources.iter().any(|source| source.trim().is_empty()) {
             bail!(
                 "Profile {} switch_matrix has an empty source citation",
                 profile.id
             );
         }
+        let mut matrix_numbers = std::collections::BTreeSet::new();
         for entry in &matrix.entries {
-            if entry.role.trim().is_empty() && entry.note.trim().is_empty() {
+            if entry.role.trim().is_empty()
+                && entry.note.trim().is_empty()
+                && entry.polarity.trim().is_empty()
+            {
                 bail!(
-                    "Profile {} switch_matrix entry {} has neither a role nor a note",
+                    "Profile {} switch_matrix entry {} has no role, polarity or note",
+                    profile.id,
+                    entry.number
+                );
+            }
+            if !matrix_numbers.insert(entry.number) {
+                bail!(
+                    "Profile {} lists switch_matrix entry {} more than once",
+                    profile.id,
+                    entry.number
+                );
+            }
+            if (!entry.polarity.is_empty() && entry.polarity.trim().is_empty())
+                || (!entry.note.is_empty() && entry.note.trim().is_empty())
+                || (!entry.source.is_empty() && entry.source.trim().is_empty())
+            {
+                bail!(
+                    "Profile {} switch_matrix entry {} has a whitespace-only field",
                     profile.id,
                     entry.number
                 );
@@ -261,12 +358,39 @@ fn validate(profile: &ControllerProfile) -> Result<()> {
                 entry.number
             );
         }
+        if !entry.note.is_empty() && entry.note.trim().is_empty()
+            || !entry.source.is_empty() && entry.source.trim().is_empty()
+        {
+            bail!(
+                "Profile {} rest switch {} has a whitespace-only field",
+                profile.id,
+                entry.number
+            );
+        }
     }
+    let mut signature_names = std::collections::BTreeSet::new();
     for note in &profile.signature_notes {
         if note.name.trim().is_empty() || note.signature.trim().is_empty() {
             bail!(
                 "Profile {} has a signature note without a name or signature",
                 profile.id
+            );
+        }
+        if !signature_names.insert(note.name.trim().to_ascii_lowercase()) {
+            bail!(
+                "Profile {} lists signature note '{}' more than once",
+                profile.id,
+                note.name
+            );
+        }
+        if (!note.kind.is_empty() && note.kind.trim().is_empty())
+            || (!note.note.is_empty() && note.note.trim().is_empty())
+            || (!note.source.is_empty() && note.source.trim().is_empty())
+        {
+            bail!(
+                "Profile {} signature note '{}' has a whitespace-only field",
+                profile.id,
+                note.name
             );
         }
     }
@@ -382,8 +506,32 @@ mod tests {
             profile
                 .rest_switches
                 .iter()
-                .all(|entry| { !entry.source.trim().is_empty() || !profile.sources.is_empty() })
+                .all(|entry| !entry.source.trim().is_empty()),
+            "every bundled rest switch carries its own citation"
         );
+        assert!(
+            profile
+                .signature_notes
+                .iter()
+                .all(|entry| !entry.source.trim().is_empty()),
+            "every bundled signature note carries its own citation"
+        );
+        if let Some(matrix) = &profile.switch_matrix {
+            assert!(
+                matrix
+                    .sources
+                    .iter()
+                    .all(|source| !source.trim().is_empty()),
+                "the bundled switch matrix carries citations"
+            );
+            assert!(
+                matrix
+                    .entries
+                    .iter()
+                    .all(|entry| !entry.source.trim().is_empty()),
+                "every bundled switch-matrix entry carries its own citation"
+            );
+        }
         Ok(())
     }
 
@@ -468,5 +616,119 @@ mod tests {
             "switch_matrix": { "sources": [""] }
         }"#;
         assert!(parse(empty_matrix_source).is_err());
+
+        let duplicate_matrix = r#"{
+            "schema_version": 1, "id": "x", "system": "sam", "controller": "pinmame",
+            "api_profile": "vpm-compatible", "sources": ["a"],
+            "switch_matrix": { "entries": [
+                { "number": 11, "role": "eos" }, { "number": 11, "role": "trough" }
+            ] }
+        }"#;
+        assert!(parse(duplicate_matrix).is_err());
+        let duplicate_signature = r#"{
+            "schema_version": 1, "id": "x", "system": "sam", "controller": "pinmame",
+            "api_profile": "vpm-compatible", "sources": ["a"],
+            "signature_notes": [
+                { "name": "SolAutoPlunger", "signature": "(p, e)" },
+                { "name": "solautoplunger", "signature": "(x)" }
+            ]
+        }"#;
+        assert!(parse(duplicate_signature).is_err());
+        let wrong_system = r#"{
+            "schema_version": 1, "id": "x", "system": "sam", "controller": "pinmame",
+            "api_profile": "vpm-compatible", "sources": ["a"],
+            "switch_matrix": { "system": "spike3" }
+        }"#;
+        assert!(parse(wrong_system).is_err());
+        let empty_system = r#"{
+            "schema_version": 1, "id": "x", "system": "", "controller": "pinmame",
+            "api_profile": "vpm-compatible", "sources": ["a"]
+        }"#;
+        assert!(parse(empty_system).is_err());
+        let whitespace_matrix_entry = r#"{
+            "schema_version": 1, "id": "x", "system": "sam", "controller": "pinmame",
+            "api_profile": "vpm-compatible", "sources": ["a"],
+            "switch_matrix": { "entries": [ { "number": 11, "role": "  " } ] }
+        }"#;
+        assert!(parse(whitespace_matrix_entry).is_err());
+    }
+
+    #[test]
+    fn matrix_only_rest_state_and_polarity_are_consumed() -> Result<()> {
+        let profile = parse(
+            r#"{
+                "schema_version": 1, "id": "x", "system": "sam", "controller": "pinmame",
+                "api_profile": "vpm-compatible", "sources": ["a"],
+                "switch_matrix": {
+                    "system": "sam",
+                    "sources": ["a"],
+                    "entries": [
+                        { "number": 5, "role": "eos", "polarity": "closed", "source": "a" },
+                        { "number": 6, "role": "playfield", "source": "a" }
+                    ]
+                }
+            }"#,
+        )?;
+        assert!(profile.has_rest_states());
+        let state = profile.rest_state(5).expect("matrix-only rest state");
+        assert_eq!(state.role, "eos");
+        assert_eq!(state.polarity, "closed");
+        assert!(profile.rest_state(6).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn bundled_profiles_match_the_schema_shape() -> Result<()> {
+        let schema: serde_json::Value =
+            serde_json::from_str(include_str!("../schemas/controller-profile-v1.schema.json"))?;
+        let properties = schema["properties"].as_object().expect("schema properties");
+        let required: Vec<&str> = schema["required"]
+            .as_array()
+            .expect("schema required")
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        for (id, text) in BUNDLED {
+            let profile: serde_json::Value = serde_json::from_str(text)?;
+            let object = profile.as_object().expect("profile object");
+            for key in object.keys() {
+                assert!(
+                    properties.contains_key(key),
+                    "{id} field '{key}' is not in the schema"
+                );
+            }
+            for key in &required {
+                assert!(object.contains_key(*key), "{id} lacks required '{key}'");
+            }
+        }
+        let defs = schema["$defs"].as_object().expect("schema $defs");
+        for (definition, fields) in [
+            ("ranges", vec!["switch", "driver", "lamp"]),
+            (
+                "switch_matrix",
+                vec!["system", "sources", "notes", "entries"],
+            ),
+            (
+                "switch_matrix_entry",
+                vec!["number", "role", "polarity", "note", "source"],
+            ),
+            ("rest_switch", vec!["number", "role", "note", "source"]),
+            (
+                "signature_note",
+                vec!["name", "signature", "kind", "note", "source"],
+            ),
+        ] {
+            let item_properties = defs[definition]["properties"]
+                .as_object()
+                .unwrap_or_else(|| panic!("schema $defs.{definition}.properties"));
+            for field in fields {
+                assert!(
+                    item_properties.contains_key(field),
+                    "schema {definition} lacks '{field}'"
+                );
+            }
+        }
+        assert!(defs["switch_matrix_entry"].get("anyOf").is_some());
+        Ok(())
     }
 }

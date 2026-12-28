@@ -23,6 +23,19 @@ fn table_at(tables: &Path, name: &str, script: &str) -> anyhow::Result<PathBuf> 
     vpin::vpx::new_minimal_vpx(&path)?;
     let mut table = vpin::vpx::read(&path)?;
     table.set_script(script.to_string());
+    for object in ["Sw21", "Sw22"] {
+        let mut trigger = vpin::vpx::gameitem::trigger::Trigger::default();
+        trigger.name = object.to_string();
+        table.add_game_item(vpin::vpx::gameitem::GameItemEnum::Trigger(trigger));
+    }
+    for object in ["l41", "CoinLamp"] {
+        let mut light = vpin::vpx::gameitem::light::Light::default();
+        light.name = object.to_string();
+        table.add_game_item(vpin::vpx::gameitem::GameItemEnum::Light(light));
+    }
+    let mut flipper = vpin::vpx::gameitem::flipper::Flipper::default();
+    flipper.name = "LeftFlipper".to_string();
+    table.add_game_item(vpin::vpx::gameitem::GameItemEnum::Flipper(flipper));
     vpin::vpx::write(&path, &table)?;
     Ok(path)
 }
@@ -518,5 +531,227 @@ fn script_edit_plan_and_apply_round_trip_through_the_reviewed_write_path() -> an
         script_of(&table_path)?,
         "Option Explicit\r\nConst Value = 2\r\n"
     );
+    Ok(())
+}
+
+#[test]
+fn script_renumber_refuses_sidecar_output_early_preflight_and_compound_or_expression_sites()
+-> anyhow::Result<()> {
+    let safety_table = table("Safety.vpx", SCRIPT)?;
+    let assets = tempfile::tempdir()?;
+    map_file(
+        &assets.path().join("map.json"),
+        &safety_table,
+        SCRIPT,
+        map_rows(),
+    )?;
+    let work = tempfile::tempdir()?;
+
+    // The output may not be the table's own sidecar script.
+    let sidecar = safety_table.with_extension("vbs");
+    let output = run(
+        &[
+            "--script-renumber",
+            "plan",
+            safety_table.to_str().unwrap(),
+            "--map",
+            "map.json",
+            "--out",
+            sidecar.to_str().unwrap(),
+        ],
+        &[("VPX_ASSETS_ROOT", assets.path().to_str().unwrap())],
+    );
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stderr).contains("sidecar script"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert!(!sidecar.exists());
+
+    // An existing --json report refuses before writing the script file.
+    let existing_report = work.path().join("existing.json");
+    std::fs::write(&existing_report, b"{}")?;
+    let fresh_out = work.path().join("fresh.vbs");
+    let output = run(
+        &[
+            "--script-renumber",
+            "plan",
+            safety_table.to_str().unwrap(),
+            "--map",
+            "map.json",
+            "--out",
+            fresh_out.to_str().unwrap(),
+            "--json",
+            existing_report.to_str().unwrap(),
+        ],
+        &[("VPX_ASSETS_ROOT", assets.path().to_str().unwrap())],
+    );
+    assert_eq!(output.status.code(), Some(4), "{}", text(&output.stderr));
+    assert!(
+        !fresh_out.exists(),
+        "no script file on a refused report path"
+    );
+    assert_eq!(std::fs::read(&existing_report)?, b"{}");
+
+    // --out and --json may not name the same file.
+    let same = work.path().join("same.out");
+    let output = run(
+        &[
+            "--script-renumber",
+            "plan",
+            safety_table.to_str().unwrap(),
+            "--map",
+            "map.json",
+            "--out",
+            same.to_str().unwrap(),
+            "--json",
+            same.to_str().unwrap(),
+        ],
+        &[("VPX_ASSETS_ROOT", assets.path().to_str().unwrap())],
+    );
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+    assert!(!same.exists());
+
+    // Malformed map JSON is invalid input (exit 2), not an execution error.
+    let bad_map = work.path().join("bad.json");
+    std::fs::write(&bad_map, b"not json")?;
+    let output = run(
+        &[
+            "--script-renumber",
+            "plan",
+            safety_table.to_str().unwrap(),
+            "--map",
+            bad_map.to_str().unwrap(),
+            "--out",
+            work.path().join("bad.vbs").to_str().unwrap(),
+        ],
+        &[],
+    );
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+    assert!(text(&output.stderr).contains("VPX_SCRIPT_RENUMBER_INVALID_INPUT"));
+
+    // An after-verb expression is refused, not rewritten in part.
+    let expression_script = "Option Explicit\r\nSub A()\r\n  PulseSw 22 + 1\r\nEnd Sub\r\n";
+    let expression_table = table("Expression.vpx", expression_script)?;
+    let expression_map = work.path().join("expression.map.json");
+    map_file(
+        &expression_map,
+        &expression_table,
+        expression_script,
+        vec![
+            serde_json::json!({ "kind": "switch", "number": 8, "object": "Sw22", "match": "explicit" }),
+        ],
+    )?;
+    let expression_out = work.path().join("expression.vbs");
+    let output = run(
+        &[
+            "--script-renumber",
+            "plan",
+            expression_table.to_str().unwrap(),
+            "--map",
+            expression_map.to_str().unwrap(),
+            "--out",
+            expression_out.to_str().unwrap(),
+        ],
+        &[],
+    );
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stderr).contains("unresolved script site"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert!(!expression_out.exists());
+
+    // A compound line keeps both API sites, so a missing lamp row refuses the plan.
+    let compound_script = "Option Explicit\r\nSub A()\r\n  If Enabled Then PulseSw 22 Else SetLamp 41, 1\r\nEnd Sub\r\n";
+    let compound_table = table("Compound.vpx", compound_script)?;
+    let compound_map = work.path().join("compound.map.json");
+    map_file(
+        &compound_map,
+        &compound_table,
+        compound_script,
+        vec![
+            serde_json::json!({ "kind": "switch", "number": 8, "object": "Sw22", "match": "explicit" }),
+        ],
+    )?;
+    let compound_out = work.path().join("compound.vbs");
+    let output = run(
+        &[
+            "--script-renumber",
+            "plan",
+            compound_table.to_str().unwrap(),
+            "--map",
+            compound_map.to_str().unwrap(),
+            "--out",
+            compound_out.to_str().unwrap(),
+        ],
+        &[],
+    );
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stderr).contains("unmapped script site")
+            && text(&output.stderr).contains("setlamp 41"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert!(!compound_out.exists());
+    Ok(())
+}
+
+#[test]
+fn script_edit_plan_report_errors_are_output_errors() -> anyhow::Result<()> {
+    let tables = tempfile::tempdir()?;
+    let work = tempfile::tempdir()?;
+    let table = table_at(
+        tables.path(),
+        "EditJson.vpx",
+        "Option Explicit\r\nConst Value = 1\r\n",
+    )?;
+    let tables_env = tables.path().to_str().unwrap().to_string();
+
+    // An existing report file is refused with exit 4 and stays unchanged.
+    let existing = work.path().join("existing.json");
+    std::fs::write(&existing, b"{}")?;
+    let output = run(
+        &[
+            "--script-edit",
+            "plan",
+            "--table",
+            table.to_str().unwrap(),
+            "--old-text",
+            "Value = 1",
+            "--new-text",
+            "Value = 2",
+            "--json",
+            existing.to_str().unwrap(),
+        ],
+        &[("VPX_TABLES_ROOT", &tables_env)],
+    );
+    assert_eq!(output.status.code(), Some(4), "{}", text(&output.stderr));
+    assert!(text(&output.stderr).contains("VPX_SCRIPT_EDIT_OUTPUT_ERROR"));
+    assert_eq!(std::fs::read(&existing)?, b"{}");
+
+    // A report path whose parent does not exist is an output error (exit 4), not invalid input.
+    let missing_parent = work.path().join("missing").join("plan.json");
+    let output = run(
+        &[
+            "--script-edit",
+            "plan",
+            "--table",
+            table.to_str().unwrap(),
+            "--old-text",
+            "Value = 1",
+            "--new-text",
+            "Value = 2",
+            "--json",
+            missing_parent.to_str().unwrap(),
+        ],
+        &[("VPX_TABLES_ROOT", &tables_env)],
+    );
+    assert_eq!(output.status.code(), Some(4), "{}", text(&output.stderr));
+    assert!(text(&output.stderr).contains("VPX_SCRIPT_EDIT_OUTPUT_ERROR"));
+    assert!(!missing_parent.exists());
     Ok(())
 }

@@ -48,7 +48,8 @@ pub struct StreamInventory {
     pub bytes_read: u64,
     /// True when a limit stopped the inventory before all streams were listed.
     pub truncated: bool,
-    /// `stream_count` or `byte_budget` when `truncated`; otherwise null.
+    /// `stream_count`, `response_budget` or `byte_budget` when `truncated`;
+    /// otherwise null.
     pub truncation_reason: Option<String>,
     /// True when at least one returned path was shortened.
     pub path_truncated: bool,
@@ -260,6 +261,22 @@ mod tests {
             "{error:#}"
         );
         assert_eq!(std::fs::read(&other)?, before);
+        Ok(())
+    }
+
+    #[test]
+    fn response_budget_truncates_before_the_serialized_rows_grow_too_large() -> Result<()> {
+        let path = minimal_table("Budget.vpx")?;
+        let limits = vpxtool::streams::StreamLimits::default();
+        let inventory = vpxtool::streams::list_streams_with_budget(&path, &limits, 300)?;
+        assert!(inventory.truncated);
+        assert_eq!(
+            inventory.truncation_reason.as_deref(),
+            Some("response_budget")
+        );
+        assert!(inventory.returned_streams < inventory.total_streams);
+        assert_eq!(inventory.returned_streams, inventory.streams.len());
+        assert!(inventory.returned_streams > 0);
         Ok(())
     }
 }

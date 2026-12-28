@@ -94,6 +94,11 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["number"],
+      "anyOf": [
+        { "required": ["role"], "properties": { "role": { "type": "string", "minLength": 1 } } },
+        { "required": ["note"], "properties": { "note": { "type": "string", "minLength": 1 } } },
+        { "required": ["polarity"], "properties": { "polarity": { "type": "string", "minLength": 1 } } }
+      ],
       "properties": {
         "number": { "type": "integer", "minimum": 0 },
         "role": { "type": "string" },

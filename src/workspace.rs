@@ -24,13 +24,47 @@ pub fn output_file(root: &Path, input: &str) -> Result<PathBuf> {
     }
     let root = dunce::canonicalize(root).context("Cannot resolve the output root")?;
     let path = root.join(relative);
-    if path.exists() {
+    if std::fs::symlink_metadata(&path).is_ok() {
         bail!("{} already exists", path.display());
     }
     if let Some(parent) = path.parent()
         && !parent.starts_with(&root)
     {
         bail!("Output escaped its root");
+    }
+    // Refuse symlink or reparse-point components inside the root: they can
+    // redirect a fresh file outside the configured output directory.
+    let mut probe = root.clone();
+    for component in relative.components() {
+        let Component::Normal(part) = component else {
+            bail!("Use a relative output file name with no parent traversal");
+        };
+        probe.push(part);
+        match std::fs::symlink_metadata(&probe) {
+            Ok(metadata) => {
+                if metadata.file_type().is_symlink() {
+                    bail!(
+                        "Output path through a symlink is refused: {}",
+                        probe.display()
+                    );
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    if metadata.file_attributes() & 0x400 != 0 {
+                        bail!(
+                            "Output path through a reparse point is refused: {}",
+                            probe.display()
+                        );
+                    }
+                }
+                if probe != path && !metadata.is_dir() {
+                    bail!("Output parent {} is not a directory", probe.display());
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+            Err(error) => return Err(error.into()),
+        }
     }
     Ok(path)
 }

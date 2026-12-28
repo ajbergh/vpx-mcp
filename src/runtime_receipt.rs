@@ -94,7 +94,8 @@ pub struct NvramEvidence {
     pub after: NvramSnapshot,
     /// True when existence, size or SHA-256 changed between the two reads.
     pub changed: bool,
-    /// `unresolved`, `missing`, `created`, `removed`, `unchanged` or `changed`.
+    /// `unresolved`, `missing`, `created`, `removed`, `unchanged`, `changed`
+    /// or `unreadable`.
     pub state: String,
 }
 
@@ -180,10 +181,10 @@ pub struct Report {
     /// Captures the receipt references, each with its file, window, step and
     /// SHA-256. A capture is data, never a certification.
     pub captures: Vec<CaptureSummary>,
-    /// Stop path recorded in the receipt, or null for a receipt without one.
+    /// Stop path recorded in the receipt, or omitted for a receipt without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<StopEvidence>,
-    /// NVRAM evidence recorded in the receipt, or null for a receipt without it.
+    /// NVRAM evidence recorded in the receipt, or omitted for a receipt without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nvram: Option<NvramEvidence>,
     pub minimum_player_build: u32,
@@ -292,8 +293,37 @@ fn validate(request: &Request) -> Result<()> {
         ) {
             bail!("unsupported stop.path '{}'", stop.path);
         }
-        if stop.close_wait_ms > 60_000 {
-            bail!("stop.close_wait_ms must not exceed 60000");
+        if stop.close_wait_ms == 0 || stop.close_wait_ms > 60_000 {
+            bail!("stop.close_wait_ms must be between 1 and 60000");
+        }
+        if stop.close_sent && stop.requested != "close" {
+            bail!("stop.close_sent requires requested 'close'");
+        }
+        let consistent = match stop.path.as_str() {
+            "already_exited" => stop.exited_by_itself && !stop.killed && !stop.close_sent,
+            "closed" => {
+                stop.requested == "close"
+                    && stop.close_sent
+                    && !stop.killed
+                    && !stop.exited_by_itself
+            }
+            "closed_then_killed" => stop.requested == "close" && stop.close_sent && stop.killed,
+            "killed" => stop.killed && !stop.close_sent,
+            "left_running" => {
+                stop.requested == "leave"
+                    && !stop.killed
+                    && !stop.close_sent
+                    && !stop.exited_by_itself
+            }
+            "still_running" => !stop.killed && !stop.exited_by_itself,
+            _ => false,
+        };
+        if !consistent {
+            bail!(
+                "stop evidence contradicts itself (path '{}', requested '{}')",
+                stop.path,
+                stop.requested
+            );
         }
     }
     if let Some(nvram) = &request.receipt.nvram {
@@ -307,7 +337,13 @@ fn validate(request: &Request) -> Result<()> {
         }
         if !matches!(
             nvram.state.as_str(),
-            "unresolved" | "missing" | "created" | "removed" | "unchanged" | "changed"
+            "unresolved"
+                | "missing"
+                | "created"
+                | "removed"
+                | "unchanged"
+                | "changed"
+                | "unreadable"
         ) {
             bail!("unsupported nvram.state '{}'", nvram.state);
         }
@@ -323,6 +359,38 @@ fn validate(request: &Request) -> Result<()> {
             if snapshot.exists && snapshot.size.is_none() {
                 bail!("nvram.{label} needs a size when the file exists");
             }
+        }
+        let has_path = nvram.path.is_some();
+        if has_path == (nvram.state == "unresolved") {
+            bail!("nvram.state '{}' contradicts its path", nvram.state);
+        }
+        if nvram.changed != (nvram.before != nvram.after) {
+            bail!("nvram.changed does not match the before/after snapshots");
+        }
+        let consistent = match nvram.state.as_str() {
+            "unresolved" => true,
+            "missing" => !nvram.before.exists && !nvram.after.exists,
+            "created" => !nvram.before.exists && nvram.after.exists,
+            "removed" => nvram.before.exists && !nvram.after.exists,
+            "unchanged" => {
+                nvram.before.exists
+                    && nvram.after.exists
+                    && !nvram.changed
+                    && nvram.before.sha256.is_some()
+                    && nvram.after.sha256.is_some()
+            }
+            "changed" => nvram.before.exists && nvram.after.exists && nvram.changed,
+            "unreadable" => {
+                (nvram.before.exists && nvram.before.sha256.is_none())
+                    || (nvram.after.exists && nvram.after.sha256.is_none())
+            }
+            _ => false,
+        };
+        if !consistent {
+            bail!(
+                "nvram state '{}' contradicts the before/after snapshots",
+                nvram.state
+            );
         }
     }
     if request.receipt.captures.len() > MAX_CAPTURES {
@@ -641,5 +709,54 @@ mod tests {
                 .to_string()
                 .contains("must not carry a size")
         );
+
+        let mut contradictory_stop = request();
+        contradictory_stop.receipt.stop = Some(StopEvidence {
+            requested: "leave".into(),
+            path: "killed".into(),
+            close_sent: false,
+            killed: false,
+            exited_by_itself: false,
+            close_wait_ms: 1,
+        });
+        assert!(
+            validate(&contradictory_stop)
+                .unwrap_err()
+                .to_string()
+                .contains("contradicts itself")
+        );
+
+        let mut contradictory_nvram = request();
+        contradictory_nvram.receipt.nvram = Some(NvramEvidence {
+            path: Some("D:/PinMAME/nvram/acdr_087h.nv".into()),
+            source: "request".into(),
+            before: NvramSnapshot {
+                exists: true,
+                size: Some(4),
+                sha256: Some("c".repeat(64)),
+            },
+            after: NvramSnapshot {
+                exists: true,
+                size: Some(4),
+                sha256: Some("c".repeat(64)),
+            },
+            changed: false,
+            state: "removed".into(),
+        });
+        assert!(
+            validate(&contradictory_nvram)
+                .unwrap_err()
+                .to_string()
+                .contains("contradicts the before/after snapshots")
+        );
+    }
+
+    #[test]
+    fn receipts_without_stop_or_nvram_remain_accepted() {
+        let request = request();
+        let report = evaluate(&request).unwrap();
+        assert_eq!(report.verdict, "replay_verified");
+        assert!(report.stop.is_none());
+        assert!(report.nvram.is_none());
     }
 }

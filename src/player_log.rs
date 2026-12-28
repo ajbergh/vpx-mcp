@@ -194,23 +194,35 @@ pub fn keys_for(text: &str) -> Vec<&'static str> {
 fn number_after_marker(text: &str, markers: &[&str]) -> Option<u32> {
     let lower = text.to_ascii_lowercase();
     let bytes = lower.as_bytes();
+    let boundary = |position: usize| {
+        position == 0
+            || !(bytes[position - 1].is_ascii_alphanumeric() || bytes[position - 1] == b'_')
+    };
+    let mut candidates: Vec<(usize, &str)> = Vec::new();
     for marker in markers {
         let mut index = 0usize;
         while let Some(found) = lower[index..].find(marker) {
-            let mut cursor = index + found + marker.len();
-            while cursor < bytes.len() && matches!(bytes[cursor], b' ' | b':' | b'=' | b'#') {
-                cursor += 1;
+            let position = index + found;
+            if boundary(position) {
+                candidates.push((position, *marker));
             }
-            let start = cursor;
-            while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
-                cursor += 1;
-            }
-            if cursor > start
-                && let Ok(value) = lower[start..cursor].parse::<u32>()
-            {
-                return Some(value);
-            }
-            index += found + marker.len();
+            index = position + marker.len();
+        }
+    }
+    candidates.sort_by_key(|(position, marker)| (*position, std::cmp::Reverse(marker.len())));
+    for (position, marker) in candidates {
+        let mut cursor = position + marker.len();
+        while cursor < bytes.len() && matches!(bytes[cursor], b' ' | b':' | b'=' | b'#') {
+            cursor += 1;
+        }
+        let start = cursor;
+        while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
+            cursor += 1;
+        }
+        if cursor > start
+            && let Ok(value) = lower[start..cursor].parse::<u32>()
+        {
+            return Some(value);
         }
     }
     None
@@ -310,10 +322,14 @@ struct Window {
     marker_found: Option<bool>,
 }
 
-/// Resolve the effective window start. `--since-last` searches at most the
-/// last `MAX_READ_BYTES` of the file for the last complete line containing the
-/// marker and starts after that line; a missing marker falls back to offset 0.
+/// Resolve the effective window start. `--since-last` searches the last
+/// `MAX_READ_BYTES` of the file, extended back to the previous line boundary
+/// so a marker line crossing that boundary is not skipped, for the last line
+/// containing the marker and starts after that line; a missing marker falls
+/// back to offset 0. A marker on the final line without a trailing newline is
+/// found and starts the window at the end of the file.
 fn resolve_window(path: &Path, options: &Options) -> Result<Window> {
+    const BOUNDARY_BACK_BYTES: u64 = 64 * 1024;
     let Some(marker) = &options.since_last else {
         return Ok(Window {
             start: options.from,
@@ -328,10 +344,32 @@ fn resolve_window(path: &Path, options: &Options) -> Result<Window> {
         });
     }
     let scan_start = size.saturating_sub(MAX_READ_BYTES);
+    let mut origin = scan_start;
+    if scan_start > 0 {
+        let back_len = scan_start.min(BOUNDARY_BACK_BYTES) as usize;
+        let back_start = scan_start - back_len as u64;
+        let mut file =
+            std::fs::File::open(path).with_context(|| format!("Cannot open {}", path.display()))?;
+        file.seek(SeekFrom::Start(back_start))?;
+        let mut back = vec![0u8; back_len];
+        let mut read = 0usize;
+        while read < back_len {
+            let count = file.read(&mut back[read..])?;
+            if count == 0 {
+                break;
+            }
+            read += count;
+        }
+        back.truncate(read);
+        origin = match back.iter().rposition(|byte| *byte == b'\n') {
+            Some(index) => back_start + index as u64 + 1,
+            None => back_start,
+        };
+    }
     let mut file =
         std::fs::File::open(path).with_context(|| format!("Cannot open {}", path.display()))?;
-    file.seek(SeekFrom::Start(scan_start))?;
-    let wanted = (size - scan_start) as usize;
+    file.seek(SeekFrom::Start(origin))?;
+    let wanted = (size - origin).min(MAX_READ_BYTES + BOUNDARY_BACK_BYTES) as usize;
     let mut buffer = vec![0u8; wanted];
     let mut read = 0usize;
     while read < wanted {
@@ -343,31 +381,34 @@ fn resolve_window(path: &Path, options: &Options) -> Result<Window> {
     }
     buffer.truncate(read);
     let needle = marker.to_ascii_lowercase();
-    let mut line_start = if scan_start == 0 {
-        0usize
-    } else {
-        match buffer.iter().position(|byte| *byte == b'\n') {
-            Some(index) => index + 1,
-            None => {
-                return Ok(Window {
-                    start: 0,
-                    marker_found: Some(false),
-                });
-            }
-        }
+    let line_matches = |bytes: &[u8]| {
+        String::from_utf8_lossy(bytes)
+            .to_ascii_lowercase()
+            .contains(&needle)
     };
+    let mut line_start = 0usize;
     let mut found: Option<u64> = None;
-    for index in line_start..buffer.len() {
+    for index in 0..buffer.len() {
         if buffer[index] == b'\n' {
             let mut end = index;
             if end > line_start && buffer[end - 1] == b'\r' {
                 end -= 1;
             }
-            let line = String::from_utf8_lossy(&buffer[line_start..end]);
-            if line.to_ascii_lowercase().contains(&needle) {
-                found = Some(scan_start + index as u64 + 1);
+            if line_matches(&buffer[line_start..end]) {
+                found = Some(origin + index as u64 + 1);
             }
             line_start = index + 1;
+        }
+    }
+    // A marker on the final line without a trailing newline still counts; the
+    // window then starts at the end of the file.
+    if line_start < buffer.len() {
+        let mut end = buffer.len();
+        if end > line_start && buffer[end - 1] == b'\r' {
+            end -= 1;
+        }
+        if line_matches(&buffer[line_start..end]) {
+            found = Some(origin + buffer.len() as u64);
         }
     }
     match found {
@@ -639,6 +680,13 @@ mod tests {
             Some(1934)
         );
         assert_eq!(line_number("no digits here"), None);
+        assert_eq!(
+            column_number("Runtime error on line 1, col 5 and column 12: x"),
+            Some(5),
+            "the first column marker wins"
+        );
+        assert_eq!(column_number("Runtime error on line 3: protocol: 9"), None);
+        assert_eq!(line_number("Runtime error on line 3: outline 4"), Some(3));
         let decisive = "Runtime error on line 1, col 0: Wrong number of arguments or invalid property assignment: 'SolAutoPlunger'";
         assert!(keys_for(decisive).contains(&"script-error"));
         assert_eq!(line_number(decisive), Some(1));
@@ -779,6 +827,69 @@ mod tests {
         assert_eq!(missing.marker_found, Some(false));
         assert_eq!(missing.window_start, 0);
         assert_eq!(missing.total_lines, 8);
+        Ok(())
+    }
+
+    #[test]
+    fn since_last_handles_eof_markers_and_the_search_boundary() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("vpinball.log");
+
+        // Last marker on an unterminated final line: the window starts at EOF.
+        let text = "old line\nStarting script\nbody line\nStarting script";
+        std::fs::write(&path, text)?;
+        let report = read(&Options {
+            file: Some(path.clone()),
+            since_last: Some("Starting script".into()),
+            ..Default::default()
+        })?;
+        assert_eq!(report.marker_found, Some(true));
+        assert_eq!(report.window_start, text.len() as u64);
+        assert_eq!(report.total_lines, 0);
+
+        let only = "old\nStarting script";
+        std::fs::write(&path, only)?;
+        let report = read(&Options {
+            file: Some(path.clone()),
+            since_last: Some("Starting script".into()),
+            ..Default::default()
+        })?;
+        assert_eq!(report.marker_found, Some(true));
+        assert_eq!(report.window_start, only.len() as u64);
+        assert_eq!(report.total_lines, 0);
+
+        // CRLF and multi-byte content after a terminated marker.
+        let crlf = "old\r\nStarting script\r\nbody caf\u{e9}\r\n";
+        std::fs::write(&path, crlf)?;
+        let report = read(&Options {
+            file: Some(path.clone()),
+            since_last: Some("Starting script".into()),
+            ..Default::default()
+        })?;
+        assert_eq!(report.marker_found, Some(true));
+        assert_eq!(report.total_lines, 1);
+        assert_eq!(report.lines[0].text, "body caf\u{e9}");
+
+        // A marker line crossing the last-8-MiB search boundary is still found.
+        let total = MAX_READ_BYTES as usize + 100;
+        let marker = "Starting script\n";
+        let prefix_len = 95usize;
+        let mut bytes = vec![b'a'; prefix_len];
+        bytes.extend_from_slice(marker.as_bytes());
+        bytes.extend_from_slice(b"body\n");
+        while bytes.len() < total {
+            bytes.push(b'b');
+        }
+        let expected_start = (prefix_len + marker.len()) as u64;
+        std::fs::write(&path, &bytes)?;
+        let report = read(&Options {
+            file: Some(path),
+            since_last: Some("Starting script".into()),
+            ..Default::default()
+        })?;
+        assert_eq!(report.marker_found, Some(true));
+        assert_eq!(report.window_start, expected_start);
+        assert_eq!(report.total_lines, 1);
         Ok(())
     }
 
