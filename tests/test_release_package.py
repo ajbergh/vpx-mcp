@@ -93,7 +93,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(release.sha(p), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
 
     def test_package_includes_docs_named_by_help(self):
-        version = "0.2.0-beta.1"
+        version = "0.2.0-beta.2"
         revision = "a" * 40
         meta = {
             "packages": [{"id": "root", "name": "vpx-mcp", "version": version,
