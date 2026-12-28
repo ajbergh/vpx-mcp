@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Separate base/head deployment roots (Phase 2/3 contract).** Deployment packages may now use schema version 2 (`schemas/deployment-package-v2.schema.json`), declaring `base_sha`, `head_sha`, and separate `roots.base`/`roots.head` `application` and `preferences` roots. The workflow passes distinct `--base-*` and `--candidate-*` roots to the engine, verifies each side's effective-script evidence against its own roots, rejects root-path escape/links and stale or mismatched inventories, and records base/head root digests in sanitized reports. Version-1 head-bound packages remain accepted; release validation verifies head/candidate evidence against head roots while still validating both inventories.
+- **Separate base/head deployment roots (Phase 2/3 contract).** Deployment packages may now use schema version 2 (`schemas/deployment-package-v2.schema.json`), declaring required `base_sha`, optional explicit `head_sha` (the checked-out head revision is authoritative and recorded in the report), and separate `roots.base`/`roots.head` `application` and `preferences` roots. The workflow passes distinct `--base-*` and `--candidate-*` roots to the engine, verifies each side's effective-script evidence against its own roots, rejects root-path escape/links and stale or mismatched inventories, and records base/head root digests in sanitized reports. Version-1 head-bound packages remain accepted; release validation verifies head/candidate evidence against head roots while still validating both inventories.
 
 ## 0.2.0-beta.2 — fourth public beta (published 2026-12-28 as `v0.2.0-beta.2`)
 

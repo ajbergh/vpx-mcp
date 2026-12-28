@@ -801,17 +801,18 @@ def load_deployment_package(
             "base_roots": verified_roots,
         }
     if schema_version == 2:
+        required = {
+            "schema_version",
+            "project_path",
+            "base_sha",
+            "profile",
+            "roots",
+        }
         if (
-            set(manifest) != {
-                "schema_version",
-                "project_path",
-                "base_sha",
-                "head_sha",
-                "profile",
-                "roots",
-            }
+            not required.issubset(manifest)
+            or not set(manifest).issubset(required | {"head_sha"})
             or manifest.get("project_path") != project_path
-            or manifest.get("head_sha") != head_sha
+            or ("head_sha" in manifest and manifest.get("head_sha") != head_sha)
             or manifest.get("profile") != profile
         ):
             raise ValidationError(
