@@ -216,6 +216,17 @@ class TableCiTests(unittest.TestCase):
         )
         return package, script, profile, roots
 
+    def test_community_index_environment_is_deterministic_empty_pin(self):
+        with tempfile.TemporaryDirectory() as temp:
+            environment = table_ci.community_index_environment(pathlib.Path(temp))
+            index = pathlib.Path(environment["VPX_COMMUNITY_INDEX"])
+            payload = index.read_bytes()
+            self.assertEqual(payload, b'{"schema_version":1,"entries":[]}\n')
+            self.assertEqual(
+                environment["VPX_COMMUNITY_SHA256"],
+                hashlib.sha256(payload).hexdigest(),
+            )
+
     def test_deployment_package_binds_roots_profile_revision_and_selected_bytes(self):
         with tempfile.TemporaryDirectory() as temp:
             project = pathlib.Path(temp)
