@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — field-report follow-ups (FR-01–FR-16)
+## 0.2.0-beta.2 — fourth public beta (published 2026-12-28 as `v0.2.0-beta.2`)
 
 Closes the Transformers MTMTE LE (`tfmt_100h`) VPMU conversion field-report items recorded in [docs/ROADMAP.md](docs/ROADMAP.md), except the deferred headless emulator probe (FR-17). Tool count 157 → 159 (149 read-only, ten write-capable).
 
@@ -31,7 +31,9 @@ Closes the Transformers MTMTE LE (`tfmt_100h`) VPMU conversion field-report item
 - **Controller profiles and audits:** device-map audit accepts a row's `old_number` as the script-used number and maps `pulse`/`setlamp` sites to `switch`/`lamp`; rest-state roles resolve from `rest_switches` or rest-role `switch_matrix` entries with `polarity`, rest-state switches are exempt from `device-range`, device-map rest-switch findings are deduplicated per switch, signature notes match only exact declared/callback names, missing profile facts are listed in `rules_not_run`, and info-only findings no longer change the audit exit status or `clean`/`findings` status. Profile validation matches the schema (required strings, duplicate matrix/signature entries, whitespace citations, matrix system agreement); the bundled profile's entries are checked for citations and schema shape.
 - **Gates, docs and paths:** `--capabilities`, `--help` and the CLI reference name `--script-edit apply` as a paired source-write consumer and `VPX_ENABLE_PLAYER_SESSION` in the player task; the workflow §5 apply example sets `VPX_ENABLE_MCP_WRITES` + `VPX_ENABLE_SOURCE_WRITES`; root-confined fresh outputs reject symlink/reparse components; stale 145-tool counts in install/troubleshooting/FAQ docs are corrected to 159/149.
 
-## Unreleased — emulator-system conversion workflow (P0 defects)
+### Emulator-system conversion workflow (P0 defects, C4, C6, C7, C9, C10, R1–R4, script lint, table conventions)
+
+These changes since the published `0.2.0-beta.1` close the field-report items R1–R4, C4, C6, C7, `--script-lint` and `--table-conventions` together with the FR-01–FR-16 follow-ups above. FR-17 (headless emulator probe) remains deferred.
 
 Fixes for the defects recorded in [docs/VPMU_CONVERSION_WORKFLOW.md](docs/VPMU_CONVERSION_WORKFLOW.md) §2, so a table converted to another emulated system can be read, verified and renamed through `vpx-mcp` instead of a private tool chain.
 
