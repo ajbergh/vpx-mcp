@@ -947,6 +947,7 @@ def command_build_and_package() -> None:
         })
         compat_env = {k: v for k, v in os.environ.items() if not k.startswith("VPX")}
         compat_env["VPX_TABLES_ROOT"] = str(candidate_vpx.parent)
+        compat_env.update(table_ci.community_index_environment(tmp))
         compat_env["VPX_SCRIPT_ROOTS"] = json.dumps({
             "application": str(deployment_package["roots"]["application"]["path"]),
             "preferences": str(deployment_package["roots"]["preferences"]["path"]),

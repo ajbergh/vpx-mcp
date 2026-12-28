@@ -2384,6 +2384,17 @@ def _candidate_output(
     return resolved
 
 
+def community_index_environment(directory: Path) -> dict[str, str]:
+    """Create a deterministic empty replacement index for complete compatibility coverage."""
+    index_path = directory / "community-index.json"
+    payload = b'{"schema_version":1,"entries":[]}\n'
+    index_path.write_bytes(payload)
+    return {
+        "VPX_COMMUNITY_INDEX": str(index_path.resolve()),
+        "VPX_COMMUNITY_SHA256": hashlib.sha256(payload).hexdigest(),
+    }
+
+
 def command_review() -> None:
     workspace = Path(os.environ["GITHUB_WORKSPACE"])
     reserved = {"_trusted-workflow", "_engine", "_table"}
@@ -2472,6 +2483,7 @@ def command_review() -> None:
     )
 
     with tempfile.TemporaryDirectory(prefix="vpx-table-review-") as temp:
+        community_env = community_index_environment(Path(temp))
         raw_reports = []
         for index, project_path in enumerate(affected):
             base_project = base_checkout if project_path == "." else verify_checkout(
@@ -2540,10 +2552,13 @@ def command_review() -> None:
                 command.extend(["--release-manifest", "declared"])
             if os.environ.get("INPUT_MAINTAINER_APPROVAL_DECLARED", "false").lower() == "true":
                 command.extend(["--release-approved", "declared"])
+            review_env = dict(os.environ)
+            review_env.update(community_env)
             result = subprocess.run(
                 command,
                 capture_output=True,
                 stdin=subprocess.DEVNULL,
+                env=review_env,
                 timeout=900,
                 check=False,
             )
