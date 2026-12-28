@@ -65,6 +65,16 @@ Table repositories adopt [`.github/workflows/vpx-table-release.yml`](../.github/
 
 For recovery and rollback: clean up failed dry-run staging directories before retrying, never force-push or reuse a published tag/release, and remediate defective published releases by reverting on the protected default branch, revalidating, and publishing a new patch version tag (`v<next>`).
 
+## Bundle v7 rollout and rollback
+
+Bundle v7 pins merged workflow/release revision `76dcc716c06951ccfb3a8f4257b516408d451134` while retaining engine `7b249ac29f19bceaa6b837e3fab4f1b8d9f0a2d8` and embedded VPXTool 0.40.6. Its rollout notes, merged heads, example CI run [52226268193](https://github.com/ajbergh/vpx-example-table/actions/runs/52226268193), and release links are recorded in [ROADMAP.md](ROADMAP.md#phase-3-implementation-evidence--downstream-promotion-merged). The bundle releases are:
+
+- [`vpx-mcp` bundle-v7](https://github.com/ajbergh/vpx-mcp/releases/tag/bundle-v7) — tag at `2752549ceef27b53141492b2d807fa7442047d8b`
+- [`vpx-table-template` bundle-v7](https://github.com/ajbergh/vpx-table-template/releases/tag/bundle-v7) — tag at `e04afea53f795879e1d3e077ab2eae670740939f`
+- [`vpx-example-table` bundle-v7](https://github.com/ajbergh/vpx-example-table/releases/tag/bundle-v7) — tag at `59795253e8cf241b25d7f134a5b280c54f203676`
+
+The rollback target is bundle v6 at `ddba48a059b09336c5a588f29fffa92f0684d6bc`. Roll back through reviewed commits restoring both workflow callers and `scripts/trusted-pipeline.json` pins across the consumers; re-run generated checks and applicable project validation, and never overwrite or reuse tags/releases.
+
 ## Post-publication
 
 Confirm the release is marked prerelease, the tag resolves to the tested main commit and every download matches the published checksum. Test first-run installation from each archive, review issue reports and keep major features frozen until beta feedback is triaged. Never claim successful performance or real-table results until they have been obtained.
