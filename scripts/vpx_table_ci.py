@@ -675,12 +675,60 @@ def _script_root_inventory(root: Path) -> dict:
         raise ValidationError(f"deployment search root is unavailable: {error}") from error
 
 
+def _load_deployment_root(
+    package: Path,
+    declaration: object,
+    role: str,
+    label: str,
+    require_direct: bool = False,
+) -> dict:
+    if (
+        not isinstance(declaration, dict)
+        or set(declaration) != {"path", "inventory_sha256"}
+    ):
+        raise ValidationError(f"deployment {label} root declaration is malformed")
+    declared = declaration["path"]
+    if require_direct and declared != role:
+        raise ValidationError(f"deployment {label} root declaration is malformed")
+    normalized = _normalize_project_path(declared, f"deployment {label} root path")
+    if normalized == ".":
+        raise ValidationError(
+            f"deployment {label} root path must name a bounded subdirectory"
+        )
+    root = package
+    for part in PurePosixPath(normalized).parts:
+        root = root / part
+        if _is_link_or_junction(root):
+            raise ValidationError(f"deployment {label} root cannot be a link")
+    try:
+        resolved_root = root.resolve(strict=True)
+        resolved_root.relative_to(package)
+    except (OSError, ValueError) as error:
+        raise ValidationError(
+            f"deployment {label} root is missing or escapes the package"
+        ) from error
+    if not resolved_root.is_dir():
+        raise ValidationError(f"deployment {label} root must be a directory")
+    inventory = _script_root_inventory(resolved_root)
+    if not SHA256_RE.fullmatch(str(declaration["inventory_sha256"])) or (
+        declaration["inventory_sha256"] != inventory["inventory_sha256"]
+    ):
+        raise ValidationError(
+            f"deployment {label} inventory digest differs from its manifest"
+        )
+    return {
+        **inventory,
+        "path": resolved_root,
+    }
+
+
 def load_deployment_package(
     project_root: Path,
     package_path: str,
     profile: dict,
     project_path: str,
     head_sha: str,
+    base_sha: str | None = None,
 ) -> dict:
     normalized = _normalize_project_path(package_path, "deployment package path")
     if normalized == ".":
@@ -709,61 +757,111 @@ def load_deployment_package(
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
         raise ValidationError(f"deployment package manifest is malformed: {error}") from error
-    if (
-        not isinstance(manifest, dict)
-        or set(manifest) != {
-            "schema_version",
-            "project_path",
-            "head_sha",
-            "profile",
-            "roots",
-        }
-        or manifest.get("schema_version") != 1
-        or manifest.get("project_path") != project_path
-        or manifest.get("head_sha") != head_sha
-        or manifest.get("profile") != profile
-    ):
+    if not isinstance(manifest, dict):
         raise ValidationError("deployment package revision, project, profile, or schema differs from the request")
-    if file_digest(manifest_path) != manifest_sha256:
-        raise ValidationError("deployment package manifest changed while being verified")
-    roots = manifest.get("roots")
-    if not isinstance(roots, dict) or set(roots) != {"application", "preferences"}:
-        raise ValidationError("deployment package must declare application and preferences roots")
-
-    verified_roots = {}
-    for role in ("application", "preferences"):
-        declaration = roots[role]
+    schema_version = manifest.get("schema_version")
+    if isinstance(schema_version, bool):
+        raise ValidationError("deployment package revision, project, profile, or schema differs from the request")
+    if schema_version == 1:
         if (
-            not isinstance(declaration, dict)
-            or set(declaration) != {"path", "inventory_sha256"}
-            or declaration["path"] != role
+            set(manifest) != {
+                "schema_version",
+                "project_path",
+                "head_sha",
+                "profile",
+                "roots",
+            }
+            or manifest.get("project_path") != project_path
+            or manifest.get("head_sha") != head_sha
+            or manifest.get("profile") != profile
         ):
-            raise ValidationError(f"deployment {role} root declaration is malformed")
-        root = package / role
-        if _is_link_or_junction(root):
-            raise ValidationError(f"deployment {role} root cannot be a link")
-        try:
-            resolved_root = root.resolve(strict=True)
-            resolved_root.relative_to(package)
-        except (OSError, ValueError) as error:
-            raise ValidationError(f"deployment {role} root is missing or escapes the package") from error
-        if not resolved_root.is_dir():
-            raise ValidationError(f"deployment {role} root must be a directory")
-        inventory = _script_root_inventory(resolved_root)
-        if not SHA256_RE.fullmatch(str(declaration["inventory_sha256"])) or (
-            declaration["inventory_sha256"] != inventory["inventory_sha256"]
-        ):
-            raise ValidationError(f"deployment {role} inventory digest differs from its manifest")
-        verified_roots[role] = {
-            **inventory,
-            "path": resolved_root,
+            raise ValidationError(
+                "deployment package revision, project, profile, or schema differs from the request"
+            )
+        if file_digest(manifest_path) != manifest_sha256:
+            raise ValidationError("deployment package manifest changed while being verified")
+        roots = manifest.get("roots")
+        if not isinstance(roots, dict) or set(roots) != {"application", "preferences"}:
+            raise ValidationError(
+                "deployment package must declare application and preferences roots"
+            )
+        verified_roots = {
+            role: _load_deployment_root(
+                package, roots[role], role, role, require_direct=True
+            )
+            for role in ("application", "preferences")
         }
-    return {
-        "path": package,
-        "profile": profile,
-        "manifest_sha256": manifest_sha256,
-        "roots": verified_roots,
-    }
+        return {
+            "path": package,
+            "profile": profile,
+            "manifest_sha256": manifest_sha256,
+            "schema_version": 1,
+            "head_sha": head_sha,
+            "roots": verified_roots,
+            "base_roots": verified_roots,
+        }
+    if schema_version == 2:
+        if (
+            set(manifest) != {
+                "schema_version",
+                "project_path",
+                "base_sha",
+                "head_sha",
+                "profile",
+                "roots",
+            }
+            or manifest.get("project_path") != project_path
+            or manifest.get("head_sha") != head_sha
+            or manifest.get("profile") != profile
+        ):
+            raise ValidationError(
+                "deployment package revision, project, profile, or schema differs from the request"
+            )
+        manifest_base_sha = _sha(
+            manifest.get("base_sha"), "deployment package base SHA"
+        )
+        if base_sha is not None and manifest_base_sha != _sha(
+            base_sha, "base SHA"
+        ):
+            raise ValidationError(
+                "deployment package base revision differs from the request"
+            )
+        if file_digest(manifest_path) != manifest_sha256:
+            raise ValidationError("deployment package manifest changed while being verified")
+        roots = manifest.get("roots")
+        if not isinstance(roots, dict) or set(roots) != {"base", "head"}:
+            raise ValidationError(
+                "deployment package must declare base and head roots"
+            )
+        verified_sides = {}
+        for side in ("base", "head"):
+            side_roots = roots[side]
+            if not isinstance(side_roots, dict) or set(side_roots) != {
+                "application",
+                "preferences",
+            }:
+                raise ValidationError(
+                    f"deployment package must declare application and preferences roots for {side}"
+                )
+            verified_sides[side] = {
+                role: _load_deployment_root(
+                    package, side_roots[role], role, f"{side} {role}"
+                )
+                for role in ("application", "preferences")
+            }
+        return {
+            "path": package,
+            "profile": profile,
+            "manifest_sha256": manifest_sha256,
+            "schema_version": 2,
+            "base_sha": manifest_base_sha,
+            "head_sha": head_sha,
+            "roots": verified_sides["head"],
+            "base_roots": verified_sides["base"],
+        }
+    raise ValidationError(
+        "deployment package revision, project, profile, or schema differs from the request"
+    )
 
 
 def verify_deployment_package_unchanged(package: dict) -> None:
@@ -774,13 +872,29 @@ def verify_deployment_package_unchanged(package: dict) -> None:
         or file_digest(manifest_path) != package["manifest_sha256"]
     ):
         raise ValidationError("deployment package manifest changed after verification")
-    for role, expected in package["roots"].items():
-        current = _script_root_inventory(expected["path"])
-        if any(
-            current[key] != expected[key]
-            for key in ("status", "inventory_sha256", "script_count", "total_bytes")
-        ):
-            raise ValidationError(f"deployment {role} root changed after verification")
+    base_roots = package.get("base_roots", package["roots"])
+    root_sets = []
+    if base_roots is not package["roots"]:
+        root_sets.append(("base", base_roots))
+        root_sets.append(("head", package["roots"]))
+    else:
+        root_sets.append((None, package["roots"]))
+    seen = set()
+    for side, roots in root_sets:
+        for role, expected in roots.items():
+            key = (role, str(expected["path"]))
+            if key in seen:
+                continue
+            seen.add(key)
+            current = _script_root_inventory(expected["path"])
+            if any(
+                current[field] != expected[field]
+                for field in ("status", "inventory_sha256", "script_count", "total_bytes")
+            ):
+                label = role if side is None else f"{side} {role}"
+                raise ValidationError(
+                    f"deployment {label} root changed after verification"
+                )
 
 
 def verify_deployment_script_evidence(
@@ -788,6 +902,8 @@ def verify_deployment_script_evidence(
     base_package: dict,
     candidate_package: dict,
     profile: dict,
+    *,
+    sides: tuple[str, ...] = ("base", "candidate"),
 ) -> None:
     if raw.get("profile") != profile:
         raise ValidationError("deployment report profile differs from the verified package")
@@ -797,10 +913,16 @@ def verify_deployment_script_evidence(
     scripts = raw.get("effective_scripts")
     if not isinstance(scripts, list) or len(scripts) != 2:
         raise ValidationError("deployment report omitted base/head effective-script evidence")
-    for side, script, package in (
-        ("base", scripts[0], base_package),
-        ("candidate", scripts[1], candidate_package),
-    ):
+    if not sides or any(side not in {"base", "candidate"} for side in sides):
+        raise ValidationError("deployment evidence sides are invalid")
+    for side in sides:
+        script = scripts[0] if side == "base" else scripts[1]
+        package = base_package if side == "base" else candidate_package
+        roots = (
+            package.get("base_roots", package["roots"])
+            if side == "base"
+            else package["roots"]
+        )
         if not isinstance(script, dict):
             raise ValidationError(f"{side} effective-script evidence is malformed")
         evidence = script.get("root_evidence")
@@ -809,7 +931,7 @@ def verify_deployment_script_evidence(
         by_role = {row.get("role"): row for row in evidence if isinstance(row, dict)}
         if set(by_role) != {"application", "preferences"}:
             raise ValidationError(f"{side} script-root roles differ from the package")
-        for role, expected in package["roots"].items():
+        for role, expected in roots.items():
             actual = by_role[role]
             if (
                 actual.get("alias") != role
@@ -849,7 +971,7 @@ def verify_deployment_script_evidence(
             or any(part in {"", ".", ".."} for part in PurePosixPath(relative_file).parts)
         ):
             raise ValidationError(f"{side} selected script origin is outside the package roots")
-        selected_path = package["roots"][alias]["path"].joinpath(
+        selected_path = roots[alias]["path"].joinpath(
             *PurePosixPath(relative_file).parts
         )
         if _is_link_or_junction(selected_path) or not selected_path.is_file():
@@ -1478,17 +1600,32 @@ def render_summary(report: dict) -> str:
             else None
         )
         if deployment_package is not None:
-            lines.extend([
-                f"- Deployment manifest SHA-256: `{deployment_package['manifest_sha256']}` "
-                f"bound to head `{deployment_package['head_sha']}`.",
-                "- Deployment roots: "
-                + "; ".join(
-                    f"`{role}` `{root['status']}` `{root['inventory_sha256']}` "
-                    f"({root['script_count']} scripts)"
-                    for role, root in deployment_package["roots"].items()
-                )
-                + ".",
-            ])
+            if deployment_package.get("schema_version") == 2:
+                lines.extend([
+                    f"- Deployment manifest SHA-256: `{deployment_package['manifest_sha256']}` "
+                    f"bound to base `{deployment_package['base_sha']}` / head "
+                    f"`{deployment_package['head_sha']}`.",
+                    "- Deployment roots: "
+                    + "; ".join(
+                        f"`{side}.{role}` `{root['status']}` `{root['inventory_sha256']}` "
+                        f"({root['script_count']} scripts)"
+                        for side in ("base", "head")
+                        for role, root in deployment_package["roots"][side].items()
+                    )
+                    + ".",
+                ])
+            else:
+                lines.extend([
+                    f"- Deployment manifest SHA-256: `{deployment_package['manifest_sha256']}` "
+                    f"bound to head `{deployment_package['head_sha']}`.",
+                    "- Deployment roots: "
+                    + "; ".join(
+                        f"`{role}` `{root['status']}` `{root['inventory_sha256']}` "
+                        f"({root['script_count']} scripts)"
+                        for role, root in deployment_package["roots"].items()
+                    )
+                    + ".",
+                ])
         lines.extend([
             "",
             "Only sanitized metadata is shown; private paths, raw scripts, dependency names, "
@@ -2316,6 +2453,7 @@ def command_review() -> None:
             profile,
             configured_project_path,
             resolutions["head_sha"],
+            resolutions["base_sha"],
         )
     elif package_path:
         raise ValidationError(
@@ -2375,11 +2513,16 @@ def command_review() -> None:
             command.extend(["--context", project_context])
             if deployment_package is not None and project_path == configured_project_path:
                 for side in ("base", "candidate"):
+                    side_roots = (
+                        deployment_package["base_roots"]
+                        if side == "base"
+                        else deployment_package["roots"]
+                    )
                     command.extend([
                         f"--{side}-application-root",
-                        str(deployment_package["roots"]["application"]["path"]),
+                        str(side_roots["application"]["path"]),
                         f"--{side}-preferences-root",
-                        str(deployment_package["roots"]["preferences"]["path"]),
+                        str(side_roots["preferences"]["path"]),
                     ])
             else:
                 application_root = os.environ.get(
@@ -2446,13 +2589,8 @@ def command_review() -> None:
             report, configured_project_path, resolutions["head_sha"]
         )
         if deployment_package is not None:
-            selected_project["deployment_package"] = {
-                "schema_version": 1,
-                "manifest_sha256": deployment_package["manifest_sha256"],
-                "project_path": configured_project_path,
-                "head_sha": resolutions["head_sha"],
-                "profile": profile,
-                "roots": {
+            def summarize_roots(roots):
+                return {
                     role: {
                         key: root[key]
                         for key in (
@@ -2462,9 +2600,31 @@ def command_review() -> None:
                             "total_bytes",
                         )
                     }
-                    for role, root in deployment_package["roots"].items()
-                },
-            }
+                    for role, root in roots.items()
+                }
+
+            if deployment_package["schema_version"] == 1:
+                selected_project["deployment_package"] = {
+                    "schema_version": 1,
+                    "manifest_sha256": deployment_package["manifest_sha256"],
+                    "project_path": configured_project_path,
+                    "head_sha": resolutions["head_sha"],
+                    "profile": profile,
+                    "roots": summarize_roots(deployment_package["roots"]),
+                }
+            else:
+                selected_project["deployment_package"] = {
+                    "schema_version": 2,
+                    "manifest_sha256": deployment_package["manifest_sha256"],
+                    "project_path": configured_project_path,
+                    "base_sha": deployment_package["base_sha"],
+                    "head_sha": resolutions["head_sha"],
+                    "profile": profile,
+                    "roots": {
+                        "base": summarize_roots(deployment_package["base_roots"]),
+                        "head": summarize_roots(deployment_package["roots"]),
+                    },
+                }
         markdown = render_summary(report)
         candidate_output = _candidate_output(
             head_root,

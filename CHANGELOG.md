@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Separate base/head deployment roots (Phase 2/3 contract).** Deployment packages may now use schema version 2 (`schemas/deployment-package-v2.schema.json`), declaring `base_sha`, `head_sha`, and separate `roots.base`/`roots.head` `application` and `preferences` roots. The workflow passes distinct `--base-*` and `--candidate-*` roots to the engine, verifies each side's effective-script evidence against its own roots, rejects root-path escape/links and stale or mismatched inventories, and records base/head root digests in sanitized reports. Version-1 head-bound packages remain accepted; release validation verifies head/candidate evidence against head roots while still validating both inventories.
+
 ## 0.2.0-beta.2 — fourth public beta (published 2026-12-28 as `v0.2.0-beta.2`)
 
 Closes the Transformers MTMTE LE (`tfmt_100h`) VPMU conversion field-report items recorded in [docs/ROADMAP.md](docs/ROADMAP.md), except the deferred headless emulator probe (FR-17). Tool count 157 → 159 (149 read-only, ten write-capable).
