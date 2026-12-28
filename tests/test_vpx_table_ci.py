@@ -481,6 +481,25 @@ class TableCiTests(unittest.TestCase):
             package = table_ci.load_deployment_package(
                 project, "runtime", profile, ".", SHA_B, SHA_A
             )
+            omitted_head = json.loads(original_manifest)
+            omitted_head.pop("head_sha")
+            manifest_path.write_text(json.dumps(omitted_head), encoding="utf-8")
+            checkout_bound = table_ci.load_deployment_package(
+                project, "runtime", profile, ".", SHA_B, SHA_A
+            )
+            self.assertEqual(checkout_bound["schema_version"], 2)
+            self.assertEqual(checkout_bound["base_sha"], SHA_A)
+            self.assertEqual(checkout_bound["head_sha"], SHA_B)
+            mismatched_head = dict(omitted_head, head_sha=SHA_C)
+            manifest_path.write_text(json.dumps(mismatched_head), encoding="utf-8")
+            with self.assertRaises(table_ci.ValidationError):
+                table_ci.load_deployment_package(
+                    project, "runtime", profile, ".", SHA_B, SHA_A
+                )
+            manifest_path.write_text(original_manifest, encoding="utf-8")
+            package = table_ci.load_deployment_package(
+                project, "runtime", profile, ".", SHA_B, SHA_A
+            )
             scripts["base"]["application"].write_bytes(b"' tampered base script\r\n")
             with self.assertRaisesRegex(table_ci.ValidationError, "base application root changed"):
                 table_ci.verify_deployment_package_unchanged(package)
