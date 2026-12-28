@@ -3,7 +3,7 @@
 **23 December 2026 · Review through MCP PR #36**  
 [Next Codex prompts](ROADMAP_PROMPTS.md) · [Previous RC plan](ROADMAP-PR24-36.md) · [Previous prompts](ROADMAP_PROMPTS-PR24-36.md) · [Earlier engineering record](ROADMAP-PR1-23.md)
 
-**Start with [Phase 1 — correct multi-project review](ROADMAP_PROMPTS.md#phase-1).** The hosted workflow now reaches Engineering Lab. It still cannot demonstrate an eligible, downloadable Lab candidate. Fix how reports and packages select their project, then prove a complete deployment review before asking a tester to play the table.
+**Start with [Phase 1 — correct multi-project review](ROADMAP_PROMPTS.md#phase-1).** The hosted workflow now reaches Engineering Lab, and hosted deployment-context runs have produced an authorized downloadable Lab candidate. The next gate is independent tester verification and the release/editor/playtest outline below.
 
 ## What changed
 
@@ -119,12 +119,32 @@ Phase 1 regression tests reproduced both defects before production changes. `tes
 | RC-23 | Partial | Local conflict and negative fixtures exist. Demonstrate the reviewed union of three simultaneous PRs. |
 | RC-24 | Open | Integrated approved release, matching evidence, independent sign-off and recovery. |
 
+## Next release candidate outline
+
+**Target:** community pipeline public-preview candidate using bundle v9 (workflow/release revision `f8bdc3018cd18118e3d0783f62a0b22a1d67c5f9`), engine `0.2.0-beta.2` (`7b249ac29f19bceaa6b837e3fab4f1b8d9f0a2d8`), embedded VPXTool 0.40.6 and 159 tools. No engine source change is required unless Rust work lands before sign-off; if it does, cut a new beta with updated notes/docs and promote an immutable successor bundle. Current rollback target: bundle v8 at `073859e67bf619c2ba9a3d359eea96dd53aca4b8`.
+
+**Already evidenced:**
+- Local and hosted project selection, context separation, workspace aggregation and sanitized Markdown/JSON (RC-03/04/16).
+- Hosted Lab deployment-context run `52239021168` selected only `fixtures/engineering-lab`, returned `review_ready` with v2 separate base/head roots, and uploaded an authorized candidate artifact whose 10 checksum entries verified (RC-05/09; RC-10/17 tester confirmation pending).
+- Hosted negative controls `52305704520`, `52305715176`, `52305727677`, `52305739635` failed closed with zero artifacts under advisory policy, separate from advisory warning runs (RC-06).
+- Promotion helper and bundle v8/v9 consumer pins verified across MCP, template and example (RC-07/08).
+- Markdown link/anchor CI validates 59 files, 600 local links and 109 anchors.
+
+**Required before candidate sign-off:**
+1. **Tester confirmation (RC-10/17):** an independent person downloads artifact `vpx-table-candidate-8f0defbf7fe94bad6eb331a78a6af09610b84cba` (or a fresh rerun if expired), verifies `candidate.vpx` SHA-256 `cc238b70fc1c562c922ebde15d8b1504e3e60f8a396fe7607b6b7b2a99788ebd` and all `SHA256SUMS.txt` entries, and records recovery/result. Keep gameplay unclaimed until a digest-bound playtest is actually recorded.
+2. **Release rehearsal (RC-11/12):** hosted dry-run of `vpx-table-release.yml` against an approved merged Lab revision with the v2 deployment package (`publish: false`), verifying archive allowlist/checksums/extraction, duplicate-tag refusal and rollback; no publication.
+3. **Governance/template readiness:** enable GitHub Template on `vpx-table-template`, protect `main` with required checks/CODEOWNERS, add `v*` tag ruleset and release environment protection, and decide whether `VPX_TABLE_CANDIDATE_ARTIFACT_POLICY=allow` remains or returns to deny.
+4. **Human evidence:** fresh GitHub Desktop/editor-save walkthrough (RC-15) and independent Lab physics/lighting/scoring contributions with reviewed union and digest-bound playtest (RC-19–23).
+5. **Final sign-off (RC-24):** integrated merged revision, bundle/engine pins, artifact digests, tester record, recovery steps and explicit maintainer approval separate from dry-run output.
+
+**Exit criteria:** independent tester checksum/recovery record; verified dry-run release package and rollback rehearsal; configured template protections/required checks; recorded editor walkthrough and Lab playtest; RC ledger updated with no mandatory open gate. **Out of scope:** automatic publication, gameplay certification, unresolved RC-18 dashboard and broad detector expansion.
+
 ## Next six phases
 
 | Order and prompt | Repository and proposed branch | Acceptance checkpoint |
 | --- | --- | --- |
 | [1. Correct project selection](ROADMAP_PROMPTS.md#phase-1) | MCP · `fix/rc-project-report-isolation` | RC-03, RC-09, RC-16. Mixed outcomes stay independent, project order cannot change totals or the selected candidate, and no fallback selects a different table. |
-| [2. Prove eligibility](ROADMAP_PROMPTS.md#phase-2) | MCP · `feature/rc-deployment-evidence` | RC-04–06. Generated complete/incomplete decisions are locally verified; separate base/head roots are in the v2 package contract, while the hosted promoted-caller deployment demonstration remains pending. |
+| [2. Prove eligibility](ROADMAP_PROMPTS.md#phase-2) | MCP · `feature/rc-deployment-evidence` | RC-04–06. Generated and hosted deployment-context positive/negative controls are verified with v2 base/head roots; retain gate regressions. |
 | [3. Promote and deliver](ROADMAP_PROMPTS.md#phase-3) | MCP → template → example · separate `feature/rc-candidate-promotion` branches | RC-07–10, RC-17. Verify a new immutable bundle, promote by reviewed PRs, test hosted selection and obtain a second tester’s checksum confirmation. |
 | [4. Complete the editor path](ROADMAP_PROMPTS.md#phase-4) | Template → example · `feature/rc-editor-workflow` | RC-13–18. Demonstrate a clean clone, one-command review, selective editor import and a human walkthrough. Begin wrappers in parallel once the CLI contract is stable. |
 | [5. Collaborate on the Lab](ROADMAP_PROMPTS.md#phase-5) | Example · three `demo/lab-*` branches | RC-19–23. Test the baseline, compare independent changes from a common SHA and verify their combined candidate. |
