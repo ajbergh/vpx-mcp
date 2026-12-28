@@ -6,7 +6,7 @@ Paste one block at a time into VS Code. Open all three repositories for cross-re
 
 ## Phase 1
 
-**Nested provenance and project selection** · [RC-01–03](ROADMAP.md#phase-1)
+**Nested provenance and project selection** · [RC-01–03](ROADMAP_PROMPTS.md#phase-1)
 
 ```text
 Deliver Phase 1 (RC-01–03) of the VPX Community Pipeline Release Candidate.
@@ -27,7 +27,7 @@ Use generated or explicitly authorized inputs only. Keep private content and abs
 
 ## Phase 2
 
-**Review contexts and mandatory evidence** · [RC-04–06](ROADMAP.md#phase-2)
+**Review contexts and mandatory evidence** · [RC-04–06](ROADMAP_PROMPTS.md#phase-2)
 
 ```text
 Deliver Phase 2 (RC-04–06) of the VPX Community Pipeline Release Candidate.
@@ -48,7 +48,7 @@ Use generated or explicitly authorized inputs only. Keep private content and abs
 
 ## Phase 3
 
-**Bundle promotion and candidate download** · [RC-07–10](ROADMAP.md#phase-3)
+**Bundle promotion and candidate download** · [RC-07–10](ROADMAP_PROMPTS.md#phase-3)
 
 ```text
 Deliver Phase 3 (RC-07–10) of the VPX Community Pipeline Release Candidate.
@@ -69,7 +69,7 @@ Use generated or explicitly authorized inputs only. Keep private content and abs
 
 ## Phase 4
 
-**Editor contribution and reviewer experience** · [RC-13–18](ROADMAP.md#phase-4)
+**Editor contribution and reviewer experience** · [RC-13–18](ROADMAP_PROMPTS.md#phase-4)
 
 ```text
 Deliver Phase 4 (RC-13–18) of the VPX Community Pipeline Release Candidate.
@@ -90,7 +90,7 @@ Use generated or explicitly authorized inputs only. Keep private content and abs
 
 ## Phase 5
 
-**Engineering Lab collaboration trial** · [RC-19–23](ROADMAP.md#phase-5)
+**Engineering Lab collaboration trial** · [RC-19–23](ROADMAP_PROMPTS.md#phase-5)
 
 ```text
 Deliver Phase 5 (RC-19–23) of the VPX Community Pipeline Release Candidate.
@@ -111,7 +111,7 @@ Use generated or explicitly authorized inputs only. Keep private content and abs
 
 ## Phase 6
 
-**Hosted release rehearsal and sign-off** · [RC-11–12 and RC-24](ROADMAP.md#phase-6)
+**Hosted release rehearsal and sign-off** · [RC-11–12 and RC-24](ROADMAP_PROMPTS.md#phase-6)
 
 ```text
 Deliver Phase 6 (RC-11–12 and RC-24) of the VPX Community Pipeline Release Candidate.
