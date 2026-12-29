@@ -50,7 +50,7 @@ the latest builder work.
 | Install the beta binary | [Beta install](BETA_INSTALL.md) |
 | Review project and authoring architecture | [Table engineering](TABLE_ENGINEERING.md) |
 | Build from VPW Basic or a blank table | [From-scratch roadmap](VPX-FROM-SCRATCH-2026-12-24.md) · [Progress record](VPX-FROM-SCRATCH-PROGRESS-2026-12-25.md) · [Codex prompts](VPX-FROM-SCRATCH-2026-12-24-CODEX.md) |
-| Build a table autonomously from a manual | [Autonomous build review](AUTONOMOUS_BUILD_REVIEW.md) · [Autonomous build roadmap](AUTONOMOUS_BUILD_ROADMAP.md) |
+| Build a table autonomously from a manual | [Autonomous build review](AUTONOMOUS_BUILD_REVIEW.md) · [Autonomous build roadmap](AUTONOMOUS_BUILD_ROADMAP.md) · [Roadmap status](ROADMAP-STATUS.md) |
 | Start a release candidate phase | [Codex prompts](ROADMAP_PROMPTS.md) |
 | See what is next | [Roadmap](ROADMAP.md) |
 
