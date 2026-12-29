@@ -11,6 +11,13 @@
     "schema_version": {
       "const": 1
     },
+    "rom": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Optional ROM set name for controller-adapter validation; never embedded."
+    },
     "controller": {
       "type": [
         "string",

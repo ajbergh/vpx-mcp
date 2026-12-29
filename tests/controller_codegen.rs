@@ -112,3 +112,62 @@ fn controller_codegen_writes_deterministic_binding_helpers() -> Result<()> {
     assert!(stderr.contains("duplicate switch number"), "{stderr}");
     Ok(())
 }
+
+#[test]
+fn controller_codegen_can_validate_an_adapter_manifest_with_mock_replay() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("hardware.json");
+    let hardware = json!({
+        "schema_version": 1,
+        "controller": "vpinmame",
+        "rom": "test_rom",
+        "switches": [
+            {"id": "sw.left", "number": 1},
+            {"id": "sw.drain", "number": 2, "event": "Drain_Hit"}
+        ],
+        "coils": [{"id": "coil.flipper", "number": 1}],
+        "lamps": [{"id": "lamp.start", "number": 1}]
+    });
+    fs::write(&path, serde_json::to_vec_pretty(&hardware)?)?;
+    let out = dir.path().join("bindings.vbs");
+    let adapter = dir.path().join("adapter.json");
+    let (code, report, stderr) = run(&[
+        "--controller-codegen",
+        "--hardware",
+        path.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+        "--adapter-out",
+        adapter.to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 0, "{stderr}\n{report}");
+    assert_eq!(report["adapter_status"], "pass");
+    assert_eq!(report["adapter_issues"], 0);
+    assert!(report["adapter_trace"].as_u64().unwrap_or(0) >= 2);
+    assert_eq!(report["adapter_manifest"], adapter.display().to_string());
+    let manifest: Value = serde_json::from_slice(&fs::read(&adapter)?)?;
+    assert_eq!(manifest["rom"], "test_rom");
+    assert_eq!(manifest["mock_inputs"].as_array().map(Vec::len), Some(2));
+
+    // A manifest without ROM or drain binding is reported blocked (exit 3).
+    let mut bad = hardware.clone();
+    bad.as_object_mut().unwrap().remove("rom");
+    bad["switches"] = json!([{"id": "sw.left", "number": 1}]);
+    let bad_path = dir.path().join("bad-hardware.json");
+    fs::write(&bad_path, serde_json::to_vec_pretty(&bad)?)?;
+    let bad_out = dir.path().join("bad.vbs");
+    let bad_adapter = dir.path().join("bad-adapter.json");
+    let (code, report, _) = run(&[
+        "--controller-codegen",
+        "--hardware",
+        bad_path.to_str().unwrap(),
+        "--out",
+        bad_out.to_str().unwrap(),
+        "--adapter-out",
+        bad_adapter.to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 3);
+    assert_eq!(report["adapter_status"], "blocked");
+    assert!(report["adapter_issues"].as_u64().unwrap_or(0) >= 2);
+    Ok(())
+}

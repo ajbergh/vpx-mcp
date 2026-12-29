@@ -20,6 +20,8 @@ pub struct Hardware {
     #[serde(default)]
     pub controller: Option<String>,
     #[serde(default)]
+    pub rom: Option<String>,
+    #[serde(default)]
     pub switches: Vec<Binding>,
     #[serde(default)]
     pub coils: Vec<Binding>,
