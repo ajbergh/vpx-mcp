@@ -1,0 +1,84 @@
+use anyhow::Result;
+use serde_json::{Value, json};
+use std::{fs, path::Path, process::Command};
+
+fn run(args: &[&str]) -> Result<(i32, Value, String)> {
+    let output = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
+        .args(args)
+        .output()?;
+    let code = output.status.code().unwrap_or(-1);
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let report = if stdout.trim_start().starts_with('{') {
+        serde_json::from_str(&stdout)?
+    } else {
+        Value::Null
+    };
+    Ok((code, report, stderr))
+}
+
+fn hardware() -> Value {
+    json!({
+        "schema_version": 1,
+        "controller": "vpinmame",
+        "switches": [
+            {"id": "sw.lane", "number": 15, "device": "kicker.drain"},
+            {"id": "sw.plunger", "number": 16}
+        ],
+        "coils": [{"id": "coil.flipper_left", "number": 1}],
+        "lamps": [{"id": "lamp.start", "number": 3}]
+    })
+}
+
+#[test]
+fn controller_codegen_writes_deterministic_binding_helpers() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("hardware.json");
+    fs::write(&path, serde_json::to_vec_pretty(&hardware())?)?;
+    let out = dir.path().join("bindings.vbs");
+    let (code, report, stderr) = run(&[
+        "--controller-codegen",
+        "--hardware",
+        path.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(report["status"], "generated");
+    assert_eq!(report["switches"], 2);
+    assert_eq!(report["coils"], 1);
+    assert_eq!(report["lamps"], 1);
+    let text = fs::read_to_string(&out)?;
+    assert!(text.contains("Function HwSwitchNumber(ByVal id)"));
+    assert!(text.contains("Case \"sw.lane\": HwSwitchNumber = 15"));
+    assert!(text.contains("Case \"coil.flipper_left\": HwCoilNumber = 1"));
+    assert!(text.contains("Case \"lamp.start\": HwLampNumber = 3"));
+    assert!(text.contains("' Controller family: vpinmame"));
+
+    // No-clobber.
+    let (code, _, stderr) = run(&[
+        "--controller-codegen",
+        "--hardware",
+        path.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 4);
+    assert!(stderr.contains("already exists"), "{stderr}");
+
+    // Duplicate numbers are invalid input.
+    let mut bad = hardware();
+    bad["switches"][1]["number"] = json!(15);
+    fs::write(&path, serde_json::to_vec_pretty(&bad)?)?;
+    let out2 = dir.path().join("second.vbs");
+    let (code, _, stderr) = run(&[
+        "--controller-codegen",
+        "--hardware",
+        path.to_str().unwrap(),
+        "--out",
+        out2.to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 2);
+    assert!(stderr.contains("duplicate switch number"), "{stderr}");
+    Ok(())
+}

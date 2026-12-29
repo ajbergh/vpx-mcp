@@ -29,6 +29,7 @@ mod compatibility_finding_diff;
 mod compatibility_rules;
 mod consistency;
 mod controller_adapter;
+mod controller_codegen;
 mod controller_description;
 mod controller_profiles;
 mod conversion_audit;
@@ -431,6 +432,13 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--design-compile" {
             let exit_code = design::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--controller-codegen" {
+            let exit_code = controller_codegen::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }
