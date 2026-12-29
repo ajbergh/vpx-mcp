@@ -1619,12 +1619,69 @@ fn design_compile_appends_rules_module_and_audits_conflicts() -> Result<()> {
         .find("RulesBallDrained")
         .expect("RulesBallDrained");
     assert!(inactive_pos < drained_pos, "{drain_body}");
+    let timer_script = script
+        .find("Sub RulesTimer_Timer()")
+        .expect("rules timer handler");
+    let timer_end = script[timer_script..].find("End Sub").expect("timer end") + timer_script;
+    assert!(script[timer_script..timer_end].contains("RulesTick 100"));
+    let timer_item = table
+        .gameitems
+        .iter()
+        .find(|item| item.name() == "RulesTimer")
+        .expect("RulesTimer item");
+    match timer_item {
+        vpx::gameitem::GameItemEnum::Timer(timer) => {
+            assert_eq!(timer.timer.interval, 100);
+            assert!(timer.timer.is_enabled);
+        }
+        other => panic!("RulesTimer is {other:?}"),
+    }
     let manifest: Value = serde_json::from_slice(&fs::read(root.join("ownership.json"))?)?;
+    assert_eq!(manifest["producer"], "vpx-mcp design-compile 2");
     assert!(
         manifest["rules_sha256"]
             .as_str()
             .is_some_and(|s| s.len() == 64)
     );
+
+    // Re-running the same rules is idempotent.
+    let output = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
+        .args([
+            "--design-compile",
+            "--design",
+            design.to_str().unwrap(),
+            "--run-root",
+            root.to_str().unwrap(),
+            "--rules",
+            rules.to_str().unwrap(),
+        ])
+        .output()?;
+    assert_eq!(output.status.code(), Some(0));
+    let again: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(again["status"], "already_compiled");
+
+    // A device named RulesTimer collides with the generated timer object.
+    let mut collision = serde_json::from_slice::<Value>(&strip_design(0))?;
+    let mut devices = strip_devices(0);
+    devices.push(json!({"kind": "wall", "id": "rules_timer", "points": [[10.0, 10.0], [20.0, 10.0], [20.0, 20.0]], "height": 40.0}));
+    collision["devices"] = json!(devices);
+    let collision_design = write_design(dir.path(), &serde_json::to_vec_pretty(&collision)?)?;
+    let output = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
+        .args([
+            "--design-compile",
+            "--design",
+            collision_design.to_str().unwrap(),
+            "--run-root",
+            dir.path()
+                .join("runs/job/timer-collision")
+                .to_str()
+                .unwrap(),
+            "--rules",
+            rules.to_str().unwrap(),
+        ])
+        .output()?;
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("RulesTimer"));
 
     // Re-running with changed rules requires a fresh attempt directory.
     let rules2 = dir.path().join("rules2.json");
