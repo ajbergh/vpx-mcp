@@ -673,17 +673,17 @@ fn build_candidate(
     }
     if let Some(module) = rules_script {
         // `Option Explicit` is only legal once at the top of a VBScript module.
-        let module_body = module
-            .strip_prefix("Option Explicit\r\n")
-            .or_else(|| module.strip_prefix("Option Explicit\n"))
-            .unwrap_or(module);
+        let module_body =
+            module
+                .replacen("Option Explicit\r\n", "", 1)
+                .replacen("Option Explicit\n", "", 1);
         let object_names: Vec<String> = table
             .gameitems
             .iter()
             .map(|item| item.name().to_owned())
             .collect();
         let existing = table.gamedata.code.string.clone();
-        let audit = crate::strip::audit(&object_names, &[], module_body, &existing);
+        let audit = crate::strip::audit(&object_names, &[], &module_body, &existing);
         if !audit.clean() {
             bail!(
                 "rules module conflicts with generated script: handlers {:?}, declarations {:?}, unknown {:?}, stale {:?}",
@@ -705,7 +705,7 @@ fn build_candidate(
             script.push_str("\r\n");
         }
         script.push_str("\r\n");
-        script.push_str(module_body);
+        script.push_str(&module_body);
         table.set_script(script);
     }
     vpx::write(&generated_path, &table)
