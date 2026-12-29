@@ -197,6 +197,8 @@ pub enum Device {
         x: f32,
         y: f32,
         radius: f32,
+        #[serde(default)]
+        color: Option<[u8; 3]>,
         intensity: f32,
         #[serde(default)]
         state_group: Option<String>,
@@ -208,6 +210,8 @@ pub enum Device {
         x: f32,
         y: f32,
         radius: f32,
+        #[serde(default)]
+        color: Option<[u8; 3]>,
         intensity: f32,
         #[serde(default)]
         state_group: Option<String>,
@@ -219,6 +223,8 @@ pub enum Device {
         x: f32,
         y: f32,
         radius: f32,
+        #[serde(default)]
+        color: Option<[u8; 3]>,
         height: f32,
         #[serde(default)]
         state_group: Option<String>,
@@ -228,6 +234,8 @@ pub enum Device {
         id: String,
         x: f32,
         y: f32,
+        #[serde(default)]
+        color: Option<[u8; 3]>,
         count: u32,
         spacing: f32,
         radius: f32,
@@ -438,6 +446,11 @@ fn validate_gi_group(count: u32, spacing: f32, radius: f32, intensity: f32) -> R
         bail!("gi group intensity must be between 0 and 20");
     }
     Ok(())
+}
+
+fn light_color(color: Option<[u8; 3]>, default: [u8; 3]) -> vpin::vpx::color::Color {
+    let [r, g, b] = color.unwrap_or(default);
+    vpin::vpx::color::Color::rgb(r, g, b)
 }
 
 fn validate_state_group(group: &Option<String>) -> Result<()> {
@@ -1277,6 +1290,7 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             radius,
             intensity,
             state_group,
+            color,
             ..
         } => {
             validate_state_group(state_group)?;
@@ -1306,6 +1320,8 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             light.falloff_power = 2.0;
             light.intensity = intensity;
             light.state_u32 = 1;
+            light.color = light_color(*color, [255, 169, 87]);
+            light.color2 = light.color;
             light.drag_points = drag;
             GameItemEnum::Light(light)
         }
@@ -1315,6 +1331,7 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             radius,
             intensity,
             state_group,
+            color,
             ..
         } => {
             validate_state_group(state_group)?;
@@ -1344,6 +1361,8 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             light.falloff_power = 2.0;
             light.intensity = intensity;
             light.state_u32 = 1;
+            light.color = light_color(*color, [255, 169, 87]);
+            light.color2 = light.color;
             light.drag_points = drag;
             GameItemEnum::Light(light)
         }
@@ -1353,6 +1372,7 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             radius,
             height,
             state_group,
+            color,
             ..
         } => {
             validate_state_group(state_group)?;
@@ -1378,7 +1398,7 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             GameItemEnum::Flasher(Flasher {
                 name,
                 height,
-                color: vpin::vpx::color::Color::WHITE,
+                color: light_color(*color, [255, 255, 255]),
                 alpha: 100,
                 is_visible: true,
                 drag_points: drag,
@@ -1492,6 +1512,7 @@ fn build_items(device: &Device) -> Result<Vec<GameItemEnum>> {
         radius,
         intensity,
         state_group,
+        color,
     } = device
     {
         validate_state_group(state_group)?;
@@ -1520,6 +1541,8 @@ fn build_items(device: &Device) -> Result<Vec<GameItemEnum>> {
             light.falloff_power = 2.0;
             light.intensity = intensity;
             light.state_u32 = 1;
+            light.color = light_color(*color, [255, 169, 87]);
+            light.color2 = light.color;
             light.drag_points = drag;
             lights.push(GameItemEnum::Light(light));
         }
