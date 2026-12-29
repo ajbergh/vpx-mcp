@@ -819,6 +819,7 @@ fn shot_graph(devices: &[Device]) -> ShotGraph {
                 id,
                 ..
             } => drain = Some(id.clone()),
+            Device::Trough { id, .. } => drain = Some(id.clone()),
             Device::Trigger { id, .. } => trigger = Some(id.clone()),
             Device::Gate { id, .. } => gate = Some(id.clone()),
             Device::Target { id, .. } => target = Some(id.clone()),

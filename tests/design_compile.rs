@@ -1025,17 +1025,20 @@ fn slingshots_drop_targets_and_rollovers_compile_with_handlers() -> Result<()> {
 fn lights_and_troughs_compile_as_native_items() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut machine: Value = serde_json::from_slice(&design_bytes("blank", 1080))?;
-    let mut devices = strip_devices(0);
+    let mut devices: Vec<Value> = strip_devices(0)
+        .into_iter()
+        .filter(|device| device["id"] != "kicker.drain")
+        .collect();
     devices.extend([
         json!({"kind": "light", "id": "light.bumper_insert", "x": 485.0, "y": 380.0, "radius": 60.0, "intensity": 1.5}),
-        json!({"kind": "trough", "id": "trough.main", "x": 760.0, "y": 1940.0, "radius": 20.0})
+        json!({"kind": "trough", "id": "trough.main", "x": 475.0, "y": 1900.0, "radius": 20.0})
     ]);
     machine["devices"] = json!(devices);
     let design = write_design(dir.path(), &serde_json::to_vec_pretty(&machine)?)?;
     let root = dir.path().join("runs/job/attempt-1");
     let (code, report, stderr) = run(&design, &root, None)?;
     assert_eq!(code, 0, "{stderr}\n{report}");
-    assert_eq!(report["candidate"]["reopened_game_items"], 12);
+    assert_eq!(report["candidate"]["reopened_game_items"], 11);
     let table = vpx::read(&root.join("candidate.vpx"))?;
     match table
         .gameitems
@@ -1064,7 +1067,7 @@ fn lights_and_troughs_compile_as_native_items() -> Result<()> {
     {
         vpx::gameitem::GameItemEnum::Kicker(kicker) => {
             assert_eq!(kicker.radius, 20.0);
-            assert!(!kicker.is_enabled);
+            assert!(kicker.is_enabled);
             assert!(matches!(
                 kicker.kicker_type,
                 vpx::gameitem::kicker::KickerType::Hole
@@ -2028,5 +2031,70 @@ fn light_flasher_and_gi_color_defaults_are_applied() -> Result<()> {
             other => panic!("{name} is {other:?}"),
         }
     }
+    Ok(())
+}
+
+#[test]
+fn trough_acts_as_drain_collector_in_ball_lifecycle() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut machine: Value = serde_json::from_slice(&design_bytes("blank", 1080))?;
+    let mut devices: Vec<Value> = strip_devices(0)
+        .into_iter()
+        .filter(|device| device["id"] != "kicker.drain")
+        .collect();
+    devices.push(
+        json!({"kind": "trough", "id": "trough.main", "x": 475.0, "y": 1900.0, "radius": 25.0}),
+    );
+    machine["devices"] = json!(devices);
+    let design = write_design(dir.path(), &serde_json::to_vec_pretty(&machine)?)?;
+    let root = dir.path().join("runs/job/attempt-1");
+    let (code, report, stderr) = run(&design, &root, None)?;
+    assert_eq!(code, 0, "{stderr}\n{report}");
+    let table = vpx::read(&root.join("candidate.vpx"))?;
+    match table
+        .gameitems
+        .iter()
+        .find(|item| item.name() == "TroughMain")
+        .expect("trough item")
+    {
+        vpx::gameitem::GameItemEnum::Kicker(kicker) => {
+            assert!(kicker.is_enabled);
+            assert!(matches!(
+                kicker.kicker_type,
+                vpx::gameitem::kicker::KickerType::Hole
+            ));
+        }
+        other => panic!("TroughMain is {other:?}"),
+    }
+    let script = &table.gamedata.code.string;
+    let drain_start = script
+        .find("Sub TroughMain_Hit()")
+        .expect("trough drain handler");
+    let drain_end = script[drain_start..].find("End Sub").expect("end") + drain_start;
+    let body = &script[drain_start..drain_end];
+    assert!(body.contains("TroughMain.DestroyBall"), "{body}");
+    assert!(body.contains("ReleaseBall"), "{body}");
+    assert!(
+        report["strip"]["collections"]
+            .as_array()
+            .is_some_and(|c| c.iter().any(|x| x == "Switches"))
+    );
+
+    // Layout shot graph accepts trough as the drain stage.
+    let layout = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
+        .args(["--layout-check", "--design", design.to_str().unwrap()])
+        .output()?;
+    let layout_report: Value = serde_json::from_slice(&layout.stdout)?;
+    assert_eq!(
+        layout_report["shot_graph"]["complete"], true,
+        "{layout_report}"
+    );
+    assert!(
+        !layout_report["issues"]
+            .as_array()
+            .expect("issues")
+            .iter()
+            .any(|issue| issue["code"] == "disconnected_shot_path")
+    );
     Ok(())
 }

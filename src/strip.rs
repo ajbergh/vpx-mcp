@@ -243,8 +243,8 @@ pub enum Device {
         #[serde(default)]
         state_group: Option<String>,
     },
-    /// Ball-holding trough kicker (ROM-free draft); disabled until enabled by
-    /// a controller or generated rule, with no scoring handler.
+    /// Trough collector: acts as the drain collector when no drain kicker is
+    /// present, fires `_Hit` and participates in ball inventory.
     Trough {
         id: String,
         x: f32,
@@ -1413,8 +1413,6 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             if !(1.0..=200.0).contains(&radius) {
                 bail!("trough radius must be between 1 and 200 VPU");
             }
-            // Disabled until a generated rule or controller enables it, so a
-            // decorative trough cannot silently capture a live ball.
             GameItemEnum::Kicker(Kicker {
                 name,
                 center: Vertex2D {
@@ -1423,7 +1421,7 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
                 },
                 radius,
                 kicker_type: KickerType::Hole,
-                is_enabled: false,
+                is_enabled: true,
                 ..Default::default()
             })
         }
@@ -1681,6 +1679,7 @@ fn resolve_roles(devices: &[Device]) -> Result<Roles> {
                 KickerRole::Release => claim(&mut release, "ball release kicker", device)?,
                 KickerRole::Drain => claim(&mut drain, "drain kicker", device)?,
             },
+            Device::Trough { .. } => claim(&mut drain, "drain kicker or trough", device)?,
             Device::Trigger { .. } => claim(&mut trigger, "lane trigger", device)?,
             Device::Target { points: value, .. } => {
                 claim(&mut target, "scoring target", device)?;
@@ -2278,7 +2277,11 @@ pub fn apply(
                     lamp_names.push(item_name);
                 }
             }
-            Device::Trough { .. } => mechanism_names.push(name.clone()),
+            Device::Trough { .. } => {
+                handlers.push(format!("{name}_Hit"));
+                switch_names.push(name.clone());
+                mechanism_names.push(name.clone());
+            }
             Device::Trigger { .. } | Device::Kicker { .. } | Device::Target { .. } => {
                 handlers.push(format!("{name}_Hit"));
                 switch_names.push(name.clone());
@@ -2438,7 +2441,10 @@ pub fn report_existing(table: &VPX, devices: &[Device], balls: u32) -> Result<St
             .position(|item| item.name().eq_ignore_ascii_case(&name))
             .unwrap_or(usize::MAX);
         let handlers = match device {
-            Device::Trigger { .. } | Device::Kicker { .. } | Device::Target { .. } => {
+            Device::Trigger { .. }
+            | Device::Kicker { .. }
+            | Device::Target { .. }
+            | Device::Trough { .. } => {
                 vec![format!("{name}_Hit")]
             }
             Device::Bumper { .. } => vec![format!("{name}_Hit")],

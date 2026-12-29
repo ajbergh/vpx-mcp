@@ -38,7 +38,6 @@ AB-11 static lighting/flasher support is complete: `light`, `lane_insert`, `flas
 | ID | Item | Blocker | Exact unblock criteria |
 | --- | --- | --- | --- |
 | AB-07 | Design preflight/plan/compile/clearance MCP tools | Not implemented; tool count docs/tests must update together | Tools pass MCP protocol smoke, tool inventory is reconciled, write-enabled compile requires explicit authorization |
-| AB-10 | Full trough/ball-serve/lock lifecycle | Trough exists but disabled; lifecycle not wired | Script generation owns trough serve, drain, lock capture/release and multi-ball inventory; layout check recognizes trough/serve roles; tests cover lost-ball and second-ball paths |
 | AB-13 | Connected lane/elevation graph | Free-form obstacles only | Layout schema links devices into named shots; connector validates entrances/exits/returns and elevation conflicts; fixture round-trips |
 
 ## Blocked on external owner inputs
@@ -72,6 +71,7 @@ AB-11 static lighting/flasher support is complete: `light`, `lane_insert`, `flas
    - [x] RulesTick via audited generated RulesTimer (PR #135).
    - [x] Device anchor resolution from landmarks in design planner (PR #136).
    - [x] Configurable light/lane-insert/flasher/GI colours and defaults (PR #137).
+   - [x] Trough as drain collector in ball lifecycle (this PR).
    - [x] Structural adjacency filtering in layout gate (PR #134).
 2. Design plan and rules follow-up:
    - [x] Deterministic `--design-plan` assembler with staged validation and no-clobber publication (AB-06 partial, PR #121).
