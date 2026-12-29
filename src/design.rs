@@ -1053,4 +1053,27 @@ mod tests {
         let wrong_schema = base.replace("\"schema_version\":1", "\"schema_version\":2");
         assert!(parse(wrong_schema.as_bytes()).is_err());
     }
+
+    #[test]
+    fn handler_insertion_handles_modifiers_tabs_and_quoted_statements() {
+        let mut modified = "Option Explicit\r\nPrivate Sub TargetScore_Hit()\r\n    StripScore = StripScore + 1\r\nEnd Sub\r\nPublic Sub\tTable1_Init()\r\nEnd Sub\r\n".to_string();
+        assert!(insert_call_in_handler(
+            &mut modified,
+            "TargetScore_Hit",
+            "    RulesOnEvent \"TargetScore_Hit\""
+        ));
+        assert!(insert_call_in_handler(
+            &mut modified,
+            "Table1_Init",
+            "    RulesInit"
+        ));
+        let score_start = modified
+            .find("Private Sub TargetScore_Hit()")
+            .expect("score");
+        let score_end = modified[score_start..].find("End Sub").expect("end") + score_start;
+        assert!(modified[score_start..score_end].contains("RulesOnEvent \"TargetScore_Hit\""));
+        let init_start = modified.find("Public Sub\tTable1_Init()").expect("init");
+        let init_end = modified[init_start..].find("End Sub").expect("end") + init_start;
+        assert!(modified[init_start..init_end].contains("RulesInit"));
+    }
 }
