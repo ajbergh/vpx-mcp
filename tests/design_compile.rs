@@ -1391,3 +1391,45 @@ fn rubber_slingshot_emits_slingshot_wall_with_force_and_handler() -> Result<()> 
     assert!(stderr.contains("require slingshot: true"), "{stderr}");
     Ok(())
 }
+
+#[test]
+fn flasher_compiles_into_native_item_and_collection() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut machine: Value = serde_json::from_slice(&design_bytes("blank", 1080))?;
+    let mut devices = strip_devices(0);
+    devices.push(json!({"kind": "flasher", "id": "flasher.left", "x": 200.0, "y": 300.0, "radius": 40.0, "height": 55.0}));
+    machine["devices"] = json!(devices);
+    let design = write_design(dir.path(), &serde_json::to_vec_pretty(&machine)?)?;
+    let root = dir.path().join("runs/job/attempt-1");
+    let (code, report, stderr) = run(&design, &root, None)?;
+    assert_eq!(code, 0, "{stderr}\n{report}");
+    assert_eq!(report["candidate"]["reopened_game_items"], 11);
+    assert!(
+        report["strip"]["collections"]
+            .as_array()
+            .is_some_and(|c| c.iter().any(|x| x == "Flashers"))
+    );
+    let table = vpx::read(&root.join("candidate.vpx"))?;
+    match table
+        .gameitems
+        .iter()
+        .find(|item| item.name() == "FlasherLeft")
+        .expect("flasher item")
+    {
+        vpx::gameitem::GameItemEnum::Flasher(flasher) => {
+            assert_eq!(flasher.height, 55.0);
+            assert_eq!(flasher.drag_points.len(), 12);
+            assert!(flasher.is_visible);
+        }
+        other => panic!("FlasherLeft is {other:?}"),
+    }
+
+    for (field, value) in [("radius", json!(0.0)), ("height", json!(2000.0))] {
+        let mut bad = machine.clone();
+        bad["devices"][10][field] = value;
+        let bad_design = write_design(dir.path(), &serde_json::to_vec_pretty(&bad)?)?;
+        let (code, _, stderr) = run(&bad_design, &dir.path().join("runs/job/bad"), None)?;
+        assert_eq!(code, 2, "{field}: {stderr}");
+    }
+    Ok(())
+}

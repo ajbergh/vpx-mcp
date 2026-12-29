@@ -16,6 +16,7 @@ use vpin::vpx::{
         GameItemEnum,
         bumper::Bumper,
         dragpoint::DragPoint,
+        flasher::Flasher,
         flipper::Flipper,
         gate::Gate,
         hittarget::{HitTarget, TargetType},
@@ -207,6 +208,15 @@ pub enum Device {
         radius: f32,
         intensity: f32,
     },
+    /// Playfield flasher emitted without images. Exposed in the `Flashers`
+    /// collection and does not collide.
+    Flasher {
+        id: String,
+        x: f32,
+        y: f32,
+        radius: f32,
+        height: f32,
+    },
     /// Ball-holding trough kicker (ROM-free draft); disabled until enabled by
     /// a controller or generated rule, with no scoring handler.
     Trough {
@@ -286,6 +296,7 @@ impl Device {
             | Self::Rollover { id, .. }
             | Self::Light { id, .. }
             | Self::LaneInsert { id, .. }
+            | Self::Flasher { id, .. }
             | Self::Trough { id, .. }
             | Self::Rubber { id, .. }
             | Self::Wall { id, .. } => id,
@@ -310,6 +321,7 @@ impl Device {
             Self::Rollover { .. } => "rollover",
             Self::Light { .. } => "light",
             Self::LaneInsert { .. } => "lane_insert",
+            Self::Flasher { .. } => "flasher",
             Self::Trough { .. } => "trough",
             Self::Rubber { .. } => "rubber",
             Self::Wall { .. } => "wall",
@@ -1273,6 +1285,42 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             light.drag_points = drag;
             GameItemEnum::Light(light)
         }
+        Device::Flasher {
+            x,
+            y,
+            radius,
+            height,
+            ..
+        } => {
+            let radius = finite(*radius, "flasher radius")?;
+            if !(1.0..=500.0).contains(&radius) {
+                bail!("flasher radius must be between 1 and 500 VPU");
+            }
+            let height = finite(*height, "flasher height")?;
+            if !(0.0..=1000.0).contains(&height) {
+                bail!("flasher height must be between 0 and 1000 VPU");
+            }
+            let x = finite(*x, "flasher x")?;
+            let y = finite(*y, "flasher y")?;
+            let mut drag = Vec::with_capacity(12);
+            for index in 0..12 {
+                let angle = std::f32::consts::TAU * index as f32 / 12.0;
+                drag.push(DragPoint {
+                    x: x + radius * angle.cos(),
+                    y: y + radius * angle.sin(),
+                    ..Default::default()
+                });
+            }
+            GameItemEnum::Flasher(Flasher {
+                name,
+                height,
+                color: vpin::vpx::color::Color::WHITE,
+                alpha: 100,
+                is_visible: true,
+                drag_points: drag,
+                ..Default::default()
+            })
+        }
         Device::Trough { x, y, radius, .. } => {
             let radius = finite(*radius, "trough radius")?;
             if !(1.0..=200.0).contains(&radius) {
@@ -1969,6 +2017,7 @@ pub fn apply(
     let mut switch_names = Vec::new();
     let mut flipper_names = Vec::new();
     let mut lamp_names = Vec::new();
+    let mut flasher_names = Vec::new();
     let mut mechanism_names = Vec::new();
     let mut items_iter = items.into_iter();
     for (device, count) in devices.iter().zip(item_counts) {
@@ -2032,6 +2081,7 @@ pub fn apply(
                 }
             }
             Device::Light { .. } | Device::LaneInsert { .. } => lamp_names.push(name.clone()),
+            Device::Flasher { .. } => flasher_names.push(name.clone()),
             Device::Trough { .. } => mechanism_names.push(name.clone()),
             Device::Trigger { .. } | Device::Kicker { .. } | Device::Target { .. } => {
                 handlers.push(format!("{name}_Hit"));
@@ -2054,6 +2104,7 @@ pub fn apply(
         ("Flippers", flipper_names, false),
         ("Switches", switch_names, true),
         ("Lamps", lamp_names, false),
+        ("Flashers", flasher_names, false),
         ("Mechanisms", mechanism_names, false),
     ] {
         if items.is_empty() {
