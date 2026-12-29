@@ -1541,7 +1541,13 @@ fn design_compile_appends_rules_module_and_audits_conflicts() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let design = write_design(dir.path(), &strip_design(0))?;
     let rules = dir.path().join("rules.json");
-    fs::write(&rules, include_bytes!("../examples/design/rules.json"))?;
+    let mut rules_value: Value =
+        serde_json::from_slice(include_bytes!("../examples/design/rules.json"))?;
+    rules_value["events"]
+        .as_array_mut()
+        .expect("events")
+        .push(json!({"event": "TargetScore_Hit", "rules": [{"id": "target_award", "award": 100}]}));
+    fs::write(&rules, serde_json::to_vec_pretty(&rules_value)?)?;
     let root = dir.path().join("runs/job/attempt-1");
     let output = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
         .args([
@@ -1580,6 +1586,12 @@ fn design_compile_appends_rules_module_and_audits_conflicts() -> Result<()> {
     assert!(
         script[init_start..init_end].contains("RulesInit"),
         "RulesInit must be called from the table init handler"
+    );
+    let score_start = script.find("Sub TargetScore_Hit()").expect("score handler");
+    let score_end = script[score_start..].find("End Sub").expect("score end") + score_start;
+    assert!(
+        script[score_start..score_end].contains("RulesOnEvent \"TargetScore_Hit\""),
+        "rules event must be dispatched from the object handler"
     );
     let manifest: Value = serde_json::from_slice(&fs::read(root.join("ownership.json"))?)?;
     assert!(

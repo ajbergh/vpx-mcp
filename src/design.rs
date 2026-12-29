@@ -362,7 +362,7 @@ pub fn compile_with_rules(
         fs::read(design_path).with_context(|| format!("Cannot read {}", design_path.display()))?;
     let design_sha256 = sha(&design_bytes);
     let machine = parse(&design_bytes)?;
-    let (rules_script, rules_sha256) = if let Some(path) = rules_path {
+    let (rules_script, rules_sha256, rules_events) = if let Some(path) = rules_path {
         if let Ok(metadata) = fs::metadata(path)
             && metadata.len() > crate::rules::MAX_RULES_BYTES
         {
@@ -383,9 +383,10 @@ pub fn compile_with_rules(
                 machine.balls
             );
         }
-        (Some(crate::rules::generate(&doc)?), Some(digest))
+        let events: Vec<String> = doc.events.iter().map(|entry| entry.event.clone()).collect();
+        (Some(crate::rules::generate(&doc)?), Some(digest), events)
     } else {
-        (None, None)
+        (None, None, Vec::new())
     };
     let design = DesignIdentity {
         file_name: design_path
@@ -469,6 +470,7 @@ pub fn compile_with_rules(
         staged_donor,
         rules_script.as_deref(),
         rules_sha256.as_deref(),
+        &rules_events,
     )?)
 }
 
@@ -481,6 +483,7 @@ fn compile_attempt(
     staged_donor: Option<Vec<u8>>,
     rules_script: Option<&str>,
     rules_sha256: Option<&str>,
+    rules_events: &[String],
 ) -> Result<CompileReport> {
     let manifest_path = run_root.join("ownership.json");
     let candidate_path = run_root.join("candidate.vpx");
@@ -609,13 +612,14 @@ fn compile_attempt(
         files,
         rules_script,
         rules_sha256,
+        rules_events,
     )?)
 }
 
 /// Inserts a `RulesInit` call at the start of the named handler body using
 /// line-based, comment-aware matching. Returns false when the handler is not
 /// found. Skips insertion when the handler already calls `RulesInit`.
-fn insert_rules_init_call(script: &mut String, init_handler: &str) -> bool {
+fn insert_call_in_handler(script: &mut String, handler: &str, statement: &str) -> bool {
     let mut offset = 0usize;
     let mut class_depth = 0usize;
     for line in script.split_inclusive('\n') {
@@ -642,7 +646,8 @@ fn insert_rules_init_call(script: &mut String, init_handler: &str) -> bool {
                 .chars()
                 .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
                 .collect();
-            if name.eq_ignore_ascii_case(init_handler) {
+            if name.eq_ignore_ascii_case(handler) {
+                let wanted = statement.trim();
                 let body_already_calls = script[next_offset..]
                     .lines()
                     .take_while(|body_line| {
@@ -654,7 +659,7 @@ fn insert_rules_init_call(script: &mut String, init_handler: &str) -> bool {
                             .next()
                             .unwrap_or("")
                             .trim()
-                            .eq_ignore_ascii_case("RulesInit")
+                            .eq_ignore_ascii_case(wanted)
                     });
                 if !body_already_calls {
                     if !line.ends_with('\n') {
@@ -665,7 +670,7 @@ fn insert_rules_init_call(script: &mut String, init_handler: &str) -> bool {
                     } else {
                         next_offset
                     };
-                    script.insert_str(insert_at, "    RulesInit\r\n");
+                    script.insert_str(insert_at, &format!("{statement}\r\n"));
                 }
                 return true;
             }
@@ -687,6 +692,7 @@ fn build_candidate(
     mut files: Vec<GeneratedFile>,
     rules_script: Option<&str>,
     rules_sha256: Option<&str>,
+    rules_events: &[String],
 ) -> Result<CompileReport> {
     let scratch = tempfile::Builder::new()
         .prefix(".vpx-mcp-compile-")
@@ -766,7 +772,7 @@ fn build_candidate(
         let mut existing = existing;
         if existing.trim().is_empty() {
             existing = format!("Sub {init_handler}()\r\n    RulesInit\r\nEnd Sub\r\n");
-        } else if !insert_rules_init_call(&mut existing, &init_handler) {
+        } else if !insert_call_in_handler(&mut existing, &init_handler, "    RulesInit") {
             bail!("cannot insert RulesInit: generated script has no '{init_handler}' handler");
         }
         let mut script = String::new();
@@ -779,6 +785,10 @@ fn build_candidate(
         }
         script.push_str("\r\n");
         script.push_str(&module_body);
+        for event in rules_events {
+            let statement = format!("    RulesOnEvent \"{}\"", event);
+            insert_call_in_handler(&mut script, event, &statement);
+        }
         table.set_script(script);
     }
     vpx::write(&generated_path, &table)
@@ -976,12 +986,20 @@ mod tests {
     #[test]
     fn rules_init_insertion_is_line_based_and_idempotent() {
         let mut script = "' Sub Table1_Init()\r\nClass Box\r\n    Sub Table1_Init()\r\n    End Sub\r\nEnd Class\r\nSub Table1_Init()\r\n    ReleaseBall\r\nEnd Sub\r\n".to_string();
-        assert!(insert_rules_init_call(&mut script, "Table1_Init"));
+        assert!(insert_call_in_handler(
+            &mut script,
+            "Table1_Init",
+            "    RulesInit"
+        ));
         let sub_pos = script.rfind("Sub Table1_Init()").expect("real handler");
         let end_pos = script[sub_pos..].find("End Sub").expect("end") + sub_pos;
         assert!(script[sub_pos..end_pos].contains("RulesInit"));
         // Idempotent: a second insertion does not duplicate the call.
-        assert!(insert_rules_init_call(&mut script, "Table1_Init"));
+        assert!(insert_call_in_handler(
+            &mut script,
+            "Table1_Init",
+            "    RulesInit"
+        ));
         assert_eq!(
             script
                 .lines()
@@ -989,7 +1007,11 @@ mod tests {
                 .count(),
             1
         );
-        assert!(!insert_rules_init_call(&mut script, "Missing_Init"));
+        assert!(!insert_call_in_handler(
+            &mut script,
+            "Missing_Init",
+            "    RulesInit"
+        ));
     }
 
     #[test]
