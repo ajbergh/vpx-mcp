@@ -617,10 +617,25 @@ fn compile_attempt(
 /// found. Skips insertion when the handler already calls `RulesInit`.
 fn insert_rules_init_call(script: &mut String, init_handler: &str) -> bool {
     let mut offset = 0usize;
+    let mut class_depth = 0usize;
     for line in script.split_inclusive('\n') {
         let next_offset = offset + line.len();
         let code = line.split('\'').next().unwrap_or("").trim();
         let lower = code.to_ascii_lowercase();
+        if lower.starts_with("class ") {
+            class_depth += 1;
+            offset = next_offset;
+            continue;
+        }
+        if lower.starts_with("end class") {
+            class_depth = class_depth.saturating_sub(1);
+            offset = next_offset;
+            continue;
+        }
+        if class_depth > 0 {
+            offset = next_offset;
+            continue;
+        }
         if lower.starts_with("sub ") {
             let rest = code[4..].trim_start();
             let name: String = rest
