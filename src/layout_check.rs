@@ -883,6 +883,20 @@ fn finish(
                 });
             }
         }
+        if let Device::Light { id, x, y, .. } | Device::Trough { id, x, y, .. } = device {
+            let bounds = &machine.bounds;
+            let inside = f64::from(*x) >= f64::from(bounds.left)
+                && f64::from(*x) <= f64::from(bounds.right)
+                && f64::from(*y) >= f64::from(bounds.top)
+                && f64::from(*y) <= f64::from(bounds.bottom);
+            if !inside {
+                issues.push(Issue {
+                    code: "outside_bounds",
+                    message: format!("device '{id}' lies outside the playfield bounds"),
+                    ids: vec![id.clone()],
+                });
+            }
+        }
         if let Device::Flipper {
             id, x, y, length, ..
         } = device

@@ -170,8 +170,8 @@ pub enum Device {
         radius: f32,
         points: u32,
     },
-    /// Playfield light/insert emitted without an image. It participates in
-    /// lamp groups and scripted state but does not collide.
+    /// Playfield light/insert emitted without an image. It is on by default,
+    /// exposed in the `Lamps` collection and does not collide.
     Light {
         id: String,
         x: f32,
@@ -179,7 +179,8 @@ pub enum Device {
         radius: f32,
         intensity: f32,
     },
-    /// Ball-holding trough kicker (ROM-free draft); no scoring handler.
+    /// Ball-holding trough kicker (ROM-free draft); disabled until enabled by
+    /// a controller or generated rule, with no scoring handler.
     Trough {
         id: String,
         x: f32,
@@ -1115,27 +1116,46 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             if !(0.0..=20.0).contains(&intensity) {
                 bail!("light intensity must be between 0 and 20");
             }
+            let x = finite(*x, "light x")?;
+            let y = finite(*y, "light y")?;
+            let mut drag = Vec::with_capacity(12);
+            for index in 0..12 {
+                let angle = std::f32::consts::TAU * index as f32 / 12.0;
+                drag.push(DragPoint {
+                    x: x + radius * angle.cos(),
+                    y: y + radius * angle.sin(),
+                    ..Default::default()
+                });
+            }
             let mut light = Light::default();
             light.name = name;
-            light.center = Vertex2D {
-                x: finite(*x, "light x")?,
-                y: finite(*y, "light y")?,
-            };
+            light.center = Vertex2D { x, y };
             light.falloff_radius = radius;
+            light.falloff_power = 2.0;
             light.intensity = intensity;
+            light.state_u32 = 1;
+            light.drag_points = drag;
             GameItemEnum::Light(light)
         }
-        Device::Trough { x, y, radius, .. } => GameItemEnum::Kicker(Kicker {
-            name,
-            center: Vertex2D {
-                x: finite(*x, "trough x")?,
-                y: finite(*y, "trough y")?,
-            },
-            radius: finite(*radius, "trough radius")?,
-            kicker_type: KickerType::Hole,
-            is_enabled: true,
-            ..Default::default()
-        }),
+        Device::Trough { x, y, radius, .. } => {
+            let radius = finite(*radius, "trough radius")?;
+            if !(1.0..=200.0).contains(&radius) {
+                bail!("trough radius must be between 1 and 200 VPU");
+            }
+            // Disabled until a generated rule or controller enables it, so a
+            // decorative trough cannot silently capture a live ball.
+            GameItemEnum::Kicker(Kicker {
+                name,
+                center: Vertex2D {
+                    x: finite(*x, "trough x")?,
+                    y: finite(*y, "trough y")?,
+                },
+                radius,
+                kicker_type: KickerType::Hole,
+                is_enabled: false,
+                ..Default::default()
+            })
+        }
         Device::Rubber { points, height, .. } => GameItemEnum::Rubber(Rubber {
             name,
             height: finite(*height, "rubber height")?,
@@ -1673,6 +1693,7 @@ pub fn apply(
     let mut devices_report = Vec::new();
     let mut switch_names = Vec::new();
     let mut flipper_names = Vec::new();
+    let mut lamp_names = Vec::new();
     let mut mechanism_names = Vec::new();
     let mut items_iter = items.into_iter();
     for (device, count) in devices.iter().zip(item_counts) {
@@ -1721,7 +1742,8 @@ pub fn apply(
                     switch_names.push(exit_name);
                 }
             }
-            Device::Light { .. } | Device::Trough { .. } => mechanism_names.push(name.clone()),
+            Device::Light { .. } => lamp_names.push(name.clone()),
+            Device::Trough { .. } => mechanism_names.push(name.clone()),
             Device::Trigger { .. } | Device::Kicker { .. } | Device::Target { .. } => {
                 handlers.push(format!("{name}_Hit"));
                 switch_names.push(name.clone());
@@ -1742,6 +1764,7 @@ pub fn apply(
     for (name, items, fire_events) in [
         ("Flippers", flipper_names, false),
         ("Switches", switch_names, true),
+        ("Lamps", lamp_names, false),
         ("Mechanisms", mechanism_names, false),
     ] {
         if items.is_empty() {

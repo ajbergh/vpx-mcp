@@ -1046,8 +1046,31 @@ fn lights_and_troughs_compile_as_native_items() -> Result<()> {
         vpx::gameitem::GameItemEnum::Light(light) => {
             assert_eq!(light.falloff_radius, 60.0);
             assert_eq!(light.intensity, 1.5);
+            assert_eq!(light.state_u32, 1);
+            assert_eq!(light.drag_points.len(), 12);
+            assert!(
+                report["strip"]["collections"]
+                    .as_array()
+                    .is_some_and(|c| c.iter().any(|x| x == "Lamps"))
+            );
         }
         other => panic!("LightBumperInsert is {other:?}"),
+    }
+    match table
+        .gameitems
+        .iter()
+        .find(|item| item.name() == "TroughMain")
+        .expect("trough item")
+    {
+        vpx::gameitem::GameItemEnum::Kicker(kicker) => {
+            assert_eq!(kicker.radius, 20.0);
+            assert!(!kicker.is_enabled);
+            assert!(matches!(
+                kicker.kicker_type,
+                vpx::gameitem::kicker::KickerType::Hole
+            ));
+        }
+        other => panic!("TroughMain is {other:?}"),
     }
     assert!(report["strip"]["audit"]["duplicate_handlers"] == json!([]));
     Ok(())
