@@ -669,7 +669,7 @@ fn find_handler_body(script: &str, handler: &str) -> Option<(usize, usize)> {
                 for body_line in script[next_offset..].split_inclusive('\n') {
                     let body_code = body_line.split('\'').next().unwrap_or("").trim();
                     if body_code.to_ascii_lowercase().starts_with("end sub") {
-                        return Some((body_offset, body_offset));
+                        return Some((next_offset, body_offset));
                     }
                     body_offset += body_line.len();
                 }
