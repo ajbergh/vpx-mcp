@@ -80,6 +80,7 @@ mod property_plan;
 mod reference_edit;
 mod references;
 mod repair;
+mod rules;
 mod runtime_control;
 mod runtime_receipt;
 mod script_analysis;
@@ -432,6 +433,13 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--design-compile" {
             let exit_code = design::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--rules-compile" {
+            let exit_code = rules::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }

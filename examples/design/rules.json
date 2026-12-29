@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "balls": 3,
+  "skill_shot_award": 1000,
+  "modes": [
+    {"id": "multiball", "timeout_ms": 30000, "scoring_multiplier": 2}
+  ],
+  "combos": [
+    {"id": "orbit", "award": 250, "window_ms": 4000}
+  ],
+  "events": [
+    {"event": "BumperTop_Hit", "rules": [{"id": "bumper_award", "award": 100, "start_mode": "multiball"}]},
+    {"event": "RolloverLane_Hit", "rules": [{"id": "lane_combo", "combo": "orbit"}]},
+    {"event": "SkillShot_Hit", "rules": [{"id": "skill", "skill_shot": true, "add_balls": 1}]},
+    {"event": "Lock_Hit", "rules": [{"id": "lock", "lock_ball": true, "stop_mode": "multiball"}]}
+  ]
+}
