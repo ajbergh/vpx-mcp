@@ -1361,7 +1361,7 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             light.falloff_power = 2.0;
             light.intensity = intensity;
             light.state_u32 = 1;
-            light.color = light_color(*color, [255, 255, 255]);
+            light.color = light_color(*color, [255, 169, 87]);
             light.color2 = light.color;
             light.drag_points = drag;
             GameItemEnum::Light(light)
