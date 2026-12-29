@@ -1433,3 +1433,105 @@ fn flasher_compiles_into_native_item_and_collection() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn gi_group_emits_individual_lights_in_lamps_collection() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut machine: Value = serde_json::from_slice(&design_bytes("blank", 1080))?;
+    let mut devices = strip_devices(0);
+    devices.push(json!({"kind": "gi_group", "id": "gi.backbox", "x": 200.0, "y": 100.0, "count": 3, "spacing": 60.0, "radius": 20.0, "intensity": 1.3}));
+    machine["devices"] = json!(devices);
+    let design = write_design(dir.path(), &serde_json::to_vec_pretty(&machine)?)?;
+    let root = dir.path().join("runs/job/attempt-1");
+    let (code, report, stderr) = run(&design, &root, None)?;
+    assert_eq!(code, 0, "{stderr}\n{report}");
+    assert_eq!(report["candidate"]["reopened_game_items"], 13);
+    let table = vpx::read(&root.join("candidate.vpx"))?;
+    for index in 1..=3 {
+        let name = format!("GiBackbox{index}");
+        match table
+            .gameitems
+            .iter()
+            .find(|item| item.name() == name)
+            .unwrap_or_else(|| panic!("missing {name}"))
+        {
+            vpx::gameitem::GameItemEnum::Light(light) => {
+                assert_eq!(light.falloff_radius, 20.0);
+                assert_eq!(light.intensity, 1.3);
+                assert_eq!(light.state_u32, 1);
+                assert_eq!(light.drag_points.len(), 12);
+            }
+            other => panic!("{name} is {other:?}"),
+        }
+    }
+    assert!(report["strip"]["audit"]["duplicate_handlers"] == json!([]));
+    let table = vpx::read(&root.join("candidate.vpx"))?;
+    let collection = |name: &str| -> Vec<String> {
+        table
+            .collections
+            .iter()
+            .find(|c| c.name == name)
+            .map(|c| c.items.clone())
+            .unwrap_or_default()
+    };
+    let lamps = collection("Lamps");
+    for index in 1..=3 {
+        assert!(
+            lamps
+                .iter()
+                .any(|item| item.contains(&format!("GiBackbox{index}"))),
+            "{lamps:?}"
+        );
+    }
+    let mechanisms = collection("Mechanisms");
+    assert!(
+        !mechanisms.iter().any(|item| item.contains("GiBackbox")),
+        "{mechanisms:?}"
+    );
+
+    // Idempotent recompile resolves the first emitted light and index.
+    let (code, again, stderr) = run(&design, &root, None)?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(again["status"], "already_compiled");
+    let group = again["strip"]["devices"]
+        .as_array()
+        .expect("devices")
+        .iter()
+        .find(|device| device["id"] == "gi.backbox")
+        .expect("gi group report");
+    assert_eq!(group["native_name"], "GiBackbox1");
+    assert_eq!(group["native_index"], 10);
+
+    let invalid = [
+        ("count", json!(0), "gi group count"),
+        ("spacing", json!(0.5), "gi group spacing"),
+        ("radius", json!(0.5), "gi group radius"),
+        ("intensity", json!(21.0), "gi group intensity"),
+    ];
+    for (field, value, message) in invalid {
+        let mut bad = machine.clone();
+        bad["devices"][10][field] = value;
+        let bad_design = write_design(dir.path(), &serde_json::to_vec_pretty(&bad)?)?;
+        let (code, _, stderr) = run(&bad_design, &dir.path().join("runs/job/bad"), None)?;
+        assert_eq!(code, 2, "{field}: {stderr}");
+        assert!(stderr.contains(message), "{field}: {stderr}");
+    }
+
+    let mut collision = machine.clone();
+    let mut devices = strip_devices(0);
+    devices.push(json!({"kind": "gi_group", "id": "gi.backbox", "x": 200.0, "y": 100.0, "count": 2, "spacing": 60.0, "radius": 20.0, "intensity": 1.0}));
+    devices.push(json!({"kind": "light", "id": "gi.backbox2", "x": 400.0, "y": 100.0, "radius": 10.0, "intensity": 1.0}));
+    collision["devices"] = json!(devices);
+    let collision_design = write_design(dir.path(), &serde_json::to_vec_pretty(&collision)?)?;
+    let (code, _, stderr) = run(
+        &collision_design,
+        &dir.path().join("runs/job/collision"),
+        None,
+    )?;
+    assert_eq!(code, 2);
+    assert!(
+        stderr.contains("collides with another native object name"),
+        "{stderr}"
+    );
+    Ok(())
+}

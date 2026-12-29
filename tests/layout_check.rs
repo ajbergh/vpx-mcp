@@ -298,3 +298,31 @@ fn flasher_bounds_are_checked_and_flashers_do_not_collide() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn gi_group_bounds_cover_both_directions_and_do_not_collide() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut devices = base_devices();
+    devices.push(json!({"kind": "gi_group", "id": "gi.neg", "x": 30.0, "y": 100.0, "count": 3, "spacing": -60.0, "radius": 20.0, "intensity": 1.0}));
+    let design = write(dir.path(), &machine(devices))?;
+    let (_, report, _) = run(&design, None)?;
+    let outside: Vec<_> = report["issues"]
+        .as_array()
+        .expect("issues")
+        .iter()
+        .filter(|issue| issue["code"] == "outside_bounds")
+        .collect();
+    assert_eq!(outside.len(), 1, "{report}");
+    assert_eq!(outside[0]["ids"], json!(["gi.neg"]));
+
+    let mut devices = base_devices();
+    devices.push(json!({"kind": "gi_group", "id": "gi.center", "x": 300.0, "y": 100.0, "count": 3, "spacing": 60.0, "radius": 20.0, "intensity": 1.0}));
+    let design = write(dir.path(), &machine(devices))?;
+    let (code, report, stderr) = run(&design, None)?;
+    assert_eq!(code, 0, "{stderr}\n{report}");
+    assert!(
+        !codes(&report).contains(&"outside_bounds".to_owned()),
+        "{report}"
+    );
+    Ok(())
+}

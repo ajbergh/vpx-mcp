@@ -25,7 +25,7 @@ AB-09 static device recipes are complete: slingshot wall sensitivity, drop targe
 
 | ID | Delivered | Remaining work | Unblock criteria | Owner inputs |
 | --- | --- | --- | --- | --- |
-| AB-11 | Playfield `light` (#116), lane-change insert (#123) and `flasher` device (this PR) with circular polygon, on state and `Lamps`/`Flashers` collections | GI groups, insert state groups and material defaults | GI/state groups compile without collision changes; collections expose IDs for controller/DOF bindings | Design owner: GI/state-group fixture |
+| AB-11 | Playfield `light` (#116), lane-change insert (#123), `flasher` (#125) and `gi_group` device (this PR); lights emit circular on-state polygons in `Lamps`, flashers in `Flashers` | Insert state groups and material defaults | Remaining state-group/material-default fields compile without collision changes and expose IDs for controller/DOF bindings | Design owner: state-group/material fixture |
 | AB-16 | Deterministic `HwSwitchNumber`/`HwCoilNumber`/`HwLampNumber` codegen (#117) | Controller include/config generation and validation against `--controller-adapter` with mock replay | Generated bindings pass controller-adapter/mock replay; unsupported families refuse; no ROM embedded | Maintainer: approved controller family fixture |
 | AB-17 | Typed rules schema, `--rules-compile` generator, example rules fixture and unit tests (PR #120) | Integration into compiled table script; event-ownership audit across hardware/sound/rules modules | Rules module is wired into a compiled candidate and the existing strip audit covers generated rule handlers; runtime playback stays covered by AB-21 | None for static integration |
 | AB-06 | Deterministic `--design-plan` assembler validating and writing machine/sidecar files from one plan input (PR #121) | Full expansion of reconciled manual facts and measurements into device recipes/anchors | Planner derives device instances/anchors from facts and measurements, not only packaging pre-declared devices; fixture proves zero hand-written coordinates | Design owner: reconciled manual extract and measurement fixture |
@@ -59,7 +59,8 @@ AB-09 static device recipes are complete: slingshot wall sensitivity, drop targe
 
 1. Completed in-flight slices:
    - [x] Rubber slingshot behavior (flag, kick strength, threshold; PR #124).
-   - [x] Flasher device recipe (this PR).
+   - [x] Flasher device recipe (PR #125).
+   - [x] GI light group device recipe (this PR).
 2. Design plan and rules follow-up:
    - [x] Deterministic `--design-plan` assembler with staged validation and no-clobber publication (AB-06 partial, PR #121).
    - [ ] Expand reconciled facts and measurements into device instances/anchors and report reused/generated/unresolved assemblies.
@@ -91,6 +92,6 @@ All autonomous work branches have merged PRs:
 
 Because GitHub squash-merges rewrite commits, these local branches were not ancestors of `main` even though their PRs were merged. The local branches and worktrees were therefore removed after verifying each PR's merged state and clean worktree.
 
-Current in-flight work: `feat/autonomous-phase-c-flasher` (AB-11 flasher slice). Merge or close it before starting the next phase from current `origin/main`.
+Current in-flight work: `feat/autonomous-phase-c-gi-group` (AB-11 GI group slice). Merge or close it before starting the next phase from current `origin/main`.
 
 For future phase work, create a fresh branch from current `origin/main` (for example `feat/autonomous-phase-e-orchestrator`) rather than reusing any old branch.

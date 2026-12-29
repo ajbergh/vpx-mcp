@@ -1065,6 +1065,56 @@
                 "maximum": 1000
               }
             }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "x",
+              "y",
+              "count",
+              "spacing",
+              "radius",
+              "intensity"
+            ],
+            "properties": {
+              "kind": {
+                "const": "gi_group"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 32
+              },
+              "spacing": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 1000
+              },
+              "radius": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 200
+              },
+              "intensity": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 20
+              }
+            }
           }
         ]
       }
