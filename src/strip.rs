@@ -243,8 +243,8 @@ pub enum Device {
         #[serde(default)]
         state_group: Option<String>,
     },
-    /// Ball-holding trough kicker (ROM-free draft); disabled until enabled by
-    /// a controller or generated rule, with no scoring handler.
+    /// Trough collector: acts as the drain collector when no drain kicker is
+    /// present, fires `_Hit` and participates in ball inventory.
     Trough {
         id: String,
         x: f32,
@@ -1413,8 +1413,6 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             if !(1.0..=200.0).contains(&radius) {
                 bail!("trough radius must be between 1 and 200 VPU");
             }
-            // Disabled until a generated rule or controller enables it, so a
-            // decorative trough cannot silently capture a live ball.
             GameItemEnum::Kicker(Kicker {
                 name,
                 center: Vertex2D {
@@ -1423,7 +1421,7 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
                 },
                 radius,
                 kicker_type: KickerType::Hole,
-                is_enabled: false,
+                is_enabled: true,
                 ..Default::default()
             })
         }
@@ -1630,7 +1628,7 @@ struct Roles {
     right: String,
     plunger: String,
     release: String,
-    drain: String,
+    drains: Vec<String>,
     target: String,
     target_points: u32,
     trigger: String,
@@ -1645,14 +1643,14 @@ struct Roles {
 fn resolve_roles(devices: &[Device]) -> Result<Roles> {
     // (native name, device id) for each single-role slot.
     type Claim = Option<(String, String)>;
-    let (mut left, mut right, mut plunger, mut release, mut drain, mut trigger): (
+    let (mut left, mut right, mut plunger, mut release, mut trigger): (
         Claim,
         Claim,
         Claim,
         Claim,
         Claim,
-        Claim,
-    ) = (None, None, None, None, None, None);
+    ) = (None, None, None, None, None);
+    let mut drains: Vec<String> = Vec::new();
     let (mut target, mut points): (Claim, Option<u32>) = (None, None);
     let claim = |slot: &mut Claim, role: &str, device: &Device| -> Result<()> {
         if let Some((_, first)) = slot {
@@ -1679,8 +1677,9 @@ fn resolve_roles(devices: &[Device]) -> Result<Roles> {
             Device::Plunger { .. } => claim(&mut plunger, "plunger", device)?,
             Device::Kicker { role, .. } => match role {
                 KickerRole::Release => claim(&mut release, "ball release kicker", device)?,
-                KickerRole::Drain => claim(&mut drain, "drain kicker", device)?,
+                KickerRole::Drain => drains.push(native_name(device.id())),
             },
+            Device::Trough { .. } => drains.push(native_name(device.id())),
             Device::Trigger { .. } => claim(&mut trigger, "lane trigger", device)?,
             Device::Target { points: value, .. } => {
                 claim(&mut target, "scoring target", device)?;
@@ -1752,7 +1751,7 @@ fn resolve_roles(devices: &[Device]) -> Result<Roles> {
     if release.is_none() {
         missing.push("ball release kicker");
     }
-    if drain.is_none() {
+    if drains.is_empty() {
         missing.push("drain kicker");
     }
     if target.is_none() {
@@ -1803,7 +1802,7 @@ fn resolve_roles(devices: &[Device]) -> Result<Roles> {
         right: name(right),
         plunger: name(plunger),
         release: name(release),
-        drain: name(drain),
+        drains,
         target: name(target),
         target_points: points.unwrap_or(0),
         trigger: name(trigger),
@@ -1834,10 +1833,12 @@ fn required_handlers(roles: &Roles, names: &LifecycleNames) -> Vec<String> {
         names.key_up.clone(),
         "ReleaseBall".to_owned(),
         format!("{}_Hit", roles.release),
-        format!("{}_Hit", roles.drain),
         format!("{}_Hit", roles.target),
         format!("{}_Hit", roles.trigger),
     ];
+    for drain in &roles.drains {
+        handlers.push(format!("{drain}_Hit"));
+    }
     for (name, _) in &roles.bumpers {
         handlers.push(format!("{name}_Hit"));
     }
@@ -1914,16 +1915,17 @@ fn generate_script(
          End Sub\r\n\r\n",
         roles.release
     ));
-    script.push_str(&format!(
-        "Sub {}_Hit()\r\n\
-         \x20   If Not StripBallActive Then Exit Sub\r\n\
-         \x20   StripBallActive = False\r\n\
-         \x20   {}.DestroyBall\r\n\
-         \x20   StripBallsRemaining = StripBallsRemaining - 1\r\n\
-         \x20   ReleaseBall\r\n\
-         End Sub\r\n\r\n",
-        roles.drain, roles.drain
-    ));
+    for drain in &roles.drains {
+        script.push_str(&format!(
+            "Sub {drain}_Hit()\r\n\
+             \x20   If Not StripBallActive Then Exit Sub\r\n\
+             \x20   StripBallActive = False\r\n\
+             \x20   {drain}.DestroyBall\r\n\
+             \x20   StripBallsRemaining = StripBallsRemaining - 1\r\n\
+             \x20   ReleaseBall\r\n\
+             End Sub\r\n\r\n"
+        ));
+    }
     script.push_str(&format!(
         "' Scoring: exactly one handler per intended hit.\r\n\
          Sub {}_Hit()\r\n\
@@ -2278,7 +2280,11 @@ pub fn apply(
                     lamp_names.push(item_name);
                 }
             }
-            Device::Trough { .. } => mechanism_names.push(name.clone()),
+            Device::Trough { .. } => {
+                handlers.push(format!("{name}_Hit"));
+                switch_names.push(name.clone());
+                mechanism_names.push(name.clone());
+            }
             Device::Trigger { .. } | Device::Kicker { .. } | Device::Target { .. } => {
                 handlers.push(format!("{name}_Hit"));
                 switch_names.push(name.clone());
@@ -2438,7 +2444,10 @@ pub fn report_existing(table: &VPX, devices: &[Device], balls: u32) -> Result<St
             .position(|item| item.name().eq_ignore_ascii_case(&name))
             .unwrap_or(usize::MAX);
         let handlers = match device {
-            Device::Trigger { .. } | Device::Kicker { .. } | Device::Target { .. } => {
+            Device::Trigger { .. }
+            | Device::Kicker { .. }
+            | Device::Target { .. }
+            | Device::Trough { .. } => {
                 vec![format!("{name}_Hit")]
             }
             Device::Bumper { .. } => vec![format!("{name}_Hit")],
