@@ -620,7 +620,7 @@ fn compile_attempt(
 /// comment/class-aware matching, optional visibility modifiers and tabs.
 /// Returns false when the handler is not found. Skips insertion when the body
 /// already contains the same statement (case-insensitive).
-fn insert_call_in_handler(script: &mut String, handler: &str, statement: &str) -> bool {
+fn find_handler_body(script: &str, handler: &str) -> Option<(usize, usize)> {
     let mut offset = 0usize;
     let mut class_depth = 0usize;
     for line in script.split_inclusive('\n') {
@@ -665,33 +665,85 @@ fn insert_call_in_handler(script: &mut String, handler: &str, statement: &str) -
                 .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
                 .collect();
             if name.eq_ignore_ascii_case(handler) {
-                let wanted = statement.trim();
-                let body_already_calls = script[next_offset..]
-                    .lines()
-                    .take_while(|body_line| {
-                        !body_line.trim().to_ascii_lowercase().starts_with("end sub")
-                    })
-                    .any(|body_line| {
-                        body_line
-                            .split('\'')
-                            .next()
-                            .unwrap_or("")
-                            .trim()
-                            .eq_ignore_ascii_case(wanted)
-                    });
-                if !body_already_calls {
-                    if !line.ends_with('\n') {
-                        script.insert(next_offset, '\n');
+                let mut body_offset = next_offset;
+                for body_line in script[next_offset..].split_inclusive('\n') {
+                    let body_code = body_line.split('\'').next().unwrap_or("").trim();
+                    if body_code.to_ascii_lowercase().starts_with("end sub") {
+                        return Some((next_offset, body_offset));
                     }
-                    let insert_at = if script[next_offset..].starts_with('\n') {
-                        next_offset + 1
-                    } else {
-                        next_offset
-                    };
-                    script.insert_str(insert_at, &format!("{statement}\r\n"));
+                    body_offset += body_line.len();
                 }
-                return true;
+                return Some((next_offset, script.len()));
             }
+        }
+        offset = next_offset;
+    }
+    None
+}
+
+fn body_contains_statement(
+    script: &str,
+    body_start: usize,
+    body_end: usize,
+    statement: &str,
+) -> bool {
+    let wanted = statement.trim();
+    script[body_start..body_end.min(script.len())]
+        .lines()
+        .any(|line| {
+            line.split('\'')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .eq_ignore_ascii_case(wanted)
+        })
+}
+
+/// Inserts a statement at the first line of the named handler body.
+fn insert_call_in_handler(script: &mut String, handler: &str, statement: &str) -> bool {
+    let Some((body_start, body_end)) = find_handler_body(script, handler) else {
+        return false;
+    };
+    if body_contains_statement(script, body_start, body_end, statement) {
+        return true;
+    }
+    let insert_at = if body_start > 0 && !script[..body_start].ends_with('\n') {
+        script.insert(body_start, '\n');
+        body_start + 1
+    } else {
+        body_start
+    };
+    script.insert_str(insert_at, &format!("{statement}\r\n"));
+    true
+}
+
+/// Inserts a statement after the first line in the handler body whose
+/// comment-stripped text matches `anchor` case-insensitively.
+fn insert_call_in_handler_after(
+    script: &mut String,
+    handler: &str,
+    anchor: &str,
+    statement: &str,
+) -> bool {
+    let Some((body_start, body_end)) = find_handler_body(script, handler) else {
+        return false;
+    };
+    if body_contains_statement(script, body_start, body_end, statement) {
+        return true;
+    }
+    let mut offset = body_start;
+    for line in script[body_start..body_end.min(script.len())].split_inclusive('\n') {
+        let next_offset = offset + line.len();
+        let code = line.split('\'').next().unwrap_or("").trim();
+        if code.eq_ignore_ascii_case(anchor) {
+            let insert_at = if line.ends_with('\n') {
+                next_offset
+            } else {
+                script.insert(next_offset, '\n');
+                next_offset + 1
+            };
+            script.insert_str(insert_at, &format!("{statement}\r\n"));
+            return true;
         }
         offset = next_offset;
     }
@@ -799,6 +851,58 @@ fn build_candidate(
                 issues.push(issue(
                     "unwired_rules_event",
                     format!("rules event '{event}' has no generated object handler"),
+                ));
+            }
+        }
+        if find_handler_body(&existing, "ReleaseBall").is_some() {
+            let new_ball = insert_call_in_handler_after(
+                &mut existing,
+                "ReleaseBall",
+                "StripBallActive = True",
+                "    RulesNewBall",
+            );
+            let served = new_ball
+                && insert_call_in_handler_after(
+                    &mut existing,
+                    "ReleaseBall",
+                    "RulesNewBall",
+                    "    RulesBallServed",
+                );
+            if !new_ball || !served {
+                issues.push(issue(
+                    "unwired_rules_lifecycle_call",
+                    "rules module could not be wired into ReleaseBall after its guards",
+                ));
+            }
+        } else if !machine.devices.is_empty() {
+            issues.push(issue(
+                "unwired_rules_lifecycle_call",
+                "rules module could not be wired: generated script has no ReleaseBall handler",
+            ));
+        }
+        let drain_handler = machine.devices.iter().find_map(|device| match device {
+            crate::strip::Device::Kicker {
+                role: crate::strip::KickerRole::Drain,
+                id,
+                ..
+            } => Some(format!("{}_Hit", crate::strip::native_name(id))),
+            _ => None,
+        });
+        if let Some(handler) = drain_handler {
+            if find_handler_body(&existing, &handler).is_none() {
+                issues.push(issue(
+                    "unwired_rules_lifecycle_call",
+                    format!("generated script has no drain handler '{handler}'"),
+                ));
+            } else if !insert_call_in_handler_after(
+                &mut existing,
+                &handler,
+                "StripBallActive = False",
+                "    RulesBallDrained",
+            ) {
+                issues.push(issue(
+                    "unwired_rules_lifecycle_call",
+                    format!("rules module could not be wired into drain handler '{handler}'"),
                 ));
             }
         }

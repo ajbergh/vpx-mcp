@@ -1594,6 +1594,31 @@ fn design_compile_appends_rules_module_and_audits_conflicts() -> Result<()> {
         script[score_start..score_end].contains("RulesOnEvent \"TargetScore_Hit\""),
         "rules event must be dispatched from the object handler"
     );
+    let release_start = script.find("Sub ReleaseBall()").expect("release handler");
+    let release_end = script[release_start..]
+        .find("End Sub")
+        .expect("release end")
+        + release_start;
+    let release_body = &script[release_start..release_end];
+    let active_start = release_body
+        .find("StripBallActive = True")
+        .expect("active guard target");
+    let new_ball_pos = release_body.find("RulesNewBall").expect("RulesNewBall");
+    let served_pos = release_body
+        .find("RulesBallServed")
+        .expect("RulesBallServed");
+    assert!(active_start < new_ball_pos, "{release_body}");
+    assert!(new_ball_pos < served_pos, "{release_body}");
+    let drain_start = script.find("Sub KickerDrain_Hit()").expect("drain handler");
+    let drain_end = script[drain_start..].find("End Sub").expect("drain end") + drain_start;
+    let drain_body = &script[drain_start..drain_end];
+    let inactive_pos = drain_body
+        .find("StripBallActive = False")
+        .expect("drain guard target");
+    let drained_pos = drain_body
+        .find("RulesBallDrained")
+        .expect("RulesBallDrained");
+    assert!(inactive_pos < drained_pos, "{drain_body}");
     let manifest: Value = serde_json::from_slice(&fs::read(root.join("ownership.json"))?)?;
     assert!(
         manifest["rules_sha256"]
