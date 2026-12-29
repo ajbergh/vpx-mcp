@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ajbergh/vpx-mcp/schemas/autonomous-build-receipt-v1.schema.json",
+  "title": "Sanitized autonomous build receipt (schema version 1)",
+  "description": "Compact digest-linked build evidence. Paths are plain file names; private assets and raw logs are not included.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "design"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "inputs": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "sha256"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "kind": { "type": "string", "minLength": 1 },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
+      }
+    },
+    "design": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "sha256"],
+      "properties": {
+        "file": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "candidate": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["file", "sha256", "bytes", "mac_verified"],
+      "properties": {
+        "file": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "bytes": { "type": "integer", "minimum": 1 },
+        "mac_verified": { "type": "boolean" }
+      }
+    },
+    "stages": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "status"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "status": { "enum": ["passed", "failed", "skipped", "needs_evidence"] },
+          "report_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" }
+        }
+      }
+    },
+    "runtime": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "receipt_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "observations": { "type": "array", "maxItems": 4096, "items": { "type": "string" } }
+      }
+    },
+    "remaining_unknowns": { "type": "array", "maxItems": 4096, "items": { "type": "string", "minLength": 1 } }
+  }
+}
