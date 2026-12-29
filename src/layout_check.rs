@@ -964,6 +964,9 @@ fn finish(
         | Device::LaneInsert {
             id, x, y, radius, ..
         }
+        | Device::Flasher {
+            id, x, y, radius, ..
+        }
         | Device::Trough {
             id, x, y, radius, ..
         } = device
