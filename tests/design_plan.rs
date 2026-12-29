@@ -148,3 +148,87 @@ fn unresolved_conflicts_and_invalid_sidecars_withhold_output() -> Result<()> {
     assert!(!out2.exists());
     Ok(())
 }
+
+#[test]
+fn validation_failure_preserves_empty_destination_and_writes_nothing() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let input_path = dir.path().join("plan.json");
+    let mut input = plan_input();
+    input["hardware"]["schema_version"] = json!(2);
+    fs::write(&input_path, serde_json::to_vec_pretty(&input)?)?;
+    let out = dir.path().join("empty");
+    fs::create_dir(&out)?;
+    let (code, report, _) = run(&[
+        "--design-plan",
+        "--input",
+        input_path.to_str().unwrap(),
+        "--out-dir",
+        out.to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 3);
+    assert_eq!(report["status"], "needs_evidence");
+    assert!(
+        out.is_dir(),
+        "pre-existing empty directory must be preserved"
+    );
+    assert_eq!(fs::read_dir(&out)?.count(), 0);
+    Ok(())
+}
+
+#[test]
+fn reserved_ids_are_rejected_before_writing_and_reordered_input_is_stable() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let input_path = dir.path().join("plan.json");
+    let mut reserved = plan_input();
+    reserved["mechanisms"][0]["id"] = json!("CON");
+    fs::write(&input_path, serde_json::to_vec_pretty(&reserved)?)?;
+    let out = dir.path().join("reserved");
+    let (code, _, stderr) = run(&[
+        "--design-plan",
+        "--input",
+        input_path.to_str().unwrap(),
+        "--out-dir",
+        out.to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 2);
+    assert!(stderr.contains("reserved filename"), "{stderr}");
+    assert!(!out.exists());
+
+    let mut first = plan_input();
+    first["hardware"]["switches"] = json!([
+        {"id": "sw.z", "number": 2},
+        {"id": "sw.left", "number": 1, "device": "flipper.left"}
+    ]);
+    let mut second = plan_input();
+    second["hardware"]["switches"] = json!([
+        {"id": "sw.left", "number": 1, "device": "flipper.left"},
+        {"id": "sw.z", "number": 2}
+    ]);
+    let path1 = dir.path().join("plan1.json");
+    let path2 = dir.path().join("plan2.json");
+    fs::write(&path1, serde_json::to_vec_pretty(&first)?)?;
+    fs::write(&path2, serde_json::to_vec_pretty(&second)?)?;
+    let out1 = dir.path().join("out1");
+    let out2 = dir.path().join("out2");
+    let (code, _, stderr) = run(&[
+        "--design-plan",
+        "--input",
+        path1.to_str().unwrap(),
+        "--out-dir",
+        out1.to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 0, "{stderr}");
+    let (code, _, stderr) = run(&[
+        "--design-plan",
+        "--input",
+        path2.to_str().unwrap(),
+        "--out-dir",
+        out2.to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(
+        fs::read(out1.join("hardware.json"))?,
+        fs::read(out2.join("hardware.json"))?
+    );
+    Ok(())
+}

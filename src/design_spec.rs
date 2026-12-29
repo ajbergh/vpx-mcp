@@ -13,7 +13,7 @@ use std::{
 const MAX_SPEC_BYTES: u64 = 512 * 1024;
 const MAX_ITEMS: usize = 4096;
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Hardware {
     pub schema_version: u32,
@@ -27,7 +27,7 @@ pub struct Hardware {
     pub lamps: Vec<Binding>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Binding {
     pub id: String,
@@ -40,7 +40,7 @@ pub struct Binding {
     pub inverted: bool,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Layout {
     pub schema_version: u32,
@@ -50,7 +50,7 @@ pub struct Layout {
     pub shots: Vec<Shot>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Landmark {
     pub id: String,
@@ -60,7 +60,7 @@ pub struct Landmark {
     pub uncertainty_vpu: Option<f32>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Shot {
     pub id: String,
@@ -70,7 +70,7 @@ pub struct Shot {
     pub required: bool,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct MechanismSpec {
     pub schema_version: u32,
@@ -82,7 +82,7 @@ pub struct MechanismSpec {
     pub states: Vec<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scenario {
     pub schema_version: u32,
@@ -91,7 +91,7 @@ pub struct Scenario {
     pub steps: Vec<ScenarioStep>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScenarioStep {
     /// `input` or `observe` or `wait`.

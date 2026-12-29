@@ -1,9 +1,9 @@
 //! Phase B: deterministic design planner from one typed plan input.
 //!
-//! The planner assembles a fresh design directory (`machine.json` plus
-//! optional hardware, layout, mechanism and scenario sidecars), refuses to
-//! overwrite anything and withholds output while unresolved facts or conflicts
-//! remain.
+//! The planner stages and validates a fresh design directory (`machine.json`
+//! plus optional hardware, layout, mechanism and scenario sidecars), refuses
+//! to overwrite anything and publishes nothing while unresolved facts,
+//! conflicts or validation errors remain.
 use crate::{
     design,
     design_spec::{self, Hardware, Layout, MechanismSpec, Scenario},
@@ -90,7 +90,60 @@ fn safe_file_stem(id: &str) -> String {
             }
         })
         .collect();
-    if stem.is_empty() { "item".into() } else { stem }
+    if stem.chars().count() > 100 {
+        stem.chars().take(100).collect()
+    } else if stem.is_empty() {
+        "item".into()
+    } else {
+        stem
+    }
+}
+
+fn reserved_windows_stem(stem: &str) -> bool {
+    let lower = stem.to_ascii_lowercase();
+    let base = lower.split('.').next().unwrap_or(&lower);
+    matches!(
+        base,
+        "con"
+            | "prn"
+            | "aux"
+            | "nul"
+            | "com1"
+            | "com2"
+            | "com3"
+            | "com4"
+            | "com5"
+            | "com6"
+            | "com7"
+            | "com8"
+            | "com9"
+            | "lpt1"
+            | "lpt2"
+            | "lpt3"
+            | "lpt4"
+            | "lpt5"
+            | "lpt6"
+            | "lpt7"
+            | "lpt8"
+            | "lpt9"
+    )
+}
+
+fn validate_ids<'a>(ids: impl Iterator<Item = &'a str>, label: &str) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for id in ids {
+        if id.trim().is_empty() || id.chars().count() > 128 {
+            bail!("{label} ids must contain 1 to 128 characters");
+        }
+        let stem = safe_file_stem(id);
+        if reserved_windows_stem(&stem) {
+            bail!("{label} id '{id}' maps to a reserved filename");
+        }
+        if !seen.insert(stem) {
+            bail!("{label} id '{id}' collides with another filename");
+        }
+    }
+    Ok(())
 }
 
 fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
@@ -100,6 +153,101 @@ fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
     file.write_all(&bytes)?;
     file.write_all(b"\n")?;
     file.sync_all()?;
+    Ok(())
+}
+
+fn sorted_hardware(hardware: &Hardware) -> Hardware {
+    let mut sorted = hardware.clone();
+    sorted.switches.sort_by(|a, b| a.id.cmp(&b.id));
+    sorted.coils.sort_by(|a, b| a.id.cmp(&b.id));
+    sorted.lamps.sort_by(|a, b| a.id.cmp(&b.id));
+    sorted
+}
+
+fn sorted_layout(layout: &Layout) -> Layout {
+    let mut sorted = layout.clone();
+    sorted.landmarks.sort_by(|a, b| a.id.cmp(&b.id));
+    sorted.shots.sort_by(|a, b| a.id.cmp(&b.id));
+    sorted
+}
+
+fn write_staging(input: &PlanInput, staging: &Path) -> Result<Vec<String>> {
+    let mut files = Vec::new();
+    write_json(&staging.join("machine.json"), &input.machine)?;
+    files.push("machine.json".to_owned());
+    if let Some(hardware) = &input.hardware {
+        write_json(&staging.join("hardware.json"), &sorted_hardware(hardware))?;
+        files.push("hardware.json".to_owned());
+    }
+    if let Some(layout) = &input.layout {
+        write_json(&staging.join("layout.json"), &sorted_layout(layout))?;
+        files.push("layout.json".to_owned());
+    }
+    let mut mechanisms: Vec<&MechanismSpec> = input.mechanisms.iter().collect();
+    mechanisms.sort_by(|a, b| a.id.cmp(&b.id));
+    for mechanism in mechanisms {
+        let relative = format!("mechanisms/{}.json", safe_file_stem(&mechanism.id));
+        let path = staging.join(&relative);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        write_json(&path, mechanism)?;
+        files.push(relative);
+    }
+    let mut scenarios: Vec<&Scenario> = input.scenarios.iter().collect();
+    scenarios.sort_by(|a, b| a.id.cmp(&b.id));
+    for scenario in scenarios {
+        let relative = format!("scenarios/{}.json", safe_file_stem(&scenario.id));
+        let path = staging.join(&relative);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        write_json(&path, scenario)?;
+        files.push(relative);
+    }
+    files.sort();
+    Ok(files)
+}
+
+fn publish(staging: &Path, out_dir: &Path, files: &[String]) -> Result<()> {
+    let existed = out_dir.exists();
+    if existed {
+        if !out_dir.is_dir() {
+            bail!(
+                "output destination '{}' exists and is not a directory",
+                out_dir.display()
+            );
+        }
+        if fs::read_dir(out_dir)?.next().is_some() {
+            bail!(
+                "output directory '{}' already exists and is not empty; choose a fresh directory",
+                out_dir.display()
+            );
+        }
+    } else {
+        fs::create_dir_all(out_dir)?;
+    }
+    let mut created: Vec<PathBuf> = Vec::new();
+    let result = (|| -> Result<()> {
+        for relative in files {
+            let target = out_dir.join(relative);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::copy(staging.join(relative), &target)?;
+            created.push(target);
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        for path in created {
+            let _ = fs::remove_file(path);
+        }
+        if !existed {
+            let _ = fs::remove_dir_all(out_dir);
+        }
+        return Err(error);
+    }
     Ok(())
 }
 
@@ -113,6 +261,15 @@ pub fn plan(input: &PlanInput, out_dir: &Path) -> Result<Report> {
     if input.mechanisms.len() > MAX_ITEMS || input.scenarios.len() > MAX_ITEMS {
         bail!("sidecar entries exceed the {MAX_ITEMS}-entry limit");
     }
+    validate_ids(
+        input.mechanisms.iter().map(|item| item.id.as_str()),
+        "mechanism",
+    )?;
+    validate_ids(
+        input.scenarios.iter().map(|item| item.id.as_str()),
+        "scenario",
+    )?;
+
     let machine_bytes = serde_json::to_vec(&input.machine)?;
     let machine = design::parse(&machine_bytes)?;
     let mut counts = Counts {
@@ -162,72 +319,45 @@ pub fn plan(input: &PlanInput, out_dir: &Path) -> Result<Report> {
     }
 
     if out_dir.exists() {
-        let mut entries = fs::read_dir(out_dir)?;
-        if entries.next().is_some() {
+        if !out_dir.is_dir() {
+            bail!(
+                "output destination '{}' exists and is not a directory",
+                out_dir.display()
+            );
+        }
+        if fs::read_dir(out_dir)?.next().is_some() {
             bail!(
                 "output directory '{}' already exists and is not empty; choose a fresh directory",
                 out_dir.display()
             );
         }
-    } else {
-        fs::create_dir_all(out_dir)?;
     }
 
-    let mut files = Vec::new();
-    write_json(&out_dir.join("machine.json"), &input.machine)?;
-    files.push("machine.json".to_owned());
-    if let Some(hardware) = &input.hardware {
-        write_json(&out_dir.join("hardware.json"), hardware)?;
-        files.push("hardware.json".to_owned());
-    }
-    if let Some(layout) = &input.layout {
-        write_json(&out_dir.join("layout.json"), layout)?;
-        files.push("layout.json".to_owned());
-    }
-    let mut seen_stems = BTreeSet::new();
-    let mut mechanisms: Vec<&MechanismSpec> = input.mechanisms.iter().collect();
-    mechanisms.sort_by(|a, b| a.id.cmp(&b.id));
-    for mechanism in mechanisms {
-        let stem = safe_file_stem(&mechanism.id);
-        if !seen_stems.insert(stem.clone()) {
-            bail!(
-                "mechanism id '{}' collides with another filename",
-                mechanism.id
-            );
+    let staging = tempfile::Builder::new()
+        .prefix(".vpx-mcp-plan-")
+        .tempdir()
+        .context("cannot create staging directory")?;
+    let files = write_staging(input, staging.path())?;
+    let check = match design_spec::evaluate(&staging.path().join("machine.json"), staging.path()) {
+        Ok(check) => check,
+        Err(error) => {
+            return Ok(Report {
+                schema_version: 1,
+                status: "needs_evidence",
+                output_dir: None,
+                files: Vec::new(),
+                counts,
+                unresolved: input.unresolved.clone(),
+                conflicts: input.conflicts.clone(),
+                issues: vec![Issue {
+                    code: "spec_needs_evidence",
+                    message: format!("{error:#}"),
+                }],
+                note: "The assembled design failed specification validation. Nothing was published.",
+            });
         }
-        let relative = format!("mechanisms/{stem}.json");
-        let path = out_dir.join(&relative);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        write_json(&path, mechanism)?;
-        files.push(relative);
-    }
-    let mut scenario_stems = BTreeSet::new();
-    let mut scenarios: Vec<&Scenario> = input.scenarios.iter().collect();
-    scenarios.sort_by(|a, b| a.id.cmp(&b.id));
-    for scenario in scenarios {
-        let stem = safe_file_stem(&scenario.id);
-        if !scenario_stems.insert(stem.clone()) {
-            bail!(
-                "scenario id '{}' collides with another filename",
-                scenario.id
-            );
-        }
-        let relative = format!("scenarios/{stem}.json");
-        let path = out_dir.join(&relative);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        write_json(&path, scenario)?;
-        files.push(relative);
-    }
-    files.sort();
-
-    // Validate the assembled specification with the Phase B checker.
-    let check = design_spec::evaluate(&out_dir.join("machine.json"), out_dir)?;
+    };
     if check.status != "ready" {
-        let _ = fs::remove_dir_all(out_dir);
         return Ok(Report {
             schema_version: 1,
             status: "needs_evidence",
@@ -244,10 +374,11 @@ pub fn plan(input: &PlanInput, out_dir: &Path) -> Result<Report> {
                     message: format!("{}: {}", issue.file, issue.message),
                 })
                 .collect(),
-            note: "The assembled design failed specification validation and was removed.",
+            note: "The assembled design failed specification validation. Nothing was published.",
         });
     }
 
+    publish(staging.path(), out_dir, &files)?;
     Ok(Report {
         schema_version: 1,
         status: "planned",

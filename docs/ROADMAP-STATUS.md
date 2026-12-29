@@ -50,13 +50,14 @@ Snapshot after Phase 0–D partial delivery. Merged with review and green CI:
 
 ## Resumable next-steps checklist
 
-1. Finish the in-flight rules slice:
-   - [x] Typed rules schema and deterministic `--rules-compile` generator (AB-17 partial; this PR).
+1. Finish the in-flight design plan slice:
+   - [x] Deterministic `--design-plan` assembler with staged validation and no-clobber publication (AB-06 partial).
+   - [ ] Expand reconciled facts and measurements into device instances/anchors and report reused/generated/unresolved assemblies.
    - [ ] Wire the generated rules module into the compiled table script and extend event-ownership auditing.
 2. Static work that can start immediately:
    - [ ] AB-20 lane-width layout gate with positive/negative fixtures.
    - [ ] Finish AB-16 controller-adapter validation with a mock trace.
-   - [ ] AB-06 `--design-plan` with a synthetic fixture.
+   - [x] AB-06 `--design-plan` synthetic fixture assembler (partial; fact/measurement expansion remains).
    - [ ] AB-07 MCP wrappers with the tool-inventory updates.
    - [ ] AB-24 evidence bundle.
 3. Request external inputs in parallel:
@@ -80,6 +81,6 @@ All autonomous work branches have merged PRs:
 
 Because GitHub squash-merges rewrite commits, these local branches were not ancestors of `main` even though their PRs were merged. The local branches and worktrees were therefore removed after verifying each PR's merged state and clean worktree.
 
-Current in-flight work: `feat/autonomous-phase-b-design-plan` (AB-06 design planner partial). Merge or close it before starting the next phase from current `origin/main`.
+Current in-flight work: `feat/autonomous-phase-b-design-plan` (AB-06 design planner partial, PR #121). Merge or close it before starting the next phase from current `origin/main`.
 
 For future phase work, create a fresh branch from current `origin/main` (for example `feat/autonomous-phase-e-orchestrator`) rather than reusing any old branch.
