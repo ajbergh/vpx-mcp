@@ -88,6 +88,16 @@ Phase 1 regression tests reproduced both defects before production changes. `tes
 - Local and hosted generated evidence is structural only: 12 template tests, clean setup rebuild, `actionlint`, 13 example tests, setup retry, reference rehearsal and hosted PR/push checks passed. No real VPX Editor save, GI-only/friction-exclusion human edit, gameplay test or independent walkthrough was performed.
 - RC-13–18 remain partially or fully evidenced according to the ledger below. RC-15 and RC-19-style manual evidence remain open until a real authored walkthrough and playtest are recorded.
 
+### Phase 5 Lab collaboration evidence
+
+Three independent Engineering Lab contribution branches/PRs were created from the same base commit `80e5b77737045cf0f928a8025beae59e81976ad9`, touching disjoint source files; all three hosted pull_request reviews passed `declared-scope`, `generated-reference` and `table-review / table-review` (advisory source-context outcome `incomplete_evidence`, exit 3, because runtime roots are unconfigured; candidate upload not authorized; no scripts executed):
+
+- Physics PR [#24](https://github.com/ajbergh/vpx-example-table/pull/24) (`demo/lab-physics`, head `92aed772a6cc315a58677447e203704d7060adf3`): review [52412566833](https://github.com/ajbergh/vpx-example-table/actions/runs/52412566833) selected only Lab; 2 objects and 2 object fields changed (`LeftFlipper`/`RightFlipper` strength 2200 → 2400), 0 settings/script changes, 0 new findings (2 existing), scope drift 2, no truncation; candidate output SHA-256 `cb55fb65cf264e62e4acfe0d196062997b72e8c66d712c797b29fa6efdea5585`.
+- Lighting PR [#25](https://github.com/ajbergh/vpx-example-table/pull/25) (`demo/lab-lighting`, head `d126782279a5ede44c750ebab2b9bd60c5062853`): review [52410278741](https://github.com/ajbergh/vpx-example-table/actions/runs/52410278741) selected only Lab; 6 objects and 12 object fields changed across the six GI lights (intensity 2.2 → 2.6 and color `#ffe0b0` → `#fff0c8`), 0 settings/object/script changes beyond lighting, 0 new findings (2 existing), scope drift 6, no truncation; candidate output SHA-256 `18e236a023acc586141490822e83b0c7ed59489f349591354e52b98ed34d69ed`.
+- Scoring PR [#26](https://github.com/ajbergh/vpx-example-table/pull/26) (`demo/lab-script`, head `5ecd1edbc94e12df891d8c36b5e8fb6ea909be68`): review [52410308911](https://github.com/ajbergh/vpx-example-table/actions/runs/52410308911) selected only Lab; embedded/effective script SHA-256 changed `06f5c3e0…` → `df7e65d6…` with 1 stream change and 0 object/settings changes, 0 new findings (2 existing), scope drift 0, no truncation; candidate output SHA-256 `a0bee5136f2d90edbe7b78cf3c294ba5e7ebe68163dd0b04940703d4d9c6bb0a`. `generated-reference` passed parser/reference checks.
+
+The three PRs remain unmerged pending review; reviewed union/conflict demonstration (RC-23) and digest-bound playtest (RC-19) remain open.
+
 ### Phase 6 release rehearsal evidence
 
 - Hosted dry-run release rehearsal (2026-12-28): example PR #22 merged at `1fdacf67297bd1e1b59e0897a96c3e89cfb71af2` added the required `deployment-package-path: deployment-package` input to the release caller. Workflow_dispatch run [52402681077](https://github.com/ajbergh/vpx-example-table/actions/runs/52402681077) on `main` with `release-version: 0.1.0`, `approved-revision` equal to the merged SHA and `publish: false` passed `resolve-version` and `prepare-and-validate`; `publish-release` was skipped. The downloaded artifact `vpx-table-release-v0.1.0` contained `engineering-lab-v0.1.0-10.9.zip` (44,544 bytes, SHA-256 `8b25c9097bb181d84a3966a69b6f56c3dbbd96c4e5773591a1315e83a96a82a2`), matching its `.sha256` file; the extracted archive's 9 manifest-packaged files and 10 `SHA256SUMS.txt` entries matched their recorded hashes/bytes. The release manifest recorded complete compatibility (0 gaps), complete package-root effective-script evidence, `approval.mode: dry_run`, `authorized: false`, empty `manual_evidence`, and no publication. The artifact is retained for 7 days.
@@ -119,9 +129,9 @@ Phase 1 regression tests reproduced both defects before production changes. `tes
 | RC-17 | Partial | Downloaded candidate from run `52394466832` includes run/artifact identity, `TESTER-HANDOFF.md`, checksum verification and recovery guidance; local checksum verification passed. Independent tester recovery/sign-off remains pending. |
 | RC-18 | Open | Evidence-linked project dashboard. Distinguish build, review, artifact, gameplay and release states. |
 | RC-19 | Open | Manual Lab playtest on a digest-bound candidate. Structural tests are insufficient. |
-| RC-20 | Open | Lab physics contribution. The earlier root friction change is a control only. |
-| RC-21 | Open | Independent Lab lighting contribution with protected physics and script checks. |
-| RC-22 | Open | Independent scoring contribution with effective-script evidence. |
+| RC-20 | Partial | Physics PR #24 from common base `80e5b77` passed hosted review `52412566833` (flipper strength 2200 → 2400; 0 new findings, 2 existing, 2 scope-drift entries; candidate output `cb55fb65…`). Review/merge and manual playtest remain pending. |
+| RC-21 | Partial | Lighting PR #25 passed hosted review `52410278741` (six GI lights; 12 object-field changes; zero physics/script diffs; 0 new findings; candidate output `18e236a0…`). Review/merge and visual inspection remain pending. |
+| RC-22 | Partial | Scoring PR #26 passed hosted review `52410308911` (embedded script SHA `06f5c3e0…` → `df7e65d6…`; 0 new findings; candidate output `a0bee513…`; generated reference checks passed). Review/merge and manual scoring playtest remain pending. |
 | RC-23 | Partial | Local conflict and negative fixtures exist. Demonstrate the reviewed union of three simultaneous PRs. |
 | RC-24 | Open | Integrated approved release, matching evidence, independent sign-off and recovery. |
 
