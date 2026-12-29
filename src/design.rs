@@ -520,7 +520,8 @@ fn compile_attempt(
         let current = fs::read(&candidate_path).ok().map(|bytes| sha(&bytes));
         match (recorded.as_deref(), current.as_deref()) {
             (Some(recorded), Some(current)) if recorded == current => {
-                let same_attempt = manifest.design_sha256 == design.sha256
+                let same_attempt = manifest.producer == "vpx-mcp design-compile 2"
+                    && manifest.design_sha256 == design.sha256
                     && manifest.profile == machine.profile.name()
                     && manifest.format_version == machine.format_version
                     && manifest.rules_sha256.as_deref() == rules_sha256;
@@ -913,6 +914,23 @@ fn build_candidate(
         {
             bail!("rules module Timer name 'RulesTimer' collides with an existing object");
         }
+        let timer_handler = "Sub RulesTimer_Timer()\r\n    RulesTick 100\r\nEnd Sub\r\n";
+        let mut timer_objects = object_names.clone();
+        timer_objects.push("RulesTimer".to_owned());
+        let timer_audit = crate::strip::audit(
+            &timer_objects,
+            &["RulesTimer_Timer".to_owned()],
+            timer_handler,
+            &existing,
+        );
+        if !timer_audit.clean() {
+            bail!(
+                "rules timer handler conflicts with generated script: handlers {:?}, declarations {:?}, stale {:?}",
+                timer_audit.duplicate_handlers,
+                timer_audit.duplicate_declarations,
+                timer_audit.stale_demo_references
+            );
+        }
         let mut script = String::new();
         if !has_option_explicit {
             script.push_str("Option Explicit\r\n");
@@ -923,7 +941,8 @@ fn build_candidate(
         }
         script.push_str("\r\n");
         script.push_str(&module_body);
-        script.push_str("\r\nSub RulesTimer_Timer()\r\n    RulesTick 100\r\nEnd Sub\r\n");
+        script.push_str("\r\n");
+        script.push_str(timer_handler);
         let mut timer = vpin::vpx::gameitem::timer::Timer::default();
         timer.name = "RulesTimer".to_owned();
         timer.timer = vpin::vpx::gameitem::select::TimerData {
@@ -993,7 +1012,7 @@ fn build_candidate(
     });
     let manifest = OwnershipReport {
         schema_version: 1,
-        producer: "vpx-mcp design-compile 1".into(),
+        producer: "vpx-mcp design-compile 2".into(),
         design_sha256: design.sha256.clone(),
         profile: machine.profile.name().into(),
         format_version: machine.format_version,
