@@ -1575,6 +1575,12 @@ fn design_compile_appends_rules_module_and_audits_conflicts() -> Result<()> {
         1,
         "Option Explicit must appear once at the top"
     );
+    let init_start = script.find("Sub Table1_Init()").expect("init handler");
+    let init_end = script[init_start..].find("End Sub").expect("init end") + init_start;
+    assert!(
+        script[init_start..init_end].contains("RulesInit"),
+        "RulesInit must be called from the table init handler"
+    );
     let manifest: Value = serde_json::from_slice(&fs::read(root.join("ownership.json"))?)?;
     assert!(
         manifest["rules_sha256"]
