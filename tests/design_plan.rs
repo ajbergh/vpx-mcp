@@ -232,3 +232,45 @@ fn reserved_ids_are_rejected_before_writing_and_reordered_input_is_stable() -> R
     );
     Ok(())
 }
+
+#[test]
+fn planner_resolves_device_anchors_from_measured_landmarks() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let input_path = dir.path().join("plan.json");
+    let mut input = plan_input();
+    input["machine"]["devices"][0]["x"] = json!(10.0);
+    input["machine"]["devices"][0]["y"] = json!(20.0);
+    input["anchors"] = json!([{"device": "flipper.left", "landmark": "landmark.left"}]);
+    fs::write(&input_path, serde_json::to_vec_pretty(&input)?)?;
+    let out = dir.path().join("anchored");
+    let (code, report, stderr) = run(&[
+        "--design-plan",
+        "--input",
+        input_path.to_str().unwrap(),
+        "--out-dir",
+        out.to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 0, "{stderr}\n{report}");
+    assert_eq!(report["anchors_resolved"], 1);
+    let machine: Value = serde_json::from_slice(&fs::read(out.join("machine.json"))?)?;
+    assert_eq!(machine["devices"][0]["x"], 300.0);
+    assert_eq!(machine["devices"][0]["y"], 1620.0);
+
+    // Missing landmark withholds output.
+    let mut bad = plan_input();
+    bad["anchors"] = json!([{"device": "flipper.left", "landmark": "missing.landmark"}]);
+    let bad_path = dir.path().join("bad-plan.json");
+    fs::write(&bad_path, serde_json::to_vec_pretty(&bad)?)?;
+    let blocked = dir.path().join("blocked");
+    let (code, report, _) = run(&[
+        "--design-plan",
+        "--input",
+        bad_path.to_str().unwrap(),
+        "--out-dir",
+        blocked.to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 3);
+    assert_eq!(report["issues"][0]["code"], "anchor_unresolved");
+    assert!(!blocked.exists());
+    Ok(())
+}

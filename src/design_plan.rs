@@ -34,9 +34,18 @@ pub struct PlanInput {
     #[serde(default)]
     pub scenarios: Vec<Scenario>,
     #[serde(default)]
+    pub anchors: Vec<Anchor>,
+    #[serde(default)]
     pub unresolved: Vec<Unresolved>,
     #[serde(default)]
     pub conflicts: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Anchor {
+    pub device: String,
+    pub landmark: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -57,6 +66,7 @@ pub struct Report {
     pub counts: Counts,
     pub unresolved: Vec<Unresolved>,
     pub conflicts: Vec<String>,
+    pub anchors_resolved: usize,
     pub issues: Vec<Issue>,
     pub note: &'static str,
 }
@@ -171,9 +181,13 @@ fn sorted_layout(layout: &Layout) -> Layout {
     sorted
 }
 
-fn write_staging(input: &PlanInput, staging: &Path) -> Result<Vec<String>> {
+fn write_staging(
+    input: &PlanInput,
+    machine: &serde_json::Value,
+    staging: &Path,
+) -> Result<Vec<String>> {
     let mut files = Vec::new();
-    write_json(&staging.join("machine.json"), &input.machine)?;
+    write_json(&staging.join("machine.json"), machine)?;
     files.push("machine.json".to_owned());
     if let Some(hardware) = &input.hardware {
         write_json(&staging.join("hardware.json"), &sorted_hardware(hardware))?;
@@ -270,7 +284,84 @@ pub fn plan(input: &PlanInput, out_dir: &Path) -> Result<Report> {
         "scenario",
     )?;
 
-    let machine_bytes = serde_json::to_vec(&input.machine)?;
+    let mut machine_value = input.machine.clone();
+    let mut anchor_issues = Vec::new();
+    let mut anchors_resolved = 0usize;
+    for anchor in &input.anchors {
+        let landmark = input.layout.as_ref().and_then(|layout| {
+            layout
+                .landmarks
+                .iter()
+                .find(|landmark| landmark.id == anchor.landmark)
+        });
+        let Some(landmark) = landmark else {
+            anchor_issues.push(Issue {
+                code: "anchor_unresolved",
+                message: format!(
+                    "device '{}' anchor references missing landmark '{}'",
+                    anchor.device, anchor.landmark
+                ),
+            });
+            continue;
+        };
+        let devices = machine_value
+            .get_mut("devices")
+            .and_then(|value| value.as_array_mut());
+        let Some(device) = devices.and_then(|devices| {
+            devices.iter_mut().find(|device| {
+                device.get("id").and_then(|id| id.as_str()) == Some(anchor.device.as_str())
+            })
+        }) else {
+            anchor_issues.push(Issue {
+                code: "anchor_target_invalid",
+                message: format!("anchor references missing device '{}'", anchor.device),
+            });
+            continue;
+        };
+        if device.get("x").is_none() || device.get("y").is_none() {
+            anchor_issues.push(Issue {
+                code: "anchor_target_invalid",
+                message: format!("device '{}' does not accept an x/y anchor", anchor.device),
+            });
+            continue;
+        }
+        let Some(x) =
+            serde_json::Number::from_f64(f64::from(landmark.x)).map(serde_json::Value::Number)
+        else {
+            anchor_issues.push(Issue {
+                code: "anchor_target_invalid",
+                message: format!("landmark '{}' has a non-finite x", anchor.landmark),
+            });
+            continue;
+        };
+        let Some(y) =
+            serde_json::Number::from_f64(f64::from(landmark.y)).map(serde_json::Value::Number)
+        else {
+            anchor_issues.push(Issue {
+                code: "anchor_target_invalid",
+                message: format!("landmark '{}' has a non-finite y", anchor.landmark),
+            });
+            continue;
+        };
+        device["x"] = x;
+        device["y"] = y;
+        anchors_resolved += 1;
+    }
+    if !anchor_issues.is_empty() {
+        return Ok(Report {
+            schema_version: 1,
+            status: "needs_evidence",
+            output_dir: None,
+            files: Vec::new(),
+            counts: Counts::default(),
+            unresolved: input.unresolved.clone(),
+            conflicts: input.conflicts.clone(),
+            anchors_resolved,
+            issues: anchor_issues,
+            note: "Anchor resolution failed; nothing was published.",
+        });
+    }
+    let machine_bytes = serde_json::to_vec(&machine_value)?;
     let machine = design::parse(&machine_bytes)?;
     let mut counts = Counts {
         devices: machine.devices.len(),
@@ -313,6 +404,7 @@ pub fn plan(input: &PlanInput, out_dir: &Path) -> Result<Report> {
             counts,
             unresolved: input.unresolved.clone(),
             conflicts: input.conflicts.clone(),
+            anchors_resolved: 0,
             issues,
             note: "No design files were written while evidence is unresolved or conflicting.",
         });
@@ -337,7 +429,7 @@ pub fn plan(input: &PlanInput, out_dir: &Path) -> Result<Report> {
         .prefix(".vpx-mcp-plan-")
         .tempdir()
         .context("cannot create staging directory")?;
-    let files = write_staging(input, staging.path())?;
+    let files = write_staging(input, &machine_value, staging.path())?;
     let check = match design_spec::evaluate(&staging.path().join("machine.json"), staging.path()) {
         Ok(check) => check,
         Err(error) => {
@@ -349,6 +441,7 @@ pub fn plan(input: &PlanInput, out_dir: &Path) -> Result<Report> {
                 counts,
                 unresolved: input.unresolved.clone(),
                 conflicts: input.conflicts.clone(),
+                anchors_resolved,
                 issues: vec![Issue {
                     code: "spec_needs_evidence",
                     message: format!("{error:#}"),
@@ -366,6 +459,7 @@ pub fn plan(input: &PlanInput, out_dir: &Path) -> Result<Report> {
             counts,
             unresolved: input.unresolved.clone(),
             conflicts: input.conflicts.clone(),
+            anchors_resolved: 0,
             issues: check
                 .issues
                 .iter()
@@ -387,6 +481,7 @@ pub fn plan(input: &PlanInput, out_dir: &Path) -> Result<Report> {
         counts,
         unresolved: Vec::new(),
         conflicts: Vec::new(),
+        anchors_resolved,
         issues: Vec::new(),
         note: "Static design files only. No table was compiled and no player was launched.",
     })
