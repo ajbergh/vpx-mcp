@@ -356,6 +356,31 @@ pub fn target_bank_names(id: &str, count: u32) -> Vec<String> {
     (1..=count).map(|index| format!("{base}{index}")).collect()
 }
 
+fn validate_target_bank(
+    count: u32,
+    width: f32,
+    height: f32,
+    spacing: f32,
+    points: u32,
+) -> Result<()> {
+    if !(1..=16).contains(&count) {
+        bail!("target bank count must be between 1 and 16");
+    }
+    if points == 0 {
+        bail!("target bank points must be at least 1");
+    }
+    if !(1.0..=1000.0).contains(&width) || !(1.0..=1000.0).contains(&height) {
+        bail!("target bank dimensions must be between 1 and 1000 VPU");
+    }
+    if !(1.0..=1000.0).contains(&spacing) {
+        bail!("target bank spacing must be between 1 and 1000 VPU");
+    }
+    if spacing < width {
+        bail!("target bank spacing must be at least its target width");
+    }
+    Ok(())
+}
+
 #[derive(Debug, Serialize)]
 pub struct DeviceReport {
     pub id: String,
@@ -1215,18 +1240,10 @@ fn build_items(device: &Device) -> Result<Vec<GameItemEnum>> {
         height,
         count,
         spacing,
-        ..
+        points,
     } = device
     {
-        if !(1..=16).contains(count) {
-            bail!("target bank count must be between 1 and 16");
-        }
-        if !(*width > 0.0 && *width <= 1000.0) || !(*height > 0.0 && *height <= 1000.0) {
-            bail!("target bank dimensions must be between 1 and 1000 VPU");
-        }
-        if !(*spacing > 0.0 && *spacing <= 1000.0) {
-            bail!("target bank spacing must be between 1 and 1000 VPU");
-        }
+        validate_target_bank(*count, *width, *height, *spacing, *points)?;
         let x = finite(*x, "target bank x")?;
         let y = finite(*y, "target bank y")?;
         let width = finite(*width, "target bank width")?;
@@ -1370,10 +1387,16 @@ fn resolve_roles(devices: &[Device]) -> Result<Roles> {
             } => rollovers.push((native_name(id), *value)),
             Device::TargetBank {
                 id,
+                x,
+                y,
+                width,
+                height,
                 count,
+                spacing,
                 points: value,
-                ..
             } => {
+                let _ = (x, y);
+                validate_target_bank(*count, *width, *height, *spacing, *value)?;
                 for name in target_bank_names(id, *count) {
                     target_banks.push((name, *value));
                 }
@@ -1694,6 +1717,22 @@ pub fn apply(
                 bail!("device id '{id}' collides with another native object name '{exit}'");
             }
         }
+        if let Device::TargetBank {
+            width,
+            height,
+            count,
+            spacing,
+            points,
+            ..
+        } = device
+        {
+            validate_target_bank(*count, *width, *height, *spacing, *points)?;
+            for target in target_bank_names(id, *count) {
+                if !seen_names.insert(target.to_ascii_lowercase()) {
+                    bail!("device id '{id}' collides with another native object name '{target}'");
+                }
+            }
+        }
     }
     let roles = resolve_roles(devices)?;
     let mut items = Vec::with_capacity(devices.len());
@@ -1955,7 +1994,24 @@ pub fn report_existing(table: &VPX, devices: &[Device], balls: u32) -> Result<St
     }
     let mut devices_report = Vec::new();
     for device in devices {
-        let name = native_name(device.id());
+        let name = match device {
+            Device::TargetBank {
+                id,
+                width,
+                height,
+                count,
+                spacing,
+                points,
+                ..
+            } => {
+                validate_target_bank(*count, *width, *height, *spacing, *points)?;
+                target_bank_names(id, *count)
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| native_name(id))
+            }
+            _ => native_name(device.id()),
+        };
         let index = table
             .gameitems
             .iter()

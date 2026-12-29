@@ -1125,5 +1125,60 @@ fn target_bank_emits_individually_handled_drop_targets() -> Result<()> {
         report["strip"]["audit"]["unknown_object_handlers"],
         json!([])
     );
+
+    // Idempotent recompile reports the first emitted target with its real index.
+    let (code, again, stderr) = run(&design, &root, None)?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(again["status"], "already_compiled");
+    let bank = again["strip"]["devices"]
+        .as_array()
+        .expect("devices")
+        .iter()
+        .find(|device| device["id"] == "target_bank.left")
+        .expect("target bank report");
+    assert_eq!(bank["native_name"], "TargetBankLeft1");
+    assert_eq!(bank["native_index"], 10);
+    assert_eq!(bank["handlers"].as_array().map(Vec::len), Some(3));
+    Ok(())
+}
+
+#[test]
+fn target_bank_validation_rejects_bad_counts_points_spacing_and_name_collisions() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let cases = [
+        (
+            "huge count",
+            json!({"kind": "target_bank", "id": "bank.huge", "x": 100.0, "y": 700.0, "width": 25.0, "height": 60.0, "count": 4000000000u32, "spacing": 40.0, "points": 100}),
+        ),
+        (
+            "zero points",
+            json!({"kind": "target_bank", "id": "bank.points", "x": 100.0, "y": 700.0, "width": 25.0, "height": 60.0, "count": 2, "spacing": 40.0, "points": 0}),
+        ),
+        (
+            "narrow spacing",
+            json!({"kind": "target_bank", "id": "bank.spacing", "x": 100.0, "y": 700.0, "width": 60.0, "height": 60.0, "count": 2, "spacing": 25.0, "points": 100}),
+        ),
+    ];
+    for (label, bank) in cases {
+        let mut machine: Value = serde_json::from_slice(&design_bytes("blank", 1080))?;
+        let mut devices = strip_devices(0);
+        devices.push(bank);
+        machine["devices"] = json!(devices);
+        let design = write_design(dir.path(), &serde_json::to_vec_pretty(&machine)?)?;
+        let (code, _, stderr) = run(&design, &dir.path().join("runs/job/bad"), None)?;
+        assert_eq!(code, 2, "{label}: {stderr}");
+    }
+    let mut machine: Value = serde_json::from_slice(&design_bytes("blank", 1080))?;
+    let mut devices = strip_devices(0);
+    devices.push(json!({"kind": "target_bank", "id": "target_bank.left", "x": 100.0, "y": 700.0, "width": 25.0, "height": 60.0, "count": 2, "spacing": 40.0, "points": 100}));
+    devices.push(json!({"kind": "wall", "id": "target_bank_left1", "points": [[10.0, 10.0], [20.0, 10.0], [20.0, 20.0]], "height": 40.0}));
+    machine["devices"] = json!(devices);
+    let design = write_design(dir.path(), &serde_json::to_vec_pretty(&machine)?)?;
+    let (code, _, stderr) = run(&design, &dir.path().join("runs/job/collision"), None)?;
+    assert_eq!(code, 2);
+    assert!(
+        stderr.contains("collides with another native object name"),
+        "{stderr}"
+    );
     Ok(())
 }
