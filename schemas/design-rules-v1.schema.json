@@ -89,8 +89,9 @@
         "properties": {
           "event": {
             "type": "string",
-            "pattern": "^[A-Za-z0-9_.]+$",
-            "maxLength": 128
+            "pattern": "^[A-Za-z0-9_]+$",
+            "maxLength": 128,
+            "description": "Object handler name; dots are not allowed. RulesInit/RulesTick/RulesOnEvent/RulesNewBall/RulesBallServed/RulesBallDrained/RulesModeMultiplier are reserved."
           },
           "rules": {
             "type": "array",

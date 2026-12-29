@@ -100,8 +100,18 @@ fn safe_event(value: &str) -> bool {
         && value.len() <= 128
         && value
             .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '.')
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
+
+pub const RESERVED_EVENTS: [&str; 7] = [
+    "rulesinit",
+    "rulestick",
+    "rulesonevent",
+    "rulesnewball",
+    "rulesballserved",
+    "rulesballdrained",
+    "rulesmodemultiplier",
+];
 
 fn validate(doc: &RulesDoc) -> Result<()> {
     if doc.schema_version != 1 {
@@ -163,9 +173,12 @@ fn validate(doc: &RulesDoc) -> Result<()> {
     for entry in &doc.events {
         if !safe_event(&entry.event) {
             bail!(
-                "event '{}' must use ASCII letters, digits, '_' or '.'",
+                "event '{}' must use ASCII letters, digits or '_'",
                 entry.event
             );
+        }
+        if RESERVED_EVENTS.contains(&entry.event.to_ascii_lowercase().as_str()) {
+            bail!("event '{}' is reserved by the rules module", entry.event);
         }
         if !event_names.insert(entry.event.to_ascii_lowercase()) {
             bail!(

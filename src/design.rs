@@ -362,7 +362,7 @@ pub fn compile_with_rules(
         fs::read(design_path).with_context(|| format!("Cannot read {}", design_path.display()))?;
     let design_sha256 = sha(&design_bytes);
     let machine = parse(&design_bytes)?;
-    let (rules_script, rules_sha256) = if let Some(path) = rules_path {
+    let (rules_script, rules_sha256, rules_events) = if let Some(path) = rules_path {
         if let Ok(metadata) = fs::metadata(path)
             && metadata.len() > crate::rules::MAX_RULES_BYTES
         {
@@ -383,9 +383,10 @@ pub fn compile_with_rules(
                 machine.balls
             );
         }
-        (Some(crate::rules::generate(&doc)?), Some(digest))
+        let events: Vec<String> = doc.events.iter().map(|entry| entry.event.clone()).collect();
+        (Some(crate::rules::generate(&doc)?), Some(digest), events)
     } else {
-        (None, None)
+        (None, None, Vec::new())
     };
     let design = DesignIdentity {
         file_name: design_path
@@ -469,6 +470,7 @@ pub fn compile_with_rules(
         staged_donor,
         rules_script.as_deref(),
         rules_sha256.as_deref(),
+        &rules_events,
     )?)
 }
 
@@ -481,6 +483,7 @@ fn compile_attempt(
     staged_donor: Option<Vec<u8>>,
     rules_script: Option<&str>,
     rules_sha256: Option<&str>,
+    rules_events: &[String],
 ) -> Result<CompileReport> {
     let manifest_path = run_root.join("ownership.json");
     let candidate_path = run_root.join("candidate.vpx");
@@ -609,20 +612,22 @@ fn compile_attempt(
         files,
         rules_script,
         rules_sha256,
+        rules_events,
     )?)
 }
 
-/// Inserts a `RulesInit` call at the start of the named handler body using
-/// line-based, comment-aware matching. Returns false when the handler is not
-/// found. Skips insertion when the handler already calls `RulesInit`.
-fn insert_rules_init_call(script: &mut String, init_handler: &str) -> bool {
+/// Inserts a statement at the start of the named handler body using line-based,
+/// comment/class-aware matching, optional visibility modifiers and tabs.
+/// Returns false when the handler is not found. Skips insertion when the body
+/// already contains the same statement (case-insensitive).
+fn insert_call_in_handler(script: &mut String, handler: &str, statement: &str) -> bool {
     let mut offset = 0usize;
     let mut class_depth = 0usize;
     for line in script.split_inclusive('\n') {
         let next_offset = offset + line.len();
         let code = line.split('\'').next().unwrap_or("").trim();
         let lower = code.to_ascii_lowercase();
-        if lower.starts_with("class ") {
+        if lower.starts_with("class ") || lower == "class" {
             class_depth += 1;
             offset = next_offset;
             continue;
@@ -636,13 +641,31 @@ fn insert_rules_init_call(script: &mut String, init_handler: &str) -> bool {
             offset = next_offset;
             continue;
         }
-        if lower.starts_with("sub ") {
-            let rest = code[4..].trim_start();
+        let mut tokens = code.split_whitespace();
+        let mut first = tokens.next().unwrap_or("");
+        while matches!(
+            first.to_ascii_lowercase().as_str(),
+            "public" | "private" | "static"
+        ) {
+            first = tokens.next().unwrap_or("");
+        }
+        if first.eq_ignore_ascii_case("sub") {
+            let rest = code
+                .split_whitespace()
+                .skip_while(|token| {
+                    matches!(
+                        token.to_ascii_lowercase().as_str(),
+                        "public" | "private" | "static" | "sub"
+                    )
+                })
+                .next()
+                .unwrap_or("");
             let name: String = rest
                 .chars()
                 .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
                 .collect();
-            if name.eq_ignore_ascii_case(init_handler) {
+            if name.eq_ignore_ascii_case(handler) {
+                let wanted = statement.trim();
                 let body_already_calls = script[next_offset..]
                     .lines()
                     .take_while(|body_line| {
@@ -654,7 +677,7 @@ fn insert_rules_init_call(script: &mut String, init_handler: &str) -> bool {
                             .next()
                             .unwrap_or("")
                             .trim()
-                            .eq_ignore_ascii_case("RulesInit")
+                            .eq_ignore_ascii_case(wanted)
                     });
                 if !body_already_calls {
                     if !line.ends_with('\n') {
@@ -665,7 +688,7 @@ fn insert_rules_init_call(script: &mut String, init_handler: &str) -> bool {
                     } else {
                         next_offset
                     };
-                    script.insert_str(insert_at, "    RulesInit\r\n");
+                    script.insert_str(insert_at, &format!("{statement}\r\n"));
                 }
                 return true;
             }
@@ -687,6 +710,7 @@ fn build_candidate(
     mut files: Vec<GeneratedFile>,
     rules_script: Option<&str>,
     rules_sha256: Option<&str>,
+    rules_events: &[String],
 ) -> Result<CompileReport> {
     let scratch = tempfile::Builder::new()
         .prefix(".vpx-mcp-compile-")
@@ -766,8 +790,17 @@ fn build_candidate(
         let mut existing = existing;
         if existing.trim().is_empty() {
             existing = format!("Sub {init_handler}()\r\n    RulesInit\r\nEnd Sub\r\n");
-        } else if !insert_rules_init_call(&mut existing, &init_handler) {
+        } else if !insert_call_in_handler(&mut existing, &init_handler, "    RulesInit") {
             bail!("cannot insert RulesInit: generated script has no '{init_handler}' handler");
+        }
+        for event in rules_events {
+            let statement = format!("    RulesOnEvent \"{}\"", event);
+            if !insert_call_in_handler(&mut existing, event, &statement) {
+                issues.push(issue(
+                    "unwired_rules_event",
+                    format!("rules event '{event}' has no generated object handler"),
+                ));
+            }
         }
         let mut script = String::new();
         if !has_option_explicit {
@@ -976,12 +1009,20 @@ mod tests {
     #[test]
     fn rules_init_insertion_is_line_based_and_idempotent() {
         let mut script = "' Sub Table1_Init()\r\nClass Box\r\n    Sub Table1_Init()\r\n    End Sub\r\nEnd Class\r\nSub Table1_Init()\r\n    ReleaseBall\r\nEnd Sub\r\n".to_string();
-        assert!(insert_rules_init_call(&mut script, "Table1_Init"));
+        assert!(insert_call_in_handler(
+            &mut script,
+            "Table1_Init",
+            "    RulesInit"
+        ));
         let sub_pos = script.rfind("Sub Table1_Init()").expect("real handler");
         let end_pos = script[sub_pos..].find("End Sub").expect("end") + sub_pos;
         assert!(script[sub_pos..end_pos].contains("RulesInit"));
         // Idempotent: a second insertion does not duplicate the call.
-        assert!(insert_rules_init_call(&mut script, "Table1_Init"));
+        assert!(insert_call_in_handler(
+            &mut script,
+            "Table1_Init",
+            "    RulesInit"
+        ));
         assert_eq!(
             script
                 .lines()
@@ -989,7 +1030,11 @@ mod tests {
                 .count(),
             1
         );
-        assert!(!insert_rules_init_call(&mut script, "Missing_Init"));
+        assert!(!insert_call_in_handler(
+            &mut script,
+            "Missing_Init",
+            "    RulesInit"
+        ));
     }
 
     #[test]
@@ -1007,5 +1052,28 @@ mod tests {
         assert!(parse(b"{}").is_err());
         let wrong_schema = base.replace("\"schema_version\":1", "\"schema_version\":2");
         assert!(parse(wrong_schema.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn handler_insertion_handles_modifiers_tabs_and_quoted_statements() {
+        let mut modified = "Option Explicit\r\nPrivate Sub TargetScore_Hit()\r\n    StripScore = StripScore + 1\r\nEnd Sub\r\nPublic Sub\tTable1_Init()\r\nEnd Sub\r\n".to_string();
+        assert!(insert_call_in_handler(
+            &mut modified,
+            "TargetScore_Hit",
+            "    RulesOnEvent \"TargetScore_Hit\""
+        ));
+        assert!(insert_call_in_handler(
+            &mut modified,
+            "Table1_Init",
+            "    RulesInit"
+        ));
+        let score_start = modified
+            .find("Private Sub TargetScore_Hit()")
+            .expect("score");
+        let score_end = modified[score_start..].find("End Sub").expect("end") + score_start;
+        assert!(modified[score_start..score_end].contains("RulesOnEvent \"TargetScore_Hit\""));
+        let init_start = modified.find("Public Sub\tTable1_Init()").expect("init");
+        let init_end = modified[init_start..].find("End Sub").expect("end") + init_start;
+        assert!(modified[init_start..init_end].contains("RulesInit"));
     }
 }
