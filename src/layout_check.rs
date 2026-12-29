@@ -369,7 +369,7 @@ fn obstacle(device: &Device) -> Option<Obstacle> {
                 BALL_DIAMETER_VPU,
             )
         }
-        Device::Light { .. } => return None,
+        Device::Light { .. } | Device::LaneInsert { .. } => return None,
         Device::Trough { x, y, radius, .. } => simple(
             "trough",
             ShapeKind::Circle,
@@ -957,7 +957,10 @@ fn finish(
                 });
             }
         }
-        if let Device::Light { id, x, y, .. } | Device::Trough { id, x, y, .. } = device {
+        if let Device::Light { id, x, y, .. }
+        | Device::LaneInsert { id, x, y, .. }
+        | Device::Trough { id, x, y, .. } = device
+        {
             let bounds = &machine.bounds;
             let inside = f64::from(*x) >= f64::from(bounds.left)
                 && f64::from(*x) <= f64::from(bounds.right)
