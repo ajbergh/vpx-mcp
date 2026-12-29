@@ -13,12 +13,13 @@ Snapshot after Phase 0–D partial delivery. Merged with review and green CI:
 | #116 | Phase C: playfield light and trough devices |
 | #117 | Phase D: deterministic controller binding helpers from `hardware.json` |
 
-AB-09 static device recipes are complete: slingshot, drop target, rollover (#115), target bank (#122), lane-change insert and slingshot sensitivity fields (this PR).
+Slingshot wall sensitivity, drop target, rollover (#115), target bank (#122) and lane-change insert (this PR) are delivered; rubber slingshot behavior remains partial under AB-09.
 
 ## Partial deliveries to finish
 
 | ID | Delivered | Remaining work | Unblock criteria | Owner inputs |
 | --- | --- | --- | --- | --- |
+| AB-09 | Slingshot wall sensitivity, drop target, rollover (#115), target bank (#122), lane-change insert (this PR) | Rubber slingshot behavior (slingshot flag, kick strength, sensitivity) still not implemented on the `rubber` device | Rubber device supports slingshot flag/force/sensitivity with native fields, layout collider coverage and tests | Design owner: rubber slingshot fixture |
 | AB-11 | Playfield `light` device with circular polygon, on state and `Lamps` collection (#116) | Flashers, GI groups, insert state groups and material defaults | Flashers/GI/state groups compile without collision changes; collections expose IDs for controller/DOF bindings | Design owner: lamp/flasher fixture |
 | AB-16 | Deterministic `HwSwitchNumber`/`HwCoilNumber`/`HwLampNumber` codegen (#117) | Controller include/config generation and validation against `--controller-adapter` with mock replay | Generated bindings pass controller-adapter/mock replay; unsupported families refuse; no ROM embedded | Maintainer: approved controller family fixture |
 | AB-17 | Typed rules schema, `--rules-compile` generator, example rules fixture and unit tests (PR #120) | Integration into compiled table script; event-ownership audit across hardware/sound/rules modules | Rules module is wired into a compiled candidate and the existing strip audit covers generated rule handlers; runtime playback stays covered by AB-21 | None for static integration |
@@ -52,23 +53,25 @@ AB-09 static device recipes are complete: slingshot, drop target, rollover (#115
 ## Resumable next-steps checklist
 
 1. Finish the in-flight AB-09 slice:
-   - [x] Lane-change insert device and configurable slingshot sensitivity (AB-09 static completion; this PR).
+   - [x] Lane-change insert device and configurable slingshot wall sensitivity (this PR).
+   - [ ] Rubber slingshot behavior (flag, kick strength, sensitivity).
+2. Design plan and rules follow-up:
    - [x] Deterministic `--design-plan` assembler with staged validation and no-clobber publication (AB-06 partial, PR #121).
    - [ ] Expand reconciled facts and measurements into device instances/anchors and report reused/generated/unresolved assemblies.
    - [ ] Wire the generated rules module into the compiled table script and extend event-ownership auditing.
-2. Static work that can start immediately:
+3. Static work that can start immediately:
    - [ ] AB-20 lane-width layout gate with positive/negative fixtures.
    - [ ] Finish AB-16 controller-adapter validation with a mock trace.
    - [x] AB-06 `--design-plan` synthetic fixture assembler (partial; fact/measurement expansion remains).
    - [ ] AB-07 MCP wrappers with the tool-inventory updates.
    - [ ] AB-24 evidence bundle.
-3. Request external inputs in parallel:
+4. Request external inputs in parallel:
    - [ ] Authorized Transformers MTMTE LE manual and measurements (AB-25).
    - [ ] Pinned `pinball-parts` checkout and asset root (AB-15).
    - [ ] Disposable VPX runtime host (AB-21).
-4. Runtime-dependent work after inputs exist:
+5. Runtime-dependent work after inputs exist:
    - [ ] AB-21 runner, AB-22 repair, AB-23 orchestrator, then AB-25/26 pilots and AB-27 release gate.
-5. Keep each phase in its own branch and PR; request sub-agent review, fix findings, then squash-merge on green CI (doc-only PRs may use the fast path).
+6. Keep each phase in its own branch and PR; request sub-agent review, fix findings, then squash-merge on green CI (doc-only PRs may use the fast path).
 
 ## Branch disposition
 

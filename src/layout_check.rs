@@ -957,19 +957,28 @@ fn finish(
                 });
             }
         }
-        if let Device::Light { id, x, y, .. }
-        | Device::LaneInsert { id, x, y, .. }
-        | Device::Trough { id, x, y, .. } = device
+        if let Device::Light {
+            id, x, y, radius, ..
+        }
+        | Device::LaneInsert {
+            id, x, y, radius, ..
+        }
+        | Device::Trough {
+            id, x, y, radius, ..
+        } = device
         {
             let bounds = &machine.bounds;
-            let inside = f64::from(*x) >= f64::from(bounds.left)
-                && f64::from(*x) <= f64::from(bounds.right)
-                && f64::from(*y) >= f64::from(bounds.top)
-                && f64::from(*y) <= f64::from(bounds.bottom);
+            let (cx, cy, radius) = (f64::from(*x), f64::from(*y), f64::from(*radius));
+            let inside = cx - radius >= f64::from(bounds.left)
+                && cx + radius <= f64::from(bounds.right)
+                && cy - radius >= f64::from(bounds.top)
+                && cy + radius <= f64::from(bounds.bottom);
             if !inside {
                 issues.push(Issue {
                     code: "outside_bounds",
-                    message: format!("device '{id}' lies outside the playfield bounds"),
+                    message: format!(
+                        "device '{id}' with radius {radius:.1} extends outside the playfield bounds"
+                    ),
                     ids: vec![id.clone()],
                 });
             }

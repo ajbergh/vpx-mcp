@@ -222,3 +222,30 @@ fn an_incomplete_shot_path_and_invalid_designs_are_reported() -> Result<()> {
     assert_eq!(fs::read(&svg)?, b"keep");
     Ok(())
 }
+
+#[test]
+fn round_devices_include_their_radius_in_bounds_checks() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut devices = base_devices();
+    devices.push(json!({"kind": "lane_insert", "id": "lane_insert.edge", "x": 5.0, "y": 100.0, "radius": 100.0, "intensity": 1.0}));
+    let design = write(dir.path(), &machine(devices))?;
+    let (_, report, _) = run(&design, None)?;
+    let outside: Vec<_> = report["issues"]
+        .as_array()
+        .expect("issues")
+        .iter()
+        .filter(|issue| issue["code"] == "outside_bounds")
+        .collect();
+    assert_eq!(outside.len(), 1, "{report}");
+    assert_eq!(outside[0]["ids"], json!(["lane_insert.edge"]));
+
+    let mut devices = base_devices();
+    devices.push(json!({"kind": "lane_insert", "id": "lane_insert.center", "x": 50.0, "y": 100.0, "radius": 12.0, "intensity": 1.0}));
+    let design = write(dir.path(), &machine(devices))?;
+    let (_, report, _) = run(&design, None)?;
+    assert!(
+        !codes(&report).contains(&"outside_bounds".to_owned()),
+        "{report}"
+    );
+    Ok(())
+}

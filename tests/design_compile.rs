@@ -1236,12 +1236,51 @@ fn lane_insert_and_slingshot_sensitivity_compile() -> Result<()> {
             .is_some_and(|c| c.iter().any(|x| x == "Lamps"))
     );
 
-    // Out-of-range sensitivity is invalid input.
-    let mut bad = machine.clone();
-    bad["devices"][10]["elasticity"] = json!(5.0);
-    let bad_design = write_design(dir.path(), &serde_json::to_vec_pretty(&bad)?)?;
-    let (code, _, stderr) = run(&bad_design, &dir.path().join("runs/job/bad"), None)?;
-    assert_eq!(code, 2);
-    assert!(stderr.contains("slingshot elasticity"), "{stderr}");
+    // Omitted sensitivity fields fall back to the documented defaults.
+    let mut defaults = machine.clone();
+    defaults["devices"][10]
+        .as_object_mut()
+        .expect("slingshot")
+        .remove("elasticity");
+    defaults["devices"][10]
+        .as_object_mut()
+        .expect("slingshot")
+        .remove("friction");
+    let defaults_design = write_design(dir.path(), &serde_json::to_vec_pretty(&defaults)?)?;
+    let (code, _, stderr) = run(
+        &defaults_design,
+        &dir.path().join("runs/job/defaults"),
+        None,
+    )?;
+    assert_eq!(code, 0, "{stderr}");
+    let default_table = vpx::read(&dir.path().join("runs/job/defaults/candidate.vpx"))?;
+    match default_table
+        .gameitems
+        .iter()
+        .find(|item| item.name() == "SlingshotLeft")
+        .expect("slingshot item")
+    {
+        vpx::gameitem::GameItemEnum::Wall(wall) => {
+            assert_eq!(wall.elasticity, 0.8);
+            assert_eq!(wall.friction, 0.3);
+        }
+        other => panic!("SlingshotLeft is {other:?}"),
+    }
+
+    // Out-of-range sensitivity and lane insert fields are invalid input.
+    let invalid_cases = [
+        ("slingshot elasticity", 10, "elasticity", json!(5.0)),
+        ("slingshot friction", 10, "friction", json!(2.0)),
+        ("lane insert radius", 11, "radius", json!(0.0)),
+        ("lane insert intensity", 11, "intensity", json!(25.0)),
+    ];
+    for (label, index, field, value) in invalid_cases {
+        let mut bad = machine.clone();
+        bad["devices"][index][field] = value;
+        let bad_design = write_design(dir.path(), &serde_json::to_vec_pretty(&bad)?)?;
+        let (code, _, stderr) = run(&bad_design, &dir.path().join("runs/job/bad"), None)?;
+        assert_eq!(code, 2, "{label}: {stderr}");
+        assert!(stderr.contains(label), "{label}: {stderr}");
+    }
     Ok(())
 }

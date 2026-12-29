@@ -680,7 +680,9 @@
                   "null"
                 ],
                 "minimum": 0,
-                "maximum": 2
+                "maximum": 2,
+                "default": 0.8,
+                "description": "Slingshot wall elasticity; defaults to 0.8 when omitted or null."
               },
               "friction": {
                 "type": [
@@ -688,7 +690,9 @@
                   "null"
                 ],
                 "minimum": 0,
-                "maximum": 1
+                "maximum": 1,
+                "default": 0.3,
+                "description": "Slingshot wall friction; defaults to 0.3 when omitted or null."
               }
             }
           },
