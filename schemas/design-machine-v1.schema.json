@@ -1027,6 +1027,44 @@
                 "maximum": 20
               }
             }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "x",
+              "y",
+              "radius",
+              "height"
+            ],
+            "properties": {
+              "kind": {
+                "const": "flasher"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "radius": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 500
+              },
+              "height": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1000
+              }
+            }
           }
         ]
       }

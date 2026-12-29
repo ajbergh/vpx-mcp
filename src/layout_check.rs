@@ -369,7 +369,7 @@ fn obstacle(device: &Device) -> Option<Obstacle> {
                 BALL_DIAMETER_VPU,
             )
         }
-        Device::Light { .. } | Device::LaneInsert { .. } => return None,
+        Device::Light { .. } | Device::LaneInsert { .. } | Device::Flasher { .. } => return None,
         Device::Trough { x, y, radius, .. } => simple(
             "trough",
             ShapeKind::Circle,
