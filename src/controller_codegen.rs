@@ -173,10 +173,10 @@ fn adapter_request(hardware: &Hardware) -> Result<controller_adapter::Request> {
                 number: u16::try_from(binding.number).map_err(|_| {
                     anyhow::anyhow!("switch number {} exceeds 65535", binding.number)
                 })?,
-                function: binding.id.clone(),
+                function: binding_function(binding),
                 kind: "button".to_owned(),
                 rest_state: if binding.inverted { "closed" } else { "open" }.to_owned(),
-                event: binding.event.clone().unwrap_or_else(|| binding.id.clone()),
+                event: binding_event(binding),
             })
         })
         .collect::<Result<Vec<_>>>()?;
