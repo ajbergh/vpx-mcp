@@ -782,6 +782,24 @@ fn path_obstacles(device: &Device) -> Vec<Obstacle> {
     result
 }
 
+/// Connected walls and mechanisms mounted inside a lane are structural
+/// adjacency, not a narrow lane a ball must pass through.
+fn narrow_pair_is_structural_adjacency(first: &Obstacle, second: &Obstacle, distance: f64) -> bool {
+    let lane_devices = ["plunger", "gate"];
+    let wall_first = first.kind == "wall";
+    let wall_second = second.kind == "wall";
+    if wall_first && wall_second && distance <= TOUCH_EPSILON {
+        return true;
+    }
+    if wall_first && lane_devices.contains(&second.kind) {
+        return true;
+    }
+    if wall_second && lane_devices.contains(&first.kind) {
+        return true;
+    }
+    false
+}
+
 fn in_ball_plane(obstacle: &Obstacle) -> bool {
     obstacle.z_bottom < BALL_DIAMETER_VPU && obstacle.z_top > 0.0
 }
@@ -904,7 +922,9 @@ pub fn analyse(machine: &Machine, svg_path: Option<&Path>) -> Result<Report> {
                         ),
                         ids: vec![first.id.clone(), second.id.clone()],
                     });
-                } else if distance < 2.0 * BALL_RADIUS_VPU {
+                } else if distance < 2.0 * BALL_RADIUS_VPU
+                    && !narrow_pair_is_structural_adjacency(first, second, distance)
+                {
                     issues.push(Issue {
                         code: "narrow_lane",
                         message: format!(
