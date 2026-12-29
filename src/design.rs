@@ -658,6 +658,7 @@ fn build_candidate(
         .iter()
         .map(|device| match device {
             crate::strip::Device::Subway { .. } => 2,
+            crate::strip::Device::TargetBank { count, .. } => *count,
             _ => 1,
         })
         .sum();

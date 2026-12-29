@@ -343,6 +343,32 @@ fn obstacle(device: &Device) -> Option<Obstacle> {
             f64::from(*radius),
             BALL_DIAMETER_VPU,
         ),
+        Device::TargetBank {
+            x,
+            y,
+            width,
+            height,
+            count,
+            spacing,
+            ..
+        } => {
+            let (x, y) = (f64::from(*x), f64::from(*y));
+            let width = f64::from(*width);
+            let height = f64::from(*height);
+            let total_width = width + (f64::from(*count) - 1.0).max(0.0) * f64::from(*spacing);
+            simple(
+                "target_bank",
+                ShapeKind::Polygon,
+                vec![
+                    [x, y],
+                    [x + total_width, y],
+                    [x + total_width, y + height],
+                    [x, y + height],
+                ],
+                0.0,
+                BALL_DIAMETER_VPU,
+            )
+        }
         Device::Light { .. } => return None,
         Device::Trough { x, y, radius, .. } => simple(
             "trough",
@@ -595,6 +621,53 @@ fn path_obstacle(
     }
 }
 
+fn target_bank_obstacles(device: &Device) -> Vec<Obstacle> {
+    let Device::TargetBank {
+        id,
+        x,
+        y,
+        width,
+        height,
+        count,
+        spacing,
+        ..
+    } = device
+    else {
+        return Vec::new();
+    };
+    if !(1..=16).contains(count) {
+        return Vec::new();
+    }
+    let (x, y) = (f64::from(*x), f64::from(*y));
+    let (width, height) = (f64::from(*width), f64::from(*height));
+    let spacing = f64::from(*spacing);
+    (0..*count)
+        .map(|index| {
+            let left = x + spacing * f64::from(index);
+            Obstacle {
+                id: id.clone(),
+                kind: "target_bank",
+                shape: ShapeKind::Polygon,
+                outline: vec![
+                    [left, y],
+                    [left + width, y],
+                    [left + width, y + height],
+                    [left, y + height],
+                ],
+                radius: 0.0,
+                segments: polygon_segments(&[
+                    [left, y],
+                    [left + width, y],
+                    [left + width, y + height],
+                    [left, y + height],
+                ]),
+                z_bottom: 0.0,
+                z_top: BALL_DIAMETER_VPU,
+            }
+        })
+        .collect()
+}
+
 /// Splits a ramp or subway path into per-segment obstacles with elevation
 /// interpolated along path length, plus the subway exit kicker collider.
 fn path_obstacles(device: &Device) -> Vec<Obstacle> {
@@ -788,6 +861,7 @@ pub fn analyse(machine: &Machine, svg_path: Option<&Path>) -> Result<Report> {
         .iter()
         .flat_map(|device| match device {
             Device::Ramp { .. } | Device::Subway { .. } => path_obstacles(device),
+            Device::TargetBank { .. } => target_bank_obstacles(device),
             _ => obstacle(device).into_iter().collect(),
         })
         .collect();
