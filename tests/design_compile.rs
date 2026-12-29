@@ -1535,3 +1535,51 @@ fn gi_group_emits_individual_lights_in_lamps_collection() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn design_compile_appends_rules_module_and_audits_conflicts() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let design = write_design(dir.path(), &strip_design(0))?;
+    let rules = dir.path().join("rules.json");
+    fs::write(&rules, include_bytes!("../examples/design/rules.json"))?;
+    let root = dir.path().join("runs/job/attempt-1");
+    let output = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
+        .args([
+            "--design-compile",
+            "--design",
+            design.to_str().unwrap(),
+            "--run-root",
+            root.to_str().unwrap(),
+            "--rules",
+            rules.to_str().unwrap(),
+        ])
+        .output()?;
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(report["status"], "compiled");
+    let table = vpx::read(&root.join("candidate.vpx"))?;
+    let script = &table.gamedata.code.string;
+    assert!(script.contains("Sub RulesInit()"));
+    assert!(script.contains("Sub RulesOnEvent(ByVal eventName)"));
+    assert!(script.contains("StripInit") || script.contains("Table1_Init"));
+
+    // Missing rules file is invalid input.
+    let output = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
+        .args([
+            "--design-compile",
+            "--design",
+            design.to_str().unwrap(),
+            "--run-root",
+            dir.path().join("runs/job/missing").to_str().unwrap(),
+            "--rules",
+            dir.path().join("no-rules.json").to_str().unwrap(),
+        ])
+        .output()?;
+    assert_eq!(output.status.code(), Some(2));
+    Ok(())
+}

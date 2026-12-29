@@ -119,7 +119,7 @@ surface that enforces it. The embedded VPXTool passthrough (`importvbs`,
 
 | Command | Purpose | Example input |
 | --- | --- | --- |
-| `--design-compile --design <machine.json> --run-root <fresh dir> [--json <fresh report>]` | Compile a typed machine design into a new 1072/1080 candidate with an ownership record. | `examples/design/machine.json` |
+| `--design-compile --design <machine.json> --run-root <fresh dir> [--rules <rules.json>] [--json <fresh report>]` | Compile a typed machine design into a new 1072/1080 candidate with an ownership record; optional `--rules` appends the generated rules module after strip conflict auditing. | `examples/design/machine.json` |
 | `--layout-check --design <machine.json> [--svg <fresh.svg>]` | Static layout, clearance and shot-graph check. | same |
 | `--repair-plan --design <machine.json> --out <fresh.json> [--budget 1..3]` | Propose allowlisted layout repairs; never applies them. | design with findings |
 | `--controller-adapter --request <hardware.json>` | Validate a controller manifest and replay a mock trace. | [Development](DEVELOPMENT.md#controller-adapter-phase-08-static-slice) |

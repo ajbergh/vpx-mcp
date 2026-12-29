@@ -347,6 +347,27 @@ fn report_for(
 
 /// Compiles one design into `run_root`, a directory owned by one attempt.
 pub fn compile(design_path: &Path, run_root: &Path) -> Result<CompileReport> {
+    compile_with_rules(design_path, run_root, None)
+}
+
+/// Compiles one design, optionally appending a generated rules module.
+pub fn compile_with_rules(
+    design_path: &Path,
+    run_root: &Path,
+    rules_path: Option<&Path>,
+) -> Result<CompileReport> {
+    let rules_script = if let Some(path) = rules_path {
+        let bytes =
+            fs::read(path).with_context(|| format!("Cannot read rules {}", path.display()))?;
+        if bytes.len() as u64 > 512 * 1024 {
+            bail!("rules file exceeds the 512 KiB limit");
+        }
+        let doc: crate::rules::RulesDoc =
+            serde_json::from_slice(&bytes).context("rules file is not a valid rules document")?;
+        Some(crate::rules::generate(&doc)?)
+    } else {
+        None
+    };
     let design_bytes =
         fs::read(design_path).with_context(|| format!("Cannot read {}", design_path.display()))?;
     let design_sha256 = sha(&design_bytes);
@@ -431,6 +452,7 @@ pub fn compile(design_path: &Path, run_root: &Path) -> Result<CompileReport> {
         issues,
         resources,
         staged_donor,
+        rules_script.as_deref(),
     )?)
 }
 
@@ -441,6 +463,7 @@ fn compile_attempt(
     mut issues: Vec<Issue>,
     resources: Option<ResourceReport>,
     staged_donor: Option<Vec<u8>>,
+    rules_script: Option<&str>,
 ) -> Result<CompileReport> {
     let manifest_path = run_root.join("ownership.json");
     let candidate_path = run_root.join("candidate.vpx");
@@ -566,6 +589,7 @@ fn compile_attempt(
         issues,
         resources,
         files,
+        rules_script,
     )?)
 }
 
@@ -579,6 +603,7 @@ fn build_candidate(
     mut issues: Vec<Issue>,
     resources: Option<ResourceReport>,
     mut files: Vec<GeneratedFile>,
+    rules_script: Option<&str>,
 ) -> Result<CompileReport> {
     let scratch = tempfile::Builder::new()
         .prefix(".vpx-mcp-compile-")
@@ -626,6 +651,28 @@ fn build_candidate(
         .map_err(|error| anyhow::anyhow!("strip generation failed: {error}"))?;
         strip = Some(report);
     }
+    if let Some(module) = rules_script {
+        let object_names: Vec<String> = table
+            .gameitems
+            .iter()
+            .map(|item| item.name().to_owned())
+            .collect();
+        let existing = table.gamedata.code.string.clone();
+        let audit = crate::strip::audit(&object_names, &[], module, &existing);
+        if !audit.duplicate_handlers.is_empty() || !audit.duplicate_declarations.is_empty() {
+            bail!(
+                "rules module collides with generated script: handlers {:?}, declarations {:?}",
+                audit.duplicate_handlers,
+                audit.duplicate_declarations
+            );
+        }
+        let mut script = existing;
+        if !script.is_empty() {
+            script.push_str("\r\n\r\n");
+        }
+        script.push_str(module);
+        table.set_script(script);
+    }
     vpx::write(&generated_path, &table)
         .map_err(|error| anyhow::anyhow!("Write failed: {error}"))?;
     drop(table);
@@ -665,8 +712,8 @@ fn build_candidate(
         .sum();
     if reopened.format_version != machine.format_version
         || reopened.reopened_game_items != expected_items
-        || (machine.devices.is_empty() && reopened.script_bytes != 0)
-        || (!machine.devices.is_empty() && reopened.script_bytes == 0)
+        || (machine.devices.is_empty() && rules_script.is_none() && reopened.script_bytes != 0)
+        || ((!machine.devices.is_empty() || rules_script.is_some()) && reopened.script_bytes == 0)
         || reopened.bounds != machine.bounds
         || !reopened.mac_verified
     {
@@ -713,6 +760,7 @@ struct Options {
     design: PathBuf,
     run_root: PathBuf,
     json: Option<PathBuf>,
+    rules: Option<PathBuf>,
 }
 
 fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Options> {
@@ -720,6 +768,7 @@ fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Options> {
     let mut design = None;
     let mut run_root = None;
     let mut json = None;
+    let mut rules = None;
     while let Some(value) = args.next() {
         let text = value
             .into_string()
@@ -728,6 +777,7 @@ fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Options> {
             "--design" => &mut design,
             "--run-root" => &mut run_root,
             "--json" => &mut json,
+            "--rules" => &mut rules,
             other => bail!("unknown option {other}"),
         };
         let value = args
@@ -742,6 +792,7 @@ fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Options> {
         design: design.context("--design is required")?,
         run_root: run_root.context("--run-root is required")?,
         json,
+        rules,
     })
 }
 
@@ -755,13 +806,14 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             return 2;
         }
     };
-    let report = match compile(&options.design, &options.run_root) {
-        Ok(report) => report,
-        Err(error) => {
-            eprintln!("VPX_DESIGN_INVALID_INPUT: {error:#}");
-            return 2;
-        }
-    };
+    let report =
+        match compile_with_rules(&options.design, &options.run_root, options.rules.as_deref()) {
+            Ok(report) => report,
+            Err(error) => {
+                eprintln!("VPX_DESIGN_INVALID_INPUT: {error:#}");
+                return 2;
+            }
+        };
     let text = match serde_json::to_string_pretty(&report) {
         Ok(text) => text,
         Err(error) => {
