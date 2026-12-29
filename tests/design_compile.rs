@@ -1433,3 +1433,44 @@ fn flasher_compiles_into_native_item_and_collection() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn gi_group_emits_individual_lights_in_lamps_collection() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut machine: Value = serde_json::from_slice(&design_bytes("blank", 1080))?;
+    let mut devices = strip_devices(0);
+    devices.push(json!({"kind": "gi_group", "id": "gi.backbox", "x": 200.0, "y": 100.0, "count": 3, "spacing": 60.0, "radius": 20.0, "intensity": 1.3}));
+    machine["devices"] = json!(devices);
+    let design = write_design(dir.path(), &serde_json::to_vec_pretty(&machine)?)?;
+    let root = dir.path().join("runs/job/attempt-1");
+    let (code, report, stderr) = run(&design, &root, None)?;
+    assert_eq!(code, 0, "{stderr}\n{report}");
+    assert_eq!(report["candidate"]["reopened_game_items"], 13);
+    let table = vpx::read(&root.join("candidate.vpx"))?;
+    for index in 1..=3 {
+        let name = format!("GiBackbox{index}");
+        match table
+            .gameitems
+            .iter()
+            .find(|item| item.name() == name)
+            .unwrap_or_else(|| panic!("missing {name}"))
+        {
+            vpx::gameitem::GameItemEnum::Light(light) => {
+                assert_eq!(light.falloff_radius, 20.0);
+                assert_eq!(light.intensity, 1.3);
+                assert_eq!(light.state_u32, 1);
+                assert_eq!(light.drag_points.len(), 12);
+            }
+            other => panic!("{name} is {other:?}"),
+        }
+    }
+    assert!(report["strip"]["audit"]["duplicate_handlers"] == json!([]));
+
+    let mut bad = machine.clone();
+    bad["devices"][10]["count"] = json!(0);
+    let bad_design = write_design(dir.path(), &serde_json::to_vec_pretty(&bad)?)?;
+    let (code, _, stderr) = run(&bad_design, &dir.path().join("runs/job/bad"), None)?;
+    assert_eq!(code, 2);
+    assert!(stderr.contains("gi group count"), "{stderr}");
+    Ok(())
+}

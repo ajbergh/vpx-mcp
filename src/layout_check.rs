@@ -369,7 +369,10 @@ fn obstacle(device: &Device) -> Option<Obstacle> {
                 BALL_DIAMETER_VPU,
             )
         }
-        Device::Light { .. } | Device::LaneInsert { .. } | Device::Flasher { .. } => return None,
+        Device::Light { .. }
+        | Device::LaneInsert { .. }
+        | Device::Flasher { .. }
+        | Device::GiGroup { .. } => return None,
         Device::Trough { x, y, radius, .. } => simple(
             "trough",
             ShapeKind::Circle,
@@ -954,6 +957,37 @@ fn finish(
                     message: format!(
                         "gate '{id}' opens against the declared exit direction; a ball would be blocked or trapped"
                     ),
+                    ids: vec![id.clone()],
+                });
+            }
+        }
+        if let Device::GiGroup {
+            id,
+            x,
+            y,
+            count,
+            spacing,
+            radius,
+            ..
+        } = device
+        {
+            let bounds = &machine.bounds;
+            let (cx, cy, radius, count, spacing) = (
+                f64::from(*x),
+                f64::from(*y),
+                f64::from(*radius),
+                f64::from(*count),
+                f64::from(*spacing),
+            );
+            let last = cx + (count - 1.0).max(0.0) * spacing;
+            let inside = cx - radius >= f64::from(bounds.left)
+                && last + radius <= f64::from(bounds.right)
+                && cy - radius >= f64::from(bounds.top)
+                && cy + radius <= f64::from(bounds.bottom);
+            if !inside {
+                issues.push(Issue {
+                    code: "outside_bounds",
+                    message: format!("device '{id}' extends outside the playfield bounds"),
                     ids: vec![id.clone()],
                 });
             }

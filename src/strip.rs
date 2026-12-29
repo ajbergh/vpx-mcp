@@ -217,6 +217,16 @@ pub enum Device {
         radius: f32,
         height: f32,
     },
+    /// Horizontal GI light group: count Lights laid out at `spacing`.
+    GiGroup {
+        id: String,
+        x: f32,
+        y: f32,
+        count: u32,
+        spacing: f32,
+        radius: f32,
+        intensity: f32,
+    },
     /// Ball-holding trough kicker (ROM-free draft); disabled until enabled by
     /// a controller or generated rule, with no scoring handler.
     Trough {
@@ -297,6 +307,7 @@ impl Device {
             | Self::Light { id, .. }
             | Self::LaneInsert { id, .. }
             | Self::Flasher { id, .. }
+            | Self::GiGroup { id, .. }
             | Self::Trough { id, .. }
             | Self::Rubber { id, .. }
             | Self::Wall { id, .. } => id,
@@ -322,6 +333,7 @@ impl Device {
             Self::Light { .. } => "light",
             Self::LaneInsert { .. } => "lane_insert",
             Self::Flasher { .. } => "flasher",
+            Self::GiGroup { .. } => "gi_group",
             Self::Trough { .. } => "trough",
             Self::Rubber { .. } => "rubber",
             Self::Wall { .. } => "wall",
@@ -397,6 +409,27 @@ pub fn subway_exit_name(id: &str) -> String {
 pub fn target_bank_names(id: &str, count: u32) -> Vec<String> {
     let base = native_name(id);
     (1..=count).map(|index| format!("{base}{index}")).collect()
+}
+
+pub fn gi_group_names(id: &str, count: u32) -> Vec<String> {
+    let base = native_name(id);
+    (1..=count).map(|index| format!("{base}{index}")).collect()
+}
+
+fn validate_gi_group(count: u32, spacing: f32, radius: f32, intensity: f32) -> Result<()> {
+    if !(1..=32).contains(&count) {
+        bail!("gi group count must be between 1 and 32");
+    }
+    if !(1.0..=1000.0).contains(&spacing) {
+        bail!("gi group spacing must be between 1 and 1000 VPU");
+    }
+    if !(1.0..=200.0).contains(&radius) {
+        bail!("gi group radius must be between 1 and 200 VPU");
+    }
+    if !(0.0..=20.0).contains(&intensity) {
+        bail!("gi group intensity must be between 0 and 20");
+    }
+    Ok(())
 }
 
 fn validate_target_bank(
@@ -1321,6 +1354,9 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
                 ..Default::default()
             })
         }
+        Device::GiGroup { .. } => {
+            bail!("gi group is expanded into its individual lights by build_items")
+        }
         Device::Trough { x, y, radius, .. } => {
             let radius = finite(*radius, "trough radius")?;
             if !(1.0..=200.0).contains(&radius) {
@@ -1416,6 +1452,46 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
 /// One device may emit more than one native item: a subway is its lane ramp
 /// plus the invisible exit kicker at the end of the path.
 fn build_items(device: &Device) -> Result<Vec<GameItemEnum>> {
+    if let Device::GiGroup {
+        id,
+        x,
+        y,
+        count,
+        spacing,
+        radius,
+        intensity,
+    } = device
+    {
+        validate_gi_group(*count, *spacing, *radius, *intensity)?;
+        let x = finite(*x, "gi group x")?;
+        let y = finite(*y, "gi group y")?;
+        let spacing = finite(*spacing, "gi group spacing")?;
+        let radius = finite(*radius, "gi group radius")?;
+        let intensity = finite(*intensity, "gi group intensity")?;
+        let mut lights = Vec::with_capacity(*count as usize);
+        for (index, name) in gi_group_names(id, *count).into_iter().enumerate() {
+            let cx = x + spacing * index as f32;
+            let mut drag = Vec::with_capacity(12);
+            for step in 0..12 {
+                let angle = std::f32::consts::TAU * step as f32 / 12.0;
+                drag.push(DragPoint {
+                    x: cx + radius * angle.cos(),
+                    y: y + radius * angle.sin(),
+                    ..Default::default()
+                });
+            }
+            let mut light = Light::default();
+            light.name = name;
+            light.center = Vertex2D { x: cx, y };
+            light.falloff_radius = radius;
+            light.falloff_power = 2.0;
+            light.intensity = intensity;
+            light.state_u32 = 1;
+            light.drag_points = drag;
+            lights.push(GameItemEnum::Light(light));
+        }
+        return Ok(lights);
+    }
     if let Device::TargetBank {
         id,
         x,
@@ -1923,6 +1999,21 @@ pub fn apply(
                 }
             }
         }
+        if let Device::GiGroup {
+            count,
+            spacing,
+            radius,
+            intensity,
+            ..
+        } = device
+        {
+            validate_gi_group(*count, *spacing, *radius, *intensity)?;
+            for light in gi_group_names(id, *count) {
+                if !seen_names.insert(light.to_ascii_lowercase()) {
+                    bail!("device id '{id}' collides with another native object name '{light}'");
+                }
+            }
+        }
     }
     let roles = resolve_roles(devices)?;
     let mut items = Vec::with_capacity(devices.len());
@@ -2082,6 +2173,12 @@ pub fn apply(
             }
             Device::Light { .. } | Device::LaneInsert { .. } => lamp_names.push(name.clone()),
             Device::Flasher { .. } => flasher_names.push(name.clone()),
+            Device::GiGroup { .. } => {
+                for item in &own_items {
+                    lamp_names.push(item.name().to_owned());
+                }
+                mechanism_names.push(name.clone());
+            }
             Device::Trough { .. } => mechanism_names.push(name.clone()),
             Device::Trigger { .. } | Device::Kicker { .. } | Device::Target { .. } => {
                 handlers.push(format!("{name}_Hit"));
@@ -2194,6 +2291,20 @@ pub fn report_existing(table: &VPX, devices: &[Device], balls: u32) -> Result<St
     let mut devices_report = Vec::new();
     for device in devices {
         let name = match device {
+            Device::GiGroup {
+                id,
+                count,
+                spacing,
+                radius,
+                intensity,
+                ..
+            } => {
+                validate_gi_group(*count, *spacing, *radius, *intensity)?;
+                gi_group_names(id, *count)
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| native_name(id))
+            }
             Device::TargetBank {
                 id,
                 width,
