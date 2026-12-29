@@ -1619,6 +1619,23 @@ fn design_compile_appends_rules_module_and_audits_conflicts() -> Result<()> {
         .find("RulesBallDrained")
         .expect("RulesBallDrained");
     assert!(inactive_pos < drained_pos, "{drain_body}");
+    let timer_script = script
+        .find("Sub RulesTimer_Timer()")
+        .expect("rules timer handler");
+    let timer_end = script[timer_script..].find("End Sub").expect("timer end") + timer_script;
+    assert!(script[timer_script..timer_end].contains("RulesTick 100"));
+    let timer_item = table
+        .gameitems
+        .iter()
+        .find(|item| item.name() == "RulesTimer")
+        .expect("RulesTimer item");
+    match timer_item {
+        vpx::gameitem::GameItemEnum::Timer(timer) => {
+            assert_eq!(timer.timer.interval, 100);
+            assert!(timer.timer.is_enabled);
+        }
+        other => panic!("RulesTimer is {other:?}"),
+    }
     let manifest: Value = serde_json::from_slice(&fs::read(root.join("ownership.json"))?)?;
     assert!(
         manifest["rules_sha256"]

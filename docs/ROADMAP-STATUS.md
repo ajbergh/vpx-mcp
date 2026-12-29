@@ -68,12 +68,13 @@ AB-09 static device recipes are complete: slingshot wall sensitivity, drop targe
    - [x] RulesOnEvent dispatch in matched object handlers with unwired-event diagnostics (PR #131).
    - [x] RulesNewBall/RulesBallServed/RulesBallDrained lifecycle calls (PR #132).
    - [x] Controller-adapter manifest validation with mock replay (PR #133).
+   - [x] RulesTick via generated RulesTimer (this PR).
    - [x] Structural adjacency filtering in layout gate (this PR).
 2. Design plan and rules follow-up:
    - [x] Deterministic `--design-plan` assembler with staged validation and no-clobber publication (AB-06 partial, PR #121).
    - [ ] Expand reconciled facts and measurements into device instances/anchors and report reused/generated/unresolved assemblies.
    - [x] Wire the generated rules module into the compiled table script and call `RulesInit` (PR #128, PR #130).
-   - [ ] Emit `RulesTick` host calls and cross-module event-ownership auditing.
+   - [ ] Cross-module event-ownership auditing and wider rules/audio/hardware integration.
 3. Static work that can start immediately:
    - [ ] AB-20 measured lane-width and connectivity model (adjacency filtering delivered).
    - [ ] Finish AB-16 controller include/config generation.
@@ -100,6 +101,6 @@ All autonomous work branches have merged PRs:
 
 Because GitHub squash-merges rewrite commits, these local branches were not ancestors of `main` even though their PRs were merged. The local branches and worktrees were therefore removed after verifying each PR's merged state and clean worktree.
 
-Current in-flight work: `feat/autonomous-phase-e-layout-gate` (AB-20 adjacency filtering). Merge or close it before starting the next phase from current `origin/main`.
+Current in-flight work: `feat/autonomous-phase-d-rules-tick` (AB-17 RulesTimer). Merge or close it before starting the next phase from current `origin/main`.
 
 For future phase work, create a fresh branch from current `origin/main` (for example `feat/autonomous-phase-e-orchestrator`) rather than reusing any old branch.

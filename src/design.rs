@@ -906,6 +906,13 @@ fn build_candidate(
                 ));
             }
         }
+        if table
+            .gameitems
+            .iter()
+            .any(|item| item.name().eq_ignore_ascii_case("RulesTimer"))
+        {
+            bail!("rules module Timer name 'RulesTimer' collides with an existing object");
+        }
         let mut script = String::new();
         if !has_option_explicit {
             script.push_str("Option Explicit\r\n");
@@ -916,6 +923,17 @@ fn build_candidate(
         }
         script.push_str("\r\n");
         script.push_str(&module_body);
+        script.push_str("\r\nSub RulesTimer_Timer()\r\n    RulesTick 100\r\nEnd Sub\r\n");
+        let mut timer = vpin::vpx::gameitem::timer::Timer::default();
+        timer.name = "RulesTimer".to_owned();
+        timer.timer = vpin::vpx::gameitem::select::TimerData {
+            is_enabled: true,
+            interval: 100,
+        };
+        table
+            .gameitems
+            .push(vpin::vpx::gameitem::GameItemEnum::Timer(timer));
+        table.gamedata.gameitems_size = table.gameitems.len() as u32;
         table.set_script(script);
     }
     vpx::write(&generated_path, &table)
@@ -954,7 +972,8 @@ fn build_candidate(
             crate::strip::Device::GiGroup { count, .. } => *count,
             _ => 1,
         })
-        .sum();
+        .sum::<u32>()
+        + u32::from(rules_script.is_some());
     if reopened.format_version != machine.format_version
         || reopened.reopened_game_items != expected_items
         || (machine.devices.is_empty() && rules_script.is_none() && reopened.script_bytes != 0)
