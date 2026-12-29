@@ -142,6 +142,33 @@ pub enum Device {
         #[serde(default)]
         points_awarded: u32,
     },
+    /// Slingshot wall: fires `_Slingshot` and kicks the ball with the wall's
+    /// slingshot physics.
+    Slingshot {
+        id: String,
+        points: Vec<[f32; 2]>,
+        height: f32,
+        points_awarded: u32,
+        #[serde(default)]
+        bottom: Option<f32>,
+    },
+    /// Drop target bank: fires `_Hit` and drops when struck.
+    DropTarget {
+        id: String,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        points: u32,
+    },
+    /// Rollover lane switch: fires `_Hit` when the ball passes over it.
+    Rollover {
+        id: String,
+        x: f32,
+        y: f32,
+        radius: f32,
+        points: u32,
+    },
     Rubber {
         id: String,
         points: Vec<[f32; 2]>,
@@ -195,6 +222,9 @@ impl Device {
             | Self::Spinner { id, .. }
             | Self::Ramp { id, .. }
             | Self::Subway { id, .. }
+            | Self::Slingshot { id, .. }
+            | Self::DropTarget { id, .. }
+            | Self::Rollover { id, .. }
             | Self::Rubber { id, .. }
             | Self::Wall { id, .. } => id,
         }
@@ -212,6 +242,9 @@ impl Device {
             Self::Spinner { .. } => "spinner",
             Self::Ramp { .. } => "ramp",
             Self::Subway { .. } => "subway",
+            Self::Slingshot { .. } => "slingshot",
+            Self::DropTarget { .. } => "drop_target",
+            Self::Rollover { .. } => "rollover",
             Self::Rubber { .. } => "rubber",
             Self::Wall { .. } => "wall",
         }
@@ -946,6 +979,106 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
                 ..Default::default()
             })
         }
+        Device::Slingshot {
+            points,
+            height,
+            bottom,
+            points_awarded,
+            ..
+        } => {
+            if *points_awarded == 0 {
+                bail!("slingshot points must be at least 1");
+            }
+            let mut drag = drag_points(points, "slingshot")?;
+            for point in &mut drag {
+                point.is_slingshot = Some(true);
+            }
+            GameItemEnum::Wall(Wall {
+                name,
+                height_bottom: finite(bottom.unwrap_or(0.0), "slingshot bottom")?,
+                height_top: finite(*height, "slingshot height")?,
+                is_top_bottom_visible: true,
+                is_collidable: true,
+                elasticity: 0.8,
+                friction: 0.3,
+                drag_points: drag,
+                ..Default::default()
+            })
+        }
+        Device::DropTarget {
+            x,
+            y,
+            width,
+            height,
+            points,
+            ..
+        } => {
+            if *points == 0 {
+                bail!("drop target points must be at least 1");
+            }
+            if !(*width > 0.0 && *width <= 1000.0) {
+                bail!("drop target width must be between 1 and 1000 VPU");
+            }
+            if !(*height > 0.0 && *height <= 1000.0) {
+                bail!("drop target height must be between 1 and 1000 VPU");
+            }
+            GameItemEnum::HitTarget(HitTarget {
+                name,
+                position: Vertex3D {
+                    x: finite(*x, "drop target x")?,
+                    y: finite(*y, "drop target y")?,
+                    z: 0.0,
+                },
+                size: Vertex3D {
+                    x: finite(*width, "drop target width")?,
+                    y: finite(*height, "drop target height")?,
+                    z: 20.0,
+                },
+                target_type: TargetType::DropTargetSimple,
+                use_hit_event: true,
+                is_visible: true,
+                is_collidable: true,
+                ..Default::default()
+            })
+        }
+        Device::Rollover {
+            x,
+            y,
+            radius,
+            points,
+            ..
+        } => {
+            if *points == 0 {
+                bail!("rollover points must be at least 1");
+            }
+            let radius = finite(*radius, "rollover radius")?;
+            if !(1.0..=500.0).contains(&radius) {
+                bail!("rollover radius must be between 1 and 500 VPU");
+            }
+            let x = finite(*x, "rollover x")?;
+            let y = finite(*y, "rollover y")?;
+            // A non-Star/Button trigger takes its hit geometry from the drag
+            // points, not `radius`, so emit an explicit circular polygon.
+            let mut drag = Vec::with_capacity(12);
+            for index in 0..12 {
+                let angle = std::f32::consts::TAU * index as f32 / 12.0;
+                drag.push(DragPoint {
+                    x: x + radius * angle.cos(),
+                    y: y + radius * angle.sin(),
+                    ..Default::default()
+                });
+            }
+            GameItemEnum::Trigger(Trigger {
+                name,
+                center: Vertex2D { x, y },
+                radius,
+                shape: TriggerShape::None,
+                drag_points: drag,
+                is_visible: false,
+                is_enabled: true,
+                ..Default::default()
+            })
+        }
         Device::Rubber { points, height, .. } => GameItemEnum::Rubber(Rubber {
             name,
             height: finite(*height, "rubber height")?,
@@ -1024,6 +1157,8 @@ struct Roles {
     bumpers: Vec<(String, u32)>,
     spinners: Vec<(String, u32)>,
     subways: Vec<(String, u32, f32, f32, String)>,
+    slingshots: Vec<(String, u32)>,
+    rollovers: Vec<(String, u32)>,
 }
 
 fn resolve_roles(devices: &[Device]) -> Result<Roles> {
@@ -1051,6 +1186,8 @@ fn resolve_roles(devices: &[Device]) -> Result<Roles> {
     let mut bumpers = Vec::new();
     let mut spinners = Vec::new();
     let mut subways = Vec::new();
+    let mut slingshots = Vec::new();
+    let mut rollovers = Vec::new();
     for device in devices {
         match device {
             Device::Flipper { side, .. } => match side {
@@ -1073,6 +1210,15 @@ fn resolve_roles(devices: &[Device]) -> Result<Roles> {
             Device::Spinner {
                 id, points: value, ..
             } => spinners.push((native_name(id), *value)),
+            Device::Slingshot {
+                id, points_awarded, ..
+            } => slingshots.push((native_name(id), *points_awarded)),
+            Device::DropTarget {
+                id, points: value, ..
+            }
+            | Device::Rollover {
+                id, points: value, ..
+            } => rollovers.push((native_name(id), *value)),
             Device::Subway {
                 id,
                 exit_angle,
@@ -1160,6 +1306,8 @@ fn resolve_roles(devices: &[Device]) -> Result<Roles> {
         bumpers,
         spinners,
         subways,
+        slingshots,
+        rollovers,
     })
 }
 
@@ -1192,6 +1340,12 @@ fn required_handlers(roles: &Roles, names: &LifecycleNames) -> Vec<String> {
         handlers.push(format!("{name}_Spin"));
     }
     for (name, ..) in &roles.subways {
+        handlers.push(format!("{name}_Hit"));
+    }
+    for (name, _) in &roles.slingshots {
+        handlers.push(format!("{name}_Slingshot"));
+    }
+    for (name, _) in &roles.rollovers {
         handlers.push(format!("{name}_Hit"));
     }
     handlers
@@ -1287,6 +1441,22 @@ fn generate_script(
     for (name, points) in &roles.spinners {
         script.push_str(&format!(
             "Sub {name}_Spin()\r\n\
+             \x20   If Not StripBallActive Then Exit Sub\r\n\
+             \x20   StripScore = StripScore + {points}\r\n\
+             End Sub\r\n\r\n"
+        ));
+    }
+    for (name, points) in &roles.slingshots {
+        script.push_str(&format!(
+            "Sub {name}_Slingshot()\r\n\
+             \x20   If Not StripBallActive Then Exit Sub\r\n\
+             \x20   StripScore = StripScore + {points}\r\n\
+             End Sub\r\n\r\n"
+        ));
+    }
+    for (name, points) in &roles.rollovers {
+        script.push_str(&format!(
+            "Sub {name}_Hit()\r\n\
              \x20   If Not StripBallActive Then Exit Sub\r\n\
              \x20   StripScore = StripScore + {points}\r\n\
              End Sub\r\n\r\n"
@@ -1476,6 +1646,16 @@ pub fn apply(
                 switch_names.push(name.clone());
                 mechanism_names.push(name.clone());
             }
+            Device::Slingshot { .. } => {
+                handlers.push(format!("{name}_Slingshot"));
+                switch_names.push(name.clone());
+                mechanism_names.push(name.clone());
+            }
+            Device::DropTarget { .. } | Device::Rollover { .. } => {
+                handlers.push(format!("{name}_Hit"));
+                switch_names.push(name.clone());
+                mechanism_names.push(name.clone());
+            }
             Device::Subway { .. } => {
                 mechanism_names.push(name.clone());
                 if let Some(exit) = own_items.iter().find(|item| item.name() != name) {
@@ -1604,6 +1784,8 @@ pub fn report_existing(table: &VPX, devices: &[Device], balls: u32) -> Result<St
             }
             Device::Bumper { .. } => vec![format!("{name}_Hit")],
             Device::Spinner { .. } => vec![format!("{name}_Spin")],
+            Device::Slingshot { .. } => vec![format!("{name}_Slingshot")],
+            Device::DropTarget { .. } | Device::Rollover { .. } => vec![format!("{name}_Hit")],
             Device::Subway { id, .. } => vec![format!("{}_Hit", subway_exit_name(id))],
             _ => Vec::new(),
         };

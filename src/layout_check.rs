@@ -298,6 +298,51 @@ fn obstacle(device: &Device) -> Option<Obstacle> {
             wall.z_bottom = f64::from(bottom.unwrap_or(0.0));
             wall
         }
+        Device::Slingshot {
+            points,
+            height,
+            bottom,
+            ..
+        } => {
+            let mut wall = simple(
+                "slingshot",
+                ShapeKind::Polygon,
+                points.iter().map(|[x, y]| [*x as f64, *y as f64]).collect(),
+                0.0,
+                f64::from(*height),
+            );
+            wall.z_bottom = f64::from(bottom.unwrap_or(0.0));
+            wall
+        }
+        Device::DropTarget {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => {
+            let (x, y) = (f64::from(*x), f64::from(*y));
+            let (width, height) = (f64::from(*width), f64::from(*height));
+            simple(
+                "drop_target",
+                ShapeKind::Polygon,
+                vec![
+                    [x, y],
+                    [x + width, y],
+                    [x + width, y + height],
+                    [x, y + height],
+                ],
+                0.0,
+                BALL_DIAMETER_VPU,
+            )
+        }
+        Device::Rollover { x, y, radius, .. } => simple(
+            "rollover",
+            ShapeKind::Circle,
+            vec![[f64::from(*x), f64::from(*y)]],
+            f64::from(*radius),
+            BALL_DIAMETER_VPU,
+        ),
         Device::Rubber {
             points,
             height,

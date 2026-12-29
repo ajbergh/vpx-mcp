@@ -628,6 +628,133 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "points",
+              "height",
+              "points_awarded"
+            ],
+            "properties": {
+              "kind": {
+                "const": "slingshot"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "points": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 64,
+                "items": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": {
+                    "type": "number"
+                  }
+                }
+              },
+              "height": {
+                "type": "number"
+              },
+              "bottom": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "points_awarded": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "x",
+              "y",
+              "width",
+              "height",
+              "points"
+            ],
+            "properties": {
+              "kind": {
+                "const": "drop_target"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "width": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 1000
+              },
+              "height": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 1000
+              },
+              "points": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "x",
+              "y",
+              "radius",
+              "points"
+            ],
+            "properties": {
+              "kind": {
+                "const": "rollover"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "radius": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 500
+              },
+              "points": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
           }
         ]
       }
