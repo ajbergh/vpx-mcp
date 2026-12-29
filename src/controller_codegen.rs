@@ -1,5 +1,5 @@
 //! Phase D: deterministic controller binding code generation from hardware.json.
-use crate::design_spec::Hardware;
+use crate::{controller_adapter, design_spec::Hardware};
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use std::{
@@ -19,6 +19,14 @@ pub struct Report {
     pub lamps: usize,
     pub output: String,
     pub bytes: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adapter_status: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adapter_issues: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adapter_trace: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adapter_manifest: Option<String>,
     pub note: &'static str,
 }
 
@@ -108,15 +116,140 @@ pub fn generate(hardware: &Hardware) -> Result<String> {
     Ok(script)
 }
 
+fn binding_function(binding: &crate::design_spec::Binding) -> String {
+    match &binding.device {
+        Some(device) if !device.is_empty() => format!("{} {}", binding.id, device),
+        _ => binding.id.clone(),
+    }
+}
+
+fn binding_event(binding: &crate::design_spec::Binding) -> String {
+    binding
+        .event
+        .clone()
+        .filter(|event| !event.is_empty())
+        .unwrap_or_else(|| binding.id.clone())
+}
+
+fn validate_output_path(path: &Path) -> Result<()> {
+    if path.exists() {
+        bail!("{} already exists", path.display());
+    }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+        && !parent.is_dir()
+    {
+        bail!(
+            "output parent for {} is missing or not a directory",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+fn normalized_path(path: &Path) -> PathBuf {
+    let file = path.file_name().map(PathBuf::from).unwrap_or_default();
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    parent
+        .canonicalize()
+        .map(|canonical| canonical.join(file))
+        .unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn adapter_request(hardware: &Hardware) -> Result<controller_adapter::Request> {
+    let controller = hardware
+        .controller
+        .clone()
+        .context("hardware.controller is required")?;
+    let switches: Vec<controller_adapter::Switch> = hardware
+        .switches
+        .iter()
+        .map(|binding| {
+            Ok(controller_adapter::Switch {
+                id: binding.id.clone(),
+                number: u16::try_from(binding.number).map_err(|_| {
+                    anyhow::anyhow!("switch number {} exceeds 65535", binding.number)
+                })?,
+                function: binding_function(binding),
+                kind: "button".to_owned(),
+                rest_state: if binding.inverted { "closed" } else { "open" }.to_owned(),
+                event: binding_event(binding),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let coils: Vec<controller_adapter::Coil> = hardware
+        .coils
+        .iter()
+        .map(|binding| {
+            Ok(controller_adapter::Coil {
+                id: binding.id.clone(),
+                number: u16::try_from(binding.number)
+                    .map_err(|_| anyhow::anyhow!("coil number {} exceeds 65535", binding.number))?,
+                function: binding_function(binding),
+                enabled: true,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let lamps: Vec<controller_adapter::Lamp> = hardware
+        .lamps
+        .iter()
+        .map(|binding| {
+            Ok(controller_adapter::Lamp {
+                id: binding.id.clone(),
+                number: u16::try_from(binding.number)
+                    .map_err(|_| anyhow::anyhow!("lamp number {} exceeds 65535", binding.number))?,
+                function: binding_function(binding),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let bindings: Vec<controller_adapter::Binding> = switches
+        .iter()
+        .enumerate()
+        .map(|(index, switch)| controller_adapter::Binding {
+            event: switch.event.clone(),
+            target: switch.id.clone(),
+            handler: format!("HwSwitch_{}", index + 1),
+            delay_ms: 0,
+        })
+        .collect();
+    let mock_inputs: Vec<controller_adapter::MockInput> = switches
+        .iter()
+        .enumerate()
+        .map(|(index, switch)| controller_adapter::MockInput {
+            t_ms: (index as u64 + 1) * 1000,
+            event: switch.event.clone(),
+        })
+        .collect();
+    Ok(controller_adapter::Request {
+        schema_version: 1,
+        rom: hardware.rom.clone().unwrap_or_default(),
+        platform: controller,
+        switches,
+        coils,
+        lamps,
+        bindings,
+        includes: Vec::new(),
+        present: Vec::new(),
+        trough_positions: 0,
+        balls_in_play: 0,
+        mock_inputs,
+    })
+}
+
 struct Options {
     hardware: PathBuf,
     out: PathBuf,
+    adapter_out: Option<PathBuf>,
 }
 
 fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Options> {
     let mut args = args.into_iter();
     let mut hardware = None;
     let mut out = None;
+    let mut adapter_out = None;
     while let Some(value) = args.next() {
         let text = value
             .into_string()
@@ -124,6 +257,7 @@ fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Options> {
         let flag = match text.as_str() {
             "--hardware" => "--hardware",
             "--out" => "--out",
+            "--adapter-out" => "--adapter-out",
             other => bail!("unknown option {other}"),
         };
         let value = args
@@ -136,6 +270,11 @@ fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Options> {
                     bail!("--hardware may be supplied once");
                 }
             }
+            "--adapter-out" => {
+                if adapter_out.replace(PathBuf::from(value)).is_some() {
+                    bail!("--adapter-out may be supplied once");
+                }
+            }
             _ => {
                 if out.replace(PathBuf::from(value)).is_some() {
                     bail!("--out may be supplied once");
@@ -146,6 +285,7 @@ fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Options> {
     Ok(Options {
         hardware: hardware.context("--hardware is required")?,
         out: out.context("--out is required")?,
+        adapter_out,
     })
 }
 
@@ -192,15 +332,67 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             return 2;
         }
     };
-    if options.out.exists() {
-        eprintln!(
-            "VPX_CONTROLLER_CODEGEN_OUTPUT_ERROR: {} already exists",
-            options.out.display()
-        );
+    let adapter = if let Some(adapter_path) = &options.adapter_out {
+        let request = match adapter_request(&hardware) {
+            Ok(request) => request,
+            Err(error) => {
+                eprintln!("VPX_CONTROLLER_CODEGEN_INVALID_INPUT: {error}");
+                return 2;
+            }
+        };
+        let report = match controller_adapter::evaluate(&request) {
+            Ok(report) => report,
+            Err(error) => {
+                eprintln!("VPX_CONTROLLER_CODEGEN_INVALID_INPUT: {error:#}");
+                return 2;
+            }
+        };
+        let bytes = match serde_json::to_vec_pretty(&request) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                eprintln!("VPX_CONTROLLER_CODEGEN_OUTPUT_ERROR: {error}");
+                return 4;
+            }
+        };
+        Some((
+            report,
+            bytes,
+            adapter_path.clone(),
+            adapter_path.display().to_string(),
+        ))
+    } else {
+        None
+    };
+    if let Err(error) = validate_output_path(&options.out) {
+        eprintln!("VPX_CONTROLLER_CODEGEN_OUTPUT_ERROR: {error}");
         return 4;
+    }
+    if let Some((_, _, adapter_path, _)) = &adapter {
+        if let Err(error) = validate_output_path(adapter_path) {
+            eprintln!("VPX_CONTROLLER_CODEGEN_OUTPUT_ERROR: {error}");
+            return 4;
+        }
+        if normalized_path(adapter_path) == normalized_path(&options.out) {
+            eprintln!(
+                "VPX_CONTROLLER_CODEGEN_OUTPUT_ERROR: --out and --adapter-out must be different paths"
+            );
+            return 4;
+        }
+    }
+    let mut written_adapter: Option<PathBuf> = None;
+    if let Some((_, bytes, adapter_path, _)) = &adapter {
+        if let Err(error) = write_new(adapter_path, bytes) {
+            let _ = fs::remove_file(adapter_path);
+            eprintln!("VPX_CONTROLLER_CODEGEN_OUTPUT_ERROR: {error:#}");
+            return 4;
+        }
+        written_adapter = Some(adapter_path.clone());
     }
     if let Err(error) = write_new(&options.out, script.as_bytes()) {
         let _ = fs::remove_file(&options.out);
+        if let Some(path) = &written_adapter {
+            let _ = fs::remove_file(path);
+        }
         eprintln!("VPX_CONTROLLER_CODEGEN_OUTPUT_ERROR: {error:#}");
         return 4;
     }
@@ -217,7 +409,13 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default(),
         bytes: script.len(),
-        note: "Static binding helpers only. No table or player was launched.",
+        adapter_status: adapter.as_ref().map(|(report, _, _, _)| report.status),
+        adapter_issues: adapter
+            .as_ref()
+            .map(|(report, _, _, _)| report.issues.len()),
+        adapter_trace: adapter.as_ref().map(|(report, _, _, _)| report.trace.len()),
+        adapter_manifest: adapter.as_ref().map(|(_, _, _, display)| display.clone()),
+        note: "Static binding helpers and optional mock manifest validation only. No table or player was launched.",
     };
     let text = match serde_json::to_string_pretty(&report) {
         Ok(text) => text,
@@ -232,8 +430,18 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
         .and_then(|()| stdout.write_all(b"\n"))
         .and_then(|()| stdout.flush())
     {
+        let _ = fs::remove_file(&options.out);
+        if let Some(path) = &written_adapter {
+            let _ = fs::remove_file(path);
+        }
         eprintln!("VPX_CONTROLLER_CODEGEN_OUTPUT_ERROR: {error}");
         return 4;
+    }
+    if adapter
+        .as_ref()
+        .is_some_and(|(report, _, _, _)| report.status != "pass")
+    {
+        return 3;
     }
     0
 }

@@ -580,6 +580,10 @@ This compares the single-stage preview against the original copy replay and meas
 
 See [Runtime validation protocol](RUNTIME_VALIDATION.md). This is a separate release evidence gate, never part of MCP tool execution or default CI.
 
+## Controller codegen
+
+`src/controller_codegen.rs` implements `--controller-codegen --hardware <hardware.json> --out <fresh .vbs> [--adapter-out <fresh adapter.json>]`. It validates the selected controller family (`vpinmame`, `spike2`, `spike3`), unique binding ids/numbers and safe identifiers, then emits deterministic CRLF VBScript helpers (`HwSwitchNumber`, `HwCoilNumber`, `HwLampNumber`). With `--adapter-out`, it derives a `controller_adapter` request (including `rom` when supplied and device names in `function`), writes that manifest, and runs the static mock replay. A blocked adapter result still writes both outputs, reports `adapter_status: "blocked"` with issue/trace counts, and exits `3`; `2` is invalid input and `4` is an output error. No ROM is embedded and no player is launched.
+
 ## Controller adapter (phase 08, static slice)
 
 `src/controller_adapter.rs` implements `--controller-adapter --request

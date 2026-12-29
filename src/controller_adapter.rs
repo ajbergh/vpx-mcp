@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_DEVICES: usize = 1024;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub schema_version: u32,
@@ -47,7 +47,7 @@ pub struct Request {
     pub mock_inputs: Vec<MockInput>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Switch {
     pub id: String,
@@ -62,7 +62,7 @@ pub struct Switch {
     pub event: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Coil {
     pub id: String,
@@ -76,7 +76,7 @@ fn enabled_by_default() -> bool {
     true
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Lamp {
     pub id: String,
@@ -84,7 +84,7 @@ pub struct Lamp {
     pub function: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Binding {
     /// Switch event that fires the binding.
@@ -97,7 +97,7 @@ pub struct Binding {
     pub delay_ms: u64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct MockInput {
     pub t_ms: u64,
