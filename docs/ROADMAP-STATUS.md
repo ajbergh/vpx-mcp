@@ -57,8 +57,9 @@ AB-09 static device recipes are complete: slingshot wall sensitivity, drop targe
 
 ## Resumable next-steps checklist
 
-1. Completed in-flight slice:
+1. Completed in-flight slices:
    - [x] Rubber slingshot behavior (flag, kick strength, threshold; PR #124).
+   - [x] Flasher device recipe (this PR).
 2. Design plan and rules follow-up:
    - [x] Deterministic `--design-plan` assembler with staged validation and no-clobber publication (AB-06 partial, PR #121).
    - [ ] Expand reconciled facts and measurements into device instances/anchors and report reused/generated/unresolved assemblies.

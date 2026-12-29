@@ -270,3 +270,31 @@ fn slingshot_rubber_is_labeled_and_collides_in_layout() -> Result<()> {
     assert!(text.contains("rubber.sling slingshot"), "{text}");
     Ok(())
 }
+
+#[test]
+fn flasher_bounds_are_checked_and_flashers_do_not_collide() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut devices = base_devices();
+    devices.push(json!({"kind": "flasher", "id": "flasher.edge", "x": 5.0, "y": 100.0, "radius": 100.0, "height": 50.0}));
+    let design = write(dir.path(), &machine(devices))?;
+    let (_, report, _) = run(&design, None)?;
+    let outside: Vec<_> = report["issues"]
+        .as_array()
+        .expect("issues")
+        .iter()
+        .filter(|issue| issue["code"] == "outside_bounds")
+        .collect();
+    assert_eq!(outside.len(), 1, "{report}");
+    assert_eq!(outside[0]["ids"], json!(["flasher.edge"]));
+
+    let mut devices = base_devices();
+    devices.push(json!({"kind": "flasher", "id": "flasher.center", "x": 50.0, "y": 100.0, "radius": 20.0, "height": 50.0}));
+    let design = write(dir.path(), &machine(devices))?;
+    let (code, report, stderr) = run(&design, None)?;
+    assert_eq!(code, 0, "{stderr}\n{report}");
+    assert!(
+        !codes(&report).contains(&"outside_bounds".to_owned()),
+        "{report}"
+    );
+    Ok(())
+}
