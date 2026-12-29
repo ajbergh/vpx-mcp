@@ -696,6 +696,21 @@ fn build_candidate(
         let has_option_explicit = existing
             .lines()
             .any(|line| line.trim().eq_ignore_ascii_case("Option Explicit"));
+        let init_handler = strip
+            .as_ref()
+            .map(|report| report.lifecycle.init.clone())
+            .unwrap_or_else(|| "Table1_Init".to_owned());
+        let mut existing = existing;
+        if existing.trim().is_empty() {
+            existing = format!("Sub {init_handler}()\r\n    RulesInit\r\nEnd Sub\r\n");
+        } else if let Some(start) = existing.find(&format!("Sub {init_handler}()"))
+            && let Some(offset) = existing[start..].find('\n')
+        {
+            let insert_at = start + offset + 1;
+            existing.insert_str(insert_at, "    RulesInit\r\n");
+        } else {
+            bail!("cannot insert RulesInit: generated script has no '{init_handler}' handler");
+        }
         let mut script = String::new();
         if !has_option_explicit {
             script.push_str("Option Explicit\r\n");
