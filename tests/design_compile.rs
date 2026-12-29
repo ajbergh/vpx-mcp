@@ -1075,3 +1075,55 @@ fn lights_and_troughs_compile_as_native_items() -> Result<()> {
     assert!(report["strip"]["audit"]["duplicate_handlers"] == json!([]));
     Ok(())
 }
+
+#[test]
+fn target_bank_emits_individually_handled_drop_targets() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut machine: Value = serde_json::from_slice(&design_bytes("blank", 1080))?;
+    let mut devices = strip_devices(0);
+    devices.push(json!({
+        "kind": "target_bank",
+        "id": "target_bank.left",
+        "x": 120.0,
+        "y": 700.0,
+        "width": 25.0,
+        "height": 60.0,
+        "count": 3,
+        "spacing": 40.0,
+        "points": 500
+    }));
+    machine["devices"] = json!(devices);
+    let design = write_design(dir.path(), &serde_json::to_vec_pretty(&machine)?)?;
+    let root = dir.path().join("runs/job/attempt-1");
+    let (code, report, stderr) = run(&design, &root, None)?;
+    assert_eq!(code, 0, "{stderr}\n{report}");
+    // 10 base items + 3 targets.
+    assert_eq!(report["candidate"]["reopened_game_items"], 13);
+    let table = vpx::read(&root.join("candidate.vpx"))?;
+    for name in ["TargetBankLeft1", "TargetBankLeft2", "TargetBankLeft3"] {
+        let item = table
+            .gameitems
+            .iter()
+            .find(|item| item.name() == name)
+            .unwrap_or_else(|| panic!("missing {name}"));
+        match item {
+            vpx::gameitem::GameItemEnum::HitTarget(target) => {
+                assert!(matches!(
+                    target.target_type,
+                    vpx::gameitem::hittarget::TargetType::DropTargetSimple
+                ));
+            }
+            other => panic!("{name} is {other:?}"),
+        }
+    }
+    let script = &table.gamedata.code.string;
+    assert!(script.contains("Sub TargetBankLeft1_Hit()"));
+    assert!(script.contains("Sub TargetBankLeft3_Hit()"));
+    assert!(script.contains("StripScore = StripScore + 500"));
+    assert_eq!(report["strip"]["audit"]["missing_handlers"], json!([]));
+    assert_eq!(
+        report["strip"]["audit"]["unknown_object_handlers"],
+        json!([])
+    );
+    Ok(())
+}

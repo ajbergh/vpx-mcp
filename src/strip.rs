@@ -162,6 +162,17 @@ pub enum Device {
         height: f32,
         points: u32,
     },
+    /// Target bank: count drop targets laid out along X at `spacing`.
+    TargetBank {
+        id: String,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        count: u32,
+        spacing: f32,
+        points: u32,
+    },
     /// Rollover lane switch: fires `_Hit` when the ball passes over it.
     Rollover {
         id: String,
@@ -242,6 +253,7 @@ impl Device {
             | Self::Subway { id, .. }
             | Self::Slingshot { id, .. }
             | Self::DropTarget { id, .. }
+            | Self::TargetBank { id, .. }
             | Self::Rollover { id, .. }
             | Self::Light { id, .. }
             | Self::Trough { id, .. }
@@ -264,6 +276,7 @@ impl Device {
             Self::Subway { .. } => "subway",
             Self::Slingshot { .. } => "slingshot",
             Self::DropTarget { .. } => "drop_target",
+            Self::TargetBank { .. } => "target_bank",
             Self::Rollover { .. } => "rollover",
             Self::Light { .. } => "light",
             Self::Trough { .. } => "trough",
@@ -335,6 +348,12 @@ fn path_points(points: &[[f32; 2]], label: &str) -> Result<Vec<DragPoint>> {
 /// Native object name of a subway's exit kicker.
 pub fn subway_exit_name(id: &str) -> String {
     format!("{}Exit", native_name(id))
+}
+
+/// Native object names of a target bank's individual drop targets.
+pub fn target_bank_names(id: &str, count: u32) -> Vec<String> {
+    let base = native_name(id);
+    (1..=count).map(|index| format!("{base}{index}")).collect()
 }
 
 #[derive(Debug, Serialize)]
@@ -1063,6 +1082,9 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
                 ..Default::default()
             })
         }
+        Device::TargetBank { .. } => {
+            bail!("target bank is expanded into its individual targets by build_items")
+        }
         Device::Rollover {
             x,
             y,
@@ -1185,6 +1207,54 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
 /// One device may emit more than one native item: a subway is its lane ramp
 /// plus the invisible exit kicker at the end of the path.
 fn build_items(device: &Device) -> Result<Vec<GameItemEnum>> {
+    if let Device::TargetBank {
+        id,
+        x,
+        y,
+        width,
+        height,
+        count,
+        spacing,
+        ..
+    } = device
+    {
+        if !(1..=16).contains(count) {
+            bail!("target bank count must be between 1 and 16");
+        }
+        if !(*width > 0.0 && *width <= 1000.0) || !(*height > 0.0 && *height <= 1000.0) {
+            bail!("target bank dimensions must be between 1 and 1000 VPU");
+        }
+        if !(*spacing > 0.0 && *spacing <= 1000.0) {
+            bail!("target bank spacing must be between 1 and 1000 VPU");
+        }
+        let x = finite(*x, "target bank x")?;
+        let y = finite(*y, "target bank y")?;
+        let width = finite(*width, "target bank width")?;
+        let height = finite(*height, "target bank height")?;
+        let spacing = finite(*spacing, "target bank spacing")?;
+        let mut bank = Vec::with_capacity(*count as usize);
+        for (index, name) in target_bank_names(id, *count).into_iter().enumerate() {
+            bank.push(GameItemEnum::HitTarget(HitTarget {
+                name,
+                position: Vertex3D {
+                    x: x + spacing * index as f32,
+                    y,
+                    z: 0.0,
+                },
+                size: Vertex3D {
+                    x: width,
+                    y: height,
+                    z: 20.0,
+                },
+                target_type: TargetType::DropTargetSimple,
+                use_hit_event: true,
+                is_visible: true,
+                is_collidable: true,
+                ..Default::default()
+            }));
+        }
+        return Ok(bank);
+    }
     let mut items = vec![build_item(device)?];
     if let Device::Subway {
         id,
@@ -1236,6 +1306,7 @@ struct Roles {
     subways: Vec<(String, u32, f32, f32, String)>,
     slingshots: Vec<(String, u32)>,
     rollovers: Vec<(String, u32)>,
+    target_banks: Vec<(String, u32)>,
 }
 
 fn resolve_roles(devices: &[Device]) -> Result<Roles> {
@@ -1265,6 +1336,7 @@ fn resolve_roles(devices: &[Device]) -> Result<Roles> {
     let mut subways = Vec::new();
     let mut slingshots = Vec::new();
     let mut rollovers = Vec::new();
+    let mut target_banks = Vec::new();
     for device in devices {
         match device {
             Device::Flipper { side, .. } => match side {
@@ -1296,6 +1368,16 @@ fn resolve_roles(devices: &[Device]) -> Result<Roles> {
             | Device::Rollover {
                 id, points: value, ..
             } => rollovers.push((native_name(id), *value)),
+            Device::TargetBank {
+                id,
+                count,
+                points: value,
+                ..
+            } => {
+                for name in target_bank_names(id, *count) {
+                    target_banks.push((name, *value));
+                }
+            }
             Device::Subway {
                 id,
                 exit_angle,
@@ -1385,6 +1467,7 @@ fn resolve_roles(devices: &[Device]) -> Result<Roles> {
         subways,
         slingshots,
         rollovers,
+        target_banks,
     })
 }
 
@@ -1423,6 +1506,9 @@ fn required_handlers(roles: &Roles, names: &LifecycleNames) -> Vec<String> {
         handlers.push(format!("{name}_Slingshot"));
     }
     for (name, _) in &roles.rollovers {
+        handlers.push(format!("{name}_Hit"));
+    }
+    for (name, _) in &roles.target_banks {
         handlers.push(format!("{name}_Hit"));
     }
     handlers
@@ -1532,6 +1618,14 @@ fn generate_script(
         ));
     }
     for (name, points) in &roles.rollovers {
+        script.push_str(&format!(
+            "Sub {name}_Hit()\r\n\
+             \x20   If Not StripBallActive Then Exit Sub\r\n\
+             \x20   StripScore = StripScore + {points}\r\n\
+             End Sub\r\n\r\n"
+        ));
+    }
+    for (name, points) in &roles.target_banks {
         script.push_str(&format!(
             "Sub {name}_Hit()\r\n\
              \x20   If Not StripBallActive Then Exit Sub\r\n\
@@ -1734,6 +1828,14 @@ pub fn apply(
                 switch_names.push(name.clone());
                 mechanism_names.push(name.clone());
             }
+            Device::TargetBank { .. } => {
+                for item in &own_items {
+                    let item_name = item.name().to_owned();
+                    handlers.push(format!("{item_name}_Hit"));
+                    switch_names.push(item_name);
+                }
+                mechanism_names.push(name.clone());
+            }
             Device::Subway { .. } => {
                 mechanism_names.push(name.clone());
                 if let Some(exit) = own_items.iter().find(|item| item.name() != name) {
@@ -1867,6 +1969,10 @@ pub fn report_existing(table: &VPX, devices: &[Device], balls: u32) -> Result<St
             Device::Spinner { .. } => vec![format!("{name}_Spin")],
             Device::Slingshot { .. } => vec![format!("{name}_Slingshot")],
             Device::DropTarget { .. } | Device::Rollover { .. } => vec![format!("{name}_Hit")],
+            Device::TargetBank { id, count, .. } => target_bank_names(id, *count)
+                .into_iter()
+                .map(|item| format!("{item}_Hit"))
+                .collect(),
             Device::Subway { id, .. } => vec![format!("{}_Hit", subway_exit_name(id))],
             _ => Vec::new(),
         };

@@ -825,6 +825,61 @@
                 "maximum": 200
               }
             }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "x",
+              "y",
+              "width",
+              "height",
+              "count",
+              "spacing",
+              "points"
+            ],
+            "properties": {
+              "kind": {
+                "const": "target_bank"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "width": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 1000
+              },
+              "height": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 1000
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 16
+              },
+              "spacing": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 1000
+              },
+              "points": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
           }
         ]
       }

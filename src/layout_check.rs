@@ -343,6 +343,32 @@ fn obstacle(device: &Device) -> Option<Obstacle> {
             f64::from(*radius),
             BALL_DIAMETER_VPU,
         ),
+        Device::TargetBank {
+            x,
+            y,
+            width,
+            height,
+            count,
+            spacing,
+            ..
+        } => {
+            let (x, y) = (f64::from(*x), f64::from(*y));
+            let width = f64::from(*width);
+            let height = f64::from(*height);
+            let total_width = width + (f64::from(*count) - 1.0).max(0.0) * f64::from(*spacing);
+            simple(
+                "target_bank",
+                ShapeKind::Polygon,
+                vec![
+                    [x, y],
+                    [x + total_width, y],
+                    [x + total_width, y + height],
+                    [x, y + height],
+                ],
+                0.0,
+                BALL_DIAMETER_VPU,
+            )
+        }
         Device::Light { .. } => return None,
         Device::Trough { x, y, radius, .. } => simple(
             "trough",
