@@ -612,6 +612,69 @@ fn compile_attempt(
     )?)
 }
 
+/// Inserts a `RulesInit` call at the start of the named handler body using
+/// line-based, comment-aware matching. Returns false when the handler is not
+/// found. Skips insertion when the handler already calls `RulesInit`.
+fn insert_rules_init_call(script: &mut String, init_handler: &str) -> bool {
+    let mut offset = 0usize;
+    let mut class_depth = 0usize;
+    for line in script.split_inclusive('\n') {
+        let next_offset = offset + line.len();
+        let code = line.split('\'').next().unwrap_or("").trim();
+        let lower = code.to_ascii_lowercase();
+        if lower.starts_with("class ") {
+            class_depth += 1;
+            offset = next_offset;
+            continue;
+        }
+        if lower.starts_with("end class") {
+            class_depth = class_depth.saturating_sub(1);
+            offset = next_offset;
+            continue;
+        }
+        if class_depth > 0 {
+            offset = next_offset;
+            continue;
+        }
+        if lower.starts_with("sub ") {
+            let rest = code[4..].trim_start();
+            let name: String = rest
+                .chars()
+                .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                .collect();
+            if name.eq_ignore_ascii_case(init_handler) {
+                let body_already_calls = script[next_offset..]
+                    .lines()
+                    .take_while(|body_line| {
+                        !body_line.trim().to_ascii_lowercase().starts_with("end sub")
+                    })
+                    .any(|body_line| {
+                        body_line
+                            .split('\'')
+                            .next()
+                            .unwrap_or("")
+                            .trim()
+                            .eq_ignore_ascii_case("RulesInit")
+                    });
+                if !body_already_calls {
+                    if !line.ends_with('\n') {
+                        script.insert(next_offset, '\n');
+                    }
+                    let insert_at = if script[next_offset..].starts_with('\n') {
+                        next_offset + 1
+                    } else {
+                        next_offset
+                    };
+                    script.insert_str(insert_at, "    RulesInit\r\n");
+                }
+                return true;
+            }
+        }
+        offset = next_offset;
+    }
+    false
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_candidate(
     machine: &Machine,
@@ -696,6 +759,16 @@ fn build_candidate(
         let has_option_explicit = existing
             .lines()
             .any(|line| line.trim().eq_ignore_ascii_case("Option Explicit"));
+        let init_handler = strip
+            .as_ref()
+            .map(|report| report.lifecycle.init.clone())
+            .unwrap_or_else(|| "Table1_Init".to_owned());
+        let mut existing = existing;
+        if existing.trim().is_empty() {
+            existing = format!("Sub {init_handler}()\r\n    RulesInit\r\nEnd Sub\r\n");
+        } else if !insert_rules_init_call(&mut existing, &init_handler) {
+            bail!("cannot insert RulesInit: generated script has no '{init_handler}' handler");
+        }
         let mut script = String::new();
         if !has_option_explicit {
             script.push_str("Option Explicit\r\n");
@@ -898,6 +971,25 @@ mod tests {
         assert_eq!(machine.profile, Profile::VpwBasic);
         assert_eq!(machine.format_version, 1080);
         Ok(())
+    }
+
+    #[test]
+    fn rules_init_insertion_is_line_based_and_idempotent() {
+        let mut script = "' Sub Table1_Init()\r\nClass Box\r\n    Sub Table1_Init()\r\n    End Sub\r\nEnd Class\r\nSub Table1_Init()\r\n    ReleaseBall\r\nEnd Sub\r\n".to_string();
+        assert!(insert_rules_init_call(&mut script, "Table1_Init"));
+        let sub_pos = script.rfind("Sub Table1_Init()").expect("real handler");
+        let end_pos = script[sub_pos..].find("End Sub").expect("end") + sub_pos;
+        assert!(script[sub_pos..end_pos].contains("RulesInit"));
+        // Idempotent: a second insertion does not duplicate the call.
+        assert!(insert_rules_init_call(&mut script, "Table1_Init"));
+        assert_eq!(
+            script
+                .lines()
+                .filter(|line| line.trim().eq_ignore_ascii_case("RulesInit"))
+                .count(),
+            1
+        );
+        assert!(!insert_rules_init_call(&mut script, "Missing_Init"));
     }
 
     #[test]

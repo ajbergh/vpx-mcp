@@ -1575,6 +1575,12 @@ fn design_compile_appends_rules_module_and_audits_conflicts() -> Result<()> {
         1,
         "Option Explicit must appear once at the top"
     );
+    let init_start = script.find("Sub Table1_Init()").expect("init handler");
+    let init_end = script[init_start..].find("End Sub").expect("init end") + init_start;
+    assert!(
+        script[init_start..init_end].contains("RulesInit"),
+        "RulesInit must be called from the table init handler"
+    );
     let manifest: Value = serde_json::from_slice(&fs::read(root.join("ownership.json"))?)?;
     assert!(
         manifest["rules_sha256"]
@@ -1750,5 +1756,51 @@ fn state_groups_create_named_lamp_collections() -> Result<()> {
     let (code, _, stderr) = run(&dup_design, &dir.path().join("runs/job/dup"), None)?;
     assert_eq!(code, 2);
     assert!(stderr.contains("conflicts case-insensitively"), "{stderr}");
+    Ok(())
+}
+
+#[test]
+fn rules_only_blank_design_gets_synthetic_init_handler() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let design = write_design(dir.path(), &design_bytes("blank", 1080))?;
+    let root = dir.path().join("runs/job/rules-only");
+    let output = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
+        .args([
+            "--design-compile",
+            "--design",
+            design.to_str().unwrap(),
+            "--run-root",
+            root.to_str().unwrap(),
+            "--rules",
+            dir.path().join("missing.json").to_str().unwrap(),
+        ])
+        .output()?;
+    // Missing rules is invalid; then use the real example rules file.
+    assert_eq!(output.status.code(), Some(2));
+    let rules = dir.path().join("rules.json");
+    fs::write(&rules, include_bytes!("../examples/design/rules.json"))?;
+    // Example rules use 3 balls, matching the blank design default.
+    let output = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
+        .args([
+            "--design-compile",
+            "--design",
+            design.to_str().unwrap(),
+            "--run-root",
+            root.to_str().unwrap(),
+            "--rules",
+            rules.to_str().unwrap(),
+        ])
+        .output()?;
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let table = vpx::read(&root.join("candidate.vpx"))?;
+    let script = &table.gamedata.code.string;
+    let init = script.find("Sub Table1_Init()").expect("synthetic init");
+    let end = script[init..].find("End Sub").expect("end") + init;
+    assert!(script[init..end].contains("RulesInit"));
     Ok(())
 }
