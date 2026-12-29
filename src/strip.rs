@@ -8,7 +8,7 @@
 //! duplicate handlers and references to objects that were never generated.
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use vpin::vpx::{
     VPX,
     collection::Collection,
@@ -198,6 +198,8 @@ pub enum Device {
         y: f32,
         radius: f32,
         intensity: f32,
+        #[serde(default)]
+        state_group: Option<String>,
     },
     /// Lane-change insert light. Emits a native Light in the `Lamps`
     /// collection and does not collide.
@@ -207,6 +209,8 @@ pub enum Device {
         y: f32,
         radius: f32,
         intensity: f32,
+        #[serde(default)]
+        state_group: Option<String>,
     },
     /// Playfield flasher emitted without images. Exposed in the `Flashers`
     /// collection and does not collide.
@@ -216,6 +220,8 @@ pub enum Device {
         y: f32,
         radius: f32,
         height: f32,
+        #[serde(default)]
+        state_group: Option<String>,
     },
     /// Horizontal GI light group: count Lights laid out at `spacing`.
     GiGroup {
@@ -226,6 +232,8 @@ pub enum Device {
         spacing: f32,
         radius: f32,
         intensity: f32,
+        #[serde(default)]
+        state_group: Option<String>,
     },
     /// Ball-holding trough kicker (ROM-free draft); disabled until enabled by
     /// a controller or generated rule, with no scoring handler.
@@ -430,6 +438,23 @@ fn validate_gi_group(count: u32, spacing: f32, radius: f32, intensity: f32) -> R
         bail!("gi group intensity must be between 0 and 20");
     }
     Ok(())
+}
+
+fn validate_state_group(group: &Option<String>) -> Result<()> {
+    if let Some(group) = group
+        && (group.is_empty()
+            || group.chars().count() > 25
+            || !group
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_'))
+    {
+        bail!("state_group must use 1 to 25 ASCII letters, digits or '_'");
+    }
+    Ok(())
+}
+
+fn state_group_collection(group: &str) -> String {
+    format!("State_{group}")
 }
 
 fn validate_target_bank(
@@ -1251,8 +1276,10 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             y,
             radius,
             intensity,
+            state_group,
             ..
         } => {
+            validate_state_group(state_group)?;
             let radius = finite(*radius, "light radius")?;
             if !(1.0..=1000.0).contains(&radius) {
                 bail!("light radius must be between 1 and 1000 VPU");
@@ -1287,8 +1314,10 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             y,
             radius,
             intensity,
+            state_group,
             ..
         } => {
+            validate_state_group(state_group)?;
             let radius = finite(*radius, "lane insert radius")?;
             if !(1.0..=200.0).contains(&radius) {
                 bail!("lane insert radius must be between 1 and 200 VPU");
@@ -1323,8 +1352,10 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             y,
             radius,
             height,
+            state_group,
             ..
         } => {
+            validate_state_group(state_group)?;
             let radius = finite(*radius, "flasher radius")?;
             if !(1.0..=500.0).contains(&radius) {
                 bail!("flasher radius must be between 1 and 500 VPU");
@@ -1460,8 +1491,10 @@ fn build_items(device: &Device) -> Result<Vec<GameItemEnum>> {
         spacing,
         radius,
         intensity,
+        state_group,
     } = device
     {
+        validate_state_group(state_group)?;
         validate_gi_group(*count, *spacing, *radius, *intensity)?;
         let x = finite(*x, "gi group x")?;
         let y = finite(*y, "gi group y")?;
@@ -1965,6 +1998,7 @@ pub fn apply(
 ) -> Result<StripReport> {
     let mut seen_ids = BTreeSet::new();
     let mut seen_names = BTreeSet::new();
+    let mut seen_state_groups: BTreeMap<String, String> = BTreeMap::new();
     for device in devices {
         let id = device.id().trim();
         if id.is_empty() || id.len() > 64 {
@@ -2012,6 +2046,24 @@ pub fn apply(
                 if !seen_names.insert(light.to_ascii_lowercase()) {
                     bail!("device id '{id}' collides with another native object name '{light}'");
                 }
+            }
+        }
+        let group = match device {
+            Device::Light { state_group, .. }
+            | Device::LaneInsert { state_group, .. }
+            | Device::Flasher { state_group, .. }
+            | Device::GiGroup { state_group, .. } => state_group,
+            _ => &None,
+        };
+        validate_state_group(group)?;
+        if let Some(group) = group {
+            let key = group.to_ascii_lowercase();
+            if let Some(existing) = seen_state_groups.get(&key) {
+                if existing != group {
+                    bail!("state_group '{group}' conflicts case-insensitively with '{existing}'");
+                }
+            } else {
+                seen_state_groups.insert(key, group.clone());
             }
         }
     }
@@ -2110,6 +2162,8 @@ pub fn apply(
     let mut lamp_names = Vec::new();
     let mut flasher_names = Vec::new();
     let mut mechanism_names = Vec::new();
+    let mut state_groups: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
     let mut items_iter = items.into_iter();
     for (device, count) in devices.iter().zip(item_counts) {
         let index = table.gameitems.len();
@@ -2171,11 +2225,34 @@ pub fn apply(
                     switch_names.push(exit_name);
                 }
             }
-            Device::Light { .. } | Device::LaneInsert { .. } => lamp_names.push(name.clone()),
-            Device::Flasher { .. } => flasher_names.push(name.clone()),
-            Device::GiGroup { .. } => {
+            Device::Light { state_group, .. } | Device::LaneInsert { state_group, .. } => {
+                lamp_names.push(name.clone());
+                if let Some(group) = state_group {
+                    state_groups
+                        .entry(group.clone())
+                        .or_default()
+                        .push(name.clone());
+                }
+            }
+            Device::Flasher { state_group, .. } => {
+                flasher_names.push(name.clone());
+                if let Some(group) = state_group {
+                    state_groups
+                        .entry(group.clone())
+                        .or_default()
+                        .push(name.clone());
+                }
+            }
+            Device::GiGroup { state_group, .. } => {
                 for item in &own_items {
-                    lamp_names.push(item.name().to_owned());
+                    let item_name = item.name().to_owned();
+                    if let Some(group) = state_group {
+                        state_groups
+                            .entry(group.clone())
+                            .or_default()
+                            .push(item_name.clone());
+                    }
+                    lamp_names.push(item_name);
                 }
             }
             Device::Trough { .. } => mechanism_names.push(name.clone()),
@@ -2196,6 +2273,17 @@ pub fn apply(
         });
     }
     let mut collections = Vec::new();
+    for (group, items) in state_groups {
+        let collection_name = state_group_collection(&group);
+        table.collections.push(Collection {
+            name: collection_name.clone(),
+            items,
+            fire_events: false,
+            stop_single_events: false,
+            group_elements: false,
+        });
+        collections.push(collection_name);
+    }
     for (name, items, fire_events) in [
         ("Flippers", flipper_names, false),
         ("Switches", switch_names, true),
