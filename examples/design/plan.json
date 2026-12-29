@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "machine": {
+    "schema_version": 1,
+    "profile": "blank",
+    "format_version": 1080,
+    "table": {"name": "Plan Example", "author": "VPX MCP", "version": "0.1"},
+    "bounds": {"left": 0.0, "top": 0.0, "right": 953.0, "bottom": 1976.0},
+    "balls": 3,
+    "slope_degrees": 6.5,
+    "devices": [
+      {"kind": "flipper", "id": "flipper.left", "side": "left", "x": 300.0, "y": 1620.0, "length": 100.0, "strength": 2200.0},
+      {"kind": "flipper", "id": "flipper.right", "side": "right", "x": 650.0, "y": 1620.0, "length": 100.0, "strength": 2200.0}
+    ]
+  },
+  "hardware": {
+    "schema_version": 1,
+    "controller": "vpinmame",
+    "switches": [{"id": "sw.left_flipper", "number": 1, "device": "flipper.left"}],
+    "coils": [{"id": "coil.left_flipper", "number": 1, "device": "flipper.left"}],
+    "lamps": []
+  },
+  "layout": {
+    "schema_version": 1,
+    "landmarks": [{"id": "landmark.left_flipper", "x": 300.0, "y": 1620.0, "uncertainty_vpu": 1.0}],
+    "shots": [{"id": "shot.left_flipper", "devices": ["flipper.left"], "required": true}]
+  },
+  "mechanisms": [
+    {"schema_version": 1, "id": "mechanism.left_flipper", "kind": "flipper", "devices": ["flipper.left"], "states": ["rest", "up"]}
+  ],
+  "scenarios": [
+    {"schema_version": 1, "id": "scenario.flipper", "steps": [{"action": "input", "target": "sw.left_flipper"}, {"action": "wait", "within_ms": 500}, {"action": "observe", "target": "sw.left_flipper"}]}
+  ],
+  "unresolved": [],
+  "conflicts": []
+}

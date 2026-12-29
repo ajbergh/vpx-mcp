@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ajbergh/vpx-mcp/schemas/design-plan-v1.schema.json",
+  "title": "Design plan input (schema version 1)",
+  "description": "One typed input assembled deterministically into machine.json and optional sidecar specification files. Unresolved or conflicting facts withhold output.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "machine"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "machine": { "type": "object" },
+    "hardware": { "type": ["object", "null"] },
+    "layout": { "type": ["object", "null"] },
+    "mechanisms": { "type": "array", "maxItems": 4096, "items": { "type": "object" } },
+    "scenarios": { "type": "array", "maxItems": 4096, "items": { "type": "object" } },
+    "unresolved": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "requested_measurement"],
+        "properties": {
+          "id": { "type": "string" },
+          "kind": { "type": "string" },
+          "requested_measurement": { "type": "string" }
+        }
+      }
+    },
+    "conflicts": { "type": "array", "items": { "type": "string" } }
+  }
+}
