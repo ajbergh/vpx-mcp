@@ -1758,3 +1758,49 @@ fn state_groups_create_named_lamp_collections() -> Result<()> {
     assert!(stderr.contains("conflicts case-insensitively"), "{stderr}");
     Ok(())
 }
+
+#[test]
+fn rules_only_blank_design_gets_synthetic_init_handler() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let design = write_design(dir.path(), &design_bytes("blank", 1080))?;
+    let root = dir.path().join("runs/job/rules-only");
+    let output = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
+        .args([
+            "--design-compile",
+            "--design",
+            design.to_str().unwrap(),
+            "--run-root",
+            root.to_str().unwrap(),
+            "--rules",
+            dir.path().join("missing.json").to_str().unwrap(),
+        ])
+        .output()?;
+    // Missing rules is invalid; then use the real example rules file.
+    assert_eq!(output.status.code(), Some(2));
+    let rules = dir.path().join("rules.json");
+    fs::write(&rules, include_bytes!("../examples/design/rules.json"))?;
+    // Example rules use 3 balls, matching the blank design default.
+    let output = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
+        .args([
+            "--design-compile",
+            "--design",
+            design.to_str().unwrap(),
+            "--run-root",
+            root.to_str().unwrap(),
+            "--rules",
+            rules.to_str().unwrap(),
+        ])
+        .output()?;
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let table = vpx::read(&root.join("candidate.vpx"))?;
+    let script = &table.gamedata.code.string;
+    let init = script.find("Sub Table1_Init()").expect("synthetic init");
+    let end = script[init..].find("End Sub").expect("end") + init;
+    assert!(script[init..end].contains("RulesInit"));
+    Ok(())
+}
