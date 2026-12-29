@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ajbergh/vpx-mcp/schemas/design-scenario-v1.schema.json",
+  "title": "Design scenario specification (schema version 1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["action"],
+        "properties": {
+          "action": { "enum": ["input", "observe", "wait"] },
+          "target": { "type": ["string", "null"] },
+          "value": { "type": ["string", "null"] },
+          "within_ms": { "type": ["integer", "null"], "minimum": 0 }
+        }
+      }
+    }
+  }
+}
