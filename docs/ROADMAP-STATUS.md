@@ -65,12 +65,13 @@ AB-09 static device recipes are complete: slingshot wall sensitivity, drop targe
    - [x] Rules module wiring with conflict audit (PR #128).
    - [x] Named state group collections (PR #129).
    - [x] RulesInit call from generated init handler (PR #130).
-   - [x] RulesOnEvent dispatch in matched object handlers with unwired-event diagnostics (this PR).
+   - [x] RulesOnEvent dispatch in matched object handlers with unwired-event diagnostics (PR #131).
+   - [x] RulesNewBall/RulesBallServed/RulesBallDrained lifecycle calls (this PR).
 2. Design plan and rules follow-up:
    - [x] Deterministic `--design-plan` assembler with staged validation and no-clobber publication (AB-06 partial, PR #121).
    - [ ] Expand reconciled facts and measurements into device instances/anchors and report reused/generated/unresolved assemblies.
    - [x] Wire the generated rules module into the compiled table script and call `RulesInit` (PR #128, PR #130).
-   - [ ] Emit `RulesTick`/`RulesNewBall`/`RulesBallServed`/`RulesBallDrained` host calls and cross-module event-ownership auditing.
+   - [ ] Emit `RulesTick` host calls and cross-module event-ownership auditing.
 3. Static work that can start immediately:
    - [ ] AB-20 lane-width layout gate with positive/negative fixtures.
    - [ ] Finish AB-16 controller-adapter validation with a mock trace.
@@ -97,6 +98,6 @@ All autonomous work branches have merged PRs:
 
 Because GitHub squash-merges rewrite commits, these local branches were not ancestors of `main` even though their PRs were merged. The local branches and worktrees were therefore removed after verifying each PR's merged state and clean worktree.
 
-Current in-flight work: `feat/autonomous-phase-d-rules-dispatch` (AB-17 event dispatch). Merge or close it before starting the next phase from current `origin/main`.
+Current in-flight work: `feat/autonomous-phase-d-rules-ball-hooks` (AB-17 lifecycle hooks). Merge or close it before starting the next phase from current `origin/main`.
 
 For future phase work, create a fresh branch from current `origin/main` (for example `feat/autonomous-phase-e-orchestrator`) rather than reusing any old branch.

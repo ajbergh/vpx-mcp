@@ -802,6 +802,36 @@ fn build_candidate(
                 ));
             }
         }
+        if existing.contains("Sub ReleaseBall()") || existing.contains("Sub ReleaseBall(") {
+            if !insert_call_in_handler(&mut existing, "ReleaseBall", "    RulesNewBall") {
+                issues.push(issue(
+                    "unwired_rules_lifecycle_call",
+                    "rules module could not be wired into ReleaseBall (RulesNewBall)",
+                ));
+            }
+            if !insert_call_in_handler(&mut existing, "ReleaseBall", "    RulesBallServed") {
+                issues.push(issue(
+                    "unwired_rules_lifecycle_call",
+                    "rules module could not be wired into ReleaseBall (RulesBallServed)",
+                ));
+            }
+        }
+        let drain_handler = machine.devices.iter().find_map(|device| match device {
+            crate::strip::Device::Kicker {
+                role: crate::strip::KickerRole::Drain,
+                id,
+                ..
+            } => Some(format!("{}_Hit", crate::strip::native_name(id))),
+            _ => None,
+        });
+        if let Some(handler) = drain_handler {
+            if !insert_call_in_handler(&mut existing, &handler, "    RulesBallDrained") {
+                issues.push(issue(
+                    "unwired_rules_lifecycle_call",
+                    format!("rules module could not be wired into drain handler '{handler}'"),
+                ));
+            }
+        }
         let mut script = String::new();
         if !has_option_explicit {
             script.push_str("Option Explicit\r\n");

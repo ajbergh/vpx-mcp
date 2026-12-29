@@ -1594,6 +1594,20 @@ fn design_compile_appends_rules_module_and_audits_conflicts() -> Result<()> {
         script[score_start..score_end].contains("RulesOnEvent \"TargetScore_Hit\""),
         "rules event must be dispatched from the object handler"
     );
+    let release_start = script.find("Sub ReleaseBall()").expect("release handler");
+    let release_end = script[release_start..]
+        .find("End Sub")
+        .expect("release end")
+        + release_start;
+    let release_body = &script[release_start..release_end];
+    assert!(release_body.contains("RulesNewBall"), "{release_body}");
+    assert!(release_body.contains("RulesBallServed"), "{release_body}");
+    let drain_start = script.find("Sub KickerDrain_Hit()").expect("drain handler");
+    let drain_end = script[drain_start..].find("End Sub").expect("drain end") + drain_start;
+    assert!(
+        script[drain_start..drain_end].contains("RulesBallDrained"),
+        "drain must notify the rules module"
+    );
     let manifest: Value = serde_json::from_slice(&fs::read(root.join("ownership.json"))?)?;
     assert!(
         manifest["rules_sha256"]
