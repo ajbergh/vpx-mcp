@@ -156,6 +156,10 @@ pub enum Device {
         elasticity: Option<f32>,
         #[serde(default)]
         friction: Option<f32>,
+        #[serde(default)]
+        force: Option<f32>,
+        #[serde(default)]
+        threshold: Option<f32>,
     },
     /// Drop target bank: fires `_Hit` and drops when struck.
     DropTarget {
@@ -218,6 +222,18 @@ pub enum Device {
         /// Lower edge of the obstacle in VPU. Defaults to the playfield.
         #[serde(default)]
         bottom: Option<f32>,
+        /// Emit a slingshot wall instead of a passive rubber.
+        #[serde(default)]
+        slingshot: bool,
+        /// Slingshot kick strength; defaults to 80 when omitted.
+        #[serde(default)]
+        kick_force: Option<f32>,
+        /// Minimum ball speed to trigger the slingshot; defaults to 0.
+        #[serde(default)]
+        threshold: Option<f32>,
+        /// Optional score awarded by a generated `_Slingshot` handler.
+        #[serde(default)]
+        points_awarded: u32,
     },
     Wall {
         id: String,
@@ -1067,6 +1083,8 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             points_awarded,
             elasticity,
             friction,
+            force,
+            threshold,
             ..
         } => {
             if *points_awarded == 0 {
@@ -1074,11 +1092,19 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             }
             let elasticity = elasticity.unwrap_or(0.8);
             let friction = friction.unwrap_or(0.3);
+            let force = force.unwrap_or(80.0);
+            let threshold = threshold.unwrap_or(0.0);
             if !(0.0..=2.0).contains(&elasticity) {
                 bail!("slingshot elasticity must be between 0 and 2");
             }
             if !(0.0..=1.0).contains(&friction) {
                 bail!("slingshot friction must be between 0 and 1");
+            }
+            if !(1.0..=300.0).contains(&force) {
+                bail!("slingshot force must be between 1 and 300");
+            }
+            if !(0.0..=100.0).contains(&threshold) {
+                bail!("slingshot threshold must be between 0 and 100");
             }
             let mut drag = drag_points(points, "slingshot")?;
             for point in &mut drag {
@@ -1092,6 +1118,8 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
                 is_collidable: true,
                 elasticity,
                 friction,
+                slingshot_force: force,
+                slingshot_threshold: threshold,
                 drag_points: drag,
                 ..Default::default()
             })
@@ -1264,18 +1292,56 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
                 ..Default::default()
             })
         }
-        Device::Rubber { points, height, .. } => GameItemEnum::Rubber(Rubber {
-            name,
-            height: finite(*height, "rubber height")?,
-            thickness: 7,
-            hit_event: true,
-            elasticity: 0.85,
-            friction: 0.6,
-            is_visible: true,
-            is_collidable: true,
-            drag_points: drag_points(points, "rubber")?,
-            ..Default::default()
-        }),
+        Device::Rubber {
+            points,
+            height,
+            bottom,
+            slingshot,
+            kick_force,
+            threshold,
+            ..
+        } => {
+            if *slingshot {
+                let force = kick_force.unwrap_or(80.0);
+                let threshold = threshold.unwrap_or(0.0);
+                if !(1.0..=300.0).contains(&force) {
+                    bail!("rubber slingshot kick_force must be between 1 and 300");
+                }
+                if !(0.0..=100.0).contains(&threshold) {
+                    bail!("rubber slingshot threshold must be between 0 and 100");
+                }
+                let mut drag = drag_points(points, "rubber")?;
+                for point in &mut drag {
+                    point.is_slingshot = Some(true);
+                }
+                GameItemEnum::Wall(Wall {
+                    name,
+                    height_bottom: finite(bottom.unwrap_or(0.0), "rubber bottom")?,
+                    height_top: finite(*height, "rubber height")?,
+                    is_top_bottom_visible: true,
+                    is_collidable: true,
+                    elasticity: 0.8,
+                    friction: 0.3,
+                    slingshot_force: force,
+                    slingshot_threshold: threshold,
+                    drag_points: drag,
+                    ..Default::default()
+                })
+            } else {
+                GameItemEnum::Rubber(Rubber {
+                    name,
+                    height: finite(*height, "rubber height")?,
+                    thickness: 7,
+                    hit_event: true,
+                    elasticity: 0.85,
+                    friction: 0.6,
+                    is_visible: true,
+                    is_collidable: true,
+                    drag_points: drag_points(points, "rubber")?,
+                    ..Default::default()
+                })
+            }
+        }
         Device::Wall { points, height, .. } => GameItemEnum::Wall(Wall {
             name,
             height_bottom: 0.0,
@@ -1440,6 +1506,12 @@ fn resolve_roles(devices: &[Device]) -> Result<Roles> {
             Device::Slingshot {
                 id, points_awarded, ..
             } => slingshots.push((native_name(id), *points_awarded)),
+            Device::Rubber {
+                id,
+                slingshot: true,
+                points_awarded,
+                ..
+            } if *points_awarded > 0 => slingshots.push((native_name(id), *points_awarded)),
             Device::DropTarget {
                 id, points: value, ..
             }
@@ -1905,9 +1977,19 @@ pub fn apply(
             }
             Device::Plunger { .. }
             | Device::Gate { .. }
-            | Device::Rubber { .. }
             | Device::Wall { .. }
             | Device::Ramp { .. } => mechanism_names.push(name.clone()),
+            Device::Rubber {
+                slingshot,
+                points_awarded,
+                ..
+            } => {
+                if *slingshot && *points_awarded > 0 {
+                    handlers.push(format!("{name}_Slingshot"));
+                    switch_names.push(name.clone());
+                }
+                mechanism_names.push(name.clone());
+            }
             Device::Bumper { .. } => {
                 handlers.push(format!("{name}_Hit"));
                 switch_names.push(name.clone());
@@ -2086,6 +2168,11 @@ pub fn report_existing(table: &VPX, devices: &[Device], balls: u32) -> Result<St
             Device::Spinner { .. } => vec![format!("{name}_Spin")],
             Device::Slingshot { .. } => vec![format!("{name}_Slingshot")],
             Device::DropTarget { .. } | Device::Rollover { .. } => vec![format!("{name}_Hit")],
+            Device::Rubber {
+                slingshot: true,
+                points_awarded,
+                ..
+            } if *points_awarded > 0 => vec![format!("{name}_Slingshot")],
             Device::TargetBank { id, count, .. } => target_bank_names(id, *count)
                 .into_iter()
                 .map(|item| format!("{item}_Hit"))

@@ -1284,3 +1284,55 @@ fn lane_insert_and_slingshot_sensitivity_compile() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn rubber_slingshot_emits_slingshot_wall_with_force_and_handler() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut machine: Value = serde_json::from_slice(&design_bytes("blank", 1080))?;
+    let mut devices = strip_devices(0);
+    devices.push(json!({
+        "kind": "rubber",
+        "id": "rubber.sling",
+        "points": [[160.0, 1480.0], [240.0, 1410.0], [260.0, 1550.0]],
+        "height": 22.0,
+        "slingshot": true,
+        "kick_force": 120.0,
+        "threshold": 2.5,
+        "points_awarded": 75
+    }));
+    machine["devices"] = json!(devices);
+    let design = write_design(dir.path(), &serde_json::to_vec_pretty(&machine)?)?;
+    let root = dir.path().join("runs/job/attempt-1");
+    let (code, report, stderr) = run(&design, &root, None)?;
+    assert_eq!(code, 0, "{stderr}\n{report}");
+    let table = vpx::read(&root.join("candidate.vpx"))?;
+    match table
+        .gameitems
+        .iter()
+        .find(|item| item.name() == "RubberSling")
+        .expect("rubber slingshot item")
+    {
+        vpx::gameitem::GameItemEnum::Wall(wall) => {
+            assert_eq!(wall.slingshot_force, 120.0);
+            assert_eq!(wall.slingshot_threshold, 2.5);
+            assert!(
+                wall.drag_points
+                    .iter()
+                    .all(|p| p.is_slingshot == Some(true))
+            );
+        }
+        other => panic!("RubberSling is {other:?}"),
+    }
+    let script = &table.gamedata.code.string;
+    assert!(script.contains("Sub RubberSling_Slingshot()"));
+    assert!(script.contains("StripScore = StripScore + 75"));
+    assert_eq!(report["strip"]["audit"]["missing_handlers"], json!([]));
+
+    let mut bad = machine.clone();
+    bad["devices"][10]["kick_force"] = json!(500.0);
+    let bad_design = write_design(dir.path(), &serde_json::to_vec_pretty(&bad)?)?;
+    let (code, _, stderr) = run(&bad_design, &dir.path().join("runs/job/bad"), None)?;
+    assert_eq!(code, 2);
+    assert!(stderr.contains("kick_force"), "{stderr}");
+    Ok(())
+}
