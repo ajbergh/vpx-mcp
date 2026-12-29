@@ -968,3 +968,32 @@ fn new_device_validation_catches_bad_speeds_names_and_natural_ids() -> Result<()
     }
     Ok(())
 }
+
+#[test]
+fn slingshots_drop_targets_and_rollovers_compile_with_handlers() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut machine: Value = serde_json::from_slice(&design_bytes("blank", 1080))?;
+    let mut devices = strip_devices(0);
+    devices.extend([
+        json!({"kind": "slingshot", "id": "slingshot.left", "points": [[160.0, 1480.0], [240.0, 1410.0], [260.0, 1550.0]], "height": 22.0, "points_awarded": 50}),
+        json!({"kind": "drop_target", "id": "drop_target.bank", "x": 120.0, "y": 700.0, "width": 25.0, "height": 60.0, "points": 500}),
+        json!({"kind": "rollover", "id": "rollover.lane", "x": 300.0, "y": 100.0, "radius": 25.0, "points": 250})
+    ]);
+    machine["devices"] = json!(devices);
+    let design = write_design(dir.path(), &serde_json::to_vec_pretty(&machine)?)?;
+    let root = dir.path().join("runs/job/attempt-1");
+    let (code, report, stderr) = run(&design, &root, None)?;
+    assert_eq!(code, 0, "{stderr}\n{report}");
+    assert_eq!(report["status"], "compiled");
+    assert_eq!(report["candidate"]["reopened_game_items"], 13);
+    let script = &vpx::read(&root.join("candidate.vpx"))?.gamedata.code.string;
+    assert!(script.contains("Sub SlingshotLeft_Slingshot()"));
+    assert!(script.contains("Sub DropTargetBank_Hit()"));
+    assert!(script.contains("Sub RolloverLane_Hit()"));
+    assert_eq!(report["strip"]["audit"]["missing_handlers"], json!([]));
+    assert_eq!(
+        report["strip"]["audit"]["unknown_object_handlers"],
+        json!([])
+    );
+    Ok(())
+}
