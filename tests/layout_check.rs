@@ -249,3 +249,24 @@ fn round_devices_include_their_radius_in_bounds_checks() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn slingshot_rubber_is_labeled_and_collides_in_layout() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut devices = base_devices();
+    devices.push(json!({
+        "kind": "rubber",
+        "id": "rubber.sling",
+        "points": [[360.0, 1000.0], [420.0, 1000.0], [420.0, 1080.0]],
+        "height": 22.0,
+        "slingshot": true,
+        "points_awarded": 50
+    }));
+    let design = write(dir.path(), &machine(devices))?;
+    let svg = dir.path().join("slingshot.svg");
+    let (code, report, stderr) = run(&design, Some(&svg))?;
+    assert_eq!(code, 0, "{stderr}\n{report}");
+    let text = fs::read_to_string(&svg)?;
+    assert!(text.contains("rubber.sling slingshot"), "{text}");
+    Ok(())
+}

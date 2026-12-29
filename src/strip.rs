@@ -1299,9 +1299,13 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             slingshot,
             kick_force,
             threshold,
+            points_awarded,
             ..
         } => {
             if *slingshot {
+                if *points_awarded == 0 {
+                    bail!("slingshot rubber points_awarded must be at least 1");
+                }
                 let force = kick_force.unwrap_or(80.0);
                 let threshold = threshold.unwrap_or(0.0);
                 if !(1.0..=300.0).contains(&force) {
@@ -1328,6 +1332,11 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
                     ..Default::default()
                 })
             } else {
+                if kick_force.is_some() || threshold.is_some() || *points_awarded > 0 {
+                    bail!(
+                        "rubber kick_force, threshold and points_awarded require slingshot: true"
+                    );
+                }
                 GameItemEnum::Rubber(Rubber {
                     name,
                     height: finite(*height, "rubber height")?,
@@ -1511,7 +1520,7 @@ fn resolve_roles(devices: &[Device]) -> Result<Roles> {
                 slingshot: true,
                 points_awarded,
                 ..
-            } if *points_awarded > 0 => slingshots.push((native_name(id), *points_awarded)),
+            } => slingshots.push((native_name(id), *points_awarded)),
             Device::DropTarget {
                 id, points: value, ..
             }
@@ -1979,12 +1988,8 @@ pub fn apply(
             | Device::Gate { .. }
             | Device::Wall { .. }
             | Device::Ramp { .. } => mechanism_names.push(name.clone()),
-            Device::Rubber {
-                slingshot,
-                points_awarded,
-                ..
-            } => {
-                if *slingshot && *points_awarded > 0 {
+            Device::Rubber { slingshot, .. } => {
+                if *slingshot {
                     handlers.push(format!("{name}_Slingshot"));
                     switch_names.push(name.clone());
                 }
@@ -2169,10 +2174,8 @@ pub fn report_existing(table: &VPX, devices: &[Device], balls: u32) -> Result<St
             Device::Slingshot { .. } => vec![format!("{name}_Slingshot")],
             Device::DropTarget { .. } | Device::Rollover { .. } => vec![format!("{name}_Hit")],
             Device::Rubber {
-                slingshot: true,
-                points_awarded,
-                ..
-            } if *points_awarded > 0 => vec![format!("{name}_Slingshot")],
+                slingshot: true, ..
+            } => vec![format!("{name}_Slingshot")],
             Device::TargetBank { id, count, .. } => target_bank_names(id, *count)
                 .into_iter()
                 .map(|item| format!("{item}_Hit"))

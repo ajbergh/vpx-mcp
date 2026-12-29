@@ -381,10 +381,11 @@ fn obstacle(device: &Device) -> Option<Obstacle> {
             points,
             height,
             bottom,
+            slingshot,
             ..
         } => {
             let mut rubber = simple(
-                "rubber",
+                if *slingshot { "slingshot" } else { "rubber" },
                 ShapeKind::Polygon,
                 points.iter().map(|[x, y]| [*x as f64, *y as f64]).collect(),
                 0.0,

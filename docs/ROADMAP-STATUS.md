@@ -12,8 +12,14 @@ Snapshot after Phase 0–D partial delivery. Merged with review and green CI:
 | #115 | Phase C: slingshot, drop target and rollover devices |
 | #116 | Phase C: playfield light and trough devices |
 | #117 | Phase D: deterministic controller binding helpers from `hardware.json` |
+| #118 | Roadmap status, unblock criteria and branch disposition |
+| #119 | Doc-only merge policy and auto-label workflow |
+| #120 | Typed rules IR compiler (`--rules-compile`) |
+| #121 | Deterministic design plan assembler (`--design-plan`, AB-06 partial) |
+| #122 | Target bank device recipe |
+| #123 | Lane-change insert and slingshot wall sensitivity |
 
-AB-09 static device recipes are complete: slingshot wall sensitivity, drop target, rollover (#115), target bank (#122), lane-change insert (#123) and rubber slingshot flag/force/threshold (this PR).
+AB-09 static device recipes are complete: slingshot wall sensitivity, drop target, rollover (#115), target bank (#122), lane-change insert (#123) and rubber slingshot flag/force/threshold (PR #124).
 
 ## Partial deliveries to finish
 
@@ -22,7 +28,7 @@ AB-09 static device recipes are complete: slingshot wall sensitivity, drop targe
 | AB-11 | Playfield `light` device with circular polygon, on state and `Lamps` collection (#116) | Flashers, GI groups, insert state groups and material defaults | Flashers/GI/state groups compile without collision changes; collections expose IDs for controller/DOF bindings | Design owner: lamp/flasher fixture |
 | AB-16 | Deterministic `HwSwitchNumber`/`HwCoilNumber`/`HwLampNumber` codegen (#117) | Controller include/config generation and validation against `--controller-adapter` with mock replay | Generated bindings pass controller-adapter/mock replay; unsupported families refuse; no ROM embedded | Maintainer: approved controller family fixture |
 | AB-17 | Typed rules schema, `--rules-compile` generator, example rules fixture and unit tests (PR #120) | Integration into compiled table script; event-ownership audit across hardware/sound/rules modules | Rules module is wired into a compiled candidate and the existing strip audit covers generated rule handlers; runtime playback stays covered by AB-21 | None for static integration |
-| AB-06 | Deterministic `--design-plan` assembler validating and writing machine/sidecar files from one plan input (this PR) | Full expansion of reconciled manual facts and measurements into device recipes/anchors | Planner derives device instances/anchors from facts and measurements, not only packaging pre-declared devices; fixture proves zero hand-written coordinates | Design owner: reconciled manual extract and measurement fixture |
+| AB-06 | Deterministic `--design-plan` assembler validating and writing machine/sidecar files from one plan input (PR #121) | Full expansion of reconciled manual facts and measurements into device recipes/anchors | Planner derives device instances/anchors from facts and measurements, not only packaging pre-declared devices; fixture proves zero hand-written coordinates | Design owner: reconciled manual extract and measurement fixture |
 
 ## Ready to start (no external owner input required)
 
@@ -51,8 +57,8 @@ AB-09 static device recipes are complete: slingshot wall sensitivity, drop targe
 
 ## Resumable next-steps checklist
 
-1. Finish the in-flight AB-09 slice:
-   - [x] Rubber slingshot behavior (flag, kick strength, threshold; this PR).
+1. Completed in-flight slice:
+   - [x] Rubber slingshot behavior (flag, kick strength, threshold; PR #124).
 2. Design plan and rules follow-up:
    - [x] Deterministic `--design-plan` assembler with staged validation and no-clobber publication (AB-06 partial, PR #121).
    - [ ] Expand reconciled facts and measurements into device instances/anchors and report reused/generated/unresolved assemblies.
@@ -84,6 +90,6 @@ All autonomous work branches have merged PRs:
 
 Because GitHub squash-merges rewrite commits, these local branches were not ancestors of `main` even though their PRs were merged. The local branches and worktrees were therefore removed after verifying each PR's merged state and clean worktree.
 
-Current in-flight work: `feat/autonomous-phase-c-rubber-slingshot` (AB-09 completion). Merge or close it before starting the next phase from current `origin/main`.
+Current in-flight work: `feat/autonomous-phase-c-rubber-slingshot` (AB-09 completion, PR #124). Merge or close it before starting the next phase from current `origin/main`.
 
 For future phase work, create a fresh branch from current `origin/main` (for example `feat/autonomous-phase-e-orchestrator`) rather than reusing any old branch.

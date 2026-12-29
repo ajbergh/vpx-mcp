@@ -612,11 +612,49 @@
               },
               "points_awarded": {
                 "type": "integer",
-                "minimum": 0,
+                "minimum": 1,
                 "default": 0,
-                "description": "Optional score for a generated _Slingshot handler."
+                "description": "Score for the generated _Slingshot handler; required when slingshot is true."
               }
-            }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "slingshot": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "slingshot"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "points_awarded"
+                  ],
+                  "properties": {
+                    "points_awarded": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "kick_force": {
+                      "type": "null"
+                    },
+                    "threshold": {
+                      "type": "null"
+                    },
+                    "points_awarded": {
+                      "const": 0
+                    }
+                  }
+                }
+              }
+            ]
           },
           {
             "type": "object",

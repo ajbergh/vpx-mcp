@@ -9,6 +9,11 @@ whitewood draft produced from the current design compiler.
 
 No runtime or gameplay claim is made anywhere here; every artifact is static.
 
+**Status note:** this document is the historical gap analysis produced before
+the autonomous-build roadmap work started. Some items it lists as missing
+have since been delivered; see [ROADMAP-STATUS.md](ROADMAP-STATUS.md) for the
+current delivered, partial and blocked ledger.
+
 ## 1. What the repository already does
 
 | Area | Current capability |

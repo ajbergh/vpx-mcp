@@ -1189,7 +1189,7 @@ fn lane_insert_and_slingshot_sensitivity_compile() -> Result<()> {
     let mut machine: Value = serde_json::from_slice(&design_bytes("blank", 1080))?;
     let mut devices = strip_devices(0);
     devices.extend([
-        json!({"kind": "slingshot", "id": "slingshot.left", "points": [[160.0, 1480.0], [240.0, 1410.0], [260.0, 1550.0]], "height": 22.0, "points_awarded": 50, "elasticity": 1.1, "friction": 0.2}),
+        json!({"kind": "slingshot", "id": "slingshot.left", "points": [[160.0, 1480.0], [240.0, 1410.0], [260.0, 1550.0]], "height": 22.0, "points_awarded": 50, "elasticity": 1.1, "friction": 0.2, "force": 110.0, "threshold": 3.5}),
         json!({"kind": "lane_insert", "id": "lane_insert.left", "x": 300.0, "y": 100.0, "radius": 12.0, "intensity": 1.2}),
     ]);
     machine["devices"] = json!(devices);
@@ -1282,6 +1282,15 @@ fn lane_insert_and_slingshot_sensitivity_compile() -> Result<()> {
         assert_eq!(code, 2, "{label}: {stderr}");
         assert!(stderr.contains(label), "{label}: {stderr}");
     }
+    // Slingshot force/threshold ranges are validated too.
+    for (field, value) in [("force", json!(500.0)), ("threshold", json!(150.0))] {
+        let mut bad = machine.clone();
+        bad["devices"][10][field] = value;
+        let bad_design = write_design(dir.path(), &serde_json::to_vec_pretty(&bad)?)?;
+        let (code, _, stderr) = run(&bad_design, &dir.path().join("runs/job/bad"), None)?;
+        assert_eq!(code, 2, "{field}: {stderr}");
+        assert!(stderr.contains(field), "{field}: {stderr}");
+    }
     Ok(())
 }
 
@@ -1328,11 +1337,57 @@ fn rubber_slingshot_emits_slingshot_wall_with_force_and_handler() -> Result<()> 
     assert!(script.contains("StripScore = StripScore + 75"));
     assert_eq!(report["strip"]["audit"]["missing_handlers"], json!([]));
 
-    let mut bad = machine.clone();
-    bad["devices"][10]["kick_force"] = json!(500.0);
-    let bad_design = write_design(dir.path(), &serde_json::to_vec_pretty(&bad)?)?;
-    let (code, _, stderr) = run(&bad_design, &dir.path().join("runs/job/bad"), None)?;
+    // Omitted force/threshold use documented defaults.
+    let mut defaults = machine.clone();
+    for field in ["kick_force", "threshold"] {
+        defaults["devices"][10]
+            .as_object_mut()
+            .expect("rubber")
+            .remove(field);
+    }
+    let defaults_design = write_design(dir.path(), &serde_json::to_vec_pretty(&defaults)?)?;
+    let (code, _, stderr) = run(
+        &defaults_design,
+        &dir.path().join("runs/job/defaults"),
+        None,
+    )?;
+    assert_eq!(code, 0, "{stderr}");
+    let default_table = vpx::read(&dir.path().join("runs/job/defaults/candidate.vpx"))?;
+    match default_table
+        .gameitems
+        .iter()
+        .find(|item| item.name() == "RubberSling")
+        .expect("rubber slingshot item")
+    {
+        vpx::gameitem::GameItemEnum::Wall(wall) => {
+            assert_eq!(wall.slingshot_force, 80.0);
+            assert_eq!(wall.slingshot_threshold, 0.0);
+        }
+        other => panic!("RubberSling is {other:?}"),
+    }
+
+    let invalid = [
+        ("kick_force", json!(500.0)),
+        ("threshold", json!(150.0)),
+        ("points_awarded", json!(0)),
+    ];
+    for (field, value) in invalid {
+        let mut bad = machine.clone();
+        bad["devices"][10][field] = value;
+        let bad_design = write_design(dir.path(), &serde_json::to_vec_pretty(&bad)?)?;
+        let (code, _, stderr) = run(&bad_design, &dir.path().join("runs/job/bad"), None)?;
+        assert_eq!(code, 2, "{field}: {stderr}");
+        assert!(stderr.contains(field), "{field}: {stderr}");
+    }
+
+    // Passive rubbers reject slingshot-only fields instead of ignoring them.
+    let mut passive = machine.clone();
+    let mut devices = strip_devices(0);
+    devices.push(json!({"kind": "rubber", "id": "rubber.passive", "points": [[100.0, 1000.0], [120.0, 1000.0], [120.0, 1100.0]], "height": 22.0, "kick_force": 120.0}));
+    passive["devices"] = json!(devices);
+    let passive_design = write_design(dir.path(), &serde_json::to_vec_pretty(&passive)?)?;
+    let (code, _, stderr) = run(&passive_design, &dir.path().join("runs/job/passive"), None)?;
     assert_eq!(code, 2);
-    assert!(stderr.contains("kick_force"), "{stderr}");
+    assert!(stderr.contains("require slingshot: true"), "{stderr}");
     Ok(())
 }
