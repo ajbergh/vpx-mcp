@@ -16,6 +16,7 @@ mod backup;
 mod baseline;
 mod batch_plan;
 mod blender_jobs;
+mod build_receipt;
 mod cabinet;
 mod capabilities;
 mod catalog;
@@ -434,6 +435,13 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--design-compile" {
             let exit_code = design::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--build-receipt" {
+            let exit_code = build_receipt::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }
