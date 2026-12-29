@@ -1020,3 +1020,58 @@ fn slingshots_drop_targets_and_rollovers_compile_with_handlers() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn lights_and_troughs_compile_as_native_items() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut machine: Value = serde_json::from_slice(&design_bytes("blank", 1080))?;
+    let mut devices = strip_devices(0);
+    devices.extend([
+        json!({"kind": "light", "id": "light.bumper_insert", "x": 485.0, "y": 380.0, "radius": 60.0, "intensity": 1.5}),
+        json!({"kind": "trough", "id": "trough.main", "x": 760.0, "y": 1940.0, "radius": 20.0})
+    ]);
+    machine["devices"] = json!(devices);
+    let design = write_design(dir.path(), &serde_json::to_vec_pretty(&machine)?)?;
+    let root = dir.path().join("runs/job/attempt-1");
+    let (code, report, stderr) = run(&design, &root, None)?;
+    assert_eq!(code, 0, "{stderr}\n{report}");
+    assert_eq!(report["candidate"]["reopened_game_items"], 12);
+    let table = vpx::read(&root.join("candidate.vpx"))?;
+    match table
+        .gameitems
+        .iter()
+        .find(|item| item.name() == "LightBumperInsert")
+        .expect("light item")
+    {
+        vpx::gameitem::GameItemEnum::Light(light) => {
+            assert_eq!(light.falloff_radius, 60.0);
+            assert_eq!(light.intensity, 1.5);
+            assert_eq!(light.state_u32, 1);
+            assert_eq!(light.drag_points.len(), 12);
+            assert!(
+                report["strip"]["collections"]
+                    .as_array()
+                    .is_some_and(|c| c.iter().any(|x| x == "Lamps"))
+            );
+        }
+        other => panic!("LightBumperInsert is {other:?}"),
+    }
+    match table
+        .gameitems
+        .iter()
+        .find(|item| item.name() == "TroughMain")
+        .expect("trough item")
+    {
+        vpx::gameitem::GameItemEnum::Kicker(kicker) => {
+            assert_eq!(kicker.radius, 20.0);
+            assert!(!kicker.is_enabled);
+            assert!(matches!(
+                kicker.kicker_type,
+                vpx::gameitem::kicker::KickerType::Hole
+            ));
+        }
+        other => panic!("TroughMain is {other:?}"),
+    }
+    assert!(report["strip"]["audit"]["duplicate_handlers"] == json!([]));
+    Ok(())
+}
