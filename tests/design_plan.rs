@@ -274,3 +274,105 @@ fn planner_resolves_device_anchors_from_measured_landmarks() -> Result<()> {
     assert!(!blocked.exists());
     Ok(())
 }
+
+#[test]
+fn anchor_edge_cases_are_classified_and_preserve_report_counts() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let input_path = dir.path().join("plan.json");
+    // Case-insensitive device reference resolves.
+    let mut input = plan_input();
+    input["anchors"] = json!([{"device": "Flipper.Left", "landmark": "landmark.left"}]);
+    fs::write(&input_path, serde_json::to_vec_pretty(&input)?)?;
+    let out = dir.path().join("case");
+    let (code, report, stderr) = run(&[
+        "--design-plan",
+        "--input",
+        input_path.to_str().unwrap(),
+        "--out-dir",
+        out.to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 0, "{stderr}\n{report}");
+    assert_eq!(report["anchors_resolved"], 1);
+
+    // Duplicate anchors conflict and withhold output.
+    let mut duplicate = plan_input();
+    duplicate["anchors"] = json!([
+        {"device": "flipper.left", "landmark": "landmark.left"},
+        {"device": "FLIPPER.LEFT", "landmark": "landmark.left"}
+    ]);
+    fs::write(&input_path, serde_json::to_vec_pretty(&duplicate)?)?;
+    let blocked = dir.path().join("dup");
+    let (code, report, _) = run(&[
+        "--design-plan",
+        "--input",
+        input_path.to_str().unwrap(),
+        "--out-dir",
+        blocked.to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 3);
+    assert_eq!(report["issues"][0]["code"], "anchor_conflict");
+    assert!(!blocked.exists());
+
+    // Missing device and missing landmark are both reported; counts remain populated.
+    let mut missing = plan_input();
+    missing["anchors"] = json!([
+        {"device": "missing.device", "landmark": "landmark.left"},
+        {"device": "missing.device2", "landmark": "missing.landmark"}
+    ]);
+    missing["unresolved"] =
+        json!([{"id": "x", "kind": "switch", "requested_measurement": "measure"}]);
+    fs::write(&input_path, serde_json::to_vec_pretty(&missing)?)?;
+    let blocked2 = dir.path().join("missing2");
+    let (code, report, _) = run(&[
+        "--design-plan",
+        "--input",
+        input_path.to_str().unwrap(),
+        "--out-dir",
+        blocked2.to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 3);
+    assert_eq!(report["counts"]["devices"], 1);
+    let codes: Vec<&str> = report["issues"]
+        .as_array()
+        .expect("issues")
+        .iter()
+        .map(|issue| issue["code"].as_str().unwrap_or_default())
+        .collect();
+    assert!(codes.contains(&"anchor_target_invalid"));
+    assert!(codes.contains(&"anchor_unresolved"));
+    assert!(codes.contains(&"needs_evidence"));
+
+    // Non-point device cannot be anchored.
+    let mut wall = plan_input();
+    wall["machine"]["devices"]
+        .as_array_mut()
+        .expect("devices")
+        .push(json!({"kind": "wall", "id": "wall.x", "points": [[10.0, 10.0], [20.0, 10.0], [20.0, 20.0]], "height": 40.0}));
+    wall["anchors"] = json!([{"device": "wall.x", "landmark": "landmark.left"}]);
+    fs::write(&input_path, serde_json::to_vec_pretty(&wall)?)?;
+    let (code, report, _) = run(&[
+        "--design-plan",
+        "--input",
+        input_path.to_str().unwrap(),
+        "--out-dir",
+        dir.path().join("wall").to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 3);
+    assert_eq!(report["issues"][0]["code"], "anchor_target_invalid");
+
+    // Invalid machine schema is rejected before anchor resolution (exit 2).
+    let mut invalid_machine = plan_input();
+    invalid_machine["machine"]["schema_version"] = json!(2);
+    invalid_machine["anchors"] =
+        json!([{"device": "flipper.left", "landmark": "missing.landmark"}]);
+    fs::write(&input_path, serde_json::to_vec_pretty(&invalid_machine)?)?;
+    let (code, _, _) = run(&[
+        "--design-plan",
+        "--input",
+        input_path.to_str().unwrap(),
+        "--out-dir",
+        dir.path().join("invalid").to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 2);
+    Ok(())
+}
