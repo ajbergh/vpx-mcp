@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fs, io::Write, path::PathBuf};
 
-const MAX_RULES_BYTES: u64 = 512 * 1024;
+pub const MAX_RULES_BYTES: u64 = 512 * 1024;
 const MAX_EVENTS: usize = 4096;
 const MAX_RULES: usize = 16_384;
 

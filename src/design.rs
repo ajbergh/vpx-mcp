@@ -172,6 +172,8 @@ pub struct OwnershipReport {
     pub design_sha256: String,
     pub profile: String,
     pub format_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules_sha256: Option<String>,
     pub generated: Vec<GeneratedFile>,
 }
 
@@ -356,22 +358,35 @@ pub fn compile_with_rules(
     run_root: &Path,
     rules_path: Option<&Path>,
 ) -> Result<CompileReport> {
-    let rules_script = if let Some(path) = rules_path {
-        let bytes =
-            fs::read(path).with_context(|| format!("Cannot read rules {}", path.display()))?;
-        if bytes.len() as u64 > 512 * 1024 {
-            bail!("rules file exceeds the 512 KiB limit");
-        }
-        let doc: crate::rules::RulesDoc =
-            serde_json::from_slice(&bytes).context("rules file is not a valid rules document")?;
-        Some(crate::rules::generate(&doc)?)
-    } else {
-        None
-    };
     let design_bytes =
         fs::read(design_path).with_context(|| format!("Cannot read {}", design_path.display()))?;
     let design_sha256 = sha(&design_bytes);
     let machine = parse(&design_bytes)?;
+    let (rules_script, rules_sha256) = if let Some(path) = rules_path {
+        if let Ok(metadata) = fs::metadata(path)
+            && metadata.len() > crate::rules::MAX_RULES_BYTES
+        {
+            bail!("rules file exceeds the 512 KiB limit");
+        }
+        let bytes =
+            fs::read(path).with_context(|| format!("Cannot read rules {}", path.display()))?;
+        if bytes.len() as u64 > crate::rules::MAX_RULES_BYTES {
+            bail!("rules file exceeds the 512 KiB limit");
+        }
+        let digest = sha(&bytes);
+        let doc: crate::rules::RulesDoc =
+            serde_json::from_slice(&bytes).context("rules file is not a valid rules document")?;
+        if doc.balls != machine.balls {
+            bail!(
+                "rules balls ({}) must match machine balls ({})",
+                doc.balls,
+                machine.balls
+            );
+        }
+        (Some(crate::rules::generate(&doc)?), Some(digest))
+    } else {
+        (None, None)
+    };
     let design = DesignIdentity {
         file_name: design_path
             .file_name()
@@ -453,6 +468,7 @@ pub fn compile_with_rules(
         resources,
         staged_donor,
         rules_script.as_deref(),
+        rules_sha256.as_deref(),
     )?)
 }
 
@@ -464,6 +480,7 @@ fn compile_attempt(
     resources: Option<ResourceReport>,
     staged_donor: Option<Vec<u8>>,
     rules_script: Option<&str>,
+    rules_sha256: Option<&str>,
 ) -> Result<CompileReport> {
     let manifest_path = run_root.join("ownership.json");
     let candidate_path = run_root.join("candidate.vpx");
@@ -502,7 +519,8 @@ fn compile_attempt(
             (Some(recorded), Some(current)) if recorded == current => {
                 let same_attempt = manifest.design_sha256 == design.sha256
                     && manifest.profile == machine.profile.name()
-                    && manifest.format_version == machine.format_version;
+                    && manifest.format_version == machine.format_version
+                    && manifest.rules_sha256.as_deref() == rules_sha256;
                 if !same_attempt {
                     issues.push(issue(
                         "design_changed_needs_fresh_run",
@@ -590,6 +608,7 @@ fn compile_attempt(
         resources,
         files,
         rules_script,
+        rules_sha256,
     )?)
 }
 
@@ -604,6 +623,7 @@ fn build_candidate(
     resources: Option<ResourceReport>,
     mut files: Vec<GeneratedFile>,
     rules_script: Option<&str>,
+    rules_sha256: Option<&str>,
 ) -> Result<CompileReport> {
     let scratch = tempfile::Builder::new()
         .prefix(".vpx-mcp-compile-")
@@ -652,25 +672,40 @@ fn build_candidate(
         strip = Some(report);
     }
     if let Some(module) = rules_script {
+        // `Option Explicit` is only legal once at the top of a VBScript module.
+        let module_body = module
+            .strip_prefix("Option Explicit\r\n")
+            .or_else(|| module.strip_prefix("Option Explicit\n"))
+            .unwrap_or(module);
         let object_names: Vec<String> = table
             .gameitems
             .iter()
             .map(|item| item.name().to_owned())
             .collect();
         let existing = table.gamedata.code.string.clone();
-        let audit = crate::strip::audit(&object_names, &[], module, &existing);
-        if !audit.duplicate_handlers.is_empty() || !audit.duplicate_declarations.is_empty() {
+        let audit = crate::strip::audit(&object_names, &[], module_body, &existing);
+        if !audit.clean() {
             bail!(
-                "rules module collides with generated script: handlers {:?}, declarations {:?}",
+                "rules module conflicts with generated script: handlers {:?}, declarations {:?}, unknown {:?}, stale {:?}",
                 audit.duplicate_handlers,
-                audit.duplicate_declarations
+                audit.duplicate_declarations,
+                audit.unknown_object_handlers,
+                audit.stale_demo_references
             );
         }
-        let mut script = existing;
-        if !script.is_empty() {
-            script.push_str("\r\n\r\n");
+        let has_option_explicit = existing
+            .lines()
+            .any(|line| line.trim().eq_ignore_ascii_case("Option Explicit"));
+        let mut script = String::new();
+        if !has_option_explicit {
+            script.push_str("Option Explicit\r\n");
         }
-        script.push_str(module);
+        script.push_str(&existing);
+        if !script.is_empty() && !script.ends_with("\n") {
+            script.push_str("\r\n");
+        }
+        script.push_str("\r\n");
+        script.push_str(module_body);
         table.set_script(script);
     }
     vpx::write(&generated_path, &table)
@@ -733,6 +768,7 @@ fn build_candidate(
         design_sha256: design.sha256.clone(),
         profile: machine.profile.name().into(),
         format_version: machine.format_version,
+        rules_sha256: rules_sha256.map(str::to_owned),
         generated: files,
     };
     write_new(manifest_path, &serde_json::to_vec_pretty(&manifest)?)?;
