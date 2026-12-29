@@ -2177,7 +2177,6 @@ pub fn apply(
                 for item in &own_items {
                     lamp_names.push(item.name().to_owned());
                 }
-                mechanism_names.push(name.clone());
             }
             Device::Trough { .. } => mechanism_names.push(name.clone()),
             Device::Trigger { .. } | Device::Kicker { .. } | Device::Target { .. } => {

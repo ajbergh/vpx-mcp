@@ -980,8 +980,10 @@ fn finish(
                 f64::from(*spacing),
             );
             let last = cx + (count - 1.0).max(0.0) * spacing;
-            let inside = cx - radius >= f64::from(bounds.left)
-                && last + radius <= f64::from(bounds.right)
+            let min_x = cx.min(last);
+            let max_x = cx.max(last);
+            let inside = min_x - radius >= f64::from(bounds.left)
+                && max_x + radius <= f64::from(bounds.right)
                 && cy - radius >= f64::from(bounds.top)
                 && cy + radius <= f64::from(bounds.bottom);
             if !inside {
