@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
     fs,
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -199,21 +200,39 @@ pub fn evaluate(design_path: &Path, dir: &Path) -> Result<Report> {
     };
     let mut files = Vec::new();
     let mut issues = Vec::new();
+    let mut binding_ids_by_name: BTreeSet<String> = BTreeSet::new();
+
+    if !dir.is_dir() {
+        bail!(
+            "spec directory '{}' does not exist or is not a directory",
+            dir.display()
+        );
+    }
 
     let hardware_path = dir.join("hardware.json");
     if hardware_path.exists() {
         files.push("hardware.json".into());
         let hardware: Hardware = read_spec(&hardware_path, "hardware spec")?;
         check_version(hardware.schema_version, "hardware.json")?;
+        for count in [
+            hardware.switches.len(),
+            hardware.coils.len(),
+            hardware.lamps.len(),
+        ] {
+            if count > MAX_ITEMS {
+                bail!("hardware bindings exceed the {MAX_ITEMS}-entry limit");
+            }
+        }
+        let mut binding_ids = BTreeSet::new();
         for (kind, bindings) in [
             ("switch", &hardware.switches),
             ("coil", &hardware.coils),
             ("lamp", &hardware.lamps),
         ] {
-            let mut ids = BTreeSet::new();
             let mut numbers = BTreeSet::new();
             for binding in bindings {
-                unique(&mut ids, &binding.id, "hardware.json", &mut issues);
+                unique(&mut binding_ids, &binding.id, "hardware.json", &mut issues);
+                binding_ids_by_name.insert(binding.id.to_ascii_lowercase());
                 if !numbers.insert(binding.number) {
                     issues.push(Issue {
                         code: "duplicate_number",
@@ -242,6 +261,9 @@ pub fn evaluate(design_path: &Path, dir: &Path) -> Result<Report> {
         files.push("layout.json".into());
         let layout: Layout = read_spec(&layout_path, "layout spec")?;
         check_version(layout.schema_version, "layout.json")?;
+        if layout.landmarks.len() > MAX_ITEMS || layout.shots.len() > MAX_ITEMS {
+            bail!("layout entries exceed the {MAX_ITEMS}-entry limit");
+        }
         let mut ids = BTreeSet::new();
         for landmark in &layout.landmarks {
             unique(&mut ids, &landmark.id, "layout.json", &mut issues);
@@ -253,10 +275,22 @@ pub fn evaluate(design_path: &Path, dir: &Path) -> Result<Report> {
                     message: format!("landmark '{}' has a non-finite position", landmark.id),
                 });
             }
+            if let Some(uncertainty) = landmark.uncertainty_vpu
+                && (!uncertainty.is_finite() || uncertainty < 0.0)
+            {
+                issues.push(Issue {
+                    code: "invalid_measurement",
+                    file: "layout.json".into(),
+                    reference: Some(landmark.id.clone()),
+                    message: format!(
+                        "landmark '{}' uncertainty must be finite and non-negative",
+                        landmark.id
+                    ),
+                });
+            }
         }
-        let mut shot_ids = BTreeSet::new();
         for shot in &layout.shots {
-            unique(&mut shot_ids, &shot.id, "layout.json", &mut issues);
+            unique(&mut ids, &shot.id, "layout.json", &mut issues);
             if shot.devices.is_empty() && shot.required {
                 issues.push(Issue {
                     code: "needs_evidence",
@@ -275,14 +309,22 @@ pub fn evaluate(design_path: &Path, dir: &Path) -> Result<Report> {
 
     let mechanisms_dir = dir.join("mechanisms");
     if mechanisms_dir.is_dir() {
-        let mut entries: Vec<PathBuf> = fs::read_dir(&mechanisms_dir)?
-            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
-            .collect();
+        let mut entries: Vec<PathBuf> = Vec::new();
+        for entry in fs::read_dir(&mechanisms_dir)? {
+            let path = entry?.path();
+            if path.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            {
+                entries.push(path);
+            }
+        }
         entries.sort();
         if entries.len() > MAX_ITEMS {
             bail!("mechanism specs exceed the {MAX_ITEMS}-file limit");
         }
+        let mut mechanism_ids = BTreeSet::new();
         for path in entries {
             let name = format!(
                 "mechanisms/{}",
@@ -293,8 +335,10 @@ pub fn evaluate(design_path: &Path, dir: &Path) -> Result<Report> {
             files.push(name.clone());
             let mechanism: MechanismSpec = read_spec(&path, "mechanism spec")?;
             check_version(mechanism.schema_version, &name)?;
-            let mut ids = BTreeSet::new();
-            unique(&mut ids, &mechanism.id, &name, &mut issues);
+            if mechanism.devices.len() > MAX_ITEMS || mechanism.states.len() > MAX_ITEMS {
+                bail!("mechanism arrays exceed the {MAX_ITEMS}-entry limit");
+            }
+            unique(&mut mechanism_ids, &mechanism.id, &name, &mut issues);
             if mechanism.kind.trim().is_empty() {
                 issues.push(Issue {
                     code: "invalid_id",
@@ -312,14 +356,22 @@ pub fn evaluate(design_path: &Path, dir: &Path) -> Result<Report> {
 
     let scenarios_dir = dir.join("scenarios");
     if scenarios_dir.is_dir() {
-        let mut entries: Vec<PathBuf> = fs::read_dir(&scenarios_dir)?
-            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
-            .collect();
+        let mut entries: Vec<PathBuf> = Vec::new();
+        for entry in fs::read_dir(&scenarios_dir)? {
+            let path = entry?.path();
+            if path.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            {
+                entries.push(path);
+            }
+        }
         entries.sort();
         if entries.len() > MAX_ITEMS {
             bail!("scenario specs exceed the {MAX_ITEMS}-file limit");
         }
+        let mut scenario_ids = BTreeSet::new();
         for path in entries {
             let name = format!(
                 "scenarios/{}",
@@ -330,8 +382,10 @@ pub fn evaluate(design_path: &Path, dir: &Path) -> Result<Report> {
             files.push(name.clone());
             let scenario: Scenario = read_spec(&path, "scenario spec")?;
             check_version(scenario.schema_version, &name)?;
-            let mut ids = BTreeSet::new();
-            unique(&mut ids, &scenario.id, &name, &mut issues);
+            if scenario.steps.len() > MAX_ITEMS {
+                bail!("scenario steps exceed the {MAX_ITEMS}-entry limit");
+            }
+            unique(&mut scenario_ids, &scenario.id, &name, &mut issues);
             if scenario.steps.is_empty() {
                 issues.push(Issue {
                     code: "needs_evidence",
@@ -340,14 +394,50 @@ pub fn evaluate(design_path: &Path, dir: &Path) -> Result<Report> {
                     message: format!("scenario '{}' has no steps", scenario.id),
                 });
             }
-            for step in &scenario.steps {
+            for (index, step) in scenario.steps.iter().enumerate() {
                 if !matches!(step.action.as_str(), "input" | "observe" | "wait") {
                     issues.push(Issue {
                         code: "invalid_step",
                         file: name.clone(),
                         reference: Some(scenario.id.clone()),
-                        message: format!("scenario step action '{}' is not supported", step.action),
+                        message: format!(
+                            "scenario step {index} action '{}' is not supported",
+                            step.action
+                        ),
                     });
+                    continue;
+                }
+                if step.action == "wait" && step.within_ms.is_none() {
+                    issues.push(Issue {
+                        code: "invalid_step",
+                        file: name.clone(),
+                        reference: Some(scenario.id.clone()),
+                        message: format!("scenario step {index} wait needs within_ms"),
+                    });
+                }
+                if matches!(step.action.as_str(), "input" | "observe") {
+                    match step.target.as_deref() {
+                        Some(target) if !target.trim().is_empty() => {
+                            if !binding_ids_by_name.is_empty()
+                                && !binding_ids_by_name.contains(&target.to_ascii_lowercase())
+                            {
+                                issues.push(Issue {
+                                    code: "unknown_binding",
+                                    file: name.clone(),
+                                    reference: Some(target.to_owned()),
+                                    message: format!(
+                                        "scenario step {index} references unknown binding '{target}'"
+                                    ),
+                                });
+                            }
+                        }
+                        _ => issues.push(Issue {
+                            code: "invalid_step",
+                            file: name.clone(),
+                            reference: Some(scenario.id.clone()),
+                            message: format!("scenario step {index} needs a target"),
+                        }),
+                    }
                 }
             }
             counts.scenarios += 1;
@@ -434,13 +524,21 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             return 2;
         }
     };
-    let text = match serde_json::to_string_pretty(&report) {
+    let text = match serde_json::to_vec_pretty(&report) {
         Ok(text) => text,
         Err(error) => {
             eprintln!("VPX_DESIGN_CHECK_OUTPUT_ERROR: {error}");
             return 4;
         }
     };
-    println!("{text}");
+    let mut stdout = std::io::stdout().lock();
+    if let Err(error) = stdout
+        .write_all(&text)
+        .and_then(|()| stdout.write_all(b"\n"))
+        .and_then(|()| stdout.flush())
+    {
+        eprintln!("VPX_DESIGN_CHECK_OUTPUT_ERROR: {error}");
+        return 4;
+    }
     if report.status == "ready" { 0 } else { 3 }
 }

@@ -93,7 +93,7 @@ fn sidecar_specs_validate_and_report_cross_reference_errors() -> Result<()> {
             "schema_version": 1,
             "id": "scenario.drain",
             "steps": [
-                {"action": "observe", "target": "switch.15", "value": "closed", "within_ms": 5000}
+                {"action": "observe", "target": "sw.lane", "value": "closed", "within_ms": 5000}
             ]
         }),
     )?;

@@ -4,25 +4,73 @@
   "title": "Design hardware specification (schema version 1)",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version"],
+  "required": [
+    "schema_version"
+  ],
   "properties": {
-    "schema_version": { "const": 1 },
-    "controller": { "type": ["string", "null"] },
-    "switches": { "type": "array", "items": { "$ref": "#/$defs/binding" } },
-    "coils": { "type": "array", "items": { "$ref": "#/$defs/binding" } },
-    "lamps": { "type": "array", "items": { "$ref": "#/$defs/binding" } }
+    "schema_version": {
+      "const": 1
+    },
+    "controller": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "switches": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/binding"
+      }
+    },
+    "coils": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/binding"
+      }
+    },
+    "lamps": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/binding"
+      }
+    }
   },
   "$defs": {
     "binding": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "number"],
+      "required": [
+        "id",
+        "number"
+      ],
       "properties": {
-        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "number": { "type": "integer", "minimum": 0 },
-        "device": { "type": ["string", "null"] },
-        "event": { "type": ["string", "null"] },
-        "inverted": { "type": "boolean", "default": false }
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "device": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "event": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inverted": {
+          "type": "boolean",
+          "default": false
+        }
       }
     }
   }
