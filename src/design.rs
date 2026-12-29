@@ -653,8 +653,16 @@ fn build_candidate(
             ));
         }
     };
+    let expected_items: u32 = machine
+        .devices
+        .iter()
+        .map(|device| match device {
+            crate::strip::Device::Subway { .. } => 2,
+            _ => 1,
+        })
+        .sum();
     if reopened.format_version != machine.format_version
-        || reopened.reopened_game_items != machine.devices.len() as u32
+        || reopened.reopened_game_items != expected_items
         || (machine.devices.is_empty() && reopened.script_bytes != 0)
         || (!machine.devices.is_empty() && reopened.script_bytes == 0)
         || reopened.bounds != machine.bounds

@@ -1,0 +1,390 @@
+{
+  "schema_version": 1,
+  "profile": "blank",
+  "format_version": 1080,
+  "table": {
+    "name": "Transformers MTMTE LE (whitewood draft)",
+    "author": "VPX MCP",
+    "version": "0.1-draft"
+  },
+  "bounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 953.0,
+    "bottom": 1976.0
+  },
+  "balls": 3,
+  "slope_degrees": 6.5,
+  "glass_top_height": 260.0,
+  "glass_bottom_height": 240.0,
+  "assumptions": [
+    "First playable whitewood draft. Transformers MTMTE LE manual PDF was not reachable from the build environment, so this uses a representative Stern-style layout with standard 20.25 x 42 inch playfield bounds (953 x 1976 VPU).",
+    "No graphics or images: ramps, subway, pop bumpers, spinners, slingshots, walls, flippers, plunger, gate and drain are native procedural objects.",
+    "Coordinates, shot geometry and scoring are placeholders to be replaced from manual page measurements and a bare overhead photo before any release claim.",
+    "Uses no donor table and no ROM; controller, switches and coil mapping are not wired yet.",
+    "pinball-parts meshes are not referenced because this draft is intentionally graphic-free; the pinned catalog interface in --vpw-parts can fill visual meshes later."
+  ],
+  "devices": [
+    {
+      "kind": "flipper",
+      "id": "flipper.left",
+      "side": "left",
+      "x": 300.0,
+      "y": 1620.0,
+      "length": 100.0,
+      "strength": 2200.0
+    },
+    {
+      "kind": "flipper",
+      "id": "flipper.right",
+      "side": "right",
+      "x": 650.0,
+      "y": 1620.0,
+      "length": 100.0,
+      "strength": 2200.0
+    },
+    {
+      "kind": "plunger",
+      "id": "plunger.main",
+      "x": 861.0,
+      "y": 1810.0,
+      "stroke": 70.0
+    },
+    {
+      "kind": "gate",
+      "id": "gate.shooter_exit",
+      "x": 861.0,
+      "y": 340.0,
+      "length": 50.0,
+      "height": 40.0,
+      "rotation": -90.0,
+      "exit_direction": "up"
+    },
+    {
+      "kind": "trigger",
+      "id": "trigger.shooter_lane",
+      "x": 861.0,
+      "y": 1580.0,
+      "radius": 25.0
+    },
+    {
+      "kind": "kicker",
+      "id": "kicker.release",
+      "role": "release",
+      "x": 861.0,
+      "y": 1700.0,
+      "radius": 20.0
+    },
+    {
+      "kind": "kicker",
+      "id": "kicker.drain",
+      "role": "drain",
+      "x": 475.0,
+      "y": 1900.0,
+      "radius": 25.0
+    },
+    {
+      "kind": "target",
+      "id": "target.standup",
+      "x": 120.0,
+      "y": 650.0,
+      "width": 25.0,
+      "height": 60.0,
+      "points": 250
+    },
+    {
+      "kind": "bumper",
+      "id": "bumper.top",
+      "x": 485.0,
+      "y": 380.0,
+      "radius": 42.0,
+      "force": 16.0,
+      "points": 100
+    },
+    {
+      "kind": "bumper",
+      "id": "bumper.left",
+      "x": 395.0,
+      "y": 505.0,
+      "radius": 42.0,
+      "force": 16.0,
+      "points": 100
+    },
+    {
+      "kind": "bumper",
+      "id": "bumper.right",
+      "x": 575.0,
+      "y": 505.0,
+      "radius": 42.0,
+      "force": 16.0,
+      "points": 100
+    },
+    {
+      "kind": "spinner",
+      "id": "spinner.left",
+      "x": 380.0,
+      "y": 850.0,
+      "length": 65.0,
+      "height": 60.0,
+      "rotation": 0.0,
+      "points": 250
+    },
+    {
+      "kind": "spinner",
+      "id": "spinner.right",
+      "x": 380.0,
+      "y": 1080.0,
+      "length": 65.0,
+      "height": 60.0,
+      "rotation": 0.0,
+      "points": 250
+    },
+    {
+      "kind": "ramp",
+      "id": "ramp.left",
+      "points": [
+        [
+          250.0,
+          1320.0
+        ],
+        [
+          220.0,
+          1000.0
+        ],
+        [
+          220.0,
+          600.0
+        ],
+        [
+          300.0,
+          300.0
+        ]
+      ],
+      "width": 70.0,
+      "height_bottom": 0.0,
+      "height_top": 110.0,
+      "wire": false
+    },
+    {
+      "kind": "ramp",
+      "id": "ramp.right",
+      "points": [
+        [
+          700.0,
+          1320.0
+        ],
+        [
+          740.0,
+          1000.0
+        ],
+        [
+          740.0,
+          600.0
+        ],
+        [
+          680.0,
+          320.0
+        ]
+      ],
+      "width": 70.0,
+      "height_bottom": 0.0,
+      "height_top": 110.0,
+      "wire": false
+    },
+    {
+      "kind": "subway",
+      "id": "subway.lower",
+      "points": [
+        [
+          180.0,
+          1800.0
+        ],
+        [
+          380.0,
+          1800.0
+        ]
+      ],
+      "width": 55.0,
+      "height": 25.0,
+      "exit_angle": 0.0,
+      "exit_speed": 22.0,
+      "points_awarded": 500
+    },
+    {
+      "kind": "rubber",
+      "id": "rubber.sling_left",
+      "points": [
+        [
+          160.0,
+          1480.0
+        ],
+        [
+          240.0,
+          1410.0
+        ],
+        [
+          260.0,
+          1550.0
+        ]
+      ],
+      "height": 22.0
+    },
+    {
+      "kind": "rubber",
+      "id": "rubber.sling_right",
+      "points": [
+        [
+          790.0,
+          1480.0
+        ],
+        [
+          710.0,
+          1410.0
+        ],
+        [
+          690.0,
+          1550.0
+        ]
+      ],
+      "height": 22.0
+    },
+    {
+      "kind": "wall",
+      "id": "wall.left_outer",
+      "points": [
+        [
+          40.0,
+          240.0
+        ],
+        [
+          55.0,
+          240.0
+        ],
+        [
+          55.0,
+          1850.0
+        ],
+        [
+          40.0,
+          1850.0
+        ]
+      ],
+      "height": 50.0
+    },
+    {
+      "kind": "wall",
+      "id": "wall.right_outer",
+      "points": [
+        [
+          900.0,
+          240.0
+        ],
+        [
+          915.0,
+          240.0
+        ],
+        [
+          915.0,
+          1850.0
+        ],
+        [
+          900.0,
+          1850.0
+        ]
+      ],
+      "height": 50.0
+    },
+    {
+      "kind": "wall",
+      "id": "wall.top",
+      "points": [
+        [
+          40.0,
+          40.0
+        ],
+        [
+          915.0,
+          40.0
+        ],
+        [
+          915.0,
+          55.0
+        ],
+        [
+          40.0,
+          55.0
+        ]
+      ],
+      "height": 50.0
+    },
+    {
+      "kind": "wall",
+      "id": "wall.shooter_lane",
+      "points": [
+        [
+          808.0,
+          340.0
+        ],
+        [
+          820.0,
+          340.0
+        ],
+        [
+          820.0,
+          1850.0
+        ],
+        [
+          808.0,
+          1850.0
+        ]
+      ],
+      "height": 50.0
+    },
+    {
+      "kind": "wall",
+      "id": "wall.bottom_left",
+      "points": [
+        [
+          55.0,
+          1880.0
+        ],
+        [
+          400.0,
+          1880.0
+        ],
+        [
+          400.0,
+          1930.0
+        ],
+        [
+          55.0,
+          1930.0
+        ]
+      ],
+      "height": 50.0
+    },
+    {
+      "kind": "wall",
+      "id": "wall.bottom_right",
+      "points": [
+        [
+          550.0,
+          1880.0
+        ],
+        [
+          800.0,
+          1880.0
+        ],
+        [
+          800.0,
+          1930.0
+        ],
+        [
+          550.0,
+          1930.0
+        ]
+      ],
+      "height": 50.0
+    }
+  ]
+}

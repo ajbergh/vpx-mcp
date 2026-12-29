@@ -818,3 +818,51 @@ fn four_hundred_items_compile_within_a_bounded_time() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn bumpers_spinners_ramps_and_subways_compile_into_native_items() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut machine: Value = serde_json::from_slice(&design_bytes("blank", 1080))?;
+    machine["slope_degrees"] = json!(6.5);
+    let mut devices = strip_devices(0);
+    devices.extend([
+        json!({"kind": "bumper", "id": "bumper.top", "x": 485.0, "y": 380.0, "radius": 42.0, "force": 16.0, "points": 100}),
+        json!({"kind": "spinner", "id": "spinner.left", "x": 380.0, "y": 850.0, "length": 65.0, "height": 60.0, "rotation": 0.0, "points": 250}),
+        json!({"kind": "ramp", "id": "ramp.left", "points": [[250.0, 1320.0], [220.0, 1000.0], [220.0, 600.0]], "width": 70.0, "height_bottom": 0.0, "height_top": 110.0}),
+        json!({"kind": "ramp", "id": "ramp.wire", "points": [[680.0, 1320.0], [720.0, 1000.0], [720.0, 600.0]], "width": 70.0, "height_bottom": 20.0, "height_top": 110.0, "wire": true}),
+        json!({"kind": "subway", "id": "subway.lower", "points": [[180.0, 1800.0], [380.0, 1800.0]], "width": 55.0, "height": 25.0, "exit_angle": 0.0, "exit_speed": 22.0, "points_awarded": 500}),
+    ]);
+    machine["devices"] = json!(devices);
+    let design = write_design(dir.path(), &serde_json::to_vec_pretty(&machine)?)?;
+    let root = dir.path().join("runs/job/attempt-1");
+    let (code, report, stderr) = run(&design, &root, None)?;
+    assert_eq!(code, 0, "{stderr}\n{report}");
+    assert_eq!(report["status"], "compiled");
+    // 10 base items + bumper + spinner + 2 ramps + subway ramp + subway exit.
+    assert_eq!(report["candidate"]["reopened_game_items"], 16);
+    let kinds: Vec<&str> = report["strip"]["devices"]
+        .as_array()
+        .expect("devices")
+        .iter()
+        .map(|device| device["kind"].as_str().unwrap_or_default())
+        .collect();
+    assert!(kinds.contains(&"bumper"));
+    assert!(kinds.contains(&"spinner"));
+    assert!(kinds.contains(&"ramp"));
+    assert!(kinds.contains(&"subway"));
+    let handlers: Vec<&str> = report["strip"]["audit"]["handlers"]
+        .as_array()
+        .expect("handlers")
+        .iter()
+        .map(|handler| handler.as_str().unwrap_or_default())
+        .collect();
+    assert!(handlers.contains(&"BumperTop_Hit"));
+    assert!(handlers.contains(&"SpinnerLeft_Spin"));
+    assert!(handlers.contains(&"SubwayLowerExit_Hit"));
+    assert_eq!(report["strip"]["audit"]["missing_handlers"], json!([]));
+    assert_eq!(
+        report["strip"]["audit"]["unknown_object_handlers"],
+        json!([])
+    );
+    Ok(())
+}

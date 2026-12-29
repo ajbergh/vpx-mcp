@@ -389,6 +389,69 @@ fn obstacle(device: &Device) -> Option<Obstacle> {
                 BALL_DIAMETER_VPU,
             )
         }
+        Device::Bumper { x, y, radius, .. } => simple(
+            "bumper",
+            ShapeKind::Circle,
+            vec![[f64::from(*x), f64::from(*y)]],
+            f64::from(*radius),
+            90.0,
+        ),
+        Device::Spinner {
+            x,
+            y,
+            length,
+            height,
+            rotation,
+            ..
+        } => {
+            let centre = [f64::from(*x), f64::from(*y)];
+            let radians = f64::from(*rotation).to_radians();
+            let tip = [
+                centre[0] + f64::from(*length) * radians.cos(),
+                centre[1] + f64::from(*length) * radians.sin(),
+            ];
+            Obstacle {
+                id: id.clone(),
+                kind: "spinner",
+                shape: ShapeKind::Capsule,
+                outline: vec![centre, tip],
+                radius: 4.0,
+                segments: vec![Segment {
+                    from: centre,
+                    to: tip,
+                    radius: 4.0,
+                }],
+                z_bottom: f64::from(*height) - f64::from(*length) / 2.0,
+                z_top: f64::from(*height) + f64::from(*length) / 2.0,
+            }
+        }
+        Device::Ramp {
+            points,
+            width,
+            height_bottom,
+            height_top,
+            ..
+        } => path_obstacle(
+            id.clone(),
+            "ramp",
+            points,
+            f64::from(*width) / 2.0,
+            f64::from(*height_bottom),
+            f64::from(*height_top) + 30.0,
+        ),
+        Device::Subway {
+            points,
+            width,
+            height,
+            ..
+        } => path_obstacle(
+            id.clone(),
+            "subway",
+            points,
+            f64::from(*width) / 2.0,
+            0.0,
+            f64::from(*height) + 30.0,
+        ),
         Device::Gate {
             x,
             y,
@@ -412,6 +475,47 @@ fn obstacle(device: &Device) -> Option<Obstacle> {
             )
         }
     })
+}
+
+/// Open centerline collider for ramps and subways: capsule segments along the
+/// path inflated by the lane half-width.
+fn path_obstacle(
+    id: String,
+    kind: &'static str,
+    points: &[[f32; 2]],
+    radius: f64,
+    z_bottom: f64,
+    z_top: f64,
+) -> Obstacle {
+    let outline: Vec<[f64; 2]> = points
+        .iter()
+        .map(|[x, y]| [f64::from(*x), f64::from(*y)])
+        .collect();
+    let mut segments = Vec::with_capacity(outline.len().saturating_sub(1));
+    for pair in outline.windows(2) {
+        segments.push(Segment {
+            from: pair[0],
+            to: pair[1],
+            radius,
+        });
+    }
+    if outline.len() == 1 {
+        segments.push(Segment {
+            from: outline[0],
+            to: outline[0],
+            radius,
+        });
+    }
+    Obstacle {
+        id,
+        kind,
+        shape: ShapeKind::Capsule,
+        outline,
+        radius,
+        segments,
+        z_bottom,
+        z_top,
+    }
 }
 
 fn in_ball_plane(obstacle: &Obstacle) -> bool {

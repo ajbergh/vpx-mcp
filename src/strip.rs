@@ -14,13 +14,16 @@ use vpin::vpx::{
     collection::Collection,
     gameitem::{
         GameItemEnum,
+        bumper::Bumper,
         dragpoint::DragPoint,
         flipper::Flipper,
         gate::Gate,
         hittarget::{HitTarget, TargetType},
         kicker::{Kicker, KickerType},
         plunger::{Plunger, PlungerType},
+        ramp::{Ramp, RampType},
         rubber::Rubber,
+        spinner::Spinner,
         trigger::{Trigger, TriggerShape},
         vertex2d::Vertex2D,
         vertex3d::Vertex3D,
@@ -94,6 +97,51 @@ pub enum Device {
         height: f32,
         points: u32,
     },
+    /// Pop bumper. Fires `_Hit` and kicks the ball with `force`.
+    Bumper {
+        id: String,
+        x: f32,
+        y: f32,
+        radius: f32,
+        force: f32,
+        points: u32,
+    },
+    /// Spinner. Fires `_Spin` when the ball passes through it.
+    Spinner {
+        id: String,
+        x: f32,
+        y: f32,
+        length: f32,
+        height: f32,
+        rotation: f32,
+        points: u32,
+    },
+    /// Flat or wire habitrail following the given centerline points. The
+    /// first point sits at `height_bottom`, the last at `height_top`.
+    Ramp {
+        id: String,
+        points: Vec<[f32; 2]>,
+        width: f32,
+        height_bottom: f32,
+        height_top: f32,
+        /// Use a four-wire habitrail instead of a solid flat ramp.
+        #[serde(default)]
+        wire: bool,
+    },
+    /// Enclosed low lane that carries the ball to an exit kicker at its last
+    /// point. The kicker fires `_Hit`, scores and kicks the ball out.
+    Subway {
+        id: String,
+        points: Vec<[f32; 2]>,
+        width: f32,
+        height: f32,
+        /// Exit kicker kick angle in degrees.
+        exit_angle: f32,
+        /// Exit kicker kick speed in VPU.
+        exit_speed: f32,
+        #[serde(default)]
+        points_awarded: u32,
+    },
     Rubber {
         id: String,
         points: Vec<[f32; 2]>,
@@ -143,6 +191,10 @@ impl Device {
             | Self::Trigger { id, .. }
             | Self::Kicker { id, .. }
             | Self::Target { id, .. }
+            | Self::Bumper { id, .. }
+            | Self::Spinner { id, .. }
+            | Self::Ramp { id, .. }
+            | Self::Subway { id, .. }
             | Self::Rubber { id, .. }
             | Self::Wall { id, .. } => id,
         }
@@ -156,6 +208,10 @@ impl Device {
             Self::Trigger { .. } => "trigger",
             Self::Kicker { .. } => "kicker",
             Self::Target { .. } => "target",
+            Self::Bumper { .. } => "bumper",
+            Self::Spinner { .. } => "spinner",
+            Self::Ramp { .. } => "ramp",
+            Self::Subway { .. } => "subway",
             Self::Rubber { .. } => "rubber",
             Self::Wall { .. } => "wall",
         }
@@ -202,6 +258,28 @@ fn drag_points(points: &[[f32; 2]], label: &str) -> Result<Vec<DragPoint>> {
             })
         })
         .collect()
+}
+
+/// Drag points for an open centerline path (ramps and subways).
+fn path_points(points: &[[f32; 2]], label: &str) -> Result<Vec<DragPoint>> {
+    if points.len() < 2 || points.len() > 64 {
+        bail!("{label} needs between 2 and 64 points");
+    }
+    points
+        .iter()
+        .map(|[x, y]| {
+            Ok(DragPoint {
+                x: finite(*x, label)?,
+                y: finite(*y, label)?,
+                ..Default::default()
+            })
+        })
+        .collect()
+}
+
+/// Native object name of a subway's exit kicker.
+pub fn subway_exit_name(id: &str) -> String {
+    format!("{}Exit", native_name(id))
 }
 
 #[derive(Debug, Serialize)]
@@ -736,6 +814,131 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
                 ..Default::default()
             })
         }
+        Device::Bumper {
+            x,
+            y,
+            radius,
+            force,
+            points,
+            ..
+        } => {
+            if *points == 0 {
+                bail!("bumper points must be at least 1");
+            }
+            if !(10.0..=200.0).contains(radius) {
+                bail!("bumper radius must be between 10 and 200 VPU");
+            }
+            GameItemEnum::Bumper(Bumper {
+                name,
+                center: Vertex2D {
+                    x: finite(*x, "bumper x")?,
+                    y: finite(*y, "bumper y")?,
+                },
+                radius: finite(*radius, "bumper radius")?,
+                threshold: 1.0,
+                force: finite(*force, "bumper force")?,
+                height_scale: 90.0,
+                hit_event: Some(true),
+                is_collidable: Some(true),
+                ..Default::default()
+            })
+        }
+        Device::Spinner {
+            x,
+            y,
+            length,
+            height,
+            rotation,
+            points,
+            ..
+        } => {
+            if *points == 0 {
+                bail!("spinner points must be at least 1");
+            }
+            if !(20.0..=200.0).contains(length) {
+                bail!("spinner length must be between 20 and 200 VPU");
+            }
+            GameItemEnum::Spinner(Spinner {
+                name,
+                center: Vertex2D {
+                    x: finite(*x, "spinner x")?,
+                    y: finite(*y, "spinner y")?,
+                },
+                rotation: finite(*rotation, "spinner rotation")?,
+                height: finite(*height, "spinner height")?,
+                length: finite(*length, "spinner length")?,
+                elasticity: 0.3,
+                is_visible: true,
+                show_bracket: true,
+                ..Default::default()
+            })
+        }
+        Device::Ramp {
+            points,
+            width,
+            height_bottom,
+            height_top,
+            wire,
+            ..
+        } => {
+            let width = finite(*width, "ramp width")?;
+            if !(1.0..=1000.0).contains(&width) {
+                bail!("ramp width must be between 1 and 1000 VPU");
+            }
+            let bottom = finite(*height_bottom, "ramp height_bottom")?;
+            let top = finite(*height_top, "ramp height_top")?;
+            // A 4-wire ramp is rendered with wires and gets fixed collision
+            // walls, so the flat width fields do not apply.
+            let (width_bottom, width_top) = if *wire { (0.0, 0.0) } else { (width, width) };
+            GameItemEnum::Ramp(Ramp {
+                name,
+                height_bottom: bottom,
+                height_top: top,
+                width_bottom,
+                width_top,
+                ramp_type: if *wire {
+                    RampType::FourWire
+                } else {
+                    RampType::Flat
+                },
+                left_wall_height: 30.0,
+                right_wall_height: 30.0,
+                left_wall_height_visible: 30.0,
+                right_wall_height_visible: 30.0,
+                is_collidable: true,
+                hit_event: Some(false),
+                drag_points: path_points(points, "ramp")?,
+                ..Default::default()
+            })
+        }
+        Device::Subway {
+            points,
+            width,
+            height,
+            ..
+        } => {
+            let width = finite(*width, "subway width")?;
+            if !(1.0..=1000.0).contains(&width) {
+                bail!("subway width must be between 1 and 1000 VPU");
+            }
+            let height = finite(*height, "subway height")?;
+            GameItemEnum::Ramp(Ramp {
+                name,
+                height_bottom: 0.0,
+                height_top: height,
+                width_bottom: width,
+                width_top: width,
+                ramp_type: RampType::Flat,
+                left_wall_height: 30.0,
+                right_wall_height: 30.0,
+                left_wall_height_visible: 30.0,
+                right_wall_height_visible: 30.0,
+                is_collidable: true,
+                hit_event: Some(false),
+                drag_points: path_points(points, "subway")?,
+                ..Default::default()
+            })
+        }
         Device::Rubber { points, height, .. } => GameItemEnum::Rubber(Rubber {
             name,
             height: finite(*height, "rubber height")?,
@@ -762,6 +965,37 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
     })
 }
 
+/// One device may emit more than one native item: a subway is its lane ramp
+/// plus the invisible exit kicker at the end of the path.
+fn build_items(device: &Device) -> Result<Vec<GameItemEnum>> {
+    let mut items = vec![build_item(device)?];
+    if let Device::Subway {
+        id,
+        points,
+        exit_angle,
+        ..
+    } = device
+    {
+        let exit = points
+            .last()
+            .copied()
+            .context("subway path needs at least one point")?;
+        items.push(GameItemEnum::Kicker(Kicker {
+            name: subway_exit_name(id),
+            center: Vertex2D {
+                x: finite(exit[0], "subway exit x")?,
+                y: finite(exit[1], "subway exit y")?,
+            },
+            radius: 18.0,
+            kicker_type: KickerType::Invisible,
+            orientation: finite(*exit_angle, "subway exit angle")?,
+            is_enabled: true,
+            ..Default::default()
+        }));
+    }
+    Ok(items)
+}
+
 struct Roles {
     left: String,
     right: String,
@@ -771,6 +1005,9 @@ struct Roles {
     target: String,
     target_points: u32,
     trigger: String,
+    bumpers: Vec<(String, u32)>,
+    spinners: Vec<(String, u32)>,
+    subways: Vec<(String, u32, f32, f32, String)>,
 }
 
 fn resolve_roles(devices: &[Device]) -> Result<Roles> {
@@ -795,6 +1032,9 @@ fn resolve_roles(devices: &[Device]) -> Result<Roles> {
         *slot = Some((native_name(device.id()), device.id().to_owned()));
         Ok(())
     };
+    let mut bumpers = Vec::new();
+    let mut spinners = Vec::new();
+    let mut subways = Vec::new();
     for device in devices {
         match device {
             Device::Flipper { side, .. } => match side {
@@ -811,6 +1051,25 @@ fn resolve_roles(devices: &[Device]) -> Result<Roles> {
                 claim(&mut target, "scoring target", device)?;
                 points = Some(*value);
             }
+            Device::Bumper {
+                id, points: value, ..
+            } => bumpers.push((native_name(id), *value)),
+            Device::Spinner {
+                id, points: value, ..
+            } => spinners.push((native_name(id), *value)),
+            Device::Subway {
+                id,
+                exit_angle,
+                exit_speed,
+                points_awarded,
+                ..
+            } => subways.push((
+                subway_exit_name(id),
+                *points_awarded,
+                *exit_angle,
+                *exit_speed,
+                id.clone(),
+            )),
             _ => {}
         }
     }
@@ -882,6 +1141,9 @@ fn resolve_roles(devices: &[Device]) -> Result<Roles> {
         target: name(target),
         target_points: points.unwrap_or(0),
         trigger: name(trigger),
+        bumpers,
+        spinners,
+        subways,
     })
 }
 
@@ -897,7 +1159,7 @@ const GLOBALS: [&str; 5] = [
 ];
 
 fn required_handlers(roles: &Roles, names: &LifecycleNames) -> Vec<String> {
-    vec![
+    let mut handlers = vec![
         names.init.clone(),
         names.key_down.clone(),
         names.key_up.clone(),
@@ -906,7 +1168,17 @@ fn required_handlers(roles: &Roles, names: &LifecycleNames) -> Vec<String> {
         format!("{}_Hit", roles.drain),
         format!("{}_Hit", roles.target),
         format!("{}_Hit", roles.trigger),
-    ]
+    ];
+    for (name, _) in &roles.bumpers {
+        handlers.push(format!("{name}_Hit"));
+    }
+    for (name, _) in &roles.spinners {
+        handlers.push(format!("{name}_Spin"));
+    }
+    for (name, ..) in &roles.subways {
+        handlers.push(format!("{name}_Hit"));
+    }
+    handlers
 }
 
 fn generate_script(
@@ -988,6 +1260,31 @@ fn generate_script(
          End Sub\r\n\r\n",
         roles.trigger
     ));
+    for (name, points) in &roles.bumpers {
+        script.push_str(&format!(
+            "Sub {name}_Hit()\r\n\
+             \x20   If Not StripBallActive Then Exit Sub\r\n\
+             \x20   StripScore = StripScore + {points}\r\n\
+             End Sub\r\n\r\n"
+        ));
+    }
+    for (name, points) in &roles.spinners {
+        script.push_str(&format!(
+            "Sub {name}_Spin()\r\n\
+             \x20   If Not StripBallActive Then Exit Sub\r\n\
+             \x20   StripScore = StripScore + {points}\r\n\
+             End Sub\r\n\r\n"
+        ));
+    }
+    for (name, points, angle, speed, _) in &roles.subways {
+        script.push_str(&format!(
+            "Sub {name}_Hit()\r\n\
+             \x20   If Not StripBallActive Then Exit Sub\r\n\
+             \x20   StripScore = StripScore + {points}\r\n\
+             \x20   {name}.Kick {angle}, {speed}\r\n\
+             End Sub\r\n\r\n"
+        ));
+    }
     script.push_str(&format!(
         "Sub {}(ByVal KeyCode)\r\n\
          \x20   If KeyCode = LeftFlipperKey Then {}.RotateToEnd\r\n\
@@ -1037,8 +1334,11 @@ pub fn apply(
     }
     let roles = resolve_roles(devices)?;
     let mut items = Vec::with_capacity(devices.len());
+    let mut item_counts = Vec::with_capacity(devices.len());
     for device in devices {
-        items.push(build_item(device)?);
+        let built = build_items(device)?;
+        item_counts.push(built.len());
+        items.extend(built);
     }
     let donor = donor_script.unwrap_or_default();
     let donor_present = !donor.trim().is_empty();
@@ -1125,9 +1425,14 @@ pub fn apply(
     let mut switch_names = Vec::new();
     let mut flipper_names = Vec::new();
     let mut mechanism_names = Vec::new();
-    for (device, item) in devices.iter().zip(items.into_iter()) {
+    let mut items_iter = items.into_iter();
+    for (device, count) in devices.iter().zip(item_counts) {
         let index = table.gameitems.len();
-        let name = item.name().to_owned();
+        let own_items: Vec<GameItemEnum> = items_iter.by_ref().take(count).collect();
+        let name = own_items
+            .first()
+            .map(|item| item.name().to_owned())
+            .unwrap_or_default();
         let mut handlers = Vec::new();
         match device {
             Device::Flipper { side, .. } => {
@@ -1137,13 +1442,34 @@ pub fn apply(
             Device::Plunger { .. }
             | Device::Gate { .. }
             | Device::Rubber { .. }
-            | Device::Wall { .. } => mechanism_names.push(name.clone()),
+            | Device::Wall { .. }
+            | Device::Ramp { .. } => mechanism_names.push(name.clone()),
+            Device::Bumper { .. } => {
+                handlers.push(format!("{name}_Hit"));
+                switch_names.push(name.clone());
+                mechanism_names.push(name.clone());
+            }
+            Device::Spinner { .. } => {
+                handlers.push(format!("{name}_Spin"));
+                switch_names.push(name.clone());
+                mechanism_names.push(name.clone());
+            }
+            Device::Subway { .. } => {
+                mechanism_names.push(name.clone());
+                if let Some(exit) = own_items.iter().find(|item| item.name() != name) {
+                    let exit_name = exit.name().to_owned();
+                    handlers.push(format!("{exit_name}_Hit"));
+                    switch_names.push(exit_name);
+                }
+            }
             Device::Trigger { .. } | Device::Kicker { .. } | Device::Target { .. } => {
                 handlers.push(format!("{name}_Hit"));
                 switch_names.push(name.clone());
             }
         }
-        table.gameitems.push(item);
+        for item in own_items {
+            table.gameitems.push(item);
+        }
         devices_report.push(DeviceReport {
             id: device.id().to_owned(),
             native_name: name,
@@ -1254,6 +1580,9 @@ pub fn report_existing(table: &VPX, devices: &[Device], balls: u32) -> Result<St
             Device::Trigger { .. } | Device::Kicker { .. } | Device::Target { .. } => {
                 vec![format!("{name}_Hit")]
             }
+            Device::Bumper { .. } => vec![format!("{name}_Hit")],
+            Device::Spinner { .. } => vec![format!("{name}_Spin")],
+            Device::Subway { id, .. } => vec![format!("{}_Hit", subway_exit_name(id))],
             _ => Vec::new(),
         };
         devices_report.push(DeviceReport {

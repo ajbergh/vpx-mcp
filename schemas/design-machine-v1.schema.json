@@ -51,6 +51,220 @@
       "type": "array",
       "maxItems": 64,
       "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+    },
+    "slope_degrees": { "type": "number", "minimum": 0, "maximum": 15 },
+    "glass_top_height": { "type": "number", "minimum": 0, "maximum": 1000 },
+    "glass_bottom_height": { "type": "number", "minimum": 0, "maximum": 1000 },
+    "devices": {
+      "description": "Typed device recipes compiled into native game items and a generated strip script.",
+      "type": "array",
+      "maxItems": 1024,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "id", "side", "x", "y", "length", "strength"],
+            "properties": {
+              "kind": { "const": "flipper" },
+              "id": { "type": "string" },
+              "side": { "enum": ["left", "right"] },
+              "x": { "type": "number" },
+              "y": { "type": "number" },
+              "length": { "type": "number" },
+              "strength": { "type": "number" }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "id", "x", "y", "stroke"],
+            "properties": {
+              "kind": { "const": "plunger" },
+              "id": { "type": "string" },
+              "x": { "type": "number" },
+              "y": { "type": "number" },
+              "stroke": { "type": "number" }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "id", "x", "y", "length", "height", "rotation"],
+            "properties": {
+              "kind": { "const": "gate" },
+              "id": { "type": "string" },
+              "x": { "type": "number" },
+              "y": { "type": "number" },
+              "length": { "type": "number" },
+              "height": { "type": "number" },
+              "rotation": { "type": "number" },
+              "exit_direction": { "enum": ["up", "down", "left", "right"] }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "id", "x", "y", "radius"],
+            "properties": {
+              "kind": { "const": "trigger" },
+              "id": { "type": "string" },
+              "x": { "type": "number" },
+              "y": { "type": "number" },
+              "radius": { "type": "number" }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "id", "role", "x", "y", "radius"],
+            "properties": {
+              "kind": { "const": "kicker" },
+              "id": { "type": "string" },
+              "role": { "enum": ["release", "drain"] },
+              "x": { "type": "number" },
+              "y": { "type": "number" },
+              "radius": { "type": "number" }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "id", "x", "y", "width", "height", "points"],
+            "properties": {
+              "kind": { "const": "target" },
+              "id": { "type": "string" },
+              "x": { "type": "number" },
+              "y": { "type": "number" },
+              "width": { "type": "number" },
+              "height": { "type": "number" },
+              "points": { "type": "integer", "minimum": 1 }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "id", "x", "y", "radius", "force", "points"],
+            "properties": {
+              "kind": { "const": "bumper" },
+              "id": { "type": "string" },
+              "x": { "type": "number" },
+              "y": { "type": "number" },
+              "radius": { "type": "number" },
+              "force": { "type": "number" },
+              "points": { "type": "integer", "minimum": 1 }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "id", "x", "y", "length", "height", "rotation", "points"],
+            "properties": {
+              "kind": { "const": "spinner" },
+              "id": { "type": "string" },
+              "x": { "type": "number" },
+              "y": { "type": "number" },
+              "length": { "type": "number" },
+              "height": { "type": "number" },
+              "rotation": { "type": "number" },
+              "points": { "type": "integer", "minimum": 1 }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "id", "points", "width", "height_bottom", "height_top"],
+            "properties": {
+              "kind": { "const": "ramp" },
+              "id": { "type": "string" },
+              "points": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 64,
+                "items": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": { "type": "number" }
+                }
+              },
+              "width": { "type": "number" },
+              "height_bottom": { "type": "number" },
+              "height_top": { "type": "number" },
+              "wire": { "type": "boolean", "default": false }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "id", "points", "width", "height", "exit_angle", "exit_speed"],
+            "properties": {
+              "kind": { "const": "subway" },
+              "id": { "type": "string" },
+              "points": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 64,
+                "items": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": { "type": "number" }
+                }
+              },
+              "width": { "type": "number" },
+              "height": { "type": "number" },
+              "exit_angle": { "type": "number" },
+              "exit_speed": { "type": "number" },
+              "points_awarded": { "type": "integer", "minimum": 0, "default": 0 }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "id", "points", "height"],
+            "properties": {
+              "kind": { "const": "rubber" },
+              "id": { "type": "string" },
+              "points": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 64,
+                "items": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": { "type": "number" }
+                }
+              },
+              "height": { "type": "number" },
+              "bottom": { "type": "number" }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "id", "points", "height"],
+            "properties": {
+              "kind": { "const": "wall" },
+              "id": { "type": "string" },
+              "points": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 64,
+                "items": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": { "type": "number" }
+                }
+              },
+              "height": { "type": "number" },
+              "bottom": { "type": "number" }
+            }
+          }
+        ]
+      }
     }
   }
 }
