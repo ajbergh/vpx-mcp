@@ -5,26 +5,72 @@
   "description": "Cross-checks switch, coil, lamp or measurement evidence from multiple sources for one design key.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version"],
+  "required": [
+    "schema_version"
+  ],
   "properties": {
-    "schema_version": { "const": 1 },
-    "expected_keys": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "schema_version": {
+      "const": 1
+    },
+    "expected_keys": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "maxItems": 50000
+    },
     "entries": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["key", "source", "value"],
+        "required": [
+          "key",
+          "source",
+          "value"
+        ],
         "properties": {
-          "key": { "type": "string", "minLength": 1, "maxLength": 128 },
-          "source": { "type": "string", "minLength": 1 },
-          "value": { "type": "string" },
-          "page": { "type": ["integer", "null"], "minimum": 1 },
-          "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
-          "reviewer_status": { "enum": ["unreviewed", "confirmed", "rejected"] },
-          "reviewer": { "type": ["string", "null"] }
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "value": {
+            "type": "string"
+          },
+          "page": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "reviewer_status": {
+            "enum": [
+              "unreviewed",
+              "confirmed",
+              "rejected"
+            ]
+          },
+          "reviewer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
         }
-      }
+      },
+      "maxItems": 50000
     }
   }
 }

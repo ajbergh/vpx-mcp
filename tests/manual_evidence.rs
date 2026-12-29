@@ -81,6 +81,18 @@ fn a_manual_extract_requires_provenance_and_review() -> Result<()> {
     assert!(codes.contains(&"low_confidence_fact"));
     assert!(codes.contains(&"missing_provenance"));
 
+    // Rejected evidence is excluded from the required-evidence checks.
+    let rejected_only = json!({
+        "schema_version": 1,
+        "manual": {"title": "T", "sha256": "a".repeat(64)},
+        "facts": [fact("switch.19", "rejected", 0.1, None)]
+    });
+    write(&path, &rejected_only)?;
+    let (code, report, stderr) = run(&["--manual-extract", "--input", path.to_str().unwrap()])?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(report["status"], "valid");
+    assert_eq!(report["facts_rejected"], 1);
+
     let duplicate = json!({
         "schema_version": 1,
         "manual": {"title": "T", "sha256": "a".repeat(64)},
@@ -90,6 +102,20 @@ fn a_manual_extract_requires_provenance_and_review() -> Result<()> {
     let (code, _, stderr) = run(&["--manual-extract", "--input", path.to_str().unwrap()])?;
     assert_eq!(code, 2);
     assert!(stderr.contains("duplicate fact id"), "{stderr}");
+
+    let zero_area = json!({
+        "schema_version": 1,
+        "manual": {"title": "T", "sha256": "a".repeat(64)},
+        "facts": [fact("switch.15", "confirmed", 0.9, Some([5.0, 5.0, 5.0, 5.0]))]
+    });
+    write(&path, &zero_area)?;
+    let (code, _, stderr) = run(&["--manual-extract", "--input", path.to_str().unwrap()])?;
+    assert_eq!(code, 2);
+    assert!(stderr.contains("bbox"), "{stderr}");
+
+    let (code, _, stderr) = run(&["--manual-extract", "--input", "does-not-exist.json"])?;
+    assert_eq!(code, 2);
+    assert!(stderr.contains("INPUT_IO"), "{stderr}");
     Ok(())
 }
 
@@ -137,6 +163,16 @@ fn reconciliation_flags_conflicts_missing_keys_and_unreviewed_only() -> Result<(
     let (code, report, _) = run(&["--evidence-reconcile", "--input", path.to_str().unwrap()])?;
     assert_eq!(code, 0);
     assert_eq!(report["status"], "reconciled");
+
+    // High-confidence but unreviewed evidence is not reconciled.
+    let unreviewed = json!({
+        "schema_version": 1,
+        "entries": [{"key": "switch.15", "source": "manual", "value": "15", "confidence": 0.95, "reviewer_status": "unreviewed"}]
+    });
+    write(&path, &unreviewed)?;
+    let (code, report, _) = run(&["--evidence-reconcile", "--input", path.to_str().unwrap()])?;
+    assert_eq!(code, 3);
+    assert_eq!(report["issues"][0]["code"], "needs_review");
     Ok(())
 }
 

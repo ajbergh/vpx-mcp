@@ -6,6 +6,7 @@
 use crate::evidence;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
@@ -99,8 +100,28 @@ fn is_sha256(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+fn char_len(value: &str) -> usize {
+    value.chars().count()
+}
+
 fn validate_bbox(bbox: [f64; 4]) -> bool {
-    bbox.iter().all(|value| value.is_finite()) && bbox[0] <= bbox[2] && bbox[1] <= bbox[3]
+    bbox.iter().all(|value| value.is_finite()) && bbox[0] < bbox[2] && bbox[1] < bbox[3]
+}
+
+fn stream_digest(path: &Path) -> std::io::Result<(String, u64)> {
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 65_536];
+    let mut total = 0u64;
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+        total += read as u64;
+    }
+    Ok((format!("{:x}", hasher.finalize()), total))
 }
 
 pub fn parse_extract(bytes: &[u8]) -> Result<Extract> {
@@ -109,7 +130,7 @@ pub fn parse_extract(bytes: &[u8]) -> Result<Extract> {
     if extract.schema_version != 1 {
         bail!("unsupported manual extract schema_version");
     }
-    if extract.manual.title.trim().is_empty() || extract.manual.title.len() > 256 {
+    if extract.manual.title.trim().is_empty() || char_len(&extract.manual.title) > 256 {
         bail!("manual.title must contain 1 to 256 characters");
     }
     if !is_sha256(&extract.manual.sha256) {
@@ -120,13 +141,13 @@ pub fn parse_extract(bytes: &[u8]) -> Result<Extract> {
     }
     let mut ids = std::collections::BTreeSet::new();
     for fact in &extract.facts {
-        if fact.id.trim().is_empty() || fact.id.len() > 128 {
+        if fact.id.trim().is_empty() || char_len(&fact.id) > 128 {
             bail!("fact ids must contain 1 to 128 characters");
         }
         if !ids.insert(fact.id.to_ascii_lowercase()) {
             bail!("duplicate fact id '{}'", fact.id);
         }
-        if fact.label.trim().is_empty() || fact.label.len() > 256 {
+        if fact.label.trim().is_empty() || char_len(&fact.label) > 256 {
             bail!("fact '{}' label must contain 1 to 256 characters", fact.id);
         }
         if fact.page == 0 {
@@ -169,25 +190,27 @@ pub fn evaluate_extract(extract: &Extract) -> ExtractReport {
             }
             ReviewerStatus::Rejected => rejected += 1,
         }
-        if fact.confidence < LOW_CONFIDENCE {
-            issues.push(ExtractIssue {
-                code: "low_confidence_fact",
-                fact: Some(fact.id.clone()),
-                message: format!(
-                    "fact '{}' confidence {:.2} is below {:.2}",
-                    fact.id, fact.confidence, LOW_CONFIDENCE
-                ),
-            });
-        }
-        if fact.bbox.is_none() {
-            issues.push(ExtractIssue {
-                code: "missing_provenance",
-                fact: Some(fact.id.clone()),
-                message: format!(
-                    "fact '{}' has no page bounding box; page/crop provenance is required",
-                    fact.id
-                ),
-            });
+        if fact.reviewer_status != ReviewerStatus::Rejected {
+            if fact.confidence < LOW_CONFIDENCE {
+                issues.push(ExtractIssue {
+                    code: "low_confidence_fact",
+                    fact: Some(fact.id.clone()),
+                    message: format!(
+                        "fact '{}' confidence {:.2} is below {:.2}",
+                        fact.id, fact.confidence, LOW_CONFIDENCE
+                    ),
+                });
+            }
+            if fact.bbox.is_none() {
+                issues.push(ExtractIssue {
+                    code: "missing_provenance",
+                    fact: Some(fact.id.clone()),
+                    message: format!(
+                        "fact '{}' has no page bounding box; page/crop provenance is required",
+                        fact.id
+                    ),
+                });
+            }
         }
     }
     ExtractReport {
@@ -271,7 +294,7 @@ pub fn reconcile(request: &ReconcileRequest) -> Result<ReconcileReport> {
         bail!("expected_keys exceed the {MAX_ENTRIES}-entry limit");
     }
     for entry in &request.entries {
-        if entry.key.trim().is_empty() || entry.key.len() > 128 {
+        if entry.key.trim().is_empty() || char_len(&entry.key) > 128 {
             bail!("entry keys must contain 1 to 128 characters");
         }
         if entry.source.trim().is_empty() {
@@ -279,6 +302,14 @@ pub fn reconcile(request: &ReconcileRequest) -> Result<ReconcileReport> {
         }
         if !(0.0..=1.0).contains(&entry.confidence) {
             bail!("entry '{}' confidence must be between 0 and 1", entry.key);
+        }
+        if entry.page == Some(0) {
+            bail!("entry '{}' page must be at least 1", entry.key);
+        }
+    }
+    for key in &request.expected_keys {
+        if key.trim().is_empty() || char_len(key) > 128 {
+            bail!("expected_keys entries must contain 1 to 128 characters");
         }
     }
     let mut grouped: BTreeMap<&str, Vec<&ReconcileEntry>> = BTreeMap::new();
@@ -313,21 +344,26 @@ pub fn reconcile(request: &ReconcileRequest) -> Result<ReconcileReport> {
                     "sources disagree on '{key}'; request a measurement or manual reading"
                 ),
             });
-        } else if active.iter().all(|entry| {
-            entry.reviewer_status != ReviewerStatus::Confirmed && entry.confidence < LOW_CONFIDENCE
-        }) {
+        } else if !active
+            .iter()
+            .any(|entry| entry.reviewer_status == ReviewerStatus::Confirmed)
+        {
             issues.push(ReconcileIssue {
                 code: "needs_review",
                 key: (*key).to_owned(),
                 sources: active.iter().map(|entry| entry.source.clone()).collect(),
                 values,
-                message: format!("'{key}' has only low-confidence unreviewed evidence"),
+                message: format!("'{key}' has no confirmed evidence"),
             });
         } else {
             reconciled += 1;
         }
     }
+    let mut expected_seen = std::collections::BTreeSet::new();
     for key in &request.expected_keys {
+        if !expected_seen.insert(key.as_str()) {
+            continue;
+        }
         if !grouped.contains_key(key.as_str()) {
             issues.push(ReconcileIssue {
                 code: "missing_evidence",
@@ -419,7 +455,7 @@ fn resolve_relative(base: &Path, relative: &str) -> Result<PathBuf> {
 }
 
 pub fn check_input_pack(manifest_path: &Path) -> Result<InputPackReport> {
-    let bytes = fs::read(manifest_path)
+    let bytes = read_limited(manifest_path)
         .with_context(|| format!("cannot read {}", manifest_path.display()))?;
     let pack: InputPack = serde_json::from_slice(&bytes).context("input pack is not valid JSON")?;
     if pack.schema_version != 1 {
@@ -429,11 +465,14 @@ pub fn check_input_pack(manifest_path: &Path) -> Result<InputPackReport> {
         bail!("input items exceed the {MAX_FACTS}-entry limit");
     }
     let base = manifest_path.parent().unwrap_or_else(|| Path::new("."));
+    let canonical_base = base
+        .canonicalize()
+        .with_context(|| format!("cannot resolve {}", base.display()))?;
     let mut ids = std::collections::BTreeSet::new();
     let mut issues = Vec::new();
     let mut reports = Vec::new();
     for item in &pack.items {
-        if item.id.trim().is_empty() || item.id.len() > 128 {
+        if item.id.trim().is_empty() || char_len(&item.id) > 128 {
             bail!("input ids must contain 1 to 128 characters");
         }
         if !ids.insert(item.id.to_ascii_lowercase()) {
@@ -449,13 +488,38 @@ pub fn check_input_pack(manifest_path: &Path) -> Result<InputPackReport> {
             );
         }
         let resolved = resolve_relative(base, &item.path)?;
-        let observed = fs::read(&resolved).ok();
-        let observed_sha256 = observed
-            .as_ref()
-            .map(|bytes| crate::change_plan::sha(bytes));
-        let bytes = observed.as_ref().map(|bytes| bytes.len() as u64);
+        let mut observed: Option<(String, u64)> = None;
+        let mut unreadable = None;
+        match fs::symlink_metadata(&resolved) {
+            Ok(metadata) if !metadata.file_type().is_file() => {
+                unreadable = Some("input is not a regular file".to_string());
+            }
+            Ok(_) => match resolved.canonicalize() {
+                Ok(canonical) if canonical.starts_with(&canonical_base) => {
+                    match stream_digest(&canonical) {
+                        Ok(summary) => observed = Some(summary),
+                        Err(error) => unreadable = Some(error.to_string()),
+                    }
+                }
+                Ok(_) => {
+                    unreadable = Some("input resolves outside the manifest directory".to_string());
+                }
+                Err(error) => unreadable = Some(error.to_string()),
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => unreadable = Some(error.to_string()),
+        }
+        if let Some(reason) = unreadable.as_ref() {
+            issues.push(InputIssue {
+                code: "input_io_error",
+                item: Some(item.id.clone()),
+                message: format!("input '{}' cannot be read: {reason}", item.id),
+            });
+        }
+        let observed_sha256 = observed.as_ref().map(|(digest, _)| digest.clone());
+        let bytes = observed.as_ref().map(|(_, bytes)| *bytes);
         let digest_matches = observed_sha256.as_deref() == Some(item.sha256.as_str());
-        if observed.is_none() {
+        if observed.is_none() && unreadable.is_none() {
             if item.required {
                 issues.push(InputIssue {
                     code: "missing_input",
@@ -463,7 +527,7 @@ pub fn check_input_pack(manifest_path: &Path) -> Result<InputPackReport> {
                     message: format!("required input '{}' is missing", item.id),
                 });
             }
-        } else if !digest_matches {
+        } else if observed.is_some() && !digest_matches {
             issues.push(InputIssue {
                 code: "digest_mismatch",
                 item: Some(item.id.clone()),
@@ -525,11 +589,20 @@ fn read_limited(path: &Path) -> Result<Vec<u8>> {
 }
 
 fn print_json<T: Serialize>(value: &T) -> u8 {
-    match serde_json::to_string_pretty(value) {
-        Ok(text) => {
-            println!("{text}");
-            0
+    let bytes = match serde_json::to_vec_pretty(value) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!("VPX_MANUAL_OUTPUT_ERROR: {error}");
+            return 4;
         }
+    };
+    let mut stdout = std::io::stdout().lock();
+    match stdout
+        .write_all(&bytes)
+        .and_then(|()| stdout.write_all(b"\n"))
+        .and_then(|()| stdout.flush())
+    {
+        Ok(()) => 0,
         Err(error) => {
             eprintln!("VPX_MANUAL_OUTPUT_ERROR: {error}");
             4
@@ -550,7 +623,7 @@ pub fn cli_extract(args: Vec<std::ffi::OsString>) -> u8 {
         Ok(bytes) => bytes,
         Err(error) => {
             eprintln!("VPX_MANUAL_INPUT_IO: {error}");
-            return 3;
+            return 2;
         }
     };
     let extract = match parse_extract(&bytes) {
@@ -561,14 +634,10 @@ pub fn cli_extract(args: Vec<std::ffi::OsString>) -> u8 {
         }
     };
     let report = evaluate_extract(&extract);
-    let text = match serde_json::to_string_pretty(&report) {
-        Ok(text) => text,
-        Err(error) => {
-            eprintln!("VPX_MANUAL_OUTPUT_ERROR: {error}");
-            return 4;
-        }
-    };
-    println!("{text}");
+    let output = print_json(&report);
+    if output != 0 {
+        return output;
+    }
     if report.status == "valid" { 0 } else { 3 }
 }
 
@@ -585,7 +654,7 @@ pub fn cli_reconcile(args: Vec<std::ffi::OsString>) -> u8 {
         Ok(bytes) => bytes,
         Err(error) => {
             eprintln!("VPX_EVIDENCE_RECONCILE_INPUT_IO: {error}");
-            return 3;
+            return 2;
         }
     };
     let request: ReconcileRequest = match serde_json::from_slice(&bytes) {
@@ -640,16 +709,21 @@ pub fn cli_evidence_register(args: Vec<std::ffi::OsString>) -> u8 {
             return 2;
         }
     };
-    let mut input = String::new();
-    if let Err(error) = std::io::stdin().lock().read_to_string(&mut input) {
+    const EVIDENCE_LIMIT: usize = 1024 * 1024;
+    let mut input = Vec::new();
+    if let Err(error) = std::io::stdin()
+        .lock()
+        .take((EVIDENCE_LIMIT as u64) + 1)
+        .read_to_end(&mut input)
+    {
         eprintln!("VPX_EVIDENCE_REGISTER_INPUT_IO: {error}");
-        return 3;
-    }
-    if input.len() as u64 > MAX_INPUT_BYTES {
-        eprintln!("VPX_EVIDENCE_REGISTER_INVALID_INPUT: input exceeds limit");
         return 2;
     }
-    let request: evidence::Request = match serde_json::from_str(&input) {
+    if input.len() > EVIDENCE_LIMIT {
+        eprintln!("VPX_EVIDENCE_REGISTER_INVALID_INPUT: input exceeds the 1048576-byte limit");
+        return 2;
+    }
+    let request: evidence::Request = match serde_json::from_slice(&input) {
         Ok(request) => request,
         Err(error) => {
             eprintln!("VPX_EVIDENCE_REGISTER_INVALID_INPUT: {error}");
