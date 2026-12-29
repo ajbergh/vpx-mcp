@@ -8,7 +8,7 @@
 //! duplicate handlers and references to objects that were never generated.
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use vpin::vpx::{
     VPX,
     collection::Collection,
@@ -443,12 +443,12 @@ fn validate_gi_group(count: u32, spacing: f32, radius: f32, intensity: f32) -> R
 fn validate_state_group(group: &Option<String>) -> Result<()> {
     if let Some(group) = group
         && (group.is_empty()
-            || group.len() > 64
+            || group.chars().count() > 25
             || !group
                 .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'))
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_'))
     {
-        bail!("state_group must use 1 to 64 ASCII letters, digits, '_' or '-'");
+        bail!("state_group must use 1 to 25 ASCII letters, digits or '_'");
     }
     Ok(())
 }
@@ -1998,6 +1998,7 @@ pub fn apply(
 ) -> Result<StripReport> {
     let mut seen_ids = BTreeSet::new();
     let mut seen_names = BTreeSet::new();
+    let mut seen_state_groups: BTreeMap<String, String> = BTreeMap::new();
     for device in devices {
         let id = device.id().trim();
         if id.is_empty() || id.len() > 64 {
@@ -2045,6 +2046,24 @@ pub fn apply(
                 if !seen_names.insert(light.to_ascii_lowercase()) {
                     bail!("device id '{id}' collides with another native object name '{light}'");
                 }
+            }
+        }
+        let group = match device {
+            Device::Light { state_group, .. }
+            | Device::LaneInsert { state_group, .. }
+            | Device::Flasher { state_group, .. }
+            | Device::GiGroup { state_group, .. } => state_group,
+            _ => &None,
+        };
+        validate_state_group(group)?;
+        if let Some(group) = group {
+            let key = group.to_ascii_lowercase();
+            if let Some(existing) = seen_state_groups.get(&key) {
+                if existing != group {
+                    bail!("state_group '{group}' conflicts case-insensitively with '{existing}'");
+                }
+            } else {
+                seen_state_groups.insert(key, group.clone());
             }
         }
     }

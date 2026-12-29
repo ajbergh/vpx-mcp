@@ -1685,11 +1685,70 @@ fn state_groups_create_named_lamp_collections() -> Result<()> {
             .is_some_and(|c| c.iter().any(|x| x == "State_gi_left"))
     );
 
-    let mut bad = machine.clone();
-    bad["devices"][10]["state_group"] = json!("bad/group");
-    let bad_design = write_design(dir.path(), &serde_json::to_vec_pretty(&bad)?)?;
-    let (code, _, stderr) = run(&bad_design, &dir.path().join("runs/job/bad"), None)?;
+    // All four light-bearing devices join the same state group.
+    let mut all_devices = strip_devices(0);
+    all_devices.extend([
+        json!({"kind": "lane_insert", "id": "lane_insert.grp", "x": 200.0, "y": 400.0, "radius": 12.0, "intensity": 1.0, "state_group": "grp"}),
+        json!({"kind": "flasher", "id": "flasher.grp", "x": 250.0, "y": 400.0, "radius": 30.0, "height": 40.0, "state_group": "grp"}),
+        json!({"kind": "light", "id": "light.grp", "x": 300.0, "y": 400.0, "radius": 20.0, "intensity": 1.0, "state_group": "grp"}),
+        json!({"kind": "gi_group", "id": "gi.grp", "x": 350.0, "y": 400.0, "count": 2, "spacing": 40.0, "radius": 15.0, "intensity": 1.0, "state_group": "grp"}),
+    ]);
+    let mut all_machine: Value = serde_json::from_slice(&design_bytes("blank", 1080))?;
+    all_machine["devices"] = json!(all_devices);
+    let all_design = write_design(dir.path(), &serde_json::to_vec_pretty(&all_machine)?)?;
+    let all_root = dir.path().join("runs/job/all");
+    let (code, _, stderr) = run(&all_design, &all_root, None)?;
+    assert_eq!(code, 0, "{stderr}");
+    let all_table = vpx::read(&all_root.join("candidate.vpx"))?;
+    let grp = all_table
+        .collections
+        .iter()
+        .find(|c| c.name == "State_grp")
+        .expect("State_grp collection");
+    for expected in [
+        "LaneInsertGrp",
+        "FlasherGrp",
+        "LightGrp",
+        "GiGrp1",
+        "GiGrp2",
+    ] {
+        assert!(
+            grp.items.iter().any(|item| item.contains(expected)),
+            "{expected}"
+        );
+    }
+
+    let index = machine["devices"]
+        .as_array()
+        .expect("devices")
+        .iter()
+        .position(|device| device["id"] == "light.left")
+        .expect("light.left");
+    for (label, group, expect_error) in [
+        ("slash", "bad/group", true),
+        ("hyphen", "bad-group", true),
+        ("long", &"a".repeat(26), true),
+    ] {
+        let mut bad = machine.clone();
+        bad["devices"][index]["state_group"] = json!(group);
+        let bad_design = write_design(dir.path(), &serde_json::to_vec_pretty(&bad)?)?;
+        let (code, _, stderr) = run(&bad_design, &dir.path().join("runs/job/bad"), None)?;
+        assert_eq!(code, 2, "{label}: {stderr}");
+        assert!(stderr.contains("state_group"), "{label}: {stderr}");
+        assert!(expect_error);
+    }
+    let mut dup = machine.clone();
+    dup["devices"][index]["state_group"] = json!("GI");
+    let gi_index = dup["devices"]
+        .as_array()
+        .expect("devices")
+        .iter()
+        .position(|device| device["id"] == "gi.right")
+        .expect("gi.right");
+    dup["devices"][gi_index]["state_group"] = json!("gi");
+    let dup_design = write_design(dir.path(), &serde_json::to_vec_pretty(&dup)?)?;
+    let (code, _, stderr) = run(&dup_design, &dir.path().join("runs/job/dup"), None)?;
     assert_eq!(code, 2);
-    assert!(stderr.contains("state_group"), "{stderr}");
+    assert!(stderr.contains("conflicts case-insensitively"), "{stderr}");
     Ok(())
 }

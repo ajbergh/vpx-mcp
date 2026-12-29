@@ -906,9 +906,9 @@
                   "string",
                   "null"
                 ],
-                "maxLength": 64,
-                "pattern": "^[A-Za-z0-9_-]+$",
-                "description": "Optional state/group name; grouped items are exposed in collection State_<group>."
+                "maxLength": 25,
+                "pattern": "^[A-Za-z0-9_]+$",
+                "description": "Optional state/group name; 1-25 ASCII letters/digits/underscore. Items are exposed in collection State_<group>."
               }
             }
           },
@@ -1040,9 +1040,9 @@
                   "string",
                   "null"
                 ],
-                "maxLength": 64,
-                "pattern": "^[A-Za-z0-9_-]+$",
-                "description": "Optional state/group name; grouped items are exposed in collection State_<group>."
+                "maxLength": 25,
+                "pattern": "^[A-Za-z0-9_]+$",
+                "description": "Optional state/group name; 1-25 ASCII letters/digits/underscore. Items are exposed in collection State_<group>."
               }
             }
           },
@@ -1087,9 +1087,9 @@
                   "string",
                   "null"
                 ],
-                "maxLength": 64,
-                "pattern": "^[A-Za-z0-9_-]+$",
-                "description": "Optional state/group name; grouped items are exposed in collection State_<group>."
+                "maxLength": 25,
+                "pattern": "^[A-Za-z0-9_]+$",
+                "description": "Optional state/group name; 1-25 ASCII letters/digits/underscore. Items are exposed in collection State_<group>."
               }
             }
           },
@@ -1146,9 +1146,9 @@
                   "string",
                   "null"
                 ],
-                "maxLength": 64,
-                "pattern": "^[A-Za-z0-9_-]+$",
-                "description": "Optional state/group name; grouped items are exposed in collection State_<group>."
+                "maxLength": 25,
+                "pattern": "^[A-Za-z0-9_]+$",
+                "description": "Optional state/group name; 1-25 ASCII letters/digits/underscore. Items are exposed in collection State_<group>."
               }
             }
           }
