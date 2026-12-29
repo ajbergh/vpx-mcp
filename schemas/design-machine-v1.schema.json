@@ -584,8 +584,77 @@
                   "number",
                   "null"
                 ]
+              },
+              "slingshot": {
+                "type": "boolean",
+                "default": false,
+                "description": "Emit a slingshot wall instead of a passive rubber."
+              },
+              "kick_force": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 1,
+                "maximum": 300,
+                "default": 80,
+                "description": "Slingshot kick strength; defaults to 80 when omitted."
+              },
+              "threshold": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100,
+                "default": 0,
+                "description": "Minimum ball speed to trigger; defaults to 0."
+              },
+              "points_awarded": {
+                "type": "integer",
+                "minimum": 1,
+                "default": 0,
+                "description": "Score for the generated _Slingshot handler; required when slingshot is true."
               }
-            }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "slingshot": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "slingshot"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "points_awarded"
+                  ],
+                  "properties": {
+                    "points_awarded": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "kick_force": {
+                      "type": "null"
+                    },
+                    "threshold": {
+                      "type": "null"
+                    },
+                    "points_awarded": {
+                      "const": 0
+                    }
+                  }
+                }
+              }
+            ]
           },
           {
             "type": "object",
@@ -693,6 +762,26 @@
                 "maximum": 1,
                 "default": 0.3,
                 "description": "Slingshot wall friction; defaults to 0.3 when omitted or null."
+              },
+              "force": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 1,
+                "maximum": 300,
+                "default": 80,
+                "description": "Slingshot kick strength; defaults to 80."
+              },
+              "threshold": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100,
+                "default": 0,
+                "description": "Minimum ball speed to trigger; defaults to 0."
               }
             }
           },
