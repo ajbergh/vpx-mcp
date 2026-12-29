@@ -326,3 +326,41 @@ fn gi_group_bounds_cover_both_directions_and_do_not_collide() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn connected_walls_and_lane_mechanisms_are_not_narrow_lanes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut devices = base_devices();
+    devices.extend([
+        json!({"kind": "wall", "id": "wall.a", "points": [[100.0, 100.0], [200.0, 100.0], [200.0, 110.0], [100.0, 110.0]], "height": 50.0}),
+        json!({"kind": "wall", "id": "wall.b", "points": [[200.0, 100.0], [210.0, 100.0], [210.0, 200.0], [200.0, 200.0]], "height": 50.0}),
+    ]);
+    // Shooter lane around the plunger at x = 890 with 70 VPU clear width.
+    devices.extend([
+        json!({"kind": "wall", "id": "wall.lane_left", "points": [[840.0, 1500.0], [850.0, 1500.0], [850.0, 1900.0], [840.0, 1900.0]], "height": 50.0}),
+        json!({"kind": "wall", "id": "wall.lane_right", "points": [[920.0, 1500.0], [930.0, 1500.0], [930.0, 1900.0], [920.0, 1900.0]], "height": 50.0}),
+    ]);
+    let design = write(dir.path(), &machine(devices))?;
+    let (_, report, _) = run(&design, None)?;
+    let narrow: Vec<_> = report["issues"]
+        .as_array()
+        .expect("issues")
+        .iter()
+        .filter(|issue| issue["code"] == "narrow_lane")
+        .collect();
+    for issue in &narrow {
+        let ids = issue["ids"].as_array().expect("ids");
+        assert!(
+            !(ids.iter().any(|id| id == "wall.a") && ids.iter().any(|id| id == "wall.b")),
+            "{issue}"
+        );
+        assert!(
+            !(ids.iter().any(|id| id == "plunger.main")
+                && ids
+                    .iter()
+                    .any(|id| id.as_str().is_some_and(|id| id.starts_with("wall.lane")))),
+            "{issue}"
+        );
+    }
+    Ok(())
+}
