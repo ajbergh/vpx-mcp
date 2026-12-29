@@ -785,7 +785,7 @@ fn path_obstacles(device: &Device) -> Vec<Obstacle> {
 /// Connected walls and mechanisms mounted inside a lane are structural
 /// adjacency, not a narrow lane a ball must pass through.
 fn narrow_pair_is_structural_adjacency(first: &Obstacle, second: &Obstacle, distance: f64) -> bool {
-    let lane_devices = ["plunger", "trigger", "kicker", "rollover", "gate", "trough"];
+    let lane_devices = ["plunger", "gate"];
     let wall_first = first.kind == "wall";
     let wall_second = second.kind == "wall";
     if wall_first && wall_second && distance <= TOUCH_EPSILON {
