@@ -343,6 +343,14 @@ fn obstacle(device: &Device) -> Option<Obstacle> {
             f64::from(*radius),
             BALL_DIAMETER_VPU,
         ),
+        Device::Light { .. } => return None,
+        Device::Trough { x, y, radius, .. } => simple(
+            "trough",
+            ShapeKind::Circle,
+            vec![[f64::from(*x), f64::from(*y)]],
+            f64::from(*radius),
+            BALL_DIAMETER_VPU,
+        ),
         Device::Rubber {
             points,
             height,

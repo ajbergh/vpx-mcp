@@ -20,6 +20,7 @@ use vpin::vpx::{
         gate::Gate,
         hittarget::{HitTarget, TargetType},
         kicker::{Kicker, KickerType},
+        light::Light,
         plunger::{Plunger, PlungerType},
         ramp::{Ramp, RampType},
         rubber::Rubber,
@@ -169,6 +170,22 @@ pub enum Device {
         radius: f32,
         points: u32,
     },
+    /// Playfield light/insert emitted without an image. It participates in
+    /// lamp groups and scripted state but does not collide.
+    Light {
+        id: String,
+        x: f32,
+        y: f32,
+        radius: f32,
+        intensity: f32,
+    },
+    /// Ball-holding trough kicker (ROM-free draft); no scoring handler.
+    Trough {
+        id: String,
+        x: f32,
+        y: f32,
+        radius: f32,
+    },
     Rubber {
         id: String,
         points: Vec<[f32; 2]>,
@@ -225,6 +242,8 @@ impl Device {
             | Self::Slingshot { id, .. }
             | Self::DropTarget { id, .. }
             | Self::Rollover { id, .. }
+            | Self::Light { id, .. }
+            | Self::Trough { id, .. }
             | Self::Rubber { id, .. }
             | Self::Wall { id, .. } => id,
         }
@@ -245,6 +264,8 @@ impl Device {
             Self::Slingshot { .. } => "slingshot",
             Self::DropTarget { .. } => "drop_target",
             Self::Rollover { .. } => "rollover",
+            Self::Light { .. } => "light",
+            Self::Trough { .. } => "trough",
             Self::Rubber { .. } => "rubber",
             Self::Wall { .. } => "wall",
         }
@@ -1079,6 +1100,42 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
                 ..Default::default()
             })
         }
+        Device::Light {
+            x,
+            y,
+            radius,
+            intensity,
+            ..
+        } => {
+            let radius = finite(*radius, "light radius")?;
+            if !(1.0..=1000.0).contains(&radius) {
+                bail!("light radius must be between 1 and 1000 VPU");
+            }
+            let intensity = finite(*intensity, "light intensity")?;
+            if !(0.0..=20.0).contains(&intensity) {
+                bail!("light intensity must be between 0 and 20");
+            }
+            let mut light = Light::default();
+            light.name = name;
+            light.center = Vertex2D {
+                x: finite(*x, "light x")?,
+                y: finite(*y, "light y")?,
+            };
+            light.falloff_radius = radius;
+            light.intensity = intensity;
+            GameItemEnum::Light(light)
+        }
+        Device::Trough { x, y, radius, .. } => GameItemEnum::Kicker(Kicker {
+            name,
+            center: Vertex2D {
+                x: finite(*x, "trough x")?,
+                y: finite(*y, "trough y")?,
+            },
+            radius: finite(*radius, "trough radius")?,
+            kicker_type: KickerType::Hole,
+            is_enabled: true,
+            ..Default::default()
+        }),
         Device::Rubber { points, height, .. } => GameItemEnum::Rubber(Rubber {
             name,
             height: finite(*height, "rubber height")?,
@@ -1664,6 +1721,7 @@ pub fn apply(
                     switch_names.push(exit_name);
                 }
             }
+            Device::Light { .. } | Device::Trough { .. } => mechanism_names.push(name.clone()),
             Device::Trigger { .. } | Device::Kicker { .. } | Device::Target { .. } => {
                 handlers.push(format!("{name}_Hit"));
                 switch_names.push(name.clone());
