@@ -1535,3 +1535,108 @@ fn gi_group_emits_individual_lights_in_lamps_collection() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn design_compile_appends_rules_module_and_audits_conflicts() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let design = write_design(dir.path(), &strip_design(0))?;
+    let rules = dir.path().join("rules.json");
+    fs::write(&rules, include_bytes!("../examples/design/rules.json"))?;
+    let root = dir.path().join("runs/job/attempt-1");
+    let output = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
+        .args([
+            "--design-compile",
+            "--design",
+            design.to_str().unwrap(),
+            "--run-root",
+            root.to_str().unwrap(),
+            "--rules",
+            rules.to_str().unwrap(),
+        ])
+        .output()?;
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(report["status"], "compiled");
+    let table = vpx::read(&root.join("candidate.vpx"))?;
+    let script = &table.gamedata.code.string;
+    assert!(script.contains("Sub RulesInit()"));
+    assert!(script.contains("Sub RulesOnEvent(ByVal eventName)"));
+    assert!(script.contains("StripInit") || script.contains("Table1_Init"));
+    assert_eq!(
+        script
+            .lines()
+            .filter(|line| line.trim().eq_ignore_ascii_case("Option Explicit"))
+            .count(),
+        1,
+        "Option Explicit must appear once at the top"
+    );
+    let manifest: Value = serde_json::from_slice(&fs::read(root.join("ownership.json"))?)?;
+    assert!(
+        manifest["rules_sha256"]
+            .as_str()
+            .is_some_and(|s| s.len() == 64)
+    );
+
+    // Re-running with changed rules requires a fresh attempt directory.
+    let rules2 = dir.path().join("rules2.json");
+    let mut changed: Value =
+        serde_json::from_slice(include_bytes!("../examples/design/rules.json"))?;
+    changed["skill_shot_award"] = json!(2000);
+    fs::write(&rules2, serde_json::to_vec_pretty(&changed)?)?;
+    let output = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
+        .args([
+            "--design-compile",
+            "--design",
+            design.to_str().unwrap(),
+            "--run-root",
+            root.to_str().unwrap(),
+            "--rules",
+            rules2.to_str().unwrap(),
+        ])
+        .output()?;
+    assert_eq!(output.status.code(), Some(3));
+    let changed_report: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(
+        changed_report["issues"][0]["code"],
+        "design_changed_needs_fresh_run"
+    );
+
+    // Rules ball count must match the machine ball count.
+    let mismatch = dir.path().join("rules-mismatch.json");
+    let mut bad: Value = serde_json::from_slice(include_bytes!("../examples/design/rules.json"))?;
+    bad["balls"] = json!(5);
+    fs::write(&mismatch, serde_json::to_vec_pretty(&bad)?)?;
+    let output = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
+        .args([
+            "--design-compile",
+            "--design",
+            design.to_str().unwrap(),
+            "--run-root",
+            dir.path().join("runs/job/mismatch").to_str().unwrap(),
+            "--rules",
+            mismatch.to_str().unwrap(),
+        ])
+        .output()?;
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("rules balls"));
+
+    // Missing rules file is invalid input.
+    let output = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
+        .args([
+            "--design-compile",
+            "--design",
+            design.to_str().unwrap(),
+            "--run-root",
+            dir.path().join("runs/job/missing").to_str().unwrap(),
+            "--rules",
+            dir.path().join("no-rules.json").to_str().unwrap(),
+        ])
+        .output()?;
+    assert_eq!(output.status.code(), Some(2));
+    Ok(())
+}

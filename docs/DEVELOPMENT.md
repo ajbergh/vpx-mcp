@@ -293,14 +293,18 @@ phase 09 where the component catalog is built.
 
 ## Design compiler (phase 03)
 
-`src/design.rs` implements `--design-compile --design <machine.json> --run-root <fresh dir> [--json <fresh report>]`.
+`src/design.rs` implements `--design-compile --design <machine.json> --run-root <fresh dir> [--rules <rules.json>] [--json <fresh report>]`.
 One versioned machine model (`schemas/design-machine-v1.schema.json`, example at
 `examples/design/machine.json`) compiles into a fresh run directory that belongs
 to one attempt. Phase 03 compiles the bootstrap only: stored table metadata,
 measured playfield bounds and an empty script into a new 1072 or 1080 candidate,
 plus an `ownership.json` manifest naming every generated file, its role and its
-SHA-256 and binding the attempt to the design digest, profile and format. Device
-recipes arrive in later phases; unknown design fields are rejected rather than
+SHA-256 and binding the attempt to the design digest, profile, format and
+optional rules digest. `--rules` generates the typed rules module, verifies its
+ball count matches the machine, audits globals/handlers against the generated
+strip, removes the module's duplicate `Option Explicit`, and appends the module
+to the candidate script. Event names that no generated item raises are allowed
+but will not fire until wired. Unknown design fields are rejected rather than
 ignored.
 
 Profiles: `blank` is the explicit no-donor regression control and needs no
@@ -314,9 +318,10 @@ When the package is missing the report is `blocked` with
 and no candidate file.
 
 Ownership rules: a run directory that already holds a valid manifest for the same
-design returns `already_compiled` without writing; a candidate that differs from
+design, profile, format and rules digest returns `already_compiled` without
+writing; a candidate that differs from
 its manifest stops regeneration with `conflicting_manual_edit`; a changed design,
-profile or format needs a fresh attempt (`design_changed_needs_fresh_run`); a
+profile, format or rules input needs a fresh attempt (`design_changed_needs_fresh_run`); a
 non-empty directory without a manifest is refused
 (`existing_destination_contents`). Exit codes: `0` compiled or already compiled,
 `2` invalid design or arguments, `3` blocked, `4` output error. Repeated compiles

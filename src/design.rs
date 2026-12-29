@@ -172,6 +172,8 @@ pub struct OwnershipReport {
     pub design_sha256: String,
     pub profile: String,
     pub format_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules_sha256: Option<String>,
     pub generated: Vec<GeneratedFile>,
 }
 
@@ -347,10 +349,44 @@ fn report_for(
 
 /// Compiles one design into `run_root`, a directory owned by one attempt.
 pub fn compile(design_path: &Path, run_root: &Path) -> Result<CompileReport> {
+    compile_with_rules(design_path, run_root, None)
+}
+
+/// Compiles one design, optionally appending a generated rules module.
+pub fn compile_with_rules(
+    design_path: &Path,
+    run_root: &Path,
+    rules_path: Option<&Path>,
+) -> Result<CompileReport> {
     let design_bytes =
         fs::read(design_path).with_context(|| format!("Cannot read {}", design_path.display()))?;
     let design_sha256 = sha(&design_bytes);
     let machine = parse(&design_bytes)?;
+    let (rules_script, rules_sha256) = if let Some(path) = rules_path {
+        if let Ok(metadata) = fs::metadata(path)
+            && metadata.len() > crate::rules::MAX_RULES_BYTES
+        {
+            bail!("rules file exceeds the 512 KiB limit");
+        }
+        let bytes =
+            fs::read(path).with_context(|| format!("Cannot read rules {}", path.display()))?;
+        if bytes.len() as u64 > crate::rules::MAX_RULES_BYTES {
+            bail!("rules file exceeds the 512 KiB limit");
+        }
+        let digest = sha(&bytes);
+        let doc: crate::rules::RulesDoc =
+            serde_json::from_slice(&bytes).context("rules file is not a valid rules document")?;
+        if doc.balls != machine.balls {
+            bail!(
+                "rules balls ({}) must match machine balls ({})",
+                doc.balls,
+                machine.balls
+            );
+        }
+        (Some(crate::rules::generate(&doc)?), Some(digest))
+    } else {
+        (None, None)
+    };
     let design = DesignIdentity {
         file_name: design_path
             .file_name()
@@ -431,6 +467,8 @@ pub fn compile(design_path: &Path, run_root: &Path) -> Result<CompileReport> {
         issues,
         resources,
         staged_donor,
+        rules_script.as_deref(),
+        rules_sha256.as_deref(),
     )?)
 }
 
@@ -441,6 +479,8 @@ fn compile_attempt(
     mut issues: Vec<Issue>,
     resources: Option<ResourceReport>,
     staged_donor: Option<Vec<u8>>,
+    rules_script: Option<&str>,
+    rules_sha256: Option<&str>,
 ) -> Result<CompileReport> {
     let manifest_path = run_root.join("ownership.json");
     let candidate_path = run_root.join("candidate.vpx");
@@ -479,7 +519,8 @@ fn compile_attempt(
             (Some(recorded), Some(current)) if recorded == current => {
                 let same_attempt = manifest.design_sha256 == design.sha256
                     && manifest.profile == machine.profile.name()
-                    && manifest.format_version == machine.format_version;
+                    && manifest.format_version == machine.format_version
+                    && manifest.rules_sha256.as_deref() == rules_sha256;
                 if !same_attempt {
                     issues.push(issue(
                         "design_changed_needs_fresh_run",
@@ -566,6 +607,8 @@ fn compile_attempt(
         issues,
         resources,
         files,
+        rules_script,
+        rules_sha256,
     )?)
 }
 
@@ -579,6 +622,8 @@ fn build_candidate(
     mut issues: Vec<Issue>,
     resources: Option<ResourceReport>,
     mut files: Vec<GeneratedFile>,
+    rules_script: Option<&str>,
+    rules_sha256: Option<&str>,
 ) -> Result<CompileReport> {
     let scratch = tempfile::Builder::new()
         .prefix(".vpx-mcp-compile-")
@@ -626,6 +671,43 @@ fn build_candidate(
         .map_err(|error| anyhow::anyhow!("strip generation failed: {error}"))?;
         strip = Some(report);
     }
+    if let Some(module) = rules_script {
+        // `Option Explicit` is only legal once at the top of a VBScript module.
+        let module_body =
+            module
+                .replacen("Option Explicit\r\n", "", 1)
+                .replacen("Option Explicit\n", "", 1);
+        let object_names: Vec<String> = table
+            .gameitems
+            .iter()
+            .map(|item| item.name().to_owned())
+            .collect();
+        let existing = table.gamedata.code.string.clone();
+        let audit = crate::strip::audit(&object_names, &[], &module_body, &existing);
+        if !audit.clean() {
+            bail!(
+                "rules module conflicts with generated script: handlers {:?}, declarations {:?}, unknown {:?}, stale {:?}",
+                audit.duplicate_handlers,
+                audit.duplicate_declarations,
+                audit.unknown_object_handlers,
+                audit.stale_demo_references
+            );
+        }
+        let has_option_explicit = existing
+            .lines()
+            .any(|line| line.trim().eq_ignore_ascii_case("Option Explicit"));
+        let mut script = String::new();
+        if !has_option_explicit {
+            script.push_str("Option Explicit\r\n");
+        }
+        script.push_str(&existing);
+        if !script.is_empty() && !script.ends_with("\n") {
+            script.push_str("\r\n");
+        }
+        script.push_str("\r\n");
+        script.push_str(&module_body);
+        table.set_script(script);
+    }
     vpx::write(&generated_path, &table)
         .map_err(|error| anyhow::anyhow!("Write failed: {error}"))?;
     drop(table);
@@ -665,8 +747,8 @@ fn build_candidate(
         .sum();
     if reopened.format_version != machine.format_version
         || reopened.reopened_game_items != expected_items
-        || (machine.devices.is_empty() && reopened.script_bytes != 0)
-        || (!machine.devices.is_empty() && reopened.script_bytes == 0)
+        || (machine.devices.is_empty() && rules_script.is_none() && reopened.script_bytes != 0)
+        || ((!machine.devices.is_empty() || rules_script.is_some()) && reopened.script_bytes == 0)
         || reopened.bounds != machine.bounds
         || !reopened.mac_verified
     {
@@ -686,6 +768,7 @@ fn build_candidate(
         design_sha256: design.sha256.clone(),
         profile: machine.profile.name().into(),
         format_version: machine.format_version,
+        rules_sha256: rules_sha256.map(str::to_owned),
         generated: files,
     };
     write_new(manifest_path, &serde_json::to_vec_pretty(&manifest)?)?;
@@ -713,6 +796,7 @@ struct Options {
     design: PathBuf,
     run_root: PathBuf,
     json: Option<PathBuf>,
+    rules: Option<PathBuf>,
 }
 
 fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Options> {
@@ -720,6 +804,7 @@ fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Options> {
     let mut design = None;
     let mut run_root = None;
     let mut json = None;
+    let mut rules = None;
     while let Some(value) = args.next() {
         let text = value
             .into_string()
@@ -728,6 +813,7 @@ fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Options> {
             "--design" => &mut design,
             "--run-root" => &mut run_root,
             "--json" => &mut json,
+            "--rules" => &mut rules,
             other => bail!("unknown option {other}"),
         };
         let value = args
@@ -742,6 +828,7 @@ fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Options> {
         design: design.context("--design is required")?,
         run_root: run_root.context("--run-root is required")?,
         json,
+        rules,
     })
 }
 
@@ -755,13 +842,14 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             return 2;
         }
     };
-    let report = match compile(&options.design, &options.run_root) {
-        Ok(report) => report,
-        Err(error) => {
-            eprintln!("VPX_DESIGN_INVALID_INPUT: {error:#}");
-            return 2;
-        }
-    };
+    let report =
+        match compile_with_rules(&options.design, &options.run_root, options.rules.as_deref()) {
+            Ok(report) => report,
+            Err(error) => {
+                eprintln!("VPX_DESIGN_INVALID_INPUT: {error:#}");
+                return 2;
+            }
+        };
     let text = match serde_json::to_string_pretty(&report) {
         Ok(text) => text,
         Err(error) => {
