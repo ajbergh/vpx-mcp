@@ -70,7 +70,7 @@ AB-09 static device recipes are complete: slingshot wall sensitivity, drop targe
    - [x] Controller-adapter manifest validation with mock replay (PR #133).
    - [x] RulesTick via audited generated RulesTimer (PR #135).
    - [x] Device anchor resolution from landmarks in design planner (PR #136).
-   - [x] Configurable light/flasher/GI colours (this PR).
+   - [x] Configurable light/lane-insert/flasher/GI colours and defaults (this PR).
    - [x] Structural adjacency filtering in layout gate (PR #134).
 2. Design plan and rules follow-up:
    - [x] Deterministic `--design-plan` assembler with staged validation and no-clobber publication (AB-06 partial, PR #121).

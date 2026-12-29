@@ -1935,6 +1935,11 @@ fn light_flasher_and_gi_color_defaults_are_applied() -> Result<()> {
         json!({"kind": "light", "id": "light.red", "x": 200.0, "y": 300.0, "radius": 20.0, "intensity": 1.0, "color": [255, 0, 0]}),
         json!({"kind": "flasher", "id": "flasher.blue", "x": 250.0, "y": 300.0, "radius": 30.0, "height": 40.0, "color": [0, 0, 255]}),
         json!({"kind": "gi_group", "id": "gi.tri", "x": 300.0, "y": 300.0, "count": 2, "spacing": 40.0, "radius": 15.0, "intensity": 1.0, "color": [1, 2, 3]}),
+        json!({"kind": "lane_insert", "id": "lane_insert.color", "x": 350.0, "y": 300.0, "radius": 12.0, "intensity": 1.0, "color": [10, 20, 30]}),
+        json!({"kind": "light", "id": "light.default", "x": 400.0, "y": 300.0, "radius": 20.0, "intensity": 1.0}),
+        json!({"kind": "lane_insert", "id": "lane_insert.default", "x": 450.0, "y": 300.0, "radius": 12.0, "intensity": 1.0}),
+        json!({"kind": "flasher", "id": "flasher.default", "x": 500.0, "y": 300.0, "radius": 30.0, "height": 40.0}),
+        json!({"kind": "gi_group", "id": "gi.default", "x": 550.0, "y": 300.0, "count": 1, "spacing": 40.0, "radius": 15.0, "intensity": 1.0}),
     ]);
     machine["devices"] = json!(devices);
     let design = write_design(dir.path(), &serde_json::to_vec_pretty(&machine)?)?;
@@ -1979,8 +1984,49 @@ fn light_flasher_and_gi_color_defaults_are_applied() -> Result<()> {
     {
         vpx::gameitem::GameItemEnum::Light(light) => {
             assert_eq!((light.color.r, light.color.g, light.color.b), (1, 2, 3));
+            assert_eq!((light.color2.r, light.color2.g, light.color2.b), (1, 2, 3));
         }
         other => panic!("GiTri1 is {other:?}"),
+    }
+    match table
+        .gameitems
+        .iter()
+        .find(|item| item.name() == "LaneInsertColor")
+        .expect("lane insert color")
+    {
+        vpx::gameitem::GameItemEnum::Light(light) => {
+            assert_eq!((light.color.r, light.color.g, light.color.b), (10, 20, 30));
+        }
+        other => panic!("LaneInsertColor is {other:?}"),
+    }
+    for (name, expected) in [
+        ("LightDefault", (255, 169, 87)),
+        ("LaneInsertDefault", (255, 169, 87)),
+        ("FlasherDefault", (255, 255, 255)),
+        ("GiDefault1", (255, 169, 87)),
+    ] {
+        match table
+            .gameitems
+            .iter()
+            .find(|item| item.name() == name)
+            .unwrap_or_else(|| panic!("missing {name}"))
+        {
+            vpx::gameitem::GameItemEnum::Light(light) => {
+                assert_eq!(
+                    (light.color.r, light.color.g, light.color.b),
+                    expected,
+                    "{name}"
+                );
+            }
+            vpx::gameitem::GameItemEnum::Flasher(flasher) => {
+                assert_eq!(
+                    (flasher.color.r, flasher.color.g, flasher.color.b),
+                    expected,
+                    "{name}"
+                );
+            }
+            other => panic!("{name} is {other:?}"),
+        }
     }
     Ok(())
 }
