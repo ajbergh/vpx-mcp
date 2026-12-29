@@ -864,5 +864,107 @@ fn bumpers_spinners_ramps_and_subways_compile_into_native_items() -> Result<()> 
         report["strip"]["audit"]["unknown_object_handlers"],
         json!([])
     );
+
+    let table = vpx::read(&root.join("candidate.vpx"))?;
+    let item = |name: &str| {
+        table
+            .gameitems
+            .iter()
+            .find(|item| item.name() == name)
+            .unwrap_or_else(|| panic!("missing native item {name}"))
+    };
+    match item("BumperTop") {
+        vpx::gameitem::GameItemEnum::Bumper(bumper) => {
+            assert_eq!(bumper.radius, 42.0);
+            assert_eq!(bumper.force, 16.0);
+            assert!((bumper.center.x - 485.0).abs() < 1e-6);
+        }
+        other => panic!("BumperTop is {other:?}"),
+    }
+    match item("SpinnerLeft") {
+        vpx::gameitem::GameItemEnum::Spinner(spinner) => {
+            assert_eq!(spinner.length, 65.0);
+            assert_eq!(spinner.height, 60.0);
+            assert_eq!(spinner.rotation, 0.0);
+        }
+        other => panic!("SpinnerLeft is {other:?}"),
+    }
+    match item("RampLeft") {
+        vpx::gameitem::GameItemEnum::Ramp(ramp) => {
+            assert_eq!(ramp.width_bottom, 70.0);
+            assert_eq!(ramp.height_top, 110.0);
+            assert!(matches!(
+                ramp.ramp_type,
+                vpx::gameitem::ramp::RampType::Flat
+            ));
+            assert_eq!(ramp.drag_points.len(), 3);
+        }
+        other => panic!("RampLeft is {other:?}"),
+    }
+    match item("RampWire") {
+        vpx::gameitem::GameItemEnum::Ramp(ramp) => {
+            assert!(matches!(
+                ramp.ramp_type,
+                vpx::gameitem::ramp::RampType::FourWire
+            ));
+            assert_eq!(ramp.wire_distance_x, 70.0);
+            assert_eq!(ramp.wire_distance_y, 70.0);
+        }
+        other => panic!("RampWire is {other:?}"),
+    }
+    match item("SubwayLowerExit") {
+        vpx::gameitem::GameItemEnum::Kicker(kicker) => {
+            assert_eq!(kicker.surface, "SubwayLower");
+            assert_eq!(kicker.orientation, 0.0);
+            assert!((kicker.center.x - 380.0).abs() < 1e-6);
+        }
+        other => panic!("SubwayLowerExit is {other:?}"),
+    }
+    let script = &table.gamedata.code.string;
+    assert!(script.contains("SubwayLowerExit.Kick 0, 22"));
+    assert!(script.contains("StripScore = StripScore + 500"));
+    assert!(script.contains("Sub BumperTop_Hit()"));
+    assert!(script.contains("Sub SpinnerLeft_Spin()"));
+    Ok(())
+}
+
+#[test]
+fn new_device_validation_catches_bad_speeds_names_and_natural_ids() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut machine: Value = serde_json::from_slice(&design_bytes("blank", 1080))?;
+    let mut devices = strip_devices(0);
+    devices.push(json!({"kind": "bumper", "id": "bumper.top_left", "x": 485.0, "y": 380.0, "radius": 42.0, "force": 16.0, "points": 100}));
+    devices.push(json!({"kind": "subway", "id": "subway.lower", "points": [[180.0, 1800.0], [380.0, 1800.0]], "width": 55.0, "height": 25.0, "exit_angle": 0.0, "exit_speed": 22.0, "points_awarded": 0}));
+    // A natural id that matches the historical demo name must now compile.
+    machine["devices"] = json!(devices);
+    let design = write_design(dir.path(), &serde_json::to_vec_pretty(&machine)?)?;
+    let (code, report, stderr) = run(&design, &dir.path().join("runs/job/attempt-1"), None)?;
+    assert_eq!(code, 0, "{stderr}\n{report}");
+
+    let cases: [(&str, fn(&mut Vec<Value>)); 2] = [
+        ("overflowing exit speed", |devices: &mut Vec<Value>| {
+            devices
+                .iter_mut()
+                .find(|device| device["kind"] == "subway")
+                .expect("subway")["exit_speed"] = json!(1e39);
+        }),
+        ("exit name collision", |devices: &mut Vec<Value>| {
+            devices.push(json!({"kind": "ramp", "id": "subway.lower_exit", "points": [[500.0, 1000.0], [500.0, 900.0]], "width": 55.0, "height_bottom": 0.0, "height_top": 20.0}));
+        }),
+    ];
+    for (label, mutate) in cases {
+        let mut broken: Value = serde_json::from_slice(&design_bytes("blank", 1080))?;
+        let mut devices = strip_devices(0);
+        devices.push(json!({"kind": "subway", "id": "subway.lower", "points": [[180.0, 1800.0], [380.0, 1800.0]], "width": 55.0, "height": 25.0, "exit_angle": 0.0, "exit_speed": 22.0}));
+        mutate(&mut devices);
+        broken["devices"] = json!(devices);
+        let path = write_design(dir.path(), &serde_json::to_vec_pretty(&broken)?)?;
+        let (code, _, stderr) = run(&path, &dir.path().join("runs/job/broken"), None)?;
+        assert_eq!(code, 2, "{label}: {stderr}");
+        assert!(
+            stderr.contains("VPX_DESIGN_INVALID_INPUT"),
+            "{label}: {stderr}"
+        );
+    }
     Ok(())
 }

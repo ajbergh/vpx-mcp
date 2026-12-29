@@ -112,14 +112,16 @@ Observed local output (Windows, 1080 format):
 - `status: compiled`, no issues, MAC verified on reopen.
 - 25 native items: 2 flippers, plunger, gate, trigger, 2 kickers, standup
   target, 3 pop bumpers, 2 spinners, 2 flat ramps, 1 subway (lane ramp + exit
-  kicker), 2 slingshot rubbers, 7 walls.
+  kicker), 2 static rubbers, 6 walls.
 - Generated script (2,775 bytes) has matching handlers for every target,
   bumper, spinner, trigger, drain, release and subway exit and passes the strip
   audit.
-- `--layout-check` reports no overlapping colliders; its remaining
-  `narrow_lane` entries are pairwise device-to-wall adjacency (shooter lane
-  walls, outer wall corners), which is a known limitation of the current
-  clearance heuristic.
+- `--layout-check` reports no overlapping colliders; its 16 remaining
+  `narrow_lane` entries mix pairwise device-to-wall adjacency (shooter lane
+  walls, outer wall corners) with a few device-to-device adjacencies
+  (flipper/rubber, target/ramp, ramp/shooter wall). They reflect a known
+  limitation of the current pairwise clearance heuristic, which does not yet
+  measure true lane widths.
 
 ### Important limitation of this draft
 

@@ -19,7 +19,7 @@
   "glass_bottom_height": 240.0,
   "assumptions": [
     "First playable whitewood draft. Transformers MTMTE LE manual PDF was not reachable from the build environment, so this uses a representative Stern-style layout with standard 20.25 x 42 inch playfield bounds (953 x 1976 VPU).",
-    "No graphics or images: ramps, subway, pop bumpers, spinners, slingshots, walls, flippers, plunger, gate and drain are native procedural objects.",
+    "No graphics or images: ramps, subway, pop bumpers, spinners, static rubbers, walls, flippers, plunger, gate and drain are native procedural objects.",
     "Coordinates, shot geometry and scoring are placeholders to be replaced from manual page measurements and a bare overhead photo before any release claim.",
     "Uses no donor table and no ROM; controller, switches and coil mapping are not wired yet.",
     "pinball-parts meshes are not referenced because this draft is intentionally graphic-free; the pinned catalog interface in --vpw-parts can fill visual meshes later."

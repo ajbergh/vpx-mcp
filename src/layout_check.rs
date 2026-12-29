@@ -406,23 +406,31 @@ fn obstacle(device: &Device) -> Option<Obstacle> {
         } => {
             let centre = [f64::from(*x), f64::from(*y)];
             let radians = f64::from(*rotation).to_radians();
-            let tip = [
-                centre[0] + f64::from(*length) * radians.cos(),
-                centre[1] + f64::from(*length) * radians.sin(),
+            // The spinner plate is symmetric about its center.
+            let half = f64::from(*length) / 2.0;
+            let from = [
+                centre[0] - half * radians.cos(),
+                centre[1] - half * radians.sin(),
             ];
+            let to = [
+                centre[0] + half * radians.cos(),
+                centre[1] + half * radians.sin(),
+            ];
+            // vpin's spinner mesh vertical half-extent is about 0.28125 * length.
+            let half_z = f64::from(*length) * 0.28125;
             Obstacle {
                 id: id.clone(),
                 kind: "spinner",
                 shape: ShapeKind::Capsule,
-                outline: vec![centre, tip],
+                outline: vec![from, to],
                 radius: 4.0,
                 segments: vec![Segment {
-                    from: centre,
-                    to: tip,
+                    from,
+                    to,
                     radius: 4.0,
                 }],
-                z_bottom: f64::from(*height) - f64::from(*length) / 2.0,
-                z_top: f64::from(*height) + f64::from(*length) / 2.0,
+                z_bottom: f64::from(*height) - half_z,
+                z_top: f64::from(*height) + half_z,
             }
         }
         Device::Ramp {
@@ -430,28 +438,44 @@ fn obstacle(device: &Device) -> Option<Obstacle> {
             width,
             height_bottom,
             height_top,
+            wire,
             ..
-        } => path_obstacle(
-            id.clone(),
-            "ramp",
-            points,
-            f64::from(*width) / 2.0,
-            f64::from(*height_bottom),
-            f64::from(*height_top) + 30.0,
-        ),
+        } => {
+            // A 4-wire ramp gets fixed 62 VPU collision walls in vpin; a flat
+            // ramp uses the generated 30 VPU side walls.
+            let wall = if *wire { 62.0 } else { 30.0 };
+            path_obstacle(
+                id.clone(),
+                "ramp",
+                points,
+                f64::from(*width) / 2.0,
+                f64::from(*height_bottom),
+                f64::from(*height_top) + wall,
+            )
+        }
         Device::Subway {
             points,
             width,
             height,
             ..
-        } => path_obstacle(
-            id.clone(),
-            "subway",
-            points,
-            f64::from(*width) / 2.0,
-            0.0,
-            f64::from(*height) + 30.0,
-        ),
+        } => {
+            let mut obstacle = path_obstacle(
+                id.clone(),
+                "subway",
+                points,
+                f64::from(*width) / 2.0,
+                0.0,
+                f64::from(*height) + 30.0,
+            );
+            if let Some(exit) = obstacle.outline.last().copied() {
+                obstacle.segments.push(Segment {
+                    from: exit,
+                    to: exit,
+                    radius: 18.0,
+                });
+            }
+            obstacle
+        }
         Device::Gate {
             x,
             y,
@@ -516,6 +540,116 @@ fn path_obstacle(
         z_bottom,
         z_top,
     }
+}
+
+/// Splits a ramp or subway path into per-segment obstacles with elevation
+/// interpolated along path length, plus the subway exit kicker collider.
+fn path_obstacles(device: &Device) -> Vec<Obstacle> {
+    let (id, points, radius, z_bottom, z_top, kind, kicker) = match device {
+        Device::Ramp {
+            id,
+            points,
+            width,
+            height_bottom,
+            height_top,
+            wire,
+            ..
+        } => {
+            let wall = if *wire { 62.0 } else { 30.0 };
+            (
+                id.clone(),
+                points,
+                f64::from(*width) / 2.0,
+                f64::from(*height_bottom),
+                f64::from(*height_top) + wall,
+                "ramp",
+                false,
+            )
+        }
+        Device::Subway {
+            id,
+            points,
+            width,
+            height,
+            ..
+        } => (
+            id.clone(),
+            points,
+            f64::from(*width) / 2.0,
+            0.0,
+            f64::from(*height) + 30.0,
+            "subway",
+            true,
+        ),
+        _ => return Vec::new(),
+    };
+    let outline: Vec<[f64; 2]> = points
+        .iter()
+        .map(|[x, y]| [f64::from(*x), f64::from(*y)])
+        .collect();
+    if outline.is_empty() {
+        return Vec::new();
+    }
+    let mut cumulative = vec![0.0];
+    for pair in outline.windows(2) {
+        let length = point_distance(pair[0], pair[1]);
+        cumulative.push(cumulative.last().copied().unwrap_or(0.0) + length);
+    }
+    let total = cumulative.last().copied().unwrap_or(0.0).max(f64::EPSILON);
+    let mut result = Vec::new();
+    if outline.len() == 1 {
+        result.push(Obstacle {
+            id: id.clone(),
+            kind,
+            shape: ShapeKind::Capsule,
+            outline: outline.clone(),
+            radius,
+            segments: vec![Segment {
+                from: outline[0],
+                to: outline[0],
+                radius,
+            }],
+            z_bottom,
+            z_top,
+        });
+    }
+    for index in 0..outline.len().saturating_sub(1) {
+        let t0 = cumulative[index] / total;
+        let t1 = cumulative[index + 1] / total;
+        let za = z_bottom + (z_top - z_bottom) * t0;
+        let zb = z_bottom + (z_top - z_bottom) * t1;
+        result.push(Obstacle {
+            id: id.clone(),
+            kind,
+            shape: ShapeKind::Capsule,
+            outline: vec![outline[index], outline[index + 1]],
+            radius,
+            segments: vec![Segment {
+                from: outline[index],
+                to: outline[index + 1],
+                radius,
+            }],
+            z_bottom: za.min(zb),
+            z_top: za.max(zb),
+        });
+    }
+    if kicker && let Some(exit) = outline.last().copied() {
+        result.push(Obstacle {
+            id: id.clone(),
+            kind: "subway",
+            shape: ShapeKind::Circle,
+            outline: vec![exit],
+            radius: 18.0,
+            segments: vec![Segment {
+                from: exit,
+                to: exit,
+                radius: 18.0,
+            }],
+            z_bottom: z_top - 30.0,
+            z_top,
+        });
+    }
+    result
 }
 
 fn in_ball_plane(obstacle: &Obstacle) -> bool {
@@ -596,12 +730,22 @@ pub fn analyse(machine: &Machine, svg_path: Option<&Path>) -> Result<Report> {
     if !(machine.bounds.right > machine.bounds.left && machine.bounds.bottom > machine.bounds.top) {
         bail!("design bounds cannot describe a playfield");
     }
-    let obstacles: Vec<Obstacle> = machine.devices.iter().filter_map(obstacle).collect();
+    let obstacles: Vec<Obstacle> = machine
+        .devices
+        .iter()
+        .flat_map(|device| match device {
+            Device::Ramp { .. } | Device::Subway { .. } => path_obstacles(device),
+            _ => obstacle(device).into_iter().collect(),
+        })
+        .collect();
     let mut issues: Vec<Issue> = Vec::new();
     let mut clearances = Vec::new();
     let mut min_gap: Option<(f64, [String; 2])> = None;
     for (index, first) in obstacles.iter().enumerate() {
         for second in obstacles.iter().skip(index + 1) {
+            if first.id == second.id {
+                continue;
+            }
             let distance = gap(first, second);
             let elevations_overlap = first.z_bottom < second.z_top && second.z_bottom < first.z_top;
             let relation = if !elevations_overlap {
@@ -907,16 +1051,19 @@ fn overlay(machine: &Machine, obstacles: &[Obstacle], issues: &[Issue]) -> Strin
                 ));
             }
             ShapeKind::Capsule | ShapeKind::Segment => {
-                let from = shape.outline[0];
-                let to = shape.outline[shape.outline.len() - 1];
                 let width = if shape.shape == ShapeKind::Capsule {
                     shape.radius * 2.0
                 } else {
                     4.0
                 };
+                let points: Vec<String> = shape
+                    .outline
+                    .iter()
+                    .map(|[px, py]| format!("{px},{py}"))
+                    .collect();
                 svg.push_str(&format!(
-                    "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{colour}\" stroke-width=\"{width}\" stroke-linecap=\"round\"/>\n",
-                    from[0], from[1], to[0], to[1]
+                    "<polyline points=\"{}\" fill=\"none\" stroke=\"{colour}\" stroke-width=\"{width}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n",
+                    points.join(" ")
                 ));
             }
         }

@@ -427,13 +427,13 @@ fn hook_donor(donor: &str, names: &LifecycleNames) -> Result<(String, Vec<String
 }
 
 /// Retired demonstration names that must never reappear in a generated strip.
-const STALE_DEMO_NAMES: [&str; 6] = [
+/// Names that are now legitimate device outputs (`BumperTopLeft`, `RampLeft`)
+/// are deliberately not listed.
+const STALE_DEMO_NAMES: [&str; 4] = [
     "TargetLab1",
     "TargetLab2",
     "TargetLab3",
-    "BumperTopLeft",
     "InsertBumperBonus",
-    "RampLeft",
 ];
 
 /// Strips leading visibility modifiers (`Public`, `Private`, `Static`).
@@ -887,15 +887,22 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             }
             let bottom = finite(*height_bottom, "ramp height_bottom")?;
             let top = finite(*height_top, "ramp height_top")?;
-            // A 4-wire ramp is rendered with wires and gets fixed collision
-            // walls, so the flat width fields do not apply.
-            let (width_bottom, width_top) = if *wire { (0.0, 0.0) } else { (width, width) };
+            // A wire ramp takes its width and collision shape from the wire
+            // spacing fields; keep the requested width in both forms so the
+            // compiled geometry and the layout check agree.
+            let (width_bottom, width_top, wire_distance_x, wire_distance_y) = if *wire {
+                (width, width, width, width)
+            } else {
+                (width, width, 38.0, 88.0)
+            };
             GameItemEnum::Ramp(Ramp {
                 name,
                 height_bottom: bottom,
                 height_top: top,
                 width_bottom,
                 width_top,
+                wire_distance_x,
+                wire_distance_y,
                 ramp_type: if *wire {
                     RampType::FourWire
                 } else {
@@ -973,6 +980,7 @@ fn build_items(device: &Device) -> Result<Vec<GameItemEnum>> {
         id,
         points,
         exit_angle,
+        exit_speed,
         ..
     } = device
     {
@@ -980,6 +988,11 @@ fn build_items(device: &Device) -> Result<Vec<GameItemEnum>> {
             .last()
             .copied()
             .context("subway path needs at least one point")?;
+        let angle = finite(*exit_angle, "subway exit angle")?;
+        let speed = finite(*exit_speed, "subway exit speed")?;
+        if !(1.0..=500.0).contains(&speed) {
+            bail!("subway exit speed must be between 1 and 500 VPU");
+        }
         items.push(GameItemEnum::Kicker(Kicker {
             name: subway_exit_name(id),
             center: Vertex2D {
@@ -988,7 +1001,10 @@ fn build_items(device: &Device) -> Result<Vec<GameItemEnum>> {
             },
             radius: 18.0,
             kicker_type: KickerType::Invisible,
-            orientation: finite(*exit_angle, "subway exit angle")?,
+            // Sit the kicker on the subway ramp surface at its exit height so
+            // an elevated subway ball can enter it.
+            surface: native_name(id),
+            orientation: angle,
             is_enabled: true,
             ..Default::default()
         }));
@@ -1330,6 +1346,12 @@ pub fn apply(
         let name = native_name(id);
         if !seen_names.insert(name.to_ascii_lowercase()) {
             bail!("device id '{id}' collides with another native object name '{name}'");
+        }
+        if matches!(device, Device::Subway { .. }) {
+            let exit = subway_exit_name(id);
+            if !seen_names.insert(exit.to_ascii_lowercase()) {
+                bail!("device id '{id}' collides with another native object name '{exit}'");
+            }
         }
     }
     let roles = resolve_roles(devices)?;
