@@ -704,10 +704,14 @@
                 "type": "number"
               },
               "width": {
-                "type": "number"
+                "type": "number",
+                "minimum": 1,
+                "maximum": 1000
               },
               "height": {
-                "type": "number"
+                "type": "number",
+                "minimum": 1,
+                "maximum": 1000
               },
               "points": {
                 "type": "integer",
@@ -742,7 +746,9 @@
                 "type": "number"
               },
               "radius": {
-                "type": "number"
+                "type": "number",
+                "minimum": 1,
+                "maximum": 500
               },
               "points": {
                 "type": "integer",

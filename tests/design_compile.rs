@@ -990,6 +990,29 @@ fn slingshots_drop_targets_and_rollovers_compile_with_handlers() -> Result<()> {
     assert!(script.contains("Sub SlingshotLeft_Slingshot()"));
     assert!(script.contains("Sub DropTargetBank_Hit()"));
     assert!(script.contains("Sub RolloverLane_Hit()"));
+    let table = vpx::read(&root.join("candidate.vpx"))?;
+    match table
+        .gameitems
+        .iter()
+        .find(|item| item.name() == "RolloverLane")
+        .expect("rollover item")
+    {
+        vpx::gameitem::GameItemEnum::Trigger(trigger) => {
+            assert_eq!(trigger.drag_points.len(), 12);
+            let min_x = trigger
+                .drag_points
+                .iter()
+                .map(|point| point.x)
+                .fold(f32::INFINITY, f32::min);
+            let max_x = trigger
+                .drag_points
+                .iter()
+                .map(|point| point.x)
+                .fold(f32::NEG_INFINITY, f32::max);
+            assert!((max_x - min_x - 50.0).abs() < 0.01);
+        }
+        other => panic!("RolloverLane is {other:?}"),
+    }
     assert_eq!(report["strip"]["audit"]["missing_handlers"], json!([]));
     assert_eq!(
         report["strip"]["audit"]["unknown_object_handlers"],

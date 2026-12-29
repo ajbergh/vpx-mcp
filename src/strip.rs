@@ -1016,6 +1016,12 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             if *points == 0 {
                 bail!("drop target points must be at least 1");
             }
+            if !(*width > 0.0 && *width <= 1000.0) {
+                bail!("drop target width must be between 1 and 1000 VPU");
+            }
+            if !(*height > 0.0 && *height <= 1000.0) {
+                bail!("drop target height must be between 1 and 1000 VPU");
+            }
             GameItemEnum::HitTarget(HitTarget {
                 name,
                 position: Vertex3D {
@@ -1045,14 +1051,29 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             if *points == 0 {
                 bail!("rollover points must be at least 1");
             }
+            let radius = finite(*radius, "rollover radius")?;
+            if !(1.0..=500.0).contains(&radius) {
+                bail!("rollover radius must be between 1 and 500 VPU");
+            }
+            let x = finite(*x, "rollover x")?;
+            let y = finite(*y, "rollover y")?;
+            // A non-Star/Button trigger takes its hit geometry from the drag
+            // points, not `radius`, so emit an explicit circular polygon.
+            let mut drag = Vec::with_capacity(12);
+            for index in 0..12 {
+                let angle = std::f32::consts::TAU * index as f32 / 12.0;
+                drag.push(DragPoint {
+                    x: x + radius * angle.cos(),
+                    y: y + radius * angle.sin(),
+                    ..Default::default()
+                });
+            }
             GameItemEnum::Trigger(Trigger {
                 name,
-                center: Vertex2D {
-                    x: finite(*x, "rollover x")?,
-                    y: finite(*y, "rollover y")?,
-                },
-                radius: finite(*radius, "rollover radius")?,
+                center: Vertex2D { x, y },
+                radius,
                 shape: TriggerShape::None,
+                drag_points: drag,
                 is_visible: false,
                 is_enabled: true,
                 ..Default::default()
