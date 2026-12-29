@@ -5,52 +5,632 @@
   "description": "One versioned machine model compiled by `vpx-mcp --design-compile` into a fresh run directory. Device recipes arrive in later phases; unknown fields are rejected rather than ignored.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "table", "bounds"],
+  "required": [
+    "schema_version",
+    "table",
+    "bounds"
+  ],
   "properties": {
-    "schema_version": { "const": 1 },
+    "schema_version": {
+      "const": 1
+    },
     "profile": {
       "description": "Build profile. Defaults to vpw-basic. A requested VPW profile is never silently downgraded to blank.",
-      "enum": ["vpw-basic", "vpw-modules", "blank"],
+      "enum": [
+        "vpw-basic",
+        "vpw-modules",
+        "blank"
+      ],
       "default": "vpw-basic"
     },
     "format_version": {
       "description": "Stored table format to construct. Only the two supported construct targets are accepted.",
-      "enum": [1072, 1080],
+      "enum": [
+        1072,
+        1080
+      ],
       "default": 1080
     },
     "table": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "author"],
+      "required": [
+        "name",
+        "author"
+      ],
       "properties": {
-        "name": { "type": "string", "minLength": 1, "maxLength": 256 },
-        "author": { "type": "string", "minLength": 1, "maxLength": 256 },
-        "version": { "type": ["string", "null"], "maxLength": 256 }
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 256
+        }
       }
     },
     "bounds": {
       "description": "Measured playfield bounds in VPU. Never stretched to fill a template.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["left", "top", "right", "bottom"],
+      "required": [
+        "left",
+        "top",
+        "right",
+        "bottom"
+      ],
       "properties": {
-        "left": { "type": "number" },
-        "top": { "type": "number" },
-        "right": { "type": "number" },
-        "bottom": { "type": "number" }
+        "left": {
+          "type": "number"
+        },
+        "top": {
+          "type": "number"
+        },
+        "right": {
+          "type": "number"
+        },
+        "bottom": {
+          "type": "number"
+        }
       }
     },
-    "balls": { "type": "integer", "minimum": 1, "maximum": 10, "default": 3 },
+    "balls": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10,
+      "default": 3
+    },
     "assumptions": {
       "type": "array",
       "maxItems": 64,
-      "items": { "type": "string" }
+      "items": {
+        "type": "string"
+      }
     },
     "modules": {
       "description": "Explicit system selection for vpw-modules only. Empty for every other profile.",
       "type": "array",
       "maxItems": 64,
-      "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
+    "slope_degrees": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 15
+    },
+    "glass_top_height": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1000
+    },
+    "glass_bottom_height": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1000
+    },
+    "devices": {
+      "description": "Typed device recipes compiled into native game items and a generated strip script.",
+      "type": "array",
+      "maxItems": 1024,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "side",
+              "x",
+              "y",
+              "length",
+              "strength"
+            ],
+            "properties": {
+              "kind": {
+                "const": "flipper"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "side": {
+                "enum": [
+                  "left",
+                  "right"
+                ]
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "length": {
+                "type": "number"
+              },
+              "strength": {
+                "type": "number"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "x",
+              "y",
+              "stroke"
+            ],
+            "properties": {
+              "kind": {
+                "const": "plunger"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "stroke": {
+                "type": "number"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "x",
+              "y",
+              "length",
+              "height",
+              "rotation"
+            ],
+            "properties": {
+              "kind": {
+                "const": "gate"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "length": {
+                "type": "number"
+              },
+              "height": {
+                "type": "number"
+              },
+              "rotation": {
+                "type": "number"
+              },
+              "exit_direction": {
+                "enum": [
+                  "up",
+                  "down",
+                  "left",
+                  "right"
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "x",
+              "y",
+              "radius"
+            ],
+            "properties": {
+              "kind": {
+                "const": "trigger"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "radius": {
+                "type": "number"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "role",
+              "x",
+              "y",
+              "radius"
+            ],
+            "properties": {
+              "kind": {
+                "const": "kicker"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "role": {
+                "enum": [
+                  "release",
+                  "drain"
+                ]
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "radius": {
+                "type": "number"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "x",
+              "y",
+              "width",
+              "height",
+              "points"
+            ],
+            "properties": {
+              "kind": {
+                "const": "target"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "width": {
+                "type": "number"
+              },
+              "height": {
+                "type": "number"
+              },
+              "points": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "x",
+              "y",
+              "radius",
+              "force",
+              "points"
+            ],
+            "properties": {
+              "kind": {
+                "const": "bumper"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "radius": {
+                "type": "number",
+                "minimum": 10,
+                "maximum": 200
+              },
+              "force": {
+                "type": "number"
+              },
+              "points": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "x",
+              "y",
+              "length",
+              "height",
+              "rotation",
+              "points"
+            ],
+            "properties": {
+              "kind": {
+                "const": "spinner"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "length": {
+                "type": "number",
+                "minimum": 20,
+                "maximum": 200
+              },
+              "height": {
+                "type": "number"
+              },
+              "rotation": {
+                "type": "number"
+              },
+              "points": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "points",
+              "width",
+              "height_bottom",
+              "height_top"
+            ],
+            "properties": {
+              "kind": {
+                "const": "ramp"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "points": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 64,
+                "items": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": {
+                    "type": "number"
+                  }
+                }
+              },
+              "width": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 1000
+              },
+              "height_bottom": {
+                "type": "number"
+              },
+              "height_top": {
+                "type": "number"
+              },
+              "wire": {
+                "type": "boolean",
+                "default": false
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "points",
+              "width",
+              "height",
+              "exit_angle",
+              "exit_speed"
+            ],
+            "properties": {
+              "kind": {
+                "const": "subway"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "points": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 64,
+                "items": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": {
+                    "type": "number"
+                  }
+                }
+              },
+              "width": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 1000
+              },
+              "height": {
+                "type": "number"
+              },
+              "exit_angle": {
+                "type": "number"
+              },
+              "exit_speed": {
+                "type": "number"
+              },
+              "points_awarded": {
+                "type": "integer",
+                "minimum": 0,
+                "default": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "points",
+              "height"
+            ],
+            "properties": {
+              "kind": {
+                "const": "rubber"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "points": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 64,
+                "items": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": {
+                    "type": "number"
+                  }
+                }
+              },
+              "height": {
+                "type": "number"
+              },
+              "bottom": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "points",
+              "height"
+            ],
+            "properties": {
+              "kind": {
+                "const": "wall"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "points": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 64,
+                "items": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": {
+                    "type": "number"
+                  }
+                }
+              },
+              "height": {
+                "type": "number"
+              },
+              "bottom": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            }
+          }
+        ]
+      }
     }
   }
 }
