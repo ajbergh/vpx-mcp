@@ -364,3 +364,23 @@ fn connected_walls_and_lane_mechanisms_are_not_narrow_lanes() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn shot_graph_prefers_drain_kicker_when_trough_is_also_present() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut devices = base_devices();
+    devices.push(
+        json!({"kind": "trough", "id": "trough.main", "x": 600.0, "y": 1900.0, "radius": 20.0}),
+    );
+    let design = write(dir.path(), &machine(devices))?;
+    let (_, report, _) = run(&design, None)?;
+    assert_eq!(report["shot_graph"]["complete"], true);
+    assert_eq!(
+        report["shot_graph"]["steps"]
+            .as_array()
+            .expect("steps")
+            .last(),
+        Some(&json!("kicker.drain"))
+    );
+    Ok(())
+}

@@ -881,15 +881,22 @@ fn build_candidate(
                 "rules module could not be wired: generated script has no ReleaseBall handler",
             ));
         }
-        let drain_handler = machine.devices.iter().find_map(|device| match device {
-            crate::strip::Device::Kicker {
-                role: crate::strip::KickerRole::Drain,
-                id,
-                ..
-            } => Some(format!("{}_Hit", crate::strip::native_name(id))),
-            _ => None,
-        });
-        if let Some(handler) = drain_handler {
+        let drain_handlers: Vec<String> = machine
+            .devices
+            .iter()
+            .filter_map(|device| match device {
+                crate::strip::Device::Kicker {
+                    role: crate::strip::KickerRole::Drain,
+                    id,
+                    ..
+                } => Some(format!("{}_Hit", crate::strip::native_name(id))),
+                crate::strip::Device::Trough { id, .. } => {
+                    Some(format!("{}_Hit", crate::strip::native_name(id)))
+                }
+                _ => None,
+            })
+            .collect();
+        for handler in drain_handlers {
             if find_handler_body(&existing, &handler).is_none() {
                 issues.push(issue(
                     "unwired_rules_lifecycle_call",

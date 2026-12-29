@@ -2098,3 +2098,52 @@ fn trough_acts_as_drain_collector_in_ball_lifecycle() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn trough_and_drain_kicker_both_collect_balls_and_notify_rules() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut machine: Value = serde_json::from_slice(&design_bytes("blank", 1080))?;
+    let mut devices = strip_devices(0);
+    devices.push(
+        json!({"kind": "trough", "id": "trough.main", "x": 600.0, "y": 1900.0, "radius": 20.0}),
+    );
+    machine["devices"] = json!(devices);
+    let design = write_design(dir.path(), &serde_json::to_vec_pretty(&machine)?)?;
+    let rules = dir.path().join("rules.json");
+    let mut rules_value: Value =
+        serde_json::from_slice(include_bytes!("../examples/design/rules.json"))?;
+    rules_value["events"] = json!([
+        {"event": "TargetScore_Hit", "rules": [{"id": "target_award", "award": 100}]}
+    ]);
+    fs::write(&rules, serde_json::to_vec_pretty(&rules_value)?)?;
+    let root = dir.path().join("runs/job/attempt-1");
+    let output = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
+        .args([
+            "--design-compile",
+            "--design",
+            design.to_str().unwrap(),
+            "--run-root",
+            root.to_str().unwrap(),
+            "--rules",
+            rules.to_str().unwrap(),
+        ])
+        .output()?;
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let table = vpx::read(&root.join("candidate.vpx"))?;
+    let script = &table.gamedata.code.string;
+    for handler in ["KickerDrain_Hit", "TroughMain_Hit"] {
+        let start = script
+            .find(&format!("Sub {handler}()"))
+            .unwrap_or_else(|| panic!("missing {handler}"));
+        let end = script[start..].find("End Sub").expect("end") + start;
+        let body = &script[start..end];
+        assert!(body.contains("DestroyBall"), "{body}");
+        assert!(body.contains("RulesBallDrained"), "{body}");
+    }
+    Ok(())
+}

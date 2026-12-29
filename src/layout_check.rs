@@ -805,8 +805,9 @@ fn in_ball_plane(obstacle: &Obstacle) -> bool {
 }
 
 fn shot_graph(devices: &[Device]) -> ShotGraph {
-    let (mut release, mut trigger, mut gate, mut target, mut drain) =
-        (None, None, None, None, None);
+    let (mut release, mut trigger, mut gate, mut target) = (None, None, None, None);
+    let mut kicker_drain = None;
+    let mut trough_drain = None;
     for device in devices {
         match device {
             Device::Kicker {
@@ -818,14 +819,23 @@ fn shot_graph(devices: &[Device]) -> ShotGraph {
                 role: crate::strip::KickerRole::Drain,
                 id,
                 ..
-            } => drain = Some(id.clone()),
-            Device::Trough { id, .. } => drain = Some(id.clone()),
+            } => {
+                if kicker_drain.is_none() {
+                    kicker_drain = Some(id.clone());
+                }
+            }
+            Device::Trough { id, .. } => {
+                if trough_drain.is_none() {
+                    trough_drain = Some(id.clone());
+                }
+            }
             Device::Trigger { id, .. } => trigger = Some(id.clone()),
             Device::Gate { id, .. } => gate = Some(id.clone()),
             Device::Target { id, .. } => target = Some(id.clone()),
             _ => {}
         }
     }
+    let drain = kicker_drain.or(trough_drain);
     let mut steps = Vec::new();
     let mut complete = true;
     for candidate in [&release, &trigger, &gate, &target, &drain] {
