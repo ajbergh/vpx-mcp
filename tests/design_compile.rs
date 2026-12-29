@@ -1182,3 +1182,105 @@ fn target_bank_validation_rejects_bad_counts_points_spacing_and_name_collisions(
     );
     Ok(())
 }
+
+#[test]
+fn lane_insert_and_slingshot_sensitivity_compile() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut machine: Value = serde_json::from_slice(&design_bytes("blank", 1080))?;
+    let mut devices = strip_devices(0);
+    devices.extend([
+        json!({"kind": "slingshot", "id": "slingshot.left", "points": [[160.0, 1480.0], [240.0, 1410.0], [260.0, 1550.0]], "height": 22.0, "points_awarded": 50, "elasticity": 1.1, "friction": 0.2}),
+        json!({"kind": "lane_insert", "id": "lane_insert.left", "x": 300.0, "y": 100.0, "radius": 12.0, "intensity": 1.2}),
+    ]);
+    machine["devices"] = json!(devices);
+    let design = write_design(dir.path(), &serde_json::to_vec_pretty(&machine)?)?;
+    let root = dir.path().join("runs/job/attempt-1");
+    let (code, report, stderr) = run(&design, &root, None)?;
+    assert_eq!(code, 0, "{stderr}\n{report}");
+    assert_eq!(report["candidate"]["reopened_game_items"], 12);
+    let table = vpx::read(&root.join("candidate.vpx"))?;
+    match table
+        .gameitems
+        .iter()
+        .find(|item| item.name() == "SlingshotLeft")
+        .expect("slingshot item")
+    {
+        vpx::gameitem::GameItemEnum::Wall(wall) => {
+            assert_eq!(wall.elasticity, 1.1);
+            assert_eq!(wall.friction, 0.2);
+            assert!(
+                wall.drag_points
+                    .iter()
+                    .all(|p| p.is_slingshot == Some(true))
+            );
+        }
+        other => panic!("SlingshotLeft is {other:?}"),
+    }
+    match table
+        .gameitems
+        .iter()
+        .find(|item| item.name() == "LaneInsertLeft")
+        .expect("lane insert item")
+    {
+        vpx::gameitem::GameItemEnum::Light(light) => {
+            assert_eq!(light.falloff_radius, 12.0);
+            assert_eq!(light.intensity, 1.2);
+            assert_eq!(light.state_u32, 1);
+            assert_eq!(light.drag_points.len(), 12);
+        }
+        other => panic!("LaneInsertLeft is {other:?}"),
+    }
+    assert!(
+        report["strip"]["collections"]
+            .as_array()
+            .is_some_and(|c| c.iter().any(|x| x == "Lamps"))
+    );
+
+    // Omitted sensitivity fields fall back to the documented defaults.
+    let mut defaults = machine.clone();
+    defaults["devices"][10]
+        .as_object_mut()
+        .expect("slingshot")
+        .remove("elasticity");
+    defaults["devices"][10]
+        .as_object_mut()
+        .expect("slingshot")
+        .remove("friction");
+    let defaults_design = write_design(dir.path(), &serde_json::to_vec_pretty(&defaults)?)?;
+    let (code, _, stderr) = run(
+        &defaults_design,
+        &dir.path().join("runs/job/defaults"),
+        None,
+    )?;
+    assert_eq!(code, 0, "{stderr}");
+    let default_table = vpx::read(&dir.path().join("runs/job/defaults/candidate.vpx"))?;
+    match default_table
+        .gameitems
+        .iter()
+        .find(|item| item.name() == "SlingshotLeft")
+        .expect("slingshot item")
+    {
+        vpx::gameitem::GameItemEnum::Wall(wall) => {
+            assert_eq!(wall.elasticity, 0.8);
+            assert_eq!(wall.friction, 0.3);
+        }
+        other => panic!("SlingshotLeft is {other:?}"),
+    }
+
+    // Out-of-range sensitivity and lane insert fields are invalid input.
+    let invalid_cases = [
+        ("slingshot elasticity", 10, "elasticity", json!(5.0)),
+        ("slingshot friction", 10, "friction", json!(2.0)),
+        ("lane insert radius", 11, "radius", json!(0.0)),
+        ("lane insert intensity", 11, "intensity", json!(25.0)),
+    ];
+    for (label, index, field, value) in invalid_cases {
+        let mut bad = machine.clone();
+        bad["devices"][index][field] = value;
+        let bad_design = write_design(dir.path(), &serde_json::to_vec_pretty(&bad)?)?;
+        let (code, _, stderr) = run(&bad_design, &dir.path().join("runs/job/bad"), None)?;
+        assert_eq!(code, 2, "{label}: {stderr}");
+        assert!(stderr.contains(label), "{label}: {stderr}");
+    }
+    Ok(())
+}

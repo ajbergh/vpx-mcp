@@ -152,6 +152,10 @@ pub enum Device {
         points_awarded: u32,
         #[serde(default)]
         bottom: Option<f32>,
+        #[serde(default)]
+        elasticity: Option<f32>,
+        #[serde(default)]
+        friction: Option<f32>,
     },
     /// Drop target bank: fires `_Hit` and drops when struck.
     DropTarget {
@@ -184,6 +188,15 @@ pub enum Device {
     /// Playfield light/insert emitted without an image. It is on by default,
     /// exposed in the `Lamps` collection and does not collide.
     Light {
+        id: String,
+        x: f32,
+        y: f32,
+        radius: f32,
+        intensity: f32,
+    },
+    /// Lane-change insert light. Emits a native Light in the `Lamps`
+    /// collection and does not collide.
+    LaneInsert {
         id: String,
         x: f32,
         y: f32,
@@ -256,6 +269,7 @@ impl Device {
             | Self::TargetBank { id, .. }
             | Self::Rollover { id, .. }
             | Self::Light { id, .. }
+            | Self::LaneInsert { id, .. }
             | Self::Trough { id, .. }
             | Self::Rubber { id, .. }
             | Self::Wall { id, .. } => id,
@@ -279,6 +293,7 @@ impl Device {
             Self::TargetBank { .. } => "target_bank",
             Self::Rollover { .. } => "rollover",
             Self::Light { .. } => "light",
+            Self::LaneInsert { .. } => "lane_insert",
             Self::Trough { .. } => "trough",
             Self::Rubber { .. } => "rubber",
             Self::Wall { .. } => "wall",
@@ -1050,10 +1065,20 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             height,
             bottom,
             points_awarded,
+            elasticity,
+            friction,
             ..
         } => {
             if *points_awarded == 0 {
                 bail!("slingshot points must be at least 1");
+            }
+            let elasticity = elasticity.unwrap_or(0.8);
+            let friction = friction.unwrap_or(0.3);
+            if !(0.0..=2.0).contains(&elasticity) {
+                bail!("slingshot elasticity must be between 0 and 2");
+            }
+            if !(0.0..=1.0).contains(&friction) {
+                bail!("slingshot friction must be between 0 and 1");
             }
             let mut drag = drag_points(points, "slingshot")?;
             for point in &mut drag {
@@ -1065,8 +1090,8 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
                 height_top: finite(*height, "slingshot height")?,
                 is_top_bottom_visible: true,
                 is_collidable: true,
-                elasticity: 0.8,
-                friction: 0.3,
+                elasticity,
+                friction,
                 drag_points: drag,
                 ..Default::default()
             })
@@ -1165,6 +1190,42 @@ fn build_item(device: &Device) -> Result<GameItemEnum> {
             }
             let x = finite(*x, "light x")?;
             let y = finite(*y, "light y")?;
+            let mut drag = Vec::with_capacity(12);
+            for index in 0..12 {
+                let angle = std::f32::consts::TAU * index as f32 / 12.0;
+                drag.push(DragPoint {
+                    x: x + radius * angle.cos(),
+                    y: y + radius * angle.sin(),
+                    ..Default::default()
+                });
+            }
+            let mut light = Light::default();
+            light.name = name;
+            light.center = Vertex2D { x, y };
+            light.falloff_radius = radius;
+            light.falloff_power = 2.0;
+            light.intensity = intensity;
+            light.state_u32 = 1;
+            light.drag_points = drag;
+            GameItemEnum::Light(light)
+        }
+        Device::LaneInsert {
+            x,
+            y,
+            radius,
+            intensity,
+            ..
+        } => {
+            let radius = finite(*radius, "lane insert radius")?;
+            if !(1.0..=200.0).contains(&radius) {
+                bail!("lane insert radius must be between 1 and 200 VPU");
+            }
+            let intensity = finite(*intensity, "lane insert intensity")?;
+            if !(0.0..=20.0).contains(&intensity) {
+                bail!("lane insert intensity must be between 0 and 20");
+            }
+            let x = finite(*x, "lane insert x")?;
+            let y = finite(*y, "lane insert y")?;
             let mut drag = Vec::with_capacity(12);
             for index in 0..12 {
                 let angle = std::f32::consts::TAU * index as f32 / 12.0;
@@ -1883,7 +1944,7 @@ pub fn apply(
                     switch_names.push(exit_name);
                 }
             }
-            Device::Light { .. } => lamp_names.push(name.clone()),
+            Device::Light { .. } | Device::LaneInsert { .. } => lamp_names.push(name.clone()),
             Device::Trough { .. } => mechanism_names.push(name.clone()),
             Device::Trigger { .. } | Device::Kicker { .. } | Device::Target { .. } => {
                 handlers.push(format!("{name}_Hit"));

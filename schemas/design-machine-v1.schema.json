@@ -673,6 +673,26 @@
               "points_awarded": {
                 "type": "integer",
                 "minimum": 1
+              },
+              "elasticity": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 2,
+                "default": 0.8,
+                "description": "Slingshot wall elasticity; defaults to 0.8 when omitted or null."
+              },
+              "friction": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 1,
+                "default": 0.3,
+                "description": "Slingshot wall friction; defaults to 0.3 when omitted or null."
               }
             }
           },
@@ -878,6 +898,44 @@
               "points": {
                 "type": "integer",
                 "minimum": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "x",
+              "y",
+              "radius",
+              "intensity"
+            ],
+            "properties": {
+              "kind": {
+                "const": "lane_insert"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "radius": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 200
+              },
+              "intensity": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 20
               }
             }
           }
