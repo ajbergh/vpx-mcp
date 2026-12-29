@@ -22,23 +22,47 @@ pub struct Report {
     pub note: &'static str,
 }
 
+fn validate_binding_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.chars().count() <= 128
+        && id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
+}
+
 fn validate(hardware: &Hardware) -> Result<()> {
     if hardware.schema_version != 1 {
         bail!("unsupported hardware schema_version");
     }
+    let controller = hardware
+        .controller
+        .as_deref()
+        .context("hardware.controller is required for controller code generation")?;
+    if !matches!(
+        controller.to_ascii_lowercase().as_str(),
+        "vpinmame" | "spike2" | "spike3"
+    ) {
+        bail!("unsupported controller family '{controller}'");
+    }
+    let mut ids = BTreeSet::new();
     for (kind, bindings) in [
         ("switch", &hardware.switches),
         ("coil", &hardware.coils),
         ("lamp", &hardware.lamps),
     ] {
-        let mut ids = BTreeSet::new();
+        if bindings.len() > 4096 {
+            bail!("{kind} bindings exceed the 4096-entry limit");
+        }
         let mut numbers = BTreeSet::new();
         for binding in bindings {
-            if binding.id.trim().is_empty() || binding.id.chars().count() > 128 {
-                bail!("{kind} binding ids must contain 1 to 128 characters");
+            if !validate_binding_id(&binding.id) {
+                bail!(
+                    "{kind} binding id '{}' must use 1 to 128 ASCII letters, digits, '.', '_' or '-'",
+                    binding.id
+                );
             }
             if !ids.insert(binding.id.to_ascii_lowercase()) {
-                bail!("duplicate {kind} binding id '{}'", binding.id);
+                bail!("duplicate binding id '{}'", binding.id);
             }
             if !numbers.insert(binding.number) {
                 bail!("duplicate {kind} number {}", binding.number);
@@ -77,9 +101,9 @@ pub fn generate(hardware: &Hardware) -> Result<String> {
         script.push_str(&format!("' Controller family: {controller}\r\n\r\n"));
     }
     script.push_str(&select_case("HwSwitchNumber", &hardware.switches));
-    script.push('\n');
+    script.push_str("\r\n");
     script.push_str(&select_case("HwCoilNumber", &hardware.coils));
-    script.push('\n');
+    script.push_str("\r\n");
     script.push_str(&select_case("HwLampNumber", &hardware.lamps));
     Ok(script)
 }
@@ -141,12 +165,11 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             return 2;
         }
     };
-    if options.out.exists() {
-        eprintln!(
-            "VPX_CONTROLLER_CODEGEN_OUTPUT_ERROR: {} already exists",
-            options.out.display()
-        );
-        return 4;
+    if let Ok(metadata) = fs::metadata(&options.hardware)
+        && metadata.len() > 512 * 1024
+    {
+        eprintln!("VPX_CONTROLLER_CODEGEN_INVALID_INPUT: hardware file exceeds the 512 KiB limit");
+        return 2;
     }
     let bytes = match fs::read(&options.hardware) {
         Ok(bytes) => bytes,
@@ -169,7 +192,15 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             return 2;
         }
     };
+    if options.out.exists() {
+        eprintln!(
+            "VPX_CONTROLLER_CODEGEN_OUTPUT_ERROR: {} already exists",
+            options.out.display()
+        );
+        return 4;
+    }
     if let Err(error) = write_new(&options.out, script.as_bytes()) {
+        let _ = fs::remove_file(&options.out);
         eprintln!("VPX_CONTROLLER_CODEGEN_OUTPUT_ERROR: {error:#}");
         return 4;
     }

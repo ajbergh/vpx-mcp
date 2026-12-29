@@ -1,6 +1,6 @@
 use anyhow::Result;
 use serde_json::{Value, json};
-use std::{fs, path::Path, process::Command};
+use std::{fs, process::Command};
 
 fn run(args: &[&str]) -> Result<(i32, Value, String)> {
     let output = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
@@ -54,6 +54,13 @@ fn controller_codegen_writes_deterministic_binding_helpers() -> Result<()> {
     assert!(text.contains("Case \"coil.flipper_left\": HwCoilNumber = 1"));
     assert!(text.contains("Case \"lamp.start\": HwLampNumber = 3"));
     assert!(text.contains("' Controller family: vpinmame"));
+    assert!(!text.contains("\r\n\n"));
+    for (index, byte) in text.bytes().enumerate() {
+        if byte == b'\n' {
+            assert!(index > 0 && text.as_bytes()[index - 1] == b'\r');
+        }
+    }
+    assert!(text.contains("End Function\r\n\r\nFunction HwCoilNumber"));
 
     // No-clobber.
     let (code, _, stderr) = run(&[
@@ -65,6 +72,29 @@ fn controller_codegen_writes_deterministic_binding_helpers() -> Result<()> {
     ])?;
     assert_eq!(code, 4);
     assert!(stderr.contains("already exists"), "{stderr}");
+
+    // Unsafe ids and missing/unknown controllers are refused.
+    for bad in [
+        json!({"schema_version": 1, "controller": "vpinmame", "switches": [{"id": "sw.bad\"id", "number": 1}]}),
+        json!({"schema_version": 1, "controller": "vpinmame", "switches": [{"id": "sw.lane", "number": 1}], "coils": [{"id": "sw.lane", "number": 2}]}),
+        json!({"schema_version": 1, "switches": []}),
+        json!({"schema_version": 1, "controller": "unknown", "switches": []}),
+        json!({"schema_version": 2, "controller": "vpinmame", "switches": []}),
+    ] {
+        fs::write(&path, serde_json::to_vec_pretty(&bad)?)?;
+        let out = dir.path().join("reject.vbs");
+        let (code, _, stderr) = run(&[
+            "--controller-codegen",
+            "--hardware",
+            path.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+        ])?;
+        assert_eq!(code, 2, "{stderr}");
+        assert!(!out.exists());
+        let _ = fs::remove_file(&out);
+    }
+    fs::write(&path, serde_json::to_vec_pretty(&hardware())?)?;
 
     // Duplicate numbers are invalid input.
     let mut bad = hardware();
