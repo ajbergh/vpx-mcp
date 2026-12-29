@@ -616,9 +616,10 @@ fn compile_attempt(
     )?)
 }
 
-/// Inserts a `RulesInit` call at the start of the named handler body using
-/// line-based, comment-aware matching. Returns false when the handler is not
-/// found. Skips insertion when the handler already calls `RulesInit`.
+/// Inserts a statement at the start of the named handler body using line-based,
+/// comment/class-aware matching, optional visibility modifiers and tabs.
+/// Returns false when the handler is not found. Skips insertion when the body
+/// already contains the same statement (case-insensitive).
 fn insert_call_in_handler(script: &mut String, handler: &str, statement: &str) -> bool {
     let mut offset = 0usize;
     let mut class_depth = 0usize;
@@ -626,7 +627,7 @@ fn insert_call_in_handler(script: &mut String, handler: &str, statement: &str) -
         let next_offset = offset + line.len();
         let code = line.split('\'').next().unwrap_or("").trim();
         let lower = code.to_ascii_lowercase();
-        if lower.starts_with("class ") {
+        if lower.starts_with("class ") || lower == "class" {
             class_depth += 1;
             offset = next_offset;
             continue;
@@ -640,8 +641,25 @@ fn insert_call_in_handler(script: &mut String, handler: &str, statement: &str) -
             offset = next_offset;
             continue;
         }
-        if lower.starts_with("sub ") {
-            let rest = code[4..].trim_start();
+        let mut tokens = code.split_whitespace();
+        let mut first = tokens.next().unwrap_or("");
+        while matches!(
+            first.to_ascii_lowercase().as_str(),
+            "public" | "private" | "static"
+        ) {
+            first = tokens.next().unwrap_or("");
+        }
+        if first.eq_ignore_ascii_case("sub") {
+            let rest = code
+                .split_whitespace()
+                .skip_while(|token| {
+                    matches!(
+                        token.to_ascii_lowercase().as_str(),
+                        "public" | "private" | "static" | "sub"
+                    )
+                })
+                .next()
+                .unwrap_or("");
             let name: String = rest
                 .chars()
                 .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
@@ -775,6 +793,15 @@ fn build_candidate(
         } else if !insert_call_in_handler(&mut existing, &init_handler, "    RulesInit") {
             bail!("cannot insert RulesInit: generated script has no '{init_handler}' handler");
         }
+        for event in rules_events {
+            let statement = format!("    RulesOnEvent \"{}\"", event);
+            if !insert_call_in_handler(&mut existing, event, &statement) {
+                issues.push(issue(
+                    "unwired_rules_event",
+                    format!("rules event '{event}' has no generated object handler"),
+                ));
+            }
+        }
         let mut script = String::new();
         if !has_option_explicit {
             script.push_str("Option Explicit\r\n");
@@ -785,10 +812,6 @@ fn build_candidate(
         }
         script.push_str("\r\n");
         script.push_str(&module_body);
-        for event in rules_events {
-            let statement = format!("    RulesOnEvent \"{}\"", event);
-            insert_call_in_handler(&mut script, event, &statement);
-        }
         table.set_script(script);
     }
     vpx::write(&generated_path, &table)

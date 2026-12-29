@@ -1543,10 +1543,11 @@ fn design_compile_appends_rules_module_and_audits_conflicts() -> Result<()> {
     let rules = dir.path().join("rules.json");
     let mut rules_value: Value =
         serde_json::from_slice(include_bytes!("../examples/design/rules.json"))?;
-    rules_value["events"]
-        .as_array_mut()
-        .expect("events")
-        .push(json!({"event": "TargetScore_Hit", "rules": [{"id": "target_award", "award": 100}]}));
+    // Keep only events that this fixture emits, plus one matching target handler.
+    rules_value["events"] = json!([
+        {"event": "TriggerShooterLane_Hit", "rules": [{"id": "lane_award", "award": 10}]},
+        {"event": "TargetScore_Hit", "rules": [{"id": "target_award", "award": 100}]}
+    ]);
     fs::write(&rules, serde_json::to_vec_pretty(&rules_value)?)?;
     let root = dir.path().join("runs/job/attempt-1");
     let output = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
@@ -1790,8 +1791,8 @@ fn rules_only_blank_design_gets_synthetic_init_handler() -> Result<()> {
     // Missing rules is invalid; then use the real example rules file.
     assert_eq!(output.status.code(), Some(2));
     let rules = dir.path().join("rules.json");
-    fs::write(&rules, include_bytes!("../examples/design/rules.json"))?;
-    // Example rules use 3 balls, matching the blank design default.
+    let empty_rules = json!({"schema_version": 1, "balls": 3, "events": []});
+    fs::write(&rules, serde_json::to_vec_pretty(&empty_rules)?)?;
     let output = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
         .args([
             "--design-compile",
@@ -1814,5 +1815,31 @@ fn rules_only_blank_design_gets_synthetic_init_handler() -> Result<()> {
     let init = script.find("Sub Table1_Init()").expect("synthetic init");
     let end = script[init..].find("End Sub").expect("end") + init;
     assert!(script[init..end].contains("RulesInit"));
+
+    // Unmatched events are reported as blocked rather than silently dropped.
+    let mut unmatched: Value =
+        serde_json::from_slice(include_bytes!("../examples/design/rules.json"))?;
+    unmatched["events"] =
+        json!([{"event": "NoSuchObject_Hit", "rules": [{"id": "ghost", "award": 10}]}]);
+    let unmatched_path = dir.path().join("unmatched.json");
+    fs::write(&unmatched_path, serde_json::to_vec_pretty(&unmatched)?)?;
+    let output = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
+        .args([
+            "--design-compile",
+            "--design",
+            design.to_str().unwrap(),
+            "--run-root",
+            dir.path().join("runs/job/unmatched").to_str().unwrap(),
+            "--rules",
+            unmatched_path.to_str().unwrap(),
+        ])
+        .output()?;
+    assert_eq!(output.status.code(), Some(3));
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(report["issues"].as_array().is_some_and(|issues| {
+        issues
+            .iter()
+            .any(|issue| issue["code"] == "unwired_rules_event")
+    }));
     Ok(())
 }
