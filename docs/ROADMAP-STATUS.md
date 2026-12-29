@@ -25,7 +25,7 @@ AB-09 static device recipes are complete: slingshot wall sensitivity, drop targe
 
 | ID | Delivered | Remaining work | Unblock criteria | Owner inputs |
 | --- | --- | --- | --- | --- |
-| AB-11 | Playfield `light` (#116), lane-change insert (#123), `flasher` (#125) and `gi_group` device (this PR); lights emit circular on-state polygons in `Lamps`, flashers in `Flashers` | Insert state groups and material defaults | Remaining state-group/material-default fields compile without collision changes and expose IDs for controller/DOF bindings | Design owner: state-group/material fixture |
+| AB-11 | Playfield `light` (#116), lane-change insert (#123), `flasher` (#125), `gi_group` (#126) and named `state_group` collections (this PR); lights emit circular on-state polygons in `Lamps`, flashers in `Flashers` | Material defaults | Material-default fields compile without collision changes and expose IDs for controller/DOF bindings | Design owner: material-default fixture |
 | AB-16 | Deterministic `HwSwitchNumber`/`HwCoilNumber`/`HwLampNumber` codegen (#117) | Controller include/config generation and validation against `--controller-adapter` with mock replay | Generated bindings pass controller-adapter/mock replay; unsupported families refuse; no ROM embedded | Maintainer: approved controller family fixture |
 | AB-17 | Typed rules schema, `--rules-compile` generator, example rules fixture and unit tests (#120); `--design-compile --rules` wiring with strip conflict audit (this PR) | Event dispatch/tick host calls and rules/audio/hardware event-owner integration | Rules module is initialized/ticked by generated script and event ownership is checked across all modules; runtime playback stays covered by AB-21 | None for static integration |
 | AB-06 | Deterministic `--design-plan` assembler validating and writing machine/sidecar files from one plan input (PR #121) | Full expansion of reconciled manual facts and measurements into device recipes/anchors | Planner derives device instances/anchors from facts and measurements, not only packaging pre-declared devices; fixture proves zero hand-written coordinates | Design owner: reconciled manual extract and measurement fixture |
@@ -93,6 +93,6 @@ All autonomous work branches have merged PRs:
 
 Because GitHub squash-merges rewrite commits, these local branches were not ancestors of `main` even though their PRs were merged. The local branches and worktrees were therefore removed after verifying each PR's merged state and clean worktree.
 
-Current in-flight work: `feat/autonomous-phase-d-rules-integration` (AB-17 rules module wiring). Merge or close it before starting the next phase from current `origin/main`.
+Current in-flight work: `feat/autonomous-phase-c-state-groups` (AB-11 state groups). Merge or close it before starting the next phase from current `origin/main`.
 
 For future phase work, create a fresh branch from current `origin/main` (for example `feat/autonomous-phase-e-orchestrator`) rather than reusing any old branch.

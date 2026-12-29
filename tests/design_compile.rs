@@ -1640,3 +1640,56 @@ fn design_compile_appends_rules_module_and_audits_conflicts() -> Result<()> {
     assert_eq!(output.status.code(), Some(2));
     Ok(())
 }
+
+#[test]
+fn state_groups_create_named_lamp_collections() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut machine: Value = serde_json::from_slice(&design_bytes("blank", 1080))?;
+    let mut devices = strip_devices(0);
+    devices.extend([
+        json!({"kind": "light", "id": "light.left", "x": 200.0, "y": 300.0, "radius": 20.0, "intensity": 1.0, "state_group": "gi_left"}),
+        json!({"kind": "gi_group", "id": "gi.right", "x": 400.0, "y": 300.0, "count": 2, "spacing": 50.0, "radius": 20.0, "intensity": 1.0, "state_group": "gi_left"}),
+    ]);
+    machine["devices"] = json!(devices);
+    let design = write_design(dir.path(), &serde_json::to_vec_pretty(&machine)?)?;
+    let root = dir.path().join("runs/job/attempt-1");
+    let (code, report, stderr) = run(&design, &root, None)?;
+    assert_eq!(code, 0, "{stderr}\n{report}");
+    let table = vpx::read(&root.join("candidate.vpx"))?;
+    let collection = table
+        .collections
+        .iter()
+        .find(|c| c.name == "State_gi_left")
+        .expect("state group collection");
+    assert!(
+        collection
+            .items
+            .iter()
+            .any(|item| item.contains("LightLeft"))
+    );
+    assert!(
+        collection
+            .items
+            .iter()
+            .any(|item| item.contains("GiRight1"))
+    );
+    assert!(
+        collection
+            .items
+            .iter()
+            .any(|item| item.contains("GiRight2"))
+    );
+    assert!(
+        report["strip"]["collections"]
+            .as_array()
+            .is_some_and(|c| c.iter().any(|x| x == "State_gi_left"))
+    );
+
+    let mut bad = machine.clone();
+    bad["devices"][10]["state_group"] = json!("bad/group");
+    let bad_design = write_design(dir.path(), &serde_json::to_vec_pretty(&bad)?)?;
+    let (code, _, stderr) = run(&bad_design, &dir.path().join("runs/job/bad"), None)?;
+    assert_eq!(code, 2);
+    assert!(stderr.contains("state_group"), "{stderr}");
+    Ok(())
+}

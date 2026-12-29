@@ -900,6 +900,15 @@
                 "type": "number",
                 "minimum": 0,
                 "maximum": 20
+              },
+              "state_group": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "description": "Optional state/group name; grouped items are exposed in collection State_<group>."
               }
             }
           },
@@ -1025,6 +1034,15 @@
                 "type": "number",
                 "minimum": 0,
                 "maximum": 20
+              },
+              "state_group": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "description": "Optional state/group name; grouped items are exposed in collection State_<group>."
               }
             }
           },
@@ -1063,6 +1081,15 @@
                 "type": "number",
                 "minimum": 0,
                 "maximum": 1000
+              },
+              "state_group": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "description": "Optional state/group name; grouped items are exposed in collection State_<group>."
               }
             }
           },
@@ -1113,6 +1140,15 @@
                 "type": "number",
                 "minimum": 0,
                 "maximum": 20
+              },
+              "state_group": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "description": "Optional state/group name; grouped items are exposed in collection State_<group>."
               }
             }
           }
