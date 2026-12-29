@@ -1925,3 +1925,62 @@ fn rules_only_blank_design_gets_synthetic_init_handler() -> Result<()> {
     }));
     Ok(())
 }
+
+#[test]
+fn light_flasher_and_gi_color_defaults_are_applied() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut machine: Value = serde_json::from_slice(&design_bytes("blank", 1080))?;
+    let mut devices = strip_devices(0);
+    devices.extend([
+        json!({"kind": "light", "id": "light.red", "x": 200.0, "y": 300.0, "radius": 20.0, "intensity": 1.0, "color": [255, 0, 0]}),
+        json!({"kind": "flasher", "id": "flasher.blue", "x": 250.0, "y": 300.0, "radius": 30.0, "height": 40.0, "color": [0, 0, 255]}),
+        json!({"kind": "gi_group", "id": "gi.tri", "x": 300.0, "y": 300.0, "count": 2, "spacing": 40.0, "radius": 15.0, "intensity": 1.0, "color": [1, 2, 3]}),
+    ]);
+    machine["devices"] = json!(devices);
+    let design = write_design(dir.path(), &serde_json::to_vec_pretty(&machine)?)?;
+    let root = dir.path().join("runs/job/attempt-1");
+    let (code, _, stderr) = run(&design, &root, None)?;
+    assert_eq!(code, 0, "{stderr}");
+    let table = vpx::read(&root.join("candidate.vpx"))?;
+    match table
+        .gameitems
+        .iter()
+        .find(|item| item.name() == "LightRed")
+        .expect("light")
+    {
+        vpx::gameitem::GameItemEnum::Light(light) => {
+            assert_eq!((light.color.r, light.color.g, light.color.b), (255, 0, 0));
+            assert_eq!(
+                (light.color2.r, light.color2.g, light.color2.b),
+                (255, 0, 0)
+            );
+        }
+        other => panic!("LightRed is {other:?}"),
+    }
+    match table
+        .gameitems
+        .iter()
+        .find(|item| item.name() == "FlasherBlue")
+        .expect("flasher")
+    {
+        vpx::gameitem::GameItemEnum::Flasher(flasher) => {
+            assert_eq!(
+                (flasher.color.r, flasher.color.g, flasher.color.b),
+                (0, 0, 255)
+            );
+        }
+        other => panic!("FlasherBlue is {other:?}"),
+    }
+    match table
+        .gameitems
+        .iter()
+        .find(|item| item.name() == "GiTri1")
+        .expect("gi")
+    {
+        vpx::gameitem::GameItemEnum::Light(light) => {
+            assert_eq!((light.color.r, light.color.g, light.color.b), (1, 2, 3));
+        }
+        other => panic!("GiTri1 is {other:?}"),
+    }
+    Ok(())
+}

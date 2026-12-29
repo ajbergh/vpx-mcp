@@ -25,7 +25,7 @@ AB-09 static device recipes are complete: slingshot wall sensitivity, drop targe
 
 | ID | Delivered | Remaining work | Unblock criteria | Owner inputs |
 | --- | --- | --- | --- | --- |
-| AB-11 | Playfield `light` (#116), lane-change insert (#123), `flasher` (#125), `gi_group` (#126) and named `state_group` collections (PR #129); lights emit circular on-state polygons in `Lamps`, flashers in `Flashers` | Material defaults | Material-default fields compile without collision changes and expose IDs for controller/DOF bindings | Design owner: material-default fixture |
+| AB-11 | Playfield `light` (#116), lane-change insert (#123), `flasher` (#125), `gi_group` (#126), named `state_group` collections (#129) and RGB `color` defaults (this PR); lights emit circular on-state polygons in `Lamps`, flashers in `Flashers` | Material-default decision/support | Material-default fields compile without collision changes or are explicitly documented not applicable to native Light/Flasher items | Design owner: material-default fixture |
 | AB-16 | Deterministic binding codegen (#117) and `--adapter-out` manifest validation with `controller_adapter` mock replay (PR #133) | Controller include/config generation | Include/config generation is emitted and validated; unsupported families still refuse and no ROM is embedded | Maintainer: approved controller family fixture |
 | AB-17 | Typed rules schema, `--rules-compile` generator, example rules fixture and unit tests (#120); `--design-compile --rules` wiring with strip conflict audit (PR #128); `RulesInit` call (#130); matched-object-handler `RulesOnEvent` dispatch (#131); guarded `RulesNewBall`/`RulesBallServed`/`RulesBallDrained` hooks (#132); audited `RulesTimer` tick (this PR) | Cross-module event-owner audit | Event ownership is checked across modules; runtime playback stays covered by AB-21 | None for static integration |
 | AB-06 | Deterministic `--design-plan` assembler (PR #121) plus device x/y anchor resolution from layout landmarks (PR #136) | Full expansion of reconciled manual facts and parts into device recipes; assembly reuse reporting | Planner derives device instances from reconciled facts and part catalog with reuse/unresolved reporting, not only landmark anchors | Design owner: reconciled manual extract and part fixture |
@@ -70,6 +70,7 @@ AB-09 static device recipes are complete: slingshot wall sensitivity, drop targe
    - [x] Controller-adapter manifest validation with mock replay (PR #133).
    - [x] RulesTick via audited generated RulesTimer (PR #135).
    - [x] Device anchor resolution from landmarks in design planner (PR #136).
+   - [x] Configurable light/flasher/GI colours (this PR).
    - [x] Structural adjacency filtering in layout gate (PR #134).
 2. Design plan and rules follow-up:
    - [x] Deterministic `--design-plan` assembler with staged validation and no-clobber publication (AB-06 partial, PR #121).
@@ -102,6 +103,6 @@ All autonomous work branches have merged PRs:
 
 Because GitHub squash-merges rewrite commits, these local branches were not ancestors of `main` even though their PRs were merged. The local branches and worktrees were therefore removed after verifying each PR's merged state and clean worktree.
 
-Current in-flight work: `feat/autonomous-phase-b-plan-anchors` (AB-06 landmark anchors). Merge or close it before starting the next phase from current `origin/main`.
+Current in-flight work: `feat/autonomous-phase-c-light-color` (AB-11 colour defaults). Merge or close it before starting the next phase from current `origin/main`.
 
 For future phase work, create a fresh branch from current `origin/main` (for example `feat/autonomous-phase-e-orchestrator`) rather than reusing any old branch.
