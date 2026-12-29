@@ -12,6 +12,11 @@ jobs:
   label:
     runs-on: ubuntu-latest
     steps:
+      - name: Check out trusted base revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
       - name: Classify changed files and update the doc-only label
         env:
           GH_TOKEN: ${{ github.token }}
@@ -19,12 +24,11 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          files=$(gh api --paginate "repos/$GH_REPO/pulls/$PR_NUMBER/files?per_page=100" --jq '.[].filename')
-          doc_only=false
-          if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -Ev '^(docs/|.*\.md$)' >/dev/null; then
-            doc_only=true
-          fi
-          if [ "$doc_only" = true ]; then
+          files="$RUNNER_TEMP/pr-files.json"
+          gh api --paginate --slurp "repos/$GH_REPO/pulls/$PR_NUMBER/files?per_page=100" \
+            | jq '[.[][] | {filename, previous_filename: (.previous_filename // null)}]' > "$files"
+          result=$(python scripts/doc_only_policy.py --json "$files")
+          if [ "$result" = "doc_only" ]; then
             gh label create doc-only --color 0e8a16 --description "Documentation-only change" --force >/dev/null 2>&1 || true
             gh pr edit "$PR_NUMBER" --add-label doc-only
           else
