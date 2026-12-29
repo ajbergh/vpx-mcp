@@ -116,6 +116,49 @@ pub fn generate(hardware: &Hardware) -> Result<String> {
     Ok(script)
 }
 
+fn binding_function(binding: &crate::design_spec::Binding) -> String {
+    match &binding.device {
+        Some(device) if !device.is_empty() => format!("{} {}", binding.id, device),
+        _ => binding.id.clone(),
+    }
+}
+
+fn binding_event(binding: &crate::design_spec::Binding) -> String {
+    binding
+        .event
+        .clone()
+        .filter(|event| !event.is_empty())
+        .unwrap_or_else(|| binding.id.clone())
+}
+
+fn validate_output_path(path: &Path) -> Result<()> {
+    if path.exists() {
+        bail!("{} already exists", path.display());
+    }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+        && !parent.is_dir()
+    {
+        bail!(
+            "output parent for {} is missing or not a directory",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+fn normalized_path(path: &Path) -> PathBuf {
+    let file = path.file_name().map(PathBuf::from).unwrap_or_default();
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    parent
+        .canonicalize()
+        .map(|canonical| canonical.join(file))
+        .unwrap_or_else(|_| path.to_path_buf())
+}
+
 fn adapter_request(hardware: &Hardware) -> Result<controller_adapter::Request> {
     let controller = hardware
         .controller
@@ -145,7 +188,7 @@ fn adapter_request(hardware: &Hardware) -> Result<controller_adapter::Request> {
                 id: binding.id.clone(),
                 number: u16::try_from(binding.number)
                     .map_err(|_| anyhow::anyhow!("coil number {} exceeds 65535", binding.number))?,
-                function: binding.id.clone(),
+                function: binding_function(binding),
                 enabled: true,
             })
         })
@@ -158,7 +201,7 @@ fn adapter_request(hardware: &Hardware) -> Result<controller_adapter::Request> {
                 id: binding.id.clone(),
                 number: u16::try_from(binding.number)
                     .map_err(|_| anyhow::anyhow!("lamp number {} exceeds 65535", binding.number))?,
-                function: binding.id.clone(),
+                function: binding_function(binding),
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -290,13 +333,6 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
         }
     };
     let adapter = if let Some(adapter_path) = &options.adapter_out {
-        if adapter_path.exists() {
-            eprintln!(
-                "VPX_CONTROLLER_CODEGEN_OUTPUT_ERROR: {} already exists",
-                adapter_path.display()
-            );
-            return 4;
-        }
         let request = match adapter_request(&hardware) {
             Ok(request) => request,
             Err(error) => {
@@ -318,23 +354,45 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
                 return 4;
             }
         };
-        if let Err(error) = write_new(adapter_path, &bytes) {
-            eprintln!("VPX_CONTROLLER_CODEGEN_OUTPUT_ERROR: {error:#}");
-            return 4;
-        }
-        Some((report, adapter_path.display().to_string()))
+        Some((
+            report,
+            bytes,
+            adapter_path.clone(),
+            adapter_path.display().to_string(),
+        ))
     } else {
         None
     };
-    if options.out.exists() {
-        eprintln!(
-            "VPX_CONTROLLER_CODEGEN_OUTPUT_ERROR: {} already exists",
-            options.out.display()
-        );
+    if let Err(error) = validate_output_path(&options.out) {
+        eprintln!("VPX_CONTROLLER_CODEGEN_OUTPUT_ERROR: {error}");
         return 4;
+    }
+    if let Some((_, _, adapter_path, _)) = &adapter {
+        if let Err(error) = validate_output_path(adapter_path) {
+            eprintln!("VPX_CONTROLLER_CODEGEN_OUTPUT_ERROR: {error}");
+            return 4;
+        }
+        if normalized_path(adapter_path) == normalized_path(&options.out) {
+            eprintln!(
+                "VPX_CONTROLLER_CODEGEN_OUTPUT_ERROR: --out and --adapter-out must be different paths"
+            );
+            return 4;
+        }
+    }
+    let mut written_adapter: Option<PathBuf> = None;
+    if let Some((_, bytes, adapter_path, _)) = &adapter {
+        if let Err(error) = write_new(adapter_path, bytes) {
+            let _ = fs::remove_file(adapter_path);
+            eprintln!("VPX_CONTROLLER_CODEGEN_OUTPUT_ERROR: {error:#}");
+            return 4;
+        }
+        written_adapter = Some(adapter_path.clone());
     }
     if let Err(error) = write_new(&options.out, script.as_bytes()) {
         let _ = fs::remove_file(&options.out);
+        if let Some(path) = &written_adapter {
+            let _ = fs::remove_file(path);
+        }
         eprintln!("VPX_CONTROLLER_CODEGEN_OUTPUT_ERROR: {error:#}");
         return 4;
     }
@@ -351,10 +409,12 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default(),
         bytes: script.len(),
-        adapter_status: adapter.as_ref().map(|(report, _)| report.status),
-        adapter_issues: adapter.as_ref().map(|(report, _)| report.issues.len()),
-        adapter_trace: adapter.as_ref().map(|(report, _)| report.trace.len()),
-        adapter_manifest: adapter.as_ref().map(|(_, path)| path.clone()),
+        adapter_status: adapter.as_ref().map(|(report, _, _, _)| report.status),
+        adapter_issues: adapter
+            .as_ref()
+            .map(|(report, _, _, _)| report.issues.len()),
+        adapter_trace: adapter.as_ref().map(|(report, _, _, _)| report.trace.len()),
+        adapter_manifest: adapter.as_ref().map(|(_, _, _, display)| display.clone()),
         note: "Static binding helpers and optional mock manifest validation only. No table or player was launched.",
     };
     let text = match serde_json::to_string_pretty(&report) {
@@ -370,12 +430,16 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
         .and_then(|()| stdout.write_all(b"\n"))
         .and_then(|()| stdout.flush())
     {
+        let _ = fs::remove_file(&options.out);
+        if let Some(path) = &written_adapter {
+            let _ = fs::remove_file(path);
+        }
         eprintln!("VPX_CONTROLLER_CODEGEN_OUTPUT_ERROR: {error}");
         return 4;
     }
     if adapter
         .as_ref()
-        .is_some_and(|(report, _)| report.status != "pass")
+        .is_some_and(|(report, _, _, _)| report.status != "pass")
     {
         return 3;
     }

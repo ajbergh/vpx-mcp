@@ -280,6 +280,7 @@ variable set.
 | `--layout-check` | Static clearance, lane and shot-graph analysis; optional SVG overlay | Reports `pass` or `needs_evidence` (exit code 3); geometry and declared design fields only — no simulation. |
 | `--repair-plan` | Allowlisted layout-field repairs with a bounded search budget (1–3) | Proposes only; never applies. Nudges are capped at 80 stored units and minimum flipper length is enforced. |
 | `--controller-adapter` | Device-manifest validation and mock-trace replay | Up to 1,024 devices; no hardware probe or player session. |
+| `--controller-codegen` | Deterministic switch/coil/lamp binding helpers; optional `--adapter-out` manifest validation and mock replay | No ROM embedded; no player session; adapter-blocked result exits 3 after writing both outputs. |
 | `--vpw-parts` | Resolve and place parts from a pinned local catalog | Request up to 1 MiB; up to 2,048 parts and 2,048 placements. |
 | `--blender-jobs` | `plastic_extrusion`, `wire_sweep`, `neutral_proxy` meshes with validation receipts | Request up to 256 KiB; contour ≤ 256 points, centreline ≤ 512 points, sides ≤ 32, mesh ≤ 8 MiB, triangle ceiling 100,000, timeout ≤ 900 s. Requires a local Blender 5.x. |
 | `--photocraft-recipe` | Headless PhotoCraft batch on one master, one derived PNG/JPEG | Request up to 256 KiB; up to 32 steps; master up to 512 MiB; output ceiling 256 MiB; timeout ≤ 1800 s. The master is hashed before and after and never written. |

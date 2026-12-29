@@ -171,3 +171,75 @@ fn controller_codegen_can_validate_an_adapter_manifest_with_mock_replay() -> Res
     assert!(report["adapter_issues"].as_u64().unwrap_or(0) >= 2);
     Ok(())
 }
+
+#[test]
+fn controller_codegen_validates_outputs_before_writing_and_derives_device_events() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("hardware.json");
+    let hardware = json!({
+        "schema_version": 1,
+        "controller": "vpinmame",
+        "rom": "test_rom",
+        "switches": [
+            {"id": "sw.1", "number": 1, "device": "drain", "event": ""},
+            {"id": "sw.2", "number": 2, "event": "Shot_Hit"}
+        ]
+    });
+    fs::write(&path, serde_json::to_vec_pretty(&hardware)?)?;
+
+    // Existing --out is refused before creating adapter manifest.
+    let existing = dir.path().join("exists.vbs");
+    fs::write(&existing, b"keep")?;
+    let adapter = dir.path().join("adapter-a.json");
+    let (code, _, stderr) = run(&[
+        "--controller-codegen",
+        "--hardware",
+        path.to_str().unwrap(),
+        "--out",
+        existing.to_str().unwrap(),
+        "--adapter-out",
+        adapter.to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 4);
+    assert!(stderr.contains("already exists"), "{stderr}");
+    assert!(!adapter.exists());
+    assert_eq!(fs::read(&existing)?, b"keep");
+
+    // Colliding --out and --adapter-out are refused without overwriting either.
+    let same = dir.path().join("same.out");
+    let (code, _, stderr) = run(&[
+        "--controller-codegen",
+        "--hardware",
+        path.to_str().unwrap(),
+        "--out",
+        same.to_str().unwrap(),
+        "--adapter-out",
+        same.to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 4);
+    assert!(stderr.contains("must be different paths"), "{stderr}");
+    assert!(!same.exists());
+
+    // Empty event falls back to id and the device mapping supplies drain detection.
+    let out = dir.path().join("bindings.vbs");
+    let adapter2 = dir.path().join("adapter-b.json");
+    let (code, report, stderr) = run(&[
+        "--controller-codegen",
+        "--hardware",
+        path.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+        "--adapter-out",
+        adapter2.to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 0, "{stderr}\n{report}");
+    assert_eq!(report["adapter_status"], "pass");
+    let manifest: Value = serde_json::from_slice(&fs::read(&adapter2)?)?;
+    assert_eq!(manifest["switches"][0]["event"], "sw.1");
+    assert!(
+        manifest["switches"][0]["function"]
+            .as_str()
+            .is_some_and(|f| f.contains("drain"))
+    );
+    Ok(())
+}
