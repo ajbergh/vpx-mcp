@@ -232,6 +232,23 @@ pub fn evaluate(design_path: &Path, dir: &Path) -> Result<Report> {
             let mut numbers = BTreeSet::new();
             for binding in bindings {
                 unique(&mut binding_ids, &binding.id, "hardware.json", &mut issues);
+                if !binding.id.is_empty()
+                    && binding.id.len() <= 128
+                    && !binding
+                        .id
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
+                {
+                    issues.push(Issue {
+                        code: "invalid_id",
+                        file: "hardware.json".into(),
+                        reference: Some(binding.id.clone()),
+                        message: format!(
+                            "{kind} binding id '{}' must use ASCII letters, digits, '.', '_' or '-'",
+                            binding.id
+                        ),
+                    });
+                }
                 binding_ids_by_name.insert(binding.id.to_ascii_lowercase());
                 if !numbers.insert(binding.number) {
                     issues.push(Issue {
