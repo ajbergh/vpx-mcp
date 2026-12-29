@@ -20,7 +20,7 @@ Snapshot after Phase 0–D partial delivery. Merged with review and green CI:
 | AB-09 | Slingshot, drop target and rollover devices (#115) | Target bank, lane-change insert, slingshot sensitivity fields | Remaining devices compile with audited handlers and layout colliders; fixtures cover each type | Design owner: target-bank/lane-change fixture |
 | AB-11 | Playfield `light` device with circular polygon, on state and `Lamps` collection (#116) | Flashers, GI groups, insert state groups and material defaults | Flashers/GI/state groups compile without collision changes; collections expose IDs for controller/DOF bindings | Design owner: lamp/flasher fixture |
 | AB-16 | Deterministic `HwSwitchNumber`/`HwCoilNumber`/`HwLampNumber` codegen (#117) | Controller include/config generation and validation against `--controller-adapter` with mock replay | Generated bindings pass controller-adapter/mock replay; unsupported families refuse; no ROM embedded | Maintainer: approved controller family fixture |
-| AB-17 | Typed rules schema and `--rules-compile` generator (this PR) | Integration into compiled table script, audio/DOF event hooks and runtime verification | Rules module is wired into a compiled candidate, event ownership audit covers generated handlers, and runtime receipt exercises one mode/scoring path | Maintainer: needs runtime host from AB-21 |
+| AB-17 | Typed rules schema, `--rules-compile` generator, example rules fixture and unit tests (PR #120) | Integration into compiled table script; event-ownership audit across hardware/sound/rules modules | Rules module is wired into a compiled candidate and the existing strip audit covers generated rule handlers; runtime playback stays covered by AB-21 | None for static integration |
 
 ## Ready to start (no external owner input required)
 
@@ -78,6 +78,8 @@ All autonomous work branches have merged PRs:
 - `feat/autonomous-phase-c-lights-trough` → PR #116 (merged as `886f05a`).
 - `feat/autonomous-phase-d-controller-codegen` → PR #117 (merged as `3b2473d`).
 
-Because GitHub squash-merges rewrite commits, these local branches were not ancestors of `main` even though their PRs were merged. The local branches and worktrees were therefore removed after verifying each PR's merged state and clean worktree. No unmerged feature work remains.
+Because GitHub squash-merges rewrite commits, these local branches were not ancestors of `main` even though their PRs were merged. The local branches and worktrees were therefore removed after verifying each PR's merged state and clean worktree.
+
+Current in-flight work: `feat/autonomous-phase-d-rules-ir` -> PR #120 (typed rules IR, AB-17 partial). Merge or close it before starting the next phase from current `origin/main`.
 
 For future phase work, create a fresh branch from current `origin/main` (for example `feat/autonomous-phase-e-orchestrator`) rather than reusing any old branch.

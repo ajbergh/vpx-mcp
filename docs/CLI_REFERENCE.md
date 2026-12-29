@@ -130,7 +130,7 @@ surface that enforces it. The embedded VPXTool passthrough (`importvbs`,
 | `--runtime-control` | stdin → stdout: read player process and file state while a session you started is running. | [Development](DEVELOPMENT.md#runtime-control-record-phase-02) |
 | `--runtime-receipt` | stdin → stdout: validate a recorded player session into an evidence receipt (needs Visual Pinball 10.9 build 7328+). | `examples/runtime/strip-boot-and-input/` |
 | `--evidence-check` | stdin → stdout: check an evidence bundle against its requirements. | [Development](DEVELOPMENT.md#evidence-intake-phase-06) |
-| `--rules-compile --rules <rules.json> --out <fresh .vbs>` | Compile the typed rules IR (modes, combos, scoring, timers, multiball counters, locks, skill shot) into deterministic VBScript with one event owner per event. | [design-rules-v1.schema.json](../schemas/design-rules-v1.schema.json) |
+| `--rules-compile --rules <rules.json> --out <fresh .vbs>` | Compile the typed rules IR (modes, combos, scoring, timers, multiball counters, locks, skill shot) into deterministic VBScript with one event owner per event. | [design-rules-v1.schema.json](../schemas/design-rules-v1.schema.json) · [example](../examples/design/rules.json) |
 
 ## Opt-in player commands (CLI only, never MCP tools)
 

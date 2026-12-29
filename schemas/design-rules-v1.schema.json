@@ -2,38 +2,80 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/ajbergh/vpx-mcp/schemas/design-rules-v1.schema.json",
   "title": "Typed rules IR (schema version 1)",
-  "description": "Event-owned rules, modes and combos compiled to deterministic VBScript.",
+  "description": "Event-owned rules, modes and combos compiled to deterministic VBScript. Event names, rule ids, mode ids and combo ids must be unique case-insensitively; mode/combo references must resolve. Per-rule action order: mode start/stop, award, combo, skill shot, add balls, lock/unlock.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version"],
+  "required": [
+    "schema_version"
+  ],
   "properties": {
-    "schema_version": { "const": 1 },
-    "balls": { "type": "integer", "minimum": 1, "maximum": 10, "default": 3 },
+    "schema_version": {
+      "const": 1
+    },
+    "balls": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10,
+      "default": 3
+    },
     "modes": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id"],
+        "required": [
+          "id"
+        ],
         "properties": {
-          "id": { "type": "string", "pattern": "^[A-Za-z0-9_]+$", "maxLength": 64 },
-          "timeout_ms": { "type": ["integer", "null"], "minimum": 1 },
-          "scoring_multiplier": { "type": "number", "minimum": 0, "maximum": 100, "default": 1 }
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_]+$",
+            "maxLength": 64
+          },
+          "timeout_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "scoring_multiplier": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "default": 1
+          }
         }
-      }
+      },
+      "maxItems": 4096
     },
     "combos": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "award", "window_ms"],
+        "required": [
+          "id",
+          "award",
+          "window_ms"
+        ],
         "properties": {
-          "id": { "type": "string", "pattern": "^[A-Za-z0-9_]+$", "maxLength": 64 },
-          "award": { "type": "integer", "minimum": 1 },
-          "window_ms": { "type": "integer", "minimum": 1 }
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_]+$",
+            "maxLength": 64
+          },
+          "award": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "window_ms": {
+            "type": "integer",
+            "minimum": 1
+          }
         }
-      }
+      },
+      "maxItems": 4096
     },
     "events": {
       "type": "array",
@@ -41,30 +83,86 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["event"],
+        "required": [
+          "event"
+        ],
         "properties": {
-          "event": { "type": "string", "pattern": "^[A-Za-z0-9_.]+$", "maxLength": 128 },
+          "event": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.]+$",
+            "maxLength": 128
+          },
           "rules": {
             "type": "array",
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["id"],
+              "required": [
+                "id"
+              ],
               "properties": {
-                "id": { "type": "string", "pattern": "^[A-Za-z0-9_]+$", "maxLength": 64 },
-                "award": { "type": "integer", "minimum": 0, "default": 0 },
-                "start_mode": { "type": ["string", "null"] },
-                "stop_mode": { "type": ["string", "null"] },
-                "add_balls": { "type": "integer", "minimum": 0, "default": 0 },
-                "lock_ball": { "type": "boolean", "default": false },
-                "unlock_ball": { "type": "boolean", "default": false },
-                "skill_shot": { "type": "boolean", "default": false },
-                "combo": { "type": ["string", "null"] }
+                "id": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_]+$",
+                  "maxLength": 64
+                },
+                "award": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "default": 0
+                },
+                "start_mode": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 64,
+                  "pattern": "^[A-Za-z0-9_]+$"
+                },
+                "stop_mode": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 64,
+                  "pattern": "^[A-Za-z0-9_]+$"
+                },
+                "add_balls": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "default": 0
+                },
+                "lock_ball": {
+                  "type": "boolean",
+                  "default": false
+                },
+                "unlock_ball": {
+                  "type": "boolean",
+                  "default": false
+                },
+                "skill_shot": {
+                  "type": "boolean",
+                  "default": false
+                },
+                "combo": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 64,
+                  "pattern": "^[A-Za-z0-9_]+$"
+                }
               }
-            }
+            },
+            "maxItems": 16384
           }
         }
       }
+    },
+    "skill_shot_award": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1000
     }
   }
 }

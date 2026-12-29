@@ -3,7 +3,9 @@ use serde_json::{Value, json};
 use std::{fs, process::Command};
 
 fn run(args: &[&str]) -> Result<(i32, Value, String)> {
-    let output = Command::new(env!("CARGO_BIN_EXE_vpx-mcp")).args(args).output()?;
+    let output = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
+        .args(args)
+        .output()?;
     let code = output.status.code().unwrap_or(-1);
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -25,7 +27,8 @@ fn rules() -> Value {
             {"event": "BumperTop_Hit", "rules": [{"id": "bumper_award", "award": 100, "start_mode": "multiball"}]},
             {"event": "RolloverLane_Hit", "rules": [{"id": "lane_combo", "combo": "orbit"}]},
             {"event": "SkillShot_Hit", "rules": [{"id": "skill", "skill_shot": true, "add_balls": 1}]},
-            {"event": "Lock_Hit", "rules": [{"id": "lock", "lock_ball": true, "stop_mode": "multiball"}]}
+            {"event": "Lock_Hit", "rules": [{"id": "lock", "lock_ball": true, "stop_mode": "multiball"}]},
+            {"event": "Unlock_Hit", "rules": [{"id": "unlock", "unlock_ball": true}]}
         ]
     })
 }
@@ -45,23 +48,45 @@ fn typed_rules_compile_to_deterministic_vbscript() -> Result<()> {
     ])?;
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(report["status"], "compiled");
-    assert_eq!(report["events"], 4);
-    assert_eq!(report["rules"], 4);
+    assert_eq!(report["events"], 5);
+    assert_eq!(report["rules"], 5);
     assert_eq!(report["modes"], 1);
     assert_eq!(report["combos"], 1);
     let text = fs::read_to_string(&out)?;
     assert!(text.contains("Option Explicit"));
     assert!(text.contains("Sub RulesInit()"));
     assert!(text.contains("RulesBallsRemaining = 3"));
+    assert!(text.contains("Sub RulesNewBall()"));
+    assert!(text.contains("Sub RulesBallServed()"));
+    assert!(text.contains("Sub RulesBallDrained()"));
     assert!(text.contains("Function RulesModeMultiplier()"));
     assert!(text.contains("RulesModeMultiplier = RulesModeMultiplier * 2"));
     assert!(text.contains("Sub RulesTick(ByVal elapsedMs)"));
+    assert!(text.contains("Sub RulesOnEvent(ByVal eventName)"));
     assert!(text.contains("Case \"bumpertop_hit\""));
     assert!(text.contains("RulesMode_multiball = True"));
-    assert!(text.contains("RulesOnEvent = RulesOnEvent + 100 * RulesModeMultiplier()"));
+    assert!(text.contains("RulesScore = RulesScore + 100 * RulesModeMultiplier()"));
     assert!(text.contains("RulesSkillShotActive = False"));
+    assert!(text.contains("RulesScore = RulesScore + 1000 * RulesModeMultiplier()"));
     assert!(text.contains("RulesBallsLocked = RulesBallsLocked + 1"));
+    assert!(text.contains("RulesBallsInPlay = RulesBallsInPlay + 1"));
     assert!(text.contains("RulesCombo_orbit = True"));
+    // Action order per rule: mode transitions precede the award.
+    let mode_pos = text.find("RulesMode_multiball = True").expect("mode start");
+    let award_pos = text
+        .find("RulesScore = RulesScore + 100 * RulesModeMultiplier()")
+        .expect("award");
+    assert!(
+        mode_pos < award_pos,
+        "mode must start before the award is scored"
+    );
+    // Lock/unlock mutate the inventory only inside their guards.
+    assert!(text.contains(
+        "If RulesBallsInPlay > 0 Then\r\n                RulesBallsInPlay = RulesBallsInPlay - 1"
+    ));
+    assert!(text.contains(
+        "If RulesBallsLocked > 0 Then\r\n                RulesBallsLocked = RulesBallsLocked - 1"
+    ));
     for (index, byte) in text.bytes().enumerate() {
         if byte == b'\n' {
             assert!(index > 0 && text.as_bytes()[index - 1] == b'\r');
@@ -127,6 +152,22 @@ fn duplicate_events_unknown_modes_and_unsafe_ids_are_rejected() -> Result<()> {
         (
             "bad balls",
             json!({"schema_version": 1, "balls": 0, "events": [{"event": "X_Hit", "rules": []}]}),
+        ),
+        (
+            "empty event rules",
+            json!({"schema_version": 1, "events": [{"event": "X_Hit", "rules": []}]}),
+        ),
+        (
+            "start and stop same mode",
+            json!({"schema_version": 1, "modes": [{"id": "m"}], "events": [
+                {"event": "X_Hit", "rules": [{"id": "r", "start_mode": "m", "stop_mode": "m"}]}
+            ]}),
+        ),
+        (
+            "stop mode never started",
+            json!({"schema_version": 1, "modes": [{"id": "m"}], "events": [
+                {"event": "X_Hit", "rules": [{"id": "r", "stop_mode": "m"}]}
+            ]}),
         ),
     ];
     for (label, value) in cases {
