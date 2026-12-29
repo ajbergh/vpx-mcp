@@ -144,3 +144,100 @@ fn build_receipt_rejects_paths_bad_digests_and_duplicates() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn build_receipt_round_trips_and_rejects_unsafe_names_and_output_paths() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let input = dir.path().join("receipt.json");
+    fs::write(&input, serde_json::to_vec_pretty(&receipt())?)?;
+    let out = dir.path().join("out.json");
+    let (code, first, stderr) = run(&[
+        "--build-receipt",
+        "--input",
+        input.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 0, "{stderr}");
+
+    // Output round-trips as input with the same digest.
+    let round = dir.path().join("round.json");
+    let (code, second, stderr) = run(&[
+        "--build-receipt",
+        "--input",
+        out.to_str().unwrap(),
+        "--out",
+        round.to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(first["receipt_sha256"], second["receipt_sha256"]);
+
+    // A tampered receipt hash is rejected.
+    let mut tampered = receipt();
+    tampered["receipt_sha256"] = json!("0".repeat(64));
+    let bad_hash = dir.path().join("bad-hash.json");
+    fs::write(&bad_hash, serde_json::to_vec_pretty(&tampered)?)?;
+    let out_bad = dir.path().join("bad-hash-out.json");
+    let (code, _, stderr) = run(&[
+        "--build-receipt",
+        "--input",
+        bad_hash.to_str().unwrap(),
+        "--out",
+        out_bad.to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 2);
+    assert!(stderr.contains("receipt_sha256"), "{stderr}");
+
+    for (label, value) in [
+        ("reserved", json!("con")),
+        ("colon", json!("C:secret.vpx")),
+        ("space", json!(" ")),
+        ("trailing-dot", json!("candidate.")),
+    ] {
+        let mut bad = receipt();
+        bad["design"]["file"] = value;
+        let path = dir.path().join(format!("bad-{label}.json"));
+        fs::write(&path, serde_json::to_vec_pretty(&bad)?)?;
+        let output = dir.path().join(format!("bad-{label}-out.json"));
+        let (code, _, stderr) = run(&[
+            "--build-receipt",
+            "--input",
+            path.to_str().unwrap(),
+            "--out",
+            output.to_str().unwrap(),
+        ])?;
+        assert_eq!(code, 2, "{label}: {stderr}");
+    }
+
+    // Empty observation and output-path failures are classified.
+    let mut bad_obs = receipt();
+    bad_obs["runtime"]["observations"] = json!([""]);
+    let path = dir.path().join("bad-obs.json");
+    fs::write(&path, serde_json::to_vec_pretty(&bad_obs)?)?;
+    let (code, _, _) = run(&[
+        "--build-receipt",
+        "--input",
+        path.to_str().unwrap(),
+        "--out",
+        dir.path().join("bad-obs-out.json").to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 2);
+
+    let (code, _, _) = run(&[
+        "--build-receipt",
+        "--input",
+        input.to_str().unwrap(),
+        "--out",
+        dir.path().to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 4);
+    let (code, _, _) = run(&[
+        "--build-receipt",
+        "--input",
+        input.to_str().unwrap(),
+        "--out",
+        dir.path().join("missing/out.json").to_str().unwrap(),
+    ])?;
+    assert_eq!(code, 4);
+    Ok(())
+}
