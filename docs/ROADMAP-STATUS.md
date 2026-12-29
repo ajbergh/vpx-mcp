@@ -21,12 +21,12 @@ Snapshot after Phase 0–D partial delivery. Merged with review and green CI:
 | AB-11 | Playfield `light` device with circular polygon, on state and `Lamps` collection (#116) | Flashers, GI groups, insert state groups and material defaults | Flashers/GI/state groups compile without collision changes; collections expose IDs for controller/DOF bindings | Design owner: lamp/flasher fixture |
 | AB-16 | Deterministic `HwSwitchNumber`/`HwCoilNumber`/`HwLampNumber` codegen (#117) | Controller include/config generation and validation against `--controller-adapter` with mock replay | Generated bindings pass controller-adapter/mock replay; unsupported families refuse; no ROM embedded | Maintainer: approved controller family fixture |
 | AB-17 | Typed rules schema, `--rules-compile` generator, example rules fixture and unit tests (PR #120) | Integration into compiled table script; event-ownership audit across hardware/sound/rules modules | Rules module is wired into a compiled candidate and the existing strip audit covers generated rule handlers; runtime playback stays covered by AB-21 | None for static integration |
+| AB-06 | Deterministic `--design-plan` assembler validating and writing machine/sidecar files from one plan input (this PR) | Full expansion of reconciled manual facts and measurements into device recipes/anchors | Planner derives device instances/anchors from facts and measurements, not only packaging pre-declared devices; fixture proves zero hand-written coordinates | Design owner: reconciled manual extract and measurement fixture |
 
 ## Ready to start (no external owner input required)
 
 | ID | Item | Blocker | Exact unblock criteria |
 | --- | --- | --- | --- |
-| AB-06 | `--design-plan` expands reconciled facts and measurements into `machine.json` + sidecars | Not implemented | Synthetic fixture emits valid machine.json/hardware/layout/mechanism/scenario files with stable IDs, zero unresolved references and a dry-run unresolved list; conflicting facts block |
 | AB-07 | Design preflight/plan/compile/clearance MCP tools | Not implemented; tool count docs/tests must update together | Tools pass MCP protocol smoke, tool inventory is reconciled, write-enabled compile requires explicit authorization |
 | AB-10 | Full trough/ball-serve/lock lifecycle | Trough exists but disabled; lifecycle not wired | Script generation owns trough serve, drain, lock capture/release and multi-ball inventory; layout check recognizes trough/serve roles; tests cover lost-ball and second-ball paths |
 | AB-13 | Connected lane/elevation graph | Free-form obstacles only | Layout schema links devices into named shots; connector validates entrances/exits/returns and elevation conflicts; fixture round-trips |
@@ -50,13 +50,14 @@ Snapshot after Phase 0–D partial delivery. Merged with review and green CI:
 
 ## Resumable next-steps checklist
 
-1. Finish the in-flight rules slice:
-   - [x] Typed rules schema and deterministic `--rules-compile` generator (AB-17 partial; this PR).
+1. Finish the in-flight design plan slice:
+   - [x] Deterministic `--design-plan` assembler with staged validation and no-clobber publication (AB-06 partial).
+   - [ ] Expand reconciled facts and measurements into device instances/anchors and report reused/generated/unresolved assemblies.
    - [ ] Wire the generated rules module into the compiled table script and extend event-ownership auditing.
 2. Static work that can start immediately:
    - [ ] AB-20 lane-width layout gate with positive/negative fixtures.
    - [ ] Finish AB-16 controller-adapter validation with a mock trace.
-   - [ ] AB-06 `--design-plan` with a synthetic fixture.
+   - [x] AB-06 `--design-plan` synthetic fixture assembler (partial; fact/measurement expansion remains).
    - [ ] AB-07 MCP wrappers with the tool-inventory updates.
    - [ ] AB-24 evidence bundle.
 3. Request external inputs in parallel:
@@ -80,6 +81,6 @@ All autonomous work branches have merged PRs:
 
 Because GitHub squash-merges rewrite commits, these local branches were not ancestors of `main` even though their PRs were merged. The local branches and worktrees were therefore removed after verifying each PR's merged state and clean worktree.
 
-Current in-flight work: `feat/autonomous-phase-d-rules-ir` -> PR #120 (typed rules IR, AB-17 partial). Merge or close it before starting the next phase from current `origin/main`.
+Current in-flight work: `feat/autonomous-phase-b-design-plan` (AB-06 design planner partial, PR #121). Merge or close it before starting the next phase from current `origin/main`.
 
 For future phase work, create a fresh branch from current `origin/main` (for example `feat/autonomous-phase-e-orchestrator`) rather than reusing any old branch.

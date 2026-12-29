@@ -36,6 +36,7 @@ mod conversion_audit;
 mod conversion_environment;
 mod coverage_diff;
 mod design;
+mod design_plan;
 mod design_spec;
 mod device_map;
 mod doctor;
@@ -447,6 +448,13 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--controller-codegen" {
             let exit_code = controller_codegen::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--design-plan" {
+            let exit_code = design_plan::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }

@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ajbergh/vpx-mcp/schemas/design-plan-v1.schema.json",
+  "title": "Design plan input (schema version 1)",
+  "description": "One typed input assembled deterministically into machine.json and optional sidecar specification files. Unresolved or conflicting facts withhold output.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "machine"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "machine": {
+      "$ref": "design-machine-v1.schema.json"
+    },
+    "hardware": {
+      "anyOf": [
+        {
+          "$ref": "design-hardware-v1.schema.json"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "layout": {
+      "anyOf": [
+        {
+          "$ref": "design-layout-v1.schema.json"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "mechanisms": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": {
+        "$ref": "design-mechanism-v1.schema.json"
+      }
+    },
+    "scenarios": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": {
+        "$ref": "design-scenario-v1.schema.json"
+      }
+    },
+    "unresolved": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "requested_measurement"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "requested_measurement": {
+            "type": "string"
+          }
+        }
+      },
+      "maxItems": 4096
+    },
+    "conflicts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 4096
+    }
+  }
+}
