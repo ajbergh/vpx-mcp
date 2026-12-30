@@ -139,7 +139,7 @@ does not claim runtime or gameplay certification anywhere.
   answerable exceptions, and lints the host script for the rules that only fail
   in VPX (`ChangedLamps` read once, `GcInit` once, `GcFrame`, `GcInput`,
   `GcApply`, the three host definitions). The method and its values are recorded
-  in [CINEMAGI.md](CINEMAGI.md).
+  in [CINEMAGI.md](../docs/CINEMAGI.md).
 
 ## Test evidence observed locally (Windows)
 
@@ -394,7 +394,7 @@ live lamp levels. The folder holds no table, ROM, manual or video, and states no
 licence for the guide text or its scripts (only the GPL notice of the VLM add-on
 and its dependencies), so nothing from it is copied into the repository. The
 method, its start values and its pitfalls are recorded in
-[CINEMAGI.md](CINEMAGI.md).
+[CINEMAGI.md](../docs/CINEMAGI.md).
 
 - **`--cinemagi-plan --request <plan.json> [--host-script <table.vbs>] [--out
   <bind-all.vbs>]`** (`src/cinemagi.rs`): a plan is one table of facts — lamp

@@ -104,8 +104,7 @@ def package(target, version, revision, binary, notices, out, extracted):
         vpxtool = vpxtool_provenance.verify_embedded(stage / exe, embedded_source, upstream_pin)
         for doc in ("LICENSE", "README.md", "SECURITY.md", "CHANGELOG.md"):
             shutil.copy2(ROOT / doc, stage / doc)
-        shutil.copytree(ROOT / "docs", stage / "docs",
-                        ignore=shutil.ignore_patterns("history"))
+        shutil.copytree(ROOT / "docs", stage / "docs")
         for doc in REQUIRED_DOCS:
             if not (stage / "docs" / doc).is_file():
                 raise ValueError(f"Release package is missing docs/{doc}")

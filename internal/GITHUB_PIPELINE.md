@@ -46,7 +46,7 @@ Source inventory uses UTF-8 relative paths with forward slashes, exact case and 
 
 The template and example `scripts/pipeline.py` still use a flat Python schema-v1 receipt and a file-only JSON inventory hash. The older MCP schema-v1 nested receipt is another distinct producer contract. The canonical reader identifies and rejects both legacy formats, ambiguous records, and altered records; do not silently reinterpret either one. Use the Python producer's checker for Python artifacts. Rebuild reviewed source with MCP into a fresh destination when canonical provenance or deployment evidence is required. Keep both repositories' existing checks active.
 
-Assembly builds from a private snapshot and compares it against the source again before committing evidence. A change to source files, the manifest, the tools or the current Git revision during assembly aborts publication. A crash between receipt and candidate publication leaves incomplete evidence that the checker rejects. Archive interrupted or stale artifacts before retrying. Repeated VPX assemblies can have different binary hashes. A receipt labels one build, so byte equality across runs requires separate evidence. [Reviewed writes and recovery](WRITES_AND_RECOVERY.md#project-output-publication)
+Assembly builds from a private snapshot and compares it against the source again before committing evidence. A change to source files, the manifest, the tools or the current Git revision during assembly aborts publication. A crash between receipt and candidate publication leaves incomplete evidence that the checker rejects. Archive interrupted or stale artifacts before retrying. Repeated VPX assemblies can have different binary hashes. A receipt labels one build, so byte equality across runs requires separate evidence. [Reviewed writes and recovery](../docs/WRITES_AND_RECOVERY.md#project-output-publication)
 
 ### Round-trip preservation
 
@@ -68,7 +68,7 @@ In a Windows fixture rehearsal, VPXTool 0.40.6 added the empty tag list to a gen
 
 The [VPXCompat refactor tracker](VPXCOMPAT_REFACTOR.md) breaks GT-15–19 into [proposed pull requests](VPXCOMPAT_REFACTOR.md#pull-request-sequence) and lists the fixture evidence for each detector.
 
-The [compatibility plan](COMPATIBILITY.md) defines CI-01–24. Keep the [tested matrix](COMPATIBILITY_MATRIX.md) separate from static findings. The supplied-snapshot comparator accepts unverified inputs. The Windows rehearsal now generates its own inputs from two checked builds before comparing them.
+The [compatibility plan](../docs/COMPATIBILITY.md) defines CI-01–24. Keep the [tested matrix](../docs/COMPATIBILITY_MATRIX.md) separate from static findings. The supplied-snapshot comparator accepts unverified inputs. The Windows rehearsal now generates its own inputs from two checked builds before comparing them.
 
 [Run the rehearsal locally](DEVELOPMENT.md#native-compatibility-rehearsal). The [harness](../tests/compatibility_pipeline.py) clones the generated example twice into disposable directories and checks out [06347b7](https://github.com/ajbergh/vpx-example-table/tree/06347b7324430bd9b81e288359d40afb76abcb0f) and [37b20ec](https://github.com/ajbergh/vpx-example-table/tree/37b20ecf81736ba455fe67ad38b0dfea15c7707c) by full commit ID. Their extracted table inputs are identical. The comparison has three distinct scenarios.
 

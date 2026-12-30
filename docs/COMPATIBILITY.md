@@ -1,6 +1,6 @@
 # VPX compatibility engineering plan
 
-[VPXCompat refactor tracker](VPXCOMPAT_REFACTOR.md) · [Engineering roadmap](ROADMAP.md) · [GitHub pipeline](GITHUB_PIPELINE.md) · [Table engineering](TABLE_ENGINEERING.md)
+[VPXCompat refactor tracker](https://github.com/ajbergh/vpx-mcp/blob/main/internal/VPXCOMPAT_REFACTOR.md) · [Engineering roadmap](https://github.com/ajbergh/vpx-mcp/blob/main/internal/ROADMAP.md) · [GitHub pipeline](https://github.com/ajbergh/vpx-mcp/blob/main/internal/GITHUB_PIPELINE.md) · [Table engineering](https://github.com/ajbergh/vpx-mcp/blob/main/internal/TABLE_ENGINEERING.md)
 
 **Supported player builds.** Visual Pinball **10.9 build 7328 is the minimum supported build**. Every newer 10.9 build is supported as well, so a runtime scenario names the minimum build it requires, a receipt may report any newer 10.9 build, and the receipt importer records the build that actually ran (`minimum_player_build`, `scenario_player_build`, `receipt_player_build`). A receipt below the scenario's build, or below 7328, is a `player_profile_mismatch`; a scenario that asks for less than 7328 is invalid input. The `VPX_PLAYER_EXE` environment variable names the player executable; the `scripts` folder next to it is where `controller.vbs` lives, so the resource doctor resolves that dependency from the player instead of treating it as missing.
 

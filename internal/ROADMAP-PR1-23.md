@@ -10,7 +10,7 @@ Start with [P1 — unified headless table review](COMMUNITY_PIPELINE_PROMPTS.md#
 
 ## Release plan through 1.0
 
-**Current milestone:** GT-01–07 and CI-01–06 are implemented. CI-07 profile comparison and CI-08 source-linked build evidence are partially implemented. P1 adds shared MCP/CLI build orchestration, canonical receipt-v2, and local two-root review; the pinned generated compatibility rehearsal remains a separate control. Hosted caller-revision selection, independent external engine trust and reusable companion workflows remain open. The compatibility matrix separates player build/platform from saved layout. [Compatibility matrix](COMPATIBILITY_MATRIX.md) · [Compatibility evidence](COMPATIBILITY_EVIDENCE.json) · [Pipeline scope](GITHUB_PIPELINE.md#project-integrity-and-deployment)
+**Current milestone:** GT-01–07 and CI-01–06 are implemented. CI-07 profile comparison and CI-08 source-linked build evidence are partially implemented. P1 adds shared MCP/CLI build orchestration, canonical receipt-v2, and local two-root review; the pinned generated compatibility rehearsal remains a separate control. Hosted caller-revision selection, independent external engine trust and reusable companion workflows remain open. The compatibility matrix separates player build/platform from saved layout. [Compatibility matrix](../docs/COMPATIBILITY_MATRIX.md) · [Compatibility evidence](../docs/COMPATIBILITY_EVIDENCE.json) · [Pipeline scope](GITHUB_PIPELINE.md#project-integrity-and-deployment)
 
 ### P1 headless table review — implemented; hosted validation tracked on PR
 
@@ -79,7 +79,7 @@ published.
 
 Close the outstanding Table Engineering evidence and release gates below before making a 1.0 decision. R26 remains deferred until a supported OS-level isolation boundary and resource/cleanup controls are available and verified; the current local process wrapper is not sufficient to safely execute table code.
 
-See the [table engineering plan](TABLE_ENGINEERING.md) for proposed tool contracts, profiles, project manifest, change-set example, merge rules, community workflow and acceptance tests. [Current capabilities](CAPABILITIES.md) and [tool reference](TOOL_REFERENCE.md) describe implemented behavior.
+See the [table engineering plan](TABLE_ENGINEERING.md) for proposed tool contracts, profiles, project manifest, change-set example, merge rules, community workflow and acceptance tests. [Current capabilities](../docs/CAPABILITIES.md) and [tool reference](../docs/TOOL_REFERENCE.md) describe implemented behavior.
 
 | Target | Outcome required to advance |
 | --- | --- |
@@ -99,7 +99,7 @@ See the [table engineering plan](TABLE_ENGINEERING.md) for proposed tool contrac
 
 Use the [VPXCompat refactor tracker](VPXCOMPAT_REFACTOR.md) for status by requirement, the upstream detector inventory and the next implementation PR.
 
-The [VPXCompat adaptation plan](COMPATIBILITY.md) owns the CI-01–24 acceptance criteria. CI-01–06 are implemented with generated evidence; CI-07–08 have an initial explicit-profile evidence evaluator. CI-14 has caller-supplied snapshot comparison, a standalone stdin/stdout entry point, local in-process comparison of two receipt-verified project builds, and a reusable workflow implementation on `feature/reusable-table-ci`. GT-16–20 have local unit and actionlint evidence on that branch; hosted caller evidence and repository-protection setup remain open. CI-09–13 and CI-15–24 remain open. The [GitHub pipeline](GITHUB_PIPELINE.md) owns their integration. Prior R-series completion statuses apply only to their original scope.
+The [VPXCompat adaptation plan](../docs/COMPATIBILITY.md) owns the CI-01–24 acceptance criteria. CI-01–06 are implemented with generated evidence; CI-07–08 have an initial explicit-profile evidence evaluator. CI-14 has caller-supplied snapshot comparison, a standalone stdin/stdout entry point, local in-process comparison of two receipt-verified project builds, and a reusable workflow implementation on `feature/reusable-table-ci`. GT-16–20 have local unit and actionlint evidence on that branch; hosted caller evidence and repository-protection setup remain open. CI-09–13 and CI-15–24 remain open. The [GitHub pipeline](GITHUB_PIPELINE.md) owns their integration. Prior R-series completion statuses apply only to their original scope.
 
 | Target window | Work | Exit evidence |
 | --- | --- | --- |
@@ -135,8 +135,8 @@ That PR was squash-merged as
 [efe2bc8](https://github.com/ajbergh/vpx-mcp/commit/efe2bc8aad3adeeaf83faeb6c1aa73f200f3fd69);
 the post-merge Windows workflow passed at
 [run 50532652545](https://github.com/ajbergh/vpx-mcp/actions/runs/50532652545).
-See [COMPATIBILITY_EVIDENCE.json](COMPATIBILITY_EVIDENCE.json) and the
-[coverage boundaries](COMPATIBILITY_MATRIX.md).
+See [COMPATIBILITY_EVIDENCE.json](../docs/COMPATIBILITY_EVIDENCE.json) and the
+[coverage boundaries](../docs/COMPATIBILITY_MATRIX.md).
 
 ### CI-07/08 initial profile-evidence evaluator
 
@@ -365,7 +365,7 @@ PR #14 was squash-merged into main at [efe2bc8](https://github.com/ajbergh/vpx-m
 | PR #4 | 89 tools, typed fields, geometry/topology, collections, modern materials, conservative removals, initial single-copy batches, version-matched 1072/1080 |
 | PR #5 | 96 tools, dependency-aware sequences, optimized independent append batches, shaped-light/flasher editing, 169 object fields, static OBJ import/replacement and native mesh inspection/export |
 
-The [capability matrix](CAPABILITIES.md) is the current feature reference. The full earlier chronological implementation log is retained in [history/ROADMAP-PR1-5.md](history/ROADMAP-PR1-5.md); historical pending statuses there are not active blockers.
+The [capability matrix](../docs/CAPABILITIES.md) is the current feature reference. The full earlier chronological implementation log is retained in [history/ROADMAP-PR1-5.md](history/ROADMAP-PR1-5.md); historical pending statuses there are not active blockers.
 
 ## Next development phase — comprehensive authoring and optimization
 

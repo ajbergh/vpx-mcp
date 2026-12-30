@@ -4,7 +4,7 @@
 
 `VPX_ENABLE_PROJECT_WRITES=1` permits only new project artifacts under the separate project root. Initialization requires explicit confirmation. Extraction leaves the original VPX intact and reserves an absent destination. Assembly validates a private snapshot, refuses an existing VPX or receipt, and rechecks source and manifest before copying verified output into place.
 
-Keep a verified VPX with its `provenance.json`. To rebuild, archive those files together or configure and review a new build directory. An interrupted assembly can leave a receipt without its VPX. A project check treats that pair as incomplete. Inspect the project and archive the incomplete evidence before retrying. A stale or invalid receipt never makes a candidate eligible for required checks. The receipt is local drift evidence from a trusted build process. Obtain publishable evidence by rebuilding the reviewed Git revision in trusted CI. [Project check and deployment](GITHUB_PIPELINE.md#project-integrity-and-deployment)
+Keep a verified VPX with its `provenance.json`. To rebuild, archive those files together or configure and review a new build directory. An interrupted assembly can leave a receipt without its VPX. A project check treats that pair as incomplete. Inspect the project and archive the incomplete evidence before retrying. A stale or invalid receipt never makes a candidate eligible for required checks. The receipt is local drift evidence from a trusted build process. Obtain publishable evidence by rebuilding the reviewed Git revision in trusted CI. [Project check and deployment](https://github.com/ajbergh/vpx-mcp/blob/main/internal/GITHUB_PIPELINE.md#project-integrity-and-deployment)
 
 Extraction and assembly check cancellation before publishing the receipt. Once publication begins, allow it to finish and inspect the resulting files if the client disconnects. If extraction fails after reserving its destination, inspect any remaining files and archive the incomplete destination before retrying. Publication preserves files created in the destination by another process.
 
@@ -208,4 +208,4 @@ Backup directories contain at least the retained original/candidate VPX copies a
 
 Disable the two MCP write flags and restart when you no longer need source editing. Keep the backup root configured for read-only history inspection if desired.
 
-See [security policy](../SECURITY.md) for trust assumptions and [development/testing](DEVELOPMENT.md) for regression coverage.
+See [security policy](../SECURITY.md) for trust assumptions and [development/testing](https://github.com/ajbergh/vpx-mcp/blob/main/internal/DEVELOPMENT.md) for regression coverage.

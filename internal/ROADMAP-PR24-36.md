@@ -1,7 +1,7 @@
 # Community Pipeline Release Candidate
 
 **20 December 2026 · Post-PR #23 assessment**  
-[Codex prompts by phase](ROADMAP_PROMPTS.md) · [Previous roadmap through PR #23](ROADMAP-PR1-23.md) · [GT requirements](GITHUB_PIPELINE.md) · [Compatibility requirements](COMPATIBILITY.md)
+[Codex prompts by phase](ROADMAP_PROMPTS.md) · [Previous roadmap through PR #23](ROADMAP-PR1-23.md) · [GT requirements](GITHUB_PIPELINE.md) · [Compatibility requirements](../docs/COMPATIBILITY.md)
 
 **Start with [Phase 1](ROADMAP_PROMPTS.md#phase-1).** A change confined to `fixtures/engineering-lab` must produce a review of that exact project at both Git revisions. Today the reusable PR review targets the root table while release packaging targets the nested Lab. Fix that mismatch before treating the workflow as a release gate.
 
@@ -114,7 +114,7 @@ For every closed RC item link the PR, merged SHA, tested project path, target, w
 
 ### Compatibility delivery track
 
-Keep [compatibility requirements](COMPATIBILITY.md), [detector coverage](VPXCOMPAT_REFACTOR.md) and [the matrix](COMPATIBILITY_MATRIX.md) as supporting specifications. Defer broad detector expansion, SQLite, VPS matching, archive scanning, automatic runtime execution and visual polish until the review loop proves a specific need. R26 and the [stable release criteria](TABLE_ENGINEERING.md) remain separate.
+Keep [compatibility requirements](../docs/COMPATIBILITY.md), [detector coverage](VPXCOMPAT_REFACTOR.md) and [the matrix](../docs/COMPATIBILITY_MATRIX.md) as supporting specifications. Defer broad detector expansion, SQLite, VPS matching, archive scanning, automatic runtime execution and visual polish until the review loop proves a specific need. R26 and the [stable release criteria](TABLE_ENGINEERING.md) remain separate.
 
 ### Remaining Table Engineering plan items
 

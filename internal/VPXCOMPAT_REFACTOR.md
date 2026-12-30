@@ -1,14 +1,14 @@
 # VPXCompat refactor tracker
 
-**Current milestone.** The [native scanner](../src/compatibility/mod.rs) now connects steps 1–8. Start with [scan evidence](#native-scan-evidence) and the [offline example](HOW_TO.md#scan-compatibility-offline). Next, strengthen trusted comparison and build evidence before introducing remediation.
+**Current milestone.** The [native scanner](../src/compatibility/mod.rs) now connects steps 1–8. Start with [scan evidence](#native-scan-evidence) and the [offline example](../docs/HOW_TO.md#scan-compatibility-offline). Next, strengthen trusted comparison and build evidence before introducing remediation.
 
-[Requirements](COMPATIBILITY.md) · [Roadmap](ROADMAP.md#compatibility-delivery-track) · [Delivery pipeline](GITHUB_PIPELINE.md#compatibility-integration) · [Architecture](TABLE_ENGINEERING.md#compatibility-architecture) · [Tested coverage](COMPATIBILITY_MATRIX.md)
+[Requirements](../docs/COMPATIBILITY.md) · [Roadmap](ROADMAP.md#compatibility-delivery-track) · [Delivery pipeline](GITHUB_PIPELINE.md#compatibility-integration) · [Architecture](TABLE_ENGINEERING.md#compatibility-architecture) · [Tested coverage](../docs/COMPATIBILITY_MATRIX.md)
 
 [Ledger](#requirement-ledger) · [Source map](#go-to-rust-map) · [Version changes](#version-delta-checklist) · [Other findings](#other-finding-checklist) · [Interfaces](#proposed-rust-interfaces) · [PR sequence](#pull-request-sequence) · [Validation](#validation-and-completion)
 
 ## Dashboard
 
-This file tracks implementation status, dependencies, fixtures and remaining work. CI numbers refer to the acceptance requirements in [COMPATIBILITY.md](COMPATIBILITY.md#delivery-and-acceptance). GT numbers refer to [GITHUB_PIPELINE.md](GITHUB_PIPELINE.md). Those plans define acceptance and release policy.
+This file tracks implementation status, dependencies, fixtures and remaining work. CI numbers refer to the acceptance requirements in [COMPATIBILITY.md](../docs/COMPATIBILITY.md#delivery-and-acceptance). GT numbers refer to [GITHUB_PIPELINE.md](GITHUB_PIPELINE.md). Those plans define acceptance and release policy.
 
 | Measure | Reviewed state | Evidence |
 | --- | --- | --- |
@@ -16,9 +16,9 @@ This file tracks implementation status, dependencies, fixtures and remaining wor
 | Automated version-delta detectors | 19 of 19 wired to the Rust compatibility scanner | [Go registry](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/delta.go#L52-L72) and [Rust registry](../src/compatibility_rules.rs) |
 | Build evidence | 2 explicit build rules, 41 registered checks (19 + 22) | [Catalog v2](../data/compatibility-rules-v2.json) and [schema](../schemas/compatibility-rules-v2.schema.json) |
 | Table comparison | Supplied snapshots and paired native scans | [Comparator and CLI](../src/compatibility_finding_diff.rs) |
-| Tested scope | Generated 1072 and 1080 structural and static checks on Windows | [Evidence](COMPATIBILITY_EVIDENCE.json). 1081–1089 lack fixtures, 1090+ is outside this evidence. No player execution. |
+| Tested scope | Generated 1072 and 1080 structural and static checks on Windows | [Evidence](../docs/COMPATIBILITY_EVIDENCE.json). 1081–1089 lack fixtures, 1090+ is outside this evidence. No player execution. |
 
-**Baseline.** Adapt selected capabilities from [rrzz/vpxcompat at ebb5bde](https://github.com/rrzz/vpxcompat/tree/ebb5bde5a8a026a43ce97461bb618e6190c59c45). Follow the [permission, attribution and data limits](COMPATIBILITY.md#origin-and-scope). The upstream checkout is an optional development reference. Production must work offline without Go or a private library.
+**Baseline.** Adapt selected capabilities from [rrzz/vpxcompat at ebb5bde](https://github.com/rrzz/vpxcompat/tree/ebb5bde5a8a026a43ce97461bb618e6190c59c45). Follow the [permission, attribution and data limits](../docs/COMPATIBILITY.md#origin-and-scope). The upstream checkout is an optional development reference. Production must work offline without Go or a private library.
 
 **Rust checkpoints.** [#12](https://github.com/ajbergh/vpx-mcp/pull/12) added project and deployment identity, [#13](https://github.com/ajbergh/vpx-mcp/pull/13) preservation checks, [#14](https://github.com/ajbergh/vpx-mcp/pull/14) the catalog and matrix, [#15](https://github.com/ajbergh/vpx-mcp/pull/15) profile evidence and [#16](https://github.com/ajbergh/vpx-mcp/pull/16) the snapshot diff. The earlier dashboard covered main through [a6a291f](https://github.com/ajbergh/vpx-mcp/commit/a6a291f368255eccdc732f73c933654759b1668d). [#17](https://github.com/ajbergh/vpx-mcp/pull/17) adds scope, publication and byte checks at [d949904](https://github.com/ajbergh/vpx-mcp/commit/d9499045cb80e82feaf7dad2ac5c221b20ce400f) with a [Windows run](https://github.com/ajbergh/vpx-mcp/actions/runs/50577502896). These are separate checkpoints. Check the target branch before relying on the follow-up.
 
@@ -89,7 +89,7 @@ All upstream links use the same immutable commit. The Rust column names existing
 | [metadata.go](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/metadata.go) | [Fingerprints](../src/change_plan.rs), [provenance](../src/project_provenance.rs), [deployment](../src/project_deployment.rs) | Adapt local index and revision semantics to opt-in SQLite. Track path history, missing/error states, script descriptors and snapshot hashes. Never use metadata equality as binary equality. |
 | [vps.go](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/vps.go), [script.go](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/script.go#L22-L66) | [Script identities](../src/script_sources.rs) | Implement separate local VPS lookup and trusted community script matching. Record snapshot provenance, ambiguity and review. No live fetch or automatic installation. |
 | [zip.go](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/zip.go) | [Workspace](../src/workspace.rs), [resolver](../src/script_sources.rs) | Add bounded virtual members and member-relative sidecars. Keep archive discovery opt-in. Never write through an archive path. |
-| [repository.go](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/repository.go), [catalog design](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/catalog/README.md) | [Rules](../src/compatibility_rules.rs), [evidence format](COMPATIBILITY_EVIDENCE.json) | Design a separate export schema for reviewed records, stable sorting, merge deduplication and link validation. Keep the personal index private. |
+| [repository.go](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/repository.go), [catalog design](https://github.com/rrzz/vpxcompat/blob/ebb5bde5a8a026a43ce97461bb618e6190c59c45/catalog/README.md) | [Rules](../src/compatibility_rules.rs), [evidence format](../docs/COMPATIBILITY_EVIDENCE.json) | Design a separate export schema for reviewed records, stable sorting, merge deduplication and link validation. Keep the personal index private. |
 
 **Command coverage.** `scan` needs a new producer. `verify` overlaps `vpx_verify_table` and native checks. Upstream `extract` exports the active VBS, whereas `vpx_project_extract` expands the table. Test any future VBS export against the selected hash and refuse an existing destination. `patch` maps to reviewed copies. `index`, `lookup` and `catalog` are optional library work. Track `-deep`, `-audio` and `-verify` as independent coverage choices. A disabled pass cannot contribute a clean result.
 
@@ -185,7 +185,7 @@ CI-24 tracks the eight [upstream fix names](https://github.com/rrzz/vpxcompat/bl
 | `vpw-playfield`, `vpw-ball`, `vpw-collide` | Show editor units or exact script ranges. Preserve intentional tuning. Decline ambiguous wiring, constants or overlapping edits. |
 | `community`, `crlf` | Check both script digests and origin, preview replacement or line endings, preserve encoding. Refuse shadowed targets, unsupported encodings, destination collisions and redirects to shared overrides. |
 
-For a supported operation, require a fresh base and deployment check, explicit typed approval, private staging, structural verification, exact readback, comparison of unrelated records, post-copy script resolution and recovery evidence. Test cancellation, interrupted publication and replay rejection. Follow [writes and recovery](WRITES_AND_RECOVERY.md).
+For a supported operation, require a fresh base and deployment check, explicit typed approval, private staging, structural verification, exact readback, comparison of unrelated records, post-copy script resolution and recovery evidence. Test cancellation, interrupted publication and replay rejection. Follow [writes and recovery](../docs/WRITES_AND_RECOVERY.md).
 
 ## Proposed Rust interfaces
 
@@ -230,7 +230,7 @@ Steps are proposed review units, not assigned GitHub PR numbers. Start with the 
 
 **For each detector PR**
 
-1. Record upstream SHA, file, symbol, IDs, deliberate differences, Rust module, supported profiles/layouts and fixture names. Follow the [rule policy](COMPATIBILITY.md#rule-evaluation-and-pr-policy). Link the relevant reviewed player source. Treat issue status as evidence with limits.
+1. Record upstream SHA, file, symbol, IDs, deliberate differences, Rust module, supported profiles/layouts and fixture names. Follow the [rule policy](../docs/COMPATIBILITY.md#rule-evaluation-and-pr-policy). Link the relevant reviewed player source. Treat issue status as evidence with limits.
 2. Generate inert fixtures for hit, clear and edge cases. Run both embedded and external variants where script selection matters. Prove exact source hashes before and after inspection. Use independent expected results, including missing roots and malformed records.
 3. When comparing with Go, use the pinned checkout on synthetic or authorized data. Compare normalized subjects, counts, examples and scan modes. Remove paths, order and volatile metadata. Record why any output differs, especially conversion handling, player precedence and unsupported coverage. Keep private reports outside Git.
 4. Run focused tests plus the repository checks below from the MCP root. Use [development setup](DEVELOPMENT.md) for the pinned Windows VPXTool and companion checkouts. The Go suite is optional reference evidence.

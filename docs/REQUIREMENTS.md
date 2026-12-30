@@ -26,7 +26,7 @@ at run time.
 | Python | 3.12 or newer, standard library only | Test harnesses, `scripts/preview_setup.py`, `scripts/tool_inventory.py`, `scripts/vpinball_docs.py`, `scripts/release_package.py`. CI uses 3.12. |
 | Go | 1.24 (CI only) | `actionlint` validation of workflow files in CI. Not needed locally unless you edit workflows. |
 
-Build and test commands are in [Development](DEVELOPMENT.md#build-and-test).
+Build and test commands are in [Development](https://github.com/ajbergh/vpx-mcp/blob/main/internal/DEVELOPMENT.md#build-and-test).
 The repository does not require Node.js, a database or a network connection
 for its tests; only `scripts/vpinball_docs.py` without `--source` downloads
 the pinned upstream documents.
@@ -54,7 +54,7 @@ workflows and adjacent MCP capabilities; installation details are in
 | [PhotoCraft](https://github.com/storytold/photocraft) CLI (`photocraft-cli`) | 0.24.6 (tested) | `--photocraft-recipe`; set `VPX_PHOTOCRAFT_EXE` (or `PHOTOCRAFT_CLI`) or pass `--photocraft`. |
 | [Blender](https://www.blender.org/) | 5.x (jobs tested with 5.3.1) | `--blender-jobs`; set `VPX_BLENDER_EXE` (or `BLENDER_EXECUTABLE`) or pass `--blender`. An RTX-class GPU is only needed for Cycles/LuxCore baking, not for the geometry jobs. |
 | [`sandraschi/blender-mcp`](https://github.com/sandraschi/blender-mcp) | Pinned git commit, installed with `uv` | Interactive Blender previews from an MCP client (`blender-mcp-server`). |
-| [VPX Editor MCP](https://github.com/jsm174/vpx-editor#ai-assistants-mcp) | Its own desktop prerequisites | Optional editor-session MCP beside VPX MCP; see the [roadmap notes](VPX-FROM-SCRATCH-2026-12-24.md#4-external-tools-and-integration-decisions). |
+| [VPX Editor MCP](https://github.com/jsm174/vpx-editor#ai-assistants-mcp) | Its own desktop prerequisites | Optional editor-session MCP beside VPX MCP; see the [roadmap notes](https://github.com/ajbergh/vpx-mcp/blob/main/internal/VPX-FROM-SCRATCH-2026-12-24.md#4-external-tools-and-integration-decisions). |
 | A local VPW Example & Resource Table package | Unpacked locally | `VPX_VPW_RESOURCES_ROOT` for `--design-compile` profiles `vpw-basic`/`vpw-modules` and `--vpw-resources-doctor`. |
 
 ## Optional: working on the documentation

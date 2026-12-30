@@ -1,12 +1,12 @@
 # VPX table engineering plan
 
-[Roadmap](ROADMAP.md) · [Current capabilities](CAPABILITIES.md) · [Current tool reference](TOOL_REFERENCE.md)
+[Roadmap](ROADMAP.md) · [Current capabilities](../docs/CAPABILITIES.md) · [Current tool reference](../docs/TOOL_REFERENCE.md)
 
 **Status: implementation in progress.** Profiles, project/review workflows, selected authoring operations, and initial asset/performance/timer/visual/cabinet audits are implemented. The broader proposal and release gates below remain active; check the running server's `tools/list` before calling any tool. Prefer extending a compatible operation over adding a redundant tool.
 
 ## Compatibility architecture
 
-The [VPXCompat refactor tracker](VPXCOMPAT_REFACTOR.md) maps upstream Go files to Rust services and proposed interfaces. Follow the [compatibility engineering plan](COMPATIBILITY.md) and [pipeline acceptance matrix](GITHUB_PIPELINE.md). Port selected upstream behavior into small typed Rust services. The following boundaries are proposed.
+The [VPXCompat refactor tracker](VPXCOMPAT_REFACTOR.md) maps upstream Go files to Rust services and proposed interfaces. Follow the [compatibility engineering plan](../docs/COMPATIBILITY.md) and [pipeline acceptance matrix](GITHUB_PIPELINE.md). Port selected upstream behavior into small typed Rust services. The following boundaries are proposed.
 
 | Layer | Integration and invariant |
 | --- | --- |
@@ -19,7 +19,7 @@ The [VPXCompat refactor tracker](VPXCOMPAT_REFACTOR.md) maps upstream Go files t
 
 Test the same candidate in two environments, one with a folder override and one without. The binary fingerprint must match, deployment evidence must differ, and analysis must identify the bytes used. Rehearse an inaccessible search root, different case, a table rename and a rule disabled on one side. No skipped comparison may be labeled resolved.
 
-GT-07 and CI-05–06 publish [sanitized executable evidence](COMPATIBILITY_EVIDENCE.json), a strict data-only [rule catalog](../data/compatibility-rules-v2.json) with its [schema](../schemas/compatibility-rules-v2.schema.json), and a tested [coverage matrix](COMPATIBILITY_MATRIX.md). The matrix keeps explicit player builds and platforms separate from saved VPX layouts. CI-07 profile comparison and CI-08 source-linked build evidence are partially implemented; 41 static checks run in the bounded native worker. No player execution or gameplay is claimed.
+GT-07 and CI-05–06 publish [sanitized executable evidence](../docs/COMPATIBILITY_EVIDENCE.json), a strict data-only [rule catalog](../data/compatibility-rules-v2.json) with its [schema](../schemas/compatibility-rules-v2.schema.json), and a tested [coverage matrix](../docs/COMPATIBILITY_MATRIX.md). The matrix keeps explicit player builds and platforms separate from saved VPX layouts. CI-07 profile comparison and CI-08 source-linked build evidence are partially implemented; 41 static checks run in the bounded native worker. No player execution or gameplay is claimed.
 
 The shared [producer](../src/compatibility/mod.rs) fingerprints the table before and after a batch, resolves the selected bytes for each profile and rechecks the override inventories. Profiles sharing the same selection and decoding mode reuse observations. Script calls feed the binary audio and timer joins. The parent process compares snapshots only after both workers return. Dropping the worker future and the 120-second read deadline terminate the child. A terminated child produces no usable result. Scoped failures retain other check results. Local reports may contain script and object names. Publish only the allowlisted CI evidence.
 

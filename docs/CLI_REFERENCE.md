@@ -107,12 +107,12 @@ surface that enforces it. The embedded VPXTool passthrough (`importvbs`,
 | `--apply-transaction <id>` | Publish an approved transaction once (never auto-retry). | Same section |
 | `--transaction-status <id>`, `--inspect-transaction <id>` | Report a transaction's recorded state / recheck source and destination. No write flag needed. | Same section |
 | `--discard-transaction <id>` | Consume an unclaimed approval (`VPX_ENABLE_WRITES=1`). | Same section |
-| `--table-review build|check --project <dir> --target <vpx> --json <file> --markdown <file>` | Static project build/check with both reports. Optional `--checkout`, `--revision`, `--context`, `--application-root`, `--preferences-root`, `--release-manifest`, `--release-approved`. | [Development](DEVELOPMENT.md#headless-project-build-and-table-review) |
+| `--table-review build|check --project <dir> --target <vpx> --json <file> --markdown <file>` | Static project build/check with both reports. Optional `--checkout`, `--revision`, `--context`, `--application-root`, `--preferences-root`, `--release-manifest`, `--release-approved`. | [Development](https://github.com/ajbergh/vpx-mcp/blob/main/internal/DEVELOPMENT.md#headless-project-build-and-table-review) |
 | `--table-review compare --base <dir> --candidate <dir> --target <vpx> ...` | Compare two independently built candidates; profile flags `--profile-id`, `--player-build`, `--platform`, optional `--scope`, `--object-name`. | Same section |
-| `--editor-import create-working-copy|plan-import|export-changeset|apply|verify|status|discard ...` | Script the editor-save review and import workflow. | [Development § Reviewed editor import](DEVELOPMENT.md#reviewed-editor-import-and-p5a-wrapper-contract) |
+| `--editor-import create-working-copy|plan-import|export-changeset|apply|verify|status|discard ...` | Script the editor-save review and import workflow. | [Development § Reviewed editor import](https://github.com/ajbergh/vpx-mcp/blob/main/internal/DEVELOPMENT.md#reviewed-editor-import-and-p5a-wrapper-contract) |
 | `--compare-compatibility-findings` | stdin → stdout snapshot comparison: one versioned JSON report including Markdown. | [README](../README.md), `vpx_compare_compatibility_findings` |
 | `--analyze-compatibility`, `--generate-compatibility-snapshot`, `--compare-table-compatibility`, `--list-compatibility-rules` | Compatibility scan, snapshot, two-table comparison and rule inventory. | [Compatibility](COMPATIBILITY.md), [How-to scan](HOW_TO.md#scan-compatibility-offline) |
-| `--vpin-differential <table.vpx> [--json <fresh report>]` | Field-by-field comparison of VPin and the embedded VPXTool expansion of one table. | [Development § Capability baseline](DEVELOPMENT.md#capability-baseline-and-vpw-resource-inventory) |
+| `--vpin-differential <table.vpx> [--json <fresh report>]` | Field-by-field comparison of VPin and the embedded VPXTool expansion of one table. | [Development § Capability baseline](https://github.com/ajbergh/vpx-mcp/blob/main/internal/DEVELOPMENT.md#capability-baseline-and-vpw-resource-inventory) |
 | `--vpw-resources-doctor` | Inventory the local VPW resource package (`VPX_VPW_RESOURCES_ROOT`). | Same section |
 
 ## From-scratch builders and validation
@@ -123,17 +123,17 @@ surface that enforces it. The embedded VPXTool passthrough (`importvbs`,
 | `--layout-check --design <machine.json> [--svg <fresh.svg>]` | Static layout, clearance and shot-graph check. | same |
 | `--repair-plan --design <machine.json> --out <fresh.json> [--budget 1..3]` | Propose allowlisted layout repairs; never applies them. | design with findings |
 | `--controller-codegen --hardware <hardware.json> --out <fresh .vbs> [--adapter-out <fresh adapter.json>]` | Emit deterministic binding helpers; with `--adapter-out`, also write a derived controller-adapter manifest and validate it with mock replay. Reports `adapter_status`, `adapter_issues`, `adapter_trace` and `adapter_manifest`; exit `0` generated/pass, `2` invalid input, `3` adapter manifest blocked (both outputs written), `4` output error. | [design-hardware-v1.schema.json](../schemas/design-hardware-v1.schema.json) |
-| `--controller-adapter --request <hardware.json>` | Validate a controller manifest and replay a mock trace. | [Development](DEVELOPMENT.md#controller-adapter-phase-08-static-slice) |
-| `--vpw-parts --request <parts.json> [--assets-root <dir>]` | Resolve and place parts from a pinned catalog. | [Development](DEVELOPMENT.md#vpw-component-reuse-phase-09-non-blender-slice) |
+| `--controller-adapter --request <hardware.json>` | Validate a controller manifest and replay a mock trace. | [Development](https://github.com/ajbergh/vpx-mcp/blob/main/internal/DEVELOPMENT.md#controller-adapter-phase-08-static-slice) |
+| `--vpw-parts --request <parts.json> [--assets-root <dir>]` | Resolve and place parts from a pinned catalog. | [Development](https://github.com/ajbergh/vpx-mcp/blob/main/internal/DEVELOPMENT.md#vpw-component-reuse-phase-09-non-blender-slice) |
 | `--blender-jobs --request <job.json> --out-root <fresh dir> [--blender <exe>]` | Run a headless Blender asset job and validate its mesh. | `examples/blender/*.json` |
 | `--photocraft-recipe --request <recipe.json> --read-root <dir> --out-root <fresh dir> [--photocraft <exe>]` | Run a headless PhotoCraft batch on one master and hash the derived output. | `examples/photocraft/playfield-preview.json` |
 | `--cinemagi-plan --request <plan.json> [--host-script <table.vbs>] [--out <fresh.vbs>]` | Generate the `GcBindAll` block for a baked-light table and lint the host script. | `examples/cinemagi/strip-lighting.json` |
-| `--runtime-control` | stdin → stdout: read player process and file state while a session you started is running. | [Development](DEVELOPMENT.md#runtime-control-record-phase-02) |
+| `--runtime-control` | stdin → stdout: read player process and file state while a session you started is running. | [Development](https://github.com/ajbergh/vpx-mcp/blob/main/internal/DEVELOPMENT.md#runtime-control-record-phase-02) |
 | `--runtime-receipt` | stdin → stdout: validate a recorded player session into an evidence receipt (needs Visual Pinball 10.9 build 7328+). | `examples/runtime/strip-boot-and-input/` |
 | `--build-receipt --input <receipt.json> --out <fresh.json>` | Validate, normalize and link a sanitized autonomous build receipt (input/design/candidate digests, stages, runtime evidence, remaining unknowns). Exit `0` written, `2` invalid input, `4` output error. | [autonomous-build-receipt-v1.schema.json](../schemas/autonomous-build-receipt-v1.schema.json) |
 | `--design-check --design <machine.json> [--dir <design dir>]` | Validate hardware/layout/mechanism/scenario sidecars and their cross-references against the design. | [design-hardware-v1.schema.json](../schemas/design-hardware-v1.schema.json) |
 | `--design-plan --input <plan.json> --out-dir <fresh dir>` | Assemble a validated design directory (`machine.json` plus hardware/layout/mechanism/scenario sidecars) from one plan input; `anchors` resolves device x/y from layout landmarks; unresolved facts, conflicts or anchor failures withhold output. | [design-plan-v1.schema.json](../schemas/design-plan-v1.schema.json) · [example](../examples/design/plan.json) |
-| `--evidence-check` | stdin → stdout: check an evidence bundle against its requirements. | [Development](DEVELOPMENT.md#evidence-intake-phase-06) |
+| `--evidence-check` | stdin → stdout: check an evidence bundle against its requirements. | [Development](https://github.com/ajbergh/vpx-mcp/blob/main/internal/DEVELOPMENT.md#evidence-intake-phase-06) |
 | `--rules-compile --rules <rules.json> --out <fresh .vbs>` | Compile the typed rules IR (modes, combos, scoring, timers, multiball counters, locks, skill shot) into deterministic VBScript with one event owner per event. | [design-rules-v1.schema.json](../schemas/design-rules-v1.schema.json) · [example](../examples/design/rules.json) |
 
 ## Opt-in player commands (CLI only, never MCP tools)
@@ -160,7 +160,7 @@ server and their output is data, not a certification.
 ## Where the details live
 
 Every command above is introduced and specified in
-[Development](DEVELOPMENT.md) (search for the flag) with the corresponding MCP
+[Development](https://github.com/ajbergh/vpx-mcp/blob/main/internal/DEVELOPMENT.md) (search for the flag) with the corresponding MCP
 tool in the [tool reference](TOOL_REFERENCE.md). Release packaging checks that
 the packaged executable reports its own version and that the release metadata
-agrees on one beta version; see [Releasing](RELEASING.md).
+agrees on one beta version; see [Releasing](https://github.com/ajbergh/vpx-mcp/blob/main/internal/RELEASING.md).

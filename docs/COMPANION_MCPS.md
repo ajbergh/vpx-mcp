@@ -103,7 +103,7 @@ run folder, runs Blender with `--background --factory-startup`, validates the
 resulting mesh (budgets, bounds/origin expectations, winding by signed volume,
 UV seams and degenerate texture triangles) and writes an asset receipt. Job
 kinds, validation and measured results are in
-[Development § Blender background jobs](DEVELOPMENT.md#blender-background-jobs-phase-09);
+[Development § Blender background jobs](https://github.com/ajbergh/vpx-mcp/blob/main/internal/DEVELOPMENT.md#blender-background-jobs-phase-09);
 three example requests live in [examples/blender/](../examples/blender/).
 
 ### Interactive previews with `sandraschi/blender-mcp`

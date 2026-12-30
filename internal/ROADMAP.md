@@ -175,7 +175,7 @@ Record RC ID, repo and PR, immutable base and head, normalized project path, tes
 
 ### Compatibility delivery track
 
-Keep [GT requirements](GITHUB_PIPELINE.md), [compatibility requirements](COMPATIBILITY.md), [the detector ledger](VPXCOMPAT_REFACTOR.md) and [the coverage matrix](COMPATIBILITY_MATRIX.md) as supporting contracts. Defer broad detector expansion, SQLite, VPS matching, ZIP indexing and automatic remediation until a concrete review gap warrants them. Preserve R26 runtime isolation and separate [1.0 release criteria](TABLE_ENGINEERING.md).
+Keep [GT requirements](GITHUB_PIPELINE.md), [compatibility requirements](../docs/COMPATIBILITY.md), [the detector ledger](VPXCOMPAT_REFACTOR.md) and [the coverage matrix](../docs/COMPATIBILITY_MATRIX.md) as supporting contracts. Defer broad detector expansion, SQLite, VPS matching, ZIP indexing and automatic remediation until a concrete review gap warrants them. Preserve R26 runtime isolation and separate [1.0 release criteria](TABLE_ENGINEERING.md).
 
 ### Remaining Table Engineering plan items
 
