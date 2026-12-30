@@ -303,7 +303,14 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             return 2;
         }
     };
-    let report = match describe_table(&options.table) {
+    let table = match crate::cli_path::resolve_table_file(&options.table) {
+        Ok(table) => table,
+        Err(error) => {
+            eprintln!("VPX_DESCRIBE_CONTROLLER_INVALID_INPUT: {error:#}");
+            return 2;
+        }
+    };
+    let report = match describe_table(&table) {
         Ok(report) => report,
         Err(error) => {
             eprintln!("VPX_DESCRIBE_CONTROLLER_EXECUTION_ERROR: {error:#}");

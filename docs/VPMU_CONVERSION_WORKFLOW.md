@@ -740,20 +740,39 @@ request schema:
   "table": "tables/AC-DC LUCI … v1.3.vpx",
   "candidate_sha256": "…",
   "effective_script_sha256": "…",
-  "player": { "exe": "D:/VPinballX-10.9.0/VPinballX_BGFX64.exe", "build": "…" },
+  "player": { "exe": "D:/VPinballX-10.9.0/VPinballX_BGFX64.exe", "build": 7328 },
+  "keys": {
+    "insert_coin": 6,
+    "start": 2,
+    "flipper_left": 42,
+    "flipper_right": 54,
+    "plunger": 57
+  },
   "key_delivery": "postmessage",
   "rom": "acdr_087h",
   "steps": [
     { "id": "boot", "kind": "wait_log", "pattern": "acdr_087h", "timeout_ms": 30000 },
+    { "id": "attract", "kind": "wait", "ms": 5000 },
     { "id": "coin1", "kind": "key", "name": "insert_coin", "hold_ms": 80 },
     { "id": "coin2", "kind": "key", "name": "insert_coin", "hold_ms": 80 },
     { "id": "start", "kind": "key", "name": "start", "hold_ms": 80, "delivery": "sendinput" },
     { "id": "flip_l", "kind": "key", "name": "flipper_left", "hold_ms": 400 },
-    { "id": "lcd1", "kind": "capture", "window": "scoreview", "frames": 10, "every_ms": 1000, "out": "lcd" }
+    { "id": "lcd1", "kind": "capture", "window": "scoreview", "frames": 10, "every_ms": 1000, "out": "lcd", "format": "jpeg", "max_width": 800 }
   ],
   "stop": { "max_seconds": 120, "mode": "close", "close_wait_ms": 5000 }
 }
 ```
+
+`player.build` is the numeric 10.9 player build (minimum 7328; newer builds
+are accepted). The `keys` map is required for key steps: names are the
+request's own actions and values are PC set-1 scancodes read from the player's
+key configuration. A copy-ready default map (coin = key 5 scancode 6, start =
+key 1 scancode 2, flippers = Left/Right Shift scancodes 42/54, plunger = Space
+57) is printed by `vpx-mcp --player-session --keymap-example`; replace values
+when the player uses custom bindings. Table paths follow the shared rule:
+absolute paths are used as given, relative paths resolve against
+`VPX_TABLES_ROOT` when set (otherwise the current directory), and a missing or
+non-`.vpx` table fails validation before the player launches.
 
 Behaviour:
 
@@ -771,10 +790,29 @@ Behaviour:
   remote session.
 * `wait_log` and `wait_window` steps poll the log file (R2) and the process.
   Script/runtime errors from the log become `steps[].failed` with the text.
-* `capture` steps save PNGs into a fresh output folder and optionally a
-  contact-sheet grid (the session wrote `seq_grid.jpg`), with pixel-metric
-  comparison to an earlier run via the existing `vpx_compare_screenshots`
-  code path if the caller supplies metadata.
+  Each `wait_log` match consumes the matched line and advances a persistent
+  per-session byte cursor; repeating the same pattern waits for successive
+  occurrences instead of matching the same line again. Step results report
+  `log_offset`, `log_line` and `log_consumed`.
+* `wait` steps (`{ "kind": "wait", "ms": 30000 }`) delay without captures,
+  fake key presses or PNG volume; they count as planned observations.
+* `capture` steps save PNG or JPEG files (optional `format` and `max_width`)
+  into a fresh output folder. Sidecar/window rectangles are resolved through
+  the resolved table path; every capture reports `basis` (`sidecar`, `window`,
+  `desktop`, `desktop-fallback` or `explicit`), `rect`, actual `width` and
+  `height`, `bytes`, `format` and `sha256`, and a desktop fallback is explicit
+  in both the capture and the notes. Comparison metadata is carried separately
+  for `vpx_compare_screenshots` as before.
+* Key step results report the action name, actual scancode and delivery mode.
+* Early player exits include the resolved table path, actual command line,
+  working directory, exit code and bounded stdout/stderr tails in the report,
+  notes and the failing step detail.
+* Table-side script file I/O failures in the session log window are parsed
+  into `script_file_io_failures` (`offset`, attempted `path`, `error`, `text`)
+  and summarized in `notes`; `--player-log` also marks `file-io-error` key
+  lines with the attempted path.
+* A missing/relative table is validated before launch; invalid relative paths
+  fail with exit `2` naming the resolved path and the shared path rule.
 * Stop: `stop.mode` selects `kill` (default, legacy `kill_on_exit: true`),
   `close` or `leave` (`kill_on_exit: false` stays `leave`). `close` posts
   `WM_CLOSE` to the resolved player window and waits `close_wait_ms` (default
@@ -929,6 +967,8 @@ Notes on the commands above, so the script can be followed literally:
   steps and times, never from what the session observed.
 * `--player-log` and `--window-capture` also take `--json <fresh file>`; they
   never overwrite an existing path.
+* `extractvbs` refuses a non-interactive default sidecar write unless `-o/--output-dir`, an explicit `.vbs` target or `--allow-sidecar` is given, and warns with `VPX_EXTRACTVBS_SIDECAR_WARNING` when writing `<table>.vbs` beside the table.
+* Script lint can gate on new findings with `--script-lint <table> --baseline lint.baseline.json`; use `--script-lint --json lint.baseline.json` once to create the baseline. Local controller profiles and inventories can be supplied with `VPX_CONTROLLER_PROFILES`, `--profile-file`, `--inventory` and `--device-map`.
 
 MCP-tool equivalents for the same steps use `vpx_describe_controller`,
 `vpx_extract_script_symbols`, `vpx_export_object_index`, `vpx_export_image`,
@@ -1072,6 +1112,18 @@ which script API vocabulary it accepts. A profile is small and reviewable:
 * `--script-symbols --profile`, `--describe-controller`, the C7 `device-range`
   rule and `--device-map` all take a profile id; without one they use what the
   controller description found and say `system_hint_basis: "unknown"`.
+* Local controller profiles are loaded without changing the application bundle
+  by setting `VPX_CONTROLLER_PROFILE` (one JSON file) or
+  `VPX_CONTROLLER_PROFILES` (platform path list of files or directories of
+  `*.json`), or by passing `--profile-file`/`profile_file` (relative to
+  `VPX_ASSETS_ROOT` for MCP). They use the same cited-source contract; duplicate
+  ids are refused. A starter file is
+  [`examples/controller-profiles/custom-profile.example.json`](../examples/controller-profiles/custom-profile.example.json).
+  Device inventories keep the normalized `vpx-device-inventory-v1` shape from
+  §6.1 (`schemas/device-inventory-v1.schema.json`) and are consumed by
+  `vpx_plan_device_map`, `vpx_validate_device_map` and `--conversion-audit`
+  (`--inventory`, with `--device-map` for `device-unmapped`). `rules_not_run`
+  names the concrete profile/inventory/map input to provide.
 * The profile is **not** a device inventory: ranges and vocabulary only, no
   per-device names or numbers. Per-device data comes only from the inventory
   (§6.1).

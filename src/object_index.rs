@@ -56,6 +56,9 @@ pub struct ItemRow {
     pub x: Option<f32>,
     /// Pivot y in table units; null when the type has no single pivot.
     pub y: Option<f32>,
+    /// Stored Z coordinate in table units, where the type stores one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z: Option<f32>,
     /// Radius for round items (trigger, bumper, kicker, ball).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radius: Option<f32>,
@@ -81,6 +84,11 @@ pub struct ItemRow {
     /// Collections the item belongs to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub collections: Vec<String>,
+    /// Selected raw stored properties for startup/automation checks: ball Z,
+    /// kicker enabled/orientation, timer interval/enabled and light/flasher
+    /// visibility state details.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub properties: BTreeMap<String, serde_json::Value>,
     /// Bounded drag points when `include_points` was requested.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub points: Option<Vec<[f32; 2]>>,
@@ -105,6 +113,7 @@ pub struct ObjectIndex {
 struct Geometry {
     x: Option<f32>,
     y: Option<f32>,
+    z: Option<f32>,
     radius: Option<f32>,
     width: Option<f32>,
     height: Option<f32>,
@@ -205,6 +214,7 @@ fn geometry(item: &GameItemEnum) -> Geometry {
         },
         GameItemEnum::LightSequencer(v) => center(v.center.x, v.center.y),
         GameItemEnum::Primitive(v) => Geometry {
+            z: finite(v.position.z),
             width: finite(v.size.x),
             height: finite(v.size.y),
             ..center(v.position.x, v.position.y)
@@ -212,12 +222,14 @@ fn geometry(item: &GameItemEnum) -> Geometry {
         GameItemEnum::Flasher(v) => from_points(drag_points(&v.drag_points)),
         GameItemEnum::Rubber(v) => from_points(drag_points(&v.drag_points)),
         GameItemEnum::HitTarget(v) => Geometry {
+            z: finite(v.position.z),
             width: finite(v.size.x),
             height: finite(v.size.y),
             angle: finite(v.rot_z),
             ..center(v.position.x, v.position.y)
         },
         GameItemEnum::Ball(v) => Geometry {
+            z: finite(v.pos.z),
             radius: finite(v.radius),
             ..center(v.pos.x, v.pos.y)
         },
@@ -258,6 +270,97 @@ fn surface(item: &GameItemEnum) -> Option<String> {
         _ => return None,
     };
     (!value.is_empty()).then(|| value.clone())
+}
+
+fn insert_finite(map: &mut BTreeMap<String, serde_json::Value>, key: &str, value: f32) {
+    if let Some(value) = finite(value) {
+        map.insert(key.to_string(), serde_json::json!(value));
+    }
+}
+
+fn kicker_type_name(value: &vpin::vpx::gameitem::kicker::KickerType) -> String {
+    use vpin::vpx::gameitem::kicker::KickerType;
+    match value {
+        KickerType::Invisible => "invisible",
+        KickerType::Hole => "hole",
+        KickerType::Cup => "cup",
+        KickerType::HoleSimple => "hole_simple",
+        KickerType::Williams => "williams",
+        KickerType::Gottlieb => "gottlieb",
+        KickerType::Cup2 => "cup2",
+        _ => "other",
+    }
+    .to_string()
+}
+
+/// Selected raw stored properties useful for startup and automation checks.
+fn selected_properties(item: &GameItemEnum) -> BTreeMap<String, serde_json::Value> {
+    let mut map = BTreeMap::new();
+    match item {
+        GameItemEnum::Ball(v) => {
+            insert_finite(&mut map, "z", v.pos.z);
+            insert_finite(&mut map, "radius", v.radius);
+            insert_finite(&mut map, "mass", v.mass);
+            map.insert(
+                "force_reflection".into(),
+                serde_json::json!(v.force_reflection),
+            );
+            map.insert("decal_mode".into(), serde_json::json!(v.decal_mode));
+            insert_finite(&mut map, "bulb_intensity_scale", v.bulb_intensity_scale);
+        }
+        GameItemEnum::Kicker(v) => {
+            map.insert("enabled".into(), serde_json::json!(v.is_enabled));
+            insert_finite(&mut map, "orientation", v.orientation);
+            map.insert("fall_through".into(), serde_json::json!(v.fall_through));
+            map.insert("legacy_mode".into(), serde_json::json!(v.legacy_mode));
+            map.insert(
+                "kicker_type".into(),
+                serde_json::json!(kicker_type_name(&v.kicker_type)),
+            );
+            insert_finite(&mut map, "scatter", v.scatter);
+            insert_finite(&mut map, "hit_accuracy", v.hit_accuracy);
+        }
+        GameItemEnum::Timer(v) => {
+            map.insert("timer_interval".into(), serde_json::json!(v.timer.interval));
+            map.insert(
+                "timer_enabled".into(),
+                serde_json::json!(v.timer.is_enabled),
+            );
+            map.insert("backglass".into(), serde_json::json!(v.backglass));
+        }
+        GameItemEnum::Light(v) => {
+            map.insert("visible_state".into(), serde_json::json!(v.visible));
+            map.insert("state_u32".into(), serde_json::json!(v.state_u32));
+            if let Some(state) = v.state.and_then(finite) {
+                map.insert("state".into(), serde_json::json!(state));
+            }
+            map.insert("is_bulb_light".into(), serde_json::json!(v.is_bulb_light));
+            map.insert("is_image_mode".into(), serde_json::json!(v.is_image_mode));
+            map.insert("blink_pattern".into(), serde_json::json!(v.blink_pattern));
+            map.insert("blink_interval".into(), serde_json::json!(v.blink_interval));
+            insert_finite(&mut map, "intensity", v.intensity);
+            if let Some(height) = v.height {
+                insert_finite(&mut map, "height", height);
+            }
+        }
+        GameItemEnum::Flasher(v) => {
+            map.insert("visible_state".into(), serde_json::json!(v.is_visible));
+            insert_finite(&mut map, "height", v.height);
+            insert_finite(&mut map, "alpha", v.alpha as f32);
+            map.insert(
+                "add_blend".into(),
+                serde_json::json!(format!("{:?}", v.add_blend)),
+            );
+            if let Some(mode) = &v.render_mode {
+                map.insert("render_mode".into(), serde_json::json!(format!("{mode:?}")));
+            }
+            if let Some(backglass) = v.backglass {
+                map.insert("backglass".into(), serde_json::json!(backglass));
+            }
+        }
+        _ => {}
+    }
+    map
 }
 
 /// Indexes the game items of a table with their coordinates.
@@ -312,6 +415,7 @@ pub fn index(path: &Path, query: &Query) -> Result<ObjectIndex> {
             item_type,
             x: shape.x,
             y: shape.y,
+            z: shape.z,
             radius: shape.radius,
             width: shape.width,
             height: shape.height,
@@ -327,6 +431,7 @@ pub fn index(path: &Path, query: &Query) -> Result<ObjectIndex> {
             surface: surface(item),
             visible: item.is_visible(),
             collections: membership.get(item.name()).cloned().unwrap_or_default(),
+            properties: selected_properties(item),
             points,
         });
     }
@@ -370,7 +475,14 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             return 2;
         }
     };
-    let index = match index(&options.table, &options.query) {
+    let table = match crate::cli_path::resolve_table_file(&options.table) {
+        Ok(table) => table,
+        Err(error) => {
+            eprintln!("VPX_OBJECT_INDEX_INVALID_INPUT: {error:#}");
+            return 2;
+        }
+    };
+    let index = match index(&table, &options.query) {
         Ok(index) => index,
         Err(error) => {
             eprintln!("VPX_OBJECT_INDEX_EXECUTION_ERROR: {error:#}");
@@ -550,6 +662,65 @@ mod tests {
             )
             .is_err()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn rows_include_z_and_selected_startup_properties() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("Properties.vpx");
+        vpin::vpx::new_minimal_vpx(&path)?;
+        let mut table = vpin::vpx::read(&path)?;
+        let mut ball = vpin::vpx::gameitem::ball::Ball::default();
+        ball.name = "Ball1".to_string();
+        ball.pos.x = 100.0;
+        ball.pos.y = 200.0;
+        ball.pos.z = 12.5;
+        table.add_game_item(GameItemEnum::Ball(ball));
+        let mut kicker = vpin::vpx::gameitem::kicker::Kicker::default();
+        kicker.name = "Kick1".to_string();
+        kicker.is_enabled = false;
+        kicker.orientation = 45.0;
+        table.add_game_item(GameItemEnum::Kicker(kicker));
+        let mut timer = vpin::vpx::gameitem::timer::Timer::default();
+        timer.name = "Timer1".to_string();
+        timer.timer.interval = 250;
+        timer.timer.is_enabled = true;
+        table.add_game_item(GameItemEnum::Timer(timer));
+        let mut light = vpin::vpx::gameitem::light::Light::default();
+        light.name = "Light1".to_string();
+        light.state_u32 = 2;
+        light.state = Some(0.5);
+        light.visible = Some(true);
+        table.add_game_item(GameItemEnum::Light(light));
+        vpin::vpx::write(&path, &table)?;
+        let index = index(
+            &path,
+            &Query {
+                limit: DEFAULT_LIMIT,
+                ..Query::default()
+            },
+        )?;
+        let row = |name: &str| {
+            index
+                .items
+                .iter()
+                .find(|item| item.name == name)
+                .expect("row")
+        };
+        let ball = row("Ball1");
+        assert_eq!(ball.z, Some(12.5));
+        assert_eq!(ball.properties["z"], serde_json::json!(12.5));
+        let kicker = row("Kick1");
+        assert_eq!(kicker.properties["enabled"], serde_json::json!(false));
+        assert_eq!(kicker.properties["orientation"], serde_json::json!(45.0));
+        let timer = row("Timer1");
+        assert_eq!(timer.properties["timer_interval"], serde_json::json!(250));
+        assert_eq!(timer.properties["timer_enabled"], serde_json::json!(true));
+        let light = row("Light1");
+        assert_eq!(light.properties["state_u32"], serde_json::json!(2));
+        assert_eq!(light.properties["state"], serde_json::json!(0.5));
+        assert_eq!(light.properties["visible_state"], serde_json::json!(true));
         Ok(())
     }
 }

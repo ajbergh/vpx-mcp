@@ -132,7 +132,7 @@ pub struct Receipt {
     pub nvram: Option<NvramEvidence>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Capture {
     /// Captured image file, relative to the receipt.
@@ -143,7 +143,26 @@ pub struct Capture {
     pub step: String,
     /// SHA-256 of the captured image file.
     pub sha256: String,
-    /// Capture metadata (rectangle, basis, camera, render, lighting) or null.
+    /// How the region was chosen: `explicit`, `sidecar`, `window`, `desktop`
+    /// or `desktop-fallback`.
+    #[serde(default)]
+    pub basis: Option<String>,
+    /// Captured source rectangle `[left, top, right, bottom]`.
+    #[serde(default)]
+    pub rect: Option<[i64; 4]>,
+    /// Actual output image width in pixels.
+    #[serde(default)]
+    pub width: Option<u32>,
+    /// Actual output image height in pixels.
+    #[serde(default)]
+    pub height: Option<u32>,
+    /// Size of the written image file in bytes.
+    #[serde(default)]
+    pub bytes: Option<u64>,
+    /// Image format written: `png` or `jpeg`.
+    #[serde(default)]
+    pub format: Option<String>,
+    /// Capture metadata (camera, render, lighting) or null.
     #[serde(default)]
     pub metadata: Option<serde_json::Value>,
 }
@@ -209,6 +228,18 @@ pub struct CaptureSummary {
     pub window: String,
     pub step: String,
     pub sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub basis: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rect: Option<[i64; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
     /// Capture metadata or null; carried verbatim from the receipt.
     pub metadata: Option<serde_json::Value>,
 }
@@ -419,6 +450,31 @@ fn validate(request: &Request) -> Result<()> {
                 capture.file
             );
         }
+        if let Some(basis) = &capture.basis
+            && !matches!(
+                basis.as_str(),
+                "explicit" | "sidecar" | "window" | "desktop" | "desktop-fallback"
+            )
+        {
+            bail!(
+                "capture '{}' has an unsupported basis '{basis}'",
+                capture.file
+            );
+        }
+        if let Some(format) = &capture.format
+            && !matches!(format.as_str(), "png" | "jpeg")
+        {
+            bail!(
+                "capture '{}' has an unsupported format '{format}'",
+                capture.file
+            );
+        }
+        if capture
+            .rect
+            .is_some_and(|rect| rect[2] <= rect[0] || rect[3] <= rect[1])
+        {
+            bail!("capture '{}' has an empty rect", capture.file);
+        }
     }
     Ok(())
 }
@@ -541,6 +597,12 @@ pub fn evaluate(request: &Request) -> Result<Report> {
                 window: capture.window.clone(),
                 step: capture.step.clone(),
                 sha256: capture.sha256.clone(),
+                basis: capture.basis.clone(),
+                rect: capture.rect,
+                width: capture.width,
+                height: capture.height,
+                bytes: capture.bytes,
+                format: capture.format.clone(),
                 metadata: capture.metadata.clone(),
             })
             .collect(),

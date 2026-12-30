@@ -3066,7 +3066,7 @@ fn handle_gameitems_list(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
 fn extract_script_command(name: impl Into<Str>) -> Command {
     Command::new(name)
         .about("Extracts the script from a vpx file")
-        .long_about("Extracts the script from a vpx file by default into a vbs file next to it. Scripts placed next to the vpx file with the same name are considered sidecar scripts and will be picked up by Visual Pinball instead of the script inside the vpx file. Close Visual Pinball and any other tool that has the table open first: a locked table fails with exit code 2.")
+        .long_about("Extracts the script from a vpx file. Pass --output-dir/-o or an explicit .vbs target to keep analysis output away from the table. Without an explicit output path, writing a <table>.vbs sidecar next to the table is refused in non-interactive runs unless --allow-sidecar is passed: Visual Pinball loads that sidecar instead of the embedded script, and an interactive prompt asks first. Close Visual Pinball and any other tool that has the table open first: a locked table fails with exit code 2.")
         .arg(
             Arg::new("FORCE")
                 .short('f')
@@ -3085,10 +3085,17 @@ fn extract_script_command(name: impl Into<Str>) -> Command {
         )
         .arg(
             Arg::new("OUTPUT_DIRECTORY")
+                .short('o')
                 .long("output-dir")
                 .num_args(1)
                 .required(false)
                 .help("The directory to extract the vbs file to. Only if no VBSPATH is provided"),
+        )
+        .arg(
+            Arg::new("ALLOW_SIDECAR")
+                .long("allow-sidecar")
+                .action(ArgAction::SetTrue)
+                .help("Allow writing the default <table>.vbs sidecar next to the table without prompting (non-interactive runs otherwise refuse it)"),
         )
 }
 
@@ -3169,6 +3176,31 @@ fn handle_extractvbs(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
     if vbs_path.is_some() && directory.is_some() {
         return fail("Conflicting VBSPATH and DIRECTORY options, only one can be used");
     }
+    let allow_sidecar = sub_matches.get_flag("ALLOW_SIDECAR");
+    let sidecar_path = expanded_vpx_path.with_extension("vbs");
+    let explicit_output = vbs_path.is_some() || directory.is_some();
+    if !explicit_output && !allow_sidecar {
+        if !stdin_is_terminal() {
+            crate::eprintln!(
+                "{}",
+                format!(
+                    "VPX_EXTRACTVBS_SIDECAR_REFUSED: refusing to write sidecar {} beside the source table in a non-interactive run; pass --output-dir/-o <dir>, an explicit .vbs target, or --allow-sidecar to write the sidecar anyway. Visual Pinball loads a same-name .vbs sidecar instead of the embedded script.",
+                    sidecar_path.display()
+                )
+                .red()
+            )?;
+            return Ok(ExitCode::from(2));
+        }
+        let message = format!(
+            "Writing {} beside the table makes Visual Pinball load it instead of the embedded script. Continue?",
+            sidecar_path.display()
+        );
+        let yes_no = "Write the sidecar script?".to_string();
+        if !confirm_or_fail(message, yes_no, "--allow-sidecar", false)? {
+            crate::println!("Aborted")?;
+            return Ok(ExitCode::FAILURE);
+        }
+    }
 
     let vbs_path_opt = vbs_path.or_else(|| {
         directory.map(|dir| {
@@ -3176,6 +3208,19 @@ fn handle_extractvbs(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
                 .with_extension("vbs")
         })
     });
+    let writes_sidecar = vbs_path_opt
+        .as_ref()
+        .is_none_or(|path| *path == sidecar_path);
+    if writes_sidecar {
+        crate::eprintln!(
+            "{}",
+            format!(
+                "VPX_EXTRACTVBS_SIDECAR_WARNING: writing sidecar {} beside the table; Visual Pinball will load this file instead of the embedded script",
+                sidecar_path.display()
+            )
+            .truecolor(255, 125, 0)
+        )?;
+    }
 
     let table = readable(&expanded_vpx_path)?;
     match extractvbs(table.path(), vbs_path_opt, force) {

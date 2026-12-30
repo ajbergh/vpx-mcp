@@ -362,6 +362,206 @@ fn script_lint_rejects_invalid_input() {
     assert_eq!(unknown.status.code(), Some(2));
     assert!(text(&unknown.stderr).contains("unknown option"));
     let missing = run(&["--script-lint", "no-such-table.vpx"]);
-    assert_eq!(missing.status.code(), Some(4));
-    assert!(text(&missing.stderr).contains("VPX_SCRIPT_LINT_EXECUTION_ERROR"));
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(text(&missing.stderr).contains("VPX_SCRIPT_LINT_INVALID_INPUT"));
+}
+
+#[test]
+fn class_scoped_methods_do_not_collide_with_globals_or_core_scripts() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(
+        dir.path().join("globalplugin.vbs"),
+        "Sub Class_Initialize()\r\nEnd Sub\r\nSub SharedMethod()\r\nEnd Sub\r\n",
+    )?;
+    std::fs::write(
+        dir.path().join("core.vbs"),
+        "Sub Class_Initialize()\r\nEnd Sub\r\nSub SharedMethod()\r\nEnd Sub\r\n",
+    )?;
+    let script = "Class FirstClass\r\n\
+  Private Sub Class_Initialize()\r\n\
+  End Sub\r\n\
+  Sub SharedMethod()\r\n\
+  End Sub\r\n\
+  Sub Twice()\r\n\
+  End Sub\r\n\
+  Sub Twice()\r\n\
+  End Sub\r\n\
+End Class\r\n\
+Class SecondClass\r\n\
+  Private Sub Class_Initialize()\r\n\
+  End Sub\r\n\
+  Sub SharedMethod()\r\n\
+  End Sub\r\n\
+End Class\r\n";
+    let path = table("Classes.vpx", script, None)?;
+    let roots = serde_json::json!({ "app": dir.path().display().to_string() });
+    let output = Command::new(binary())
+        .arg("--script-lint")
+        .arg(path.to_str().unwrap())
+        .env("VPX_SCRIPT_ROOTS", roots.to_string())
+        .output()?;
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    let report = json(&output);
+    let rules = rules_of(&report);
+    assert!(
+        !rules.iter().any(|rule| rule == "script.core-vbs-collision"),
+        "{report}"
+    );
+    assert!(
+        !rules
+            .iter()
+            .any(|rule| rule == "script.globalplugin-collision"),
+        "{report}"
+    );
+    let duplicates: Vec<&serde_json::Value> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["rule"] == "script.duplicate-procedure")
+        .collect();
+    assert_eq!(duplicates.len(), 1, "{report}");
+    assert_eq!(duplicates[0]["line"], 8, "{duplicates:?}");
+    assert_eq!(report["summary"]["warning"], 1, "{report}");
+    Ok(())
+}
+
+#[test]
+fn script_lint_baseline_exclusions_and_severity_overrides_support_ci_checks() -> anyhow::Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let base_script =
+        "Sub Trap()\r\n  vpmTimer.Add 500, \"Late\"\r\nEnd Sub\r\nSub Trap()\r\nEnd Sub\r\n";
+    let path = table("Baseline.vpx", base_script, None)?;
+    let baseline_path = dir.path().join("lint.baseline.json");
+    let first = run(&[
+        "--script-lint",
+        path.to_str().unwrap(),
+        "--json",
+        baseline_path.to_str().unwrap(),
+    ]);
+    assert_eq!(first.status.code(), Some(3), "{}", text(&first.stderr));
+    let first_report = json(&first);
+    assert_eq!(first_report["findings"].as_array().unwrap().len(), 2);
+    assert_eq!(first_report["summary"]["total"], 2, "{first_report}");
+    assert_eq!(first_report["summary"]["warning"], 2, "{first_report}");
+
+    // No new findings: exit 0 while keeping existing counts.
+    let clean = run(&[
+        "--script-lint",
+        path.to_str().unwrap(),
+        "--baseline",
+        baseline_path.to_str().unwrap(),
+    ]);
+    assert_eq!(clean.status.code(), Some(0), "{}", text(&clean.stderr));
+    let clean_report = json(&clean);
+    assert_eq!(
+        clean_report["baseline"]["new_findings"], 0,
+        "{clean_report}"
+    );
+    assert_eq!(
+        clean_report["baseline"]["existing_findings"], 2,
+        "{clean_report}"
+    );
+    assert_eq!(
+        clean_report["baseline"]["resolved_findings"], 0,
+        "{clean_report}"
+    );
+    assert!(
+        clean_report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|finding| finding["baseline_state"] == "existing")
+    );
+
+    // A new trap fails the baseline gate and --new-only returns just it.
+    let new_script = format!("{base_script}Flasher1.filter = \"additive\"\r\n");
+    let new_path = table("NewTrap.vpx", &new_script, None)?;
+    let failing = run(&[
+        "--script-lint",
+        new_path.to_str().unwrap(),
+        "--baseline",
+        baseline_path.to_str().unwrap(),
+    ]);
+    assert_eq!(failing.status.code(), Some(3), "{}", text(&failing.stderr));
+    let failing_report = json(&failing);
+    assert_eq!(
+        failing_report["baseline"]["new_findings"], 1,
+        "{failing_report}"
+    );
+    assert_eq!(
+        failing_report["baseline"]["existing_findings"], 2,
+        "{failing_report}"
+    );
+    let new_only = run(&[
+        "--script-lint",
+        new_path.to_str().unwrap(),
+        "--baseline",
+        baseline_path.to_str().unwrap(),
+        "--new-only",
+    ]);
+    assert_eq!(
+        new_only.status.code(),
+        Some(3),
+        "{}",
+        text(&new_only.stderr)
+    );
+    let new_only_report = json(&new_only);
+    let findings = new_only_report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1, "{new_only_report}");
+    assert_eq!(
+        findings[0]["rule"], "script.flasher-filter-case",
+        "{findings:?}"
+    );
+    assert_eq!(findings[0]["baseline_state"], "new", "{findings:?}");
+
+    // Exclusions and severity overrides change findings and summary counts.
+    let overridden = run(&[
+        "--script-lint",
+        path.to_str().unwrap(),
+        "--exclude",
+        "script.duplicate-procedure",
+        "--severity",
+        "script.vpmtimer-add=info",
+    ]);
+    assert_eq!(
+        overridden.status.code(),
+        Some(3),
+        "{}",
+        text(&overridden.stderr)
+    );
+    let report = json(&overridden);
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1, "{report}");
+    assert_eq!(findings[0]["rule"], "script.vpmtimer-add", "{findings:?}");
+    assert_eq!(findings[0]["severity"], "info", "{findings:?}");
+    assert_eq!(report["summary"]["info"], 1, "{report}");
+    assert_eq!(report["summary"]["warning"], 0, "{report}");
+    assert_eq!(report["summary"]["excluded"], 1, "{report}");
+
+    let bad_rule = run(&[
+        "--script-lint",
+        path.to_str().unwrap(),
+        "--exclude",
+        "no.such-rule",
+    ]);
+    assert_eq!(
+        bad_rule.status.code(),
+        Some(2),
+        "{}",
+        text(&bad_rule.stderr)
+    );
+    let bad_level = run(&[
+        "--script-lint",
+        path.to_str().unwrap(),
+        "--severity",
+        "script.vpmtimer-add=loud",
+    ]);
+    assert_eq!(
+        bad_level.status.code(),
+        Some(2),
+        "{}",
+        text(&bad_level.stderr)
+    );
+    Ok(())
 }

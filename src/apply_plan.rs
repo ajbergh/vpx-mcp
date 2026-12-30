@@ -37,14 +37,20 @@ pub struct Receipt {
 }
 
 pub(crate) fn output_directory(source_root: &Path, output_root: &Path) -> Result<PathBuf> {
-    let source = dunce::canonicalize(source_root)?;
-    let output = dunce::canonicalize(output_root)?;
+    let source = dunce::canonicalize(source_root)
+        .with_context(|| format!("Cannot resolve VPX_TABLES_ROOT {}", source_root.display()))?;
+    let output = dunce::canonicalize(output_root)
+        .with_context(|| format!("Cannot resolve VPX_OUTPUT_ROOT {}", output_root.display()))?;
     if !source.is_dir()
         || !output.is_dir()
         || output.starts_with(&source)
         || source.starts_with(&output)
     {
-        bail!("VPX_OUTPUT_ROOT must be an existing directory disjoint from VPX_TABLES_ROOT");
+        bail!(
+            "VPX_OUTPUT_ROOT ({}) must be an existing directory disjoint from VPX_TABLES_ROOT ({}); set VPX_OUTPUT_ROOT to a separate folder outside the tables root",
+            output.display(),
+            source.display()
+        );
     }
     Ok(output)
 }

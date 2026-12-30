@@ -188,6 +188,38 @@ pub fn read_script(path: &Path) -> io::Result<(String, Vec<GamedataWarning>)> {
     Ok((gamedata.code.string, warnings))
 }
 
+/// The decoded script text, its stored byte encoding and the exact stored bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptWithEncoding {
+    /// Decoded text as Visual Pinball reads it.
+    pub text: String,
+    /// `utf-8` or `latin-1` (the encoding the stored bytes had in the table).
+    pub encoding: &'static str,
+    /// Exact bytes the table stores for the script (the round-trip form).
+    pub stored_bytes: Vec<u8>,
+}
+
+/// Reads the embedded script together with its stored encoding and bytes.
+/// Read-only: a table with a short `CODE` length is read from a repaired copy.
+pub fn read_script_with_encoding(
+    path: &Path,
+) -> io::Result<(ScriptWithEncoding, Vec<GamedataWarning>)> {
+    let (gamedata, warnings) = read_gamedata(path)?;
+    let encoding = match gamedata.code.encoding {
+        vpx::model::StringEncoding::Utf8 => "utf-8",
+        vpx::model::StringEncoding::Latin1 => "latin-1",
+    };
+    let stored_bytes: Vec<u8> = gamedata.code.clone().into();
+    Ok((
+        ScriptWithEncoding {
+            text: gamedata.code.string,
+            encoding,
+            stored_bytes,
+        },
+        warnings,
+    ))
+}
+
 /// A temporary copy of a table whose `GameData` stream was repaired.
 #[derive(Debug)]
 pub struct RepairedCopy {

@@ -35,6 +35,7 @@ const TASKS: &[Task] = &[
         task: "read the embedded script",
         mcp: &[
             "vpx_get_script",
+            "vpx_extract_script",
             "vpx_read_script_page",
             "vpx_search_script",
         ],

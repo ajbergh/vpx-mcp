@@ -21,6 +21,14 @@ const BUNDLED: [(&str, &str); 1] = [(
     include_str!("../data/controller-profiles/spike3-acdc-087.json"),
 )];
 
+/// Optional local profile files (not bundled): one file path or a list of
+/// files/directories of `*.json` profiles. External profiles carry no ROM
+/// contents and are validated by the same contract as bundled profiles.
+const EXTERNAL_PROFILE_ENV: &str = "VPX_CONTROLLER_PROFILE";
+const EXTERNAL_PROFILES_ENV: &str = "VPX_CONTROLLER_PROFILES";
+const MAX_PROFILE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_EXTERNAL_PROFILES: usize = 64;
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct Range {
     pub low: u32,
@@ -411,17 +419,121 @@ pub fn bundled() -> Result<Vec<ControllerProfile>> {
     Ok(profiles)
 }
 
-/// Looks one profile up by id.
-pub fn find(id: &str) -> Result<ControllerProfile> {
-    bundled()?
-        .into_iter()
-        .find(|profile| profile.id == id)
-        .with_context(|| format!("Unknown controller profile '{id}'"))
+/// Loads one profile from a local JSON file (not bundled; no ROM contents).
+pub fn load_file(path: &std::path::Path) -> Result<ControllerProfile> {
+    let metadata = std::fs::metadata(path)
+        .with_context(|| format!("Cannot read controller profile {}", path.display()))?;
+    if !metadata.is_file() {
+        bail!("Controller profile {} is not a file", path.display());
+    }
+    if metadata.len() > MAX_PROFILE_BYTES {
+        bail!(
+            "Controller profile {} exceeds the {} byte limit",
+            path.display(),
+            MAX_PROFILE_BYTES
+        );
+    }
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("Controller profile {} is not UTF-8 JSON", path.display()))?;
+    parse(&text).with_context(|| format!("Invalid controller profile {}", path.display()))
 }
 
-/// Looks a profile up by ROM name.
+fn external_profile_paths() -> Result<Vec<std::path::PathBuf>> {
+    let mut paths = Vec::new();
+    if let Some(single) = std::env::var_os(EXTERNAL_PROFILE_ENV).filter(|value| !value.is_empty()) {
+        paths.push(std::path::PathBuf::from(single));
+    }
+    if let Some(list) = std::env::var_os(EXTERNAL_PROFILES_ENV).filter(|value| !value.is_empty()) {
+        paths.extend(std::env::split_paths(&list).filter(|path| !path.as_os_str().is_empty()));
+    }
+    let mut files = Vec::new();
+    for path in paths {
+        if files.len() >= MAX_EXTERNAL_PROFILES {
+            bail!("{EXTERNAL_PROFILES_ENV} names more than {MAX_EXTERNAL_PROFILES} profile files");
+        }
+        let metadata = std::fs::metadata(&path).with_context(|| {
+            format!(
+                "Cannot read controller profile path {} (configured by {EXTERNAL_PROFILE_ENV}/{EXTERNAL_PROFILES_ENV})",
+                path.display()
+            )
+        })?;
+        if metadata.is_dir() {
+            let mut entries: Vec<_> = std::fs::read_dir(&path)
+                .with_context(|| {
+                    format!(
+                        "Cannot list controller profile directory {}",
+                        path.display()
+                    )
+                })?
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|candidate| {
+                    candidate
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+                })
+                .collect();
+            entries.sort();
+            for entry in entries {
+                if files.len() >= MAX_EXTERNAL_PROFILES {
+                    bail!(
+                        "{EXTERNAL_PROFILES_ENV} names more than {MAX_EXTERNAL_PROFILES} profile files"
+                    );
+                }
+                files.push(entry);
+            }
+        } else {
+            files.push(path);
+        }
+    }
+    Ok(files)
+}
+
+/// Every bundled and locally configured profile, in id order. Profiles are
+/// read from `VPX_CONTROLLER_PROFILE` (one file) and `VPX_CONTROLLER_PROFILES`
+/// (platform path list of files or directories of `*.json`).
+pub fn all() -> Result<Vec<ControllerProfile>> {
+    let mut profiles = bundled()?;
+    for path in external_profile_paths()? {
+        let profile = load_file(&path)?;
+        if profiles.iter().any(|existing| existing.id == profile.id) {
+            bail!(
+                "Controller profile id '{}' in {} is already defined (bundled or configured)",
+                profile.id,
+                path.display()
+            );
+        }
+        profiles.push(profile);
+    }
+    profiles.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(profiles)
+}
+
+/// Looks one profile up by id among bundled and configured profiles.
+pub fn find(id: &str) -> Result<ControllerProfile> {
+    all()?
+        .into_iter()
+        .find(|profile| profile.id == id)
+        .with_context(|| {
+            format!(
+                "Unknown controller profile '{id}'; use --list-controller-profiles or set {EXTERNAL_PROFILES_ENV}"
+            )
+        })
+}
+
+/// Looks up a profile by id or loads one from an explicit local file path.
+pub fn find_spec(spec: &str) -> Result<ControllerProfile> {
+    let path = std::path::Path::new(spec);
+    if path.is_file() {
+        return load_file(path);
+    }
+    find(spec)
+}
+
+/// Looks a profile up by ROM name among bundled and configured profiles.
 pub fn for_rom(rom: &str) -> Result<Option<ControllerProfile>> {
-    Ok(bundled()?.into_iter().find(|profile| {
+    Ok(all()?.into_iter().find(|profile| {
         profile
             .rom_family
             .iter()
@@ -437,7 +549,7 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
         );
         return 2;
     }
-    let text = bundled().and_then(|profiles| {
+    let text = all().and_then(|profiles| {
         serde_json::to_string_pretty(&serde_json::json!({
             "schema_version": 1,
             "profiles": profiles,

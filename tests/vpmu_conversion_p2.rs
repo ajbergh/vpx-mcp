@@ -67,6 +67,12 @@ fn run_session(
     dir: &Path,
     opt_in: bool,
 ) -> anyhow::Result<(i32, serde_json::Value, String)> {
+    let tables = dir.join("tables");
+    std::fs::create_dir_all(&tables)?;
+    let table = tables.join("Stub.vpx");
+    if !table.is_file() {
+        std::fs::write(&table, b"placeholder table for session path resolution")?;
+    }
     let request_path = dir.join("session.json");
     std::fs::write(&request_path, serde_json::to_vec_pretty(request)?)?;
     let report_path = dir.join("session.report.json");
@@ -82,6 +88,7 @@ fn run_session(
         .arg(&runtime_path)
         .arg("--out-root")
         .arg(dir)
+        .env("VPX_TABLES_ROOT", dir)
         .stdin(Stdio::null());
     if opt_in {
         command.env("VPX_ENABLE_PLAYER_SESSION", "1");
@@ -654,7 +661,18 @@ fn player_session_capture_step_records_captures_or_reports_a_capture_error() -> 
         );
         // No capture metadata was requested, so it is explicitly null.
         assert!(capture["metadata"].is_null(), "{capture}");
+        assert_eq!(capture["basis"], "desktop", "{capture}");
+        assert!(capture["rect"].is_array(), "{capture}");
+        assert!(capture["width"].as_u64().unwrap_or(0) > 0, "{capture}");
+        assert!(capture["height"].as_u64().unwrap_or(0) > 0, "{capture}");
+        assert!(capture["bytes"].as_u64().unwrap_or(0) > 0, "{capture}");
+        assert_eq!(capture["format"], "png", "{capture}");
     }
+    assert_eq!(
+        report["captures"].as_array().map(Vec::len),
+        Some(2),
+        "{report}"
+    );
     Ok(())
 }
 
@@ -998,6 +1016,8 @@ fn player_session_refuses_an_existing_report_before_launching_the_player() -> an
         &log,
         serde_json::json!([{ "id": "boot", "kind": "wait_window", "timeout_ms": 50 }]),
     );
+    std::fs::create_dir_all(dir.path().join("tables"))?;
+    std::fs::write(dir.path().join("tables").join("Stub.vpx"), b"placeholder")?;
     let request_path = dir.path().join("session.json");
     std::fs::write(&request_path, serde_json::to_vec_pretty(&request)?)?;
     let report_path = dir.path().join("existing.json");
@@ -1010,6 +1030,7 @@ fn player_session_refuses_an_existing_report_before_launching_the_player() -> an
         .arg(&report_path)
         .arg("--out-root")
         .arg(dir.path())
+        .env("VPX_TABLES_ROOT", dir.path())
         .env("VPX_ENABLE_PLAYER_SESSION", "1")
         .output()?;
     assert_eq!(output.status.code(), Some(4), "{}", text(&output.stderr));
@@ -1021,5 +1042,306 @@ fn player_session_refuses_an_existing_report_before_launching_the_player() -> an
     );
     assert!(!log.exists(), "the player stub must not have run");
     assert_eq!(std::fs::read(&report_path)?, b"{}");
+    Ok(())
+}
+
+fn scripted_stub(dir: &Path, log: &Path, name: &str, body: &str) -> anyhow::Result<PathBuf> {
+    let path = dir.join(name);
+    let content = body.replace("{{LOG}}", &log.display().to_string());
+    std::fs::write(
+        &path,
+        format!("@echo off\r\n{content}\r\nping -n 15 127.0.0.1 >nul\r\n"),
+    )?;
+    Ok(path)
+}
+
+#[test]
+fn player_session_wait_log_cursor_advances_and_wait_step_runs() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-heartbeat.cmd",
+        "echo heartbeat>>\"{{LOG}}\"\r\necho heartbeat>>\"{{LOG}}\"\r\necho heartbeat>>\"{{LOG}}\"",
+    )?;
+    let mut request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "h1", "kind": "wait_log", "pattern": "heartbeat", "timeout_ms": 15000 },
+            { "id": "h2", "kind": "wait_log", "pattern": "heartbeat", "timeout_ms": 15000 },
+            { "id": "h3", "kind": "wait_log", "pattern": "heartbeat", "timeout_ms": 15000 },
+            { "id": "settle", "kind": "wait", "ms": 20 }
+        ]),
+    );
+    request["stop"] = serde_json::json!({ "max_seconds": 30, "kill_on_exit": true });
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 0, "{stderr} {report}");
+    let steps = report["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 4, "{report}");
+    let mut offsets = Vec::new();
+    for id in ["h1", "h2", "h3"] {
+        let step = steps
+            .iter()
+            .find(|step| step["id"] == id)
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        assert_eq!(step["ok"], true, "{step}");
+        assert_eq!(step["log_line"], "heartbeat", "{step}");
+        assert_eq!(step["log_consumed"], true, "{step}");
+        let offset = step["log_offset"].as_u64().expect("log offset");
+        offsets.push(offset);
+    }
+    assert!(
+        offsets[0] < offsets[1] && offsets[1] < offsets[2],
+        "{offsets:?}"
+    );
+    let wait = steps
+        .iter()
+        .find(|step| step["id"] == "settle")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    assert_eq!(wait["ok"], true, "{wait}");
+    assert_eq!(wait["wait_ms"], 20, "{wait}");
+    assert!(
+        wait["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("waited 20 ms")
+    );
+    assert!(
+        report["resolved_table"]
+            .as_str()
+            .unwrap_or_default()
+            .ends_with("Stub.vpx")
+    );
+    assert!(
+        report["command_line"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("-Play")
+    );
+    assert!(report["working_directory"].is_string(), "{report}");
+    let runtime: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("session.runtime.json"))?)?;
+    let planned = runtime["scenario"]["steps"].as_array().expect("steps");
+    assert_eq!(planned[3]["name"], "settle");
+    assert_eq!(planned[3]["kind"], "observation");
+    let validated = validate_runtime_request(dir.path())?;
+    assert_eq!(validated["verdict"], "replay_verified", "{validated}");
+    Ok(())
+}
+
+#[test]
+fn player_session_relative_path_validation_and_early_exit_diagnostics() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-fail.cmd",
+        "echo boom-failure 1>&2\r\nexit /b 1",
+    )?;
+
+    // A missing relative table fails validation before launch (exit 2).
+    let mut missing = session_request(
+        &stub,
+        &log,
+        serde_json::json!([{ "id": "boot", "kind": "wait_log", "pattern": "never", "timeout_ms": 1000 }]),
+    );
+    missing["table"] = serde_json::json!("tables/Missing.vpx");
+    let (code, _, stderr) = run_session(&missing, dir.path(), true)?;
+    assert_eq!(code, 2, "{stderr}");
+    assert!(
+        stderr.contains("Cannot resolve table") && stderr.contains("Missing.vpx"),
+        "{stderr}"
+    );
+    assert!(!log.exists(), "the player stub must not have run");
+
+    // An early exit reports the resolved path, command line, cwd, exit code
+    // and captured stderr in the report, notes and failing step.
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([{ "id": "boot", "kind": "wait_log", "pattern": "never", "timeout_ms": 5000 }]),
+    );
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 3, "{stderr} {report}");
+    assert_eq!(report["result"], "crash", "{report}");
+    assert_eq!(report["exit_code"], 1, "{report}");
+    assert!(
+        report["resolved_table"]
+            .as_str()
+            .unwrap_or_default()
+            .ends_with("Stub.vpx")
+    );
+    assert!(
+        report["command_line"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("-Play")
+    );
+    assert!(report["working_directory"].is_string());
+    let stderr_tail = report["stderr_tail"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        stderr_tail
+            .iter()
+            .any(|line| line.as_str().unwrap_or_default().contains("boom-failure")),
+        "{stderr_tail:?}"
+    );
+    let step = &report["steps"][0];
+    let detail = step["detail"].as_str().unwrap_or_default();
+    assert!(
+        detail.contains("player early exit") && detail.contains("boom-failure"),
+        "{detail}"
+    );
+    let notes = report["notes"].as_array().cloned().unwrap_or_default();
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.as_str().unwrap_or_default().contains("command=")),
+        "{notes:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn player_session_capture_honors_sidecar_rect_format_and_scale() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let tables = dir.path().join("tables");
+    std::fs::create_dir_all(&tables)?;
+    std::fs::write(tables.join("Stub.vpx"), b"placeholder")?;
+    std::fs::write(
+        tables.join("Stub.ini"),
+        "ScoreView_Left = 0\nScoreView_Top = 0\nScoreView_Right = 320\nScoreView_Bottom = 240\n",
+    )?;
+    let log = dir.path().join("vpinball.log");
+    let stub = stub(dir.path(), &log)?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "boot", "kind": "wait_log", "pattern": "acdr_087h", "timeout_ms": 15000 },
+            { "id": "lcd1", "kind": "capture", "window": "scoreview", "out": "lcd",
+              "format": "jpeg", "max_width": 160 }
+        ]),
+    );
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    if code != 0 {
+        assert_eq!(code, 4, "{stderr} {report}");
+        assert!(
+            stderr.contains("capture") || stderr.contains("GetDC") || stderr.contains("BitBlt"),
+            "{stderr}"
+        );
+        return Ok(());
+    }
+    let captures = report["captures"].as_array().cloned().unwrap_or_default();
+    assert_eq!(captures.len(), 1, "{report}");
+    let capture = &captures[0];
+    assert_eq!(capture["basis"], "sidecar", "{capture}");
+    assert_eq!(
+        capture["rect"],
+        serde_json::json!([0, 0, 320, 240]),
+        "{capture}"
+    );
+    assert_eq!(capture["width"], 160, "{capture}");
+    assert_eq!(capture["height"], 120, "{capture}");
+    assert_eq!(capture["format"], "jpeg", "{capture}");
+    assert!(capture["bytes"].as_u64().unwrap_or(0) > 0, "{capture}");
+    assert!(
+        capture["file"]
+            .as_str()
+            .unwrap_or_default()
+            .ends_with(".jpg"),
+        "{capture}"
+    );
+    assert_eq!(
+        report["receipt"]["captures"][0]["basis"], "sidecar",
+        "{report}"
+    );
+    Ok(())
+}
+
+#[test]
+fn player_session_summarizes_script_file_io_failures_and_keymap_example() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-io.cmd",
+        "echo Permission denied: \"C:\\Tables\\debug.log\">>\"{{LOG}}\"",
+    )?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "io", "kind": "wait_log", "pattern": "Permission denied", "timeout_ms": 15000 }
+        ]),
+    );
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 0, "{stderr} {report}");
+    let failures = report["script_file_io_failures"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(failures.len(), 1, "{report}");
+    assert_eq!(failures[0]["error"], "permission denied", "{failures:?}");
+    assert!(
+        failures[0]["path"]
+            .as_str()
+            .unwrap_or_default()
+            .ends_with("debug.log"),
+        "{failures:?}"
+    );
+    let notes = report["notes"].as_array().cloned().unwrap_or_default();
+    assert!(
+        notes.iter().any(|note| note
+            .as_str()
+            .unwrap_or_default()
+            .contains("script file I/O failure")),
+        "{notes:?}"
+    );
+
+    let example = Command::new(binary())
+        .arg("--player-session")
+        .arg("--keymap-example")
+        .env_remove("VPX_ENABLE_PLAYER_SESSION")
+        .output()?;
+    assert_eq!(example.status.code(), Some(0), "{}", text(&example.stderr));
+    let map: serde_json::Value = serde_json::from_slice(&example.stdout)?;
+    assert_eq!(map["keys"]["insert_coin"], 6, "{map}");
+    assert_eq!(map["keys"]["start"], 2, "{map}");
+    assert!(map["actions_template"].is_array(), "{map}");
+    Ok(())
+}
+
+#[test]
+fn player_log_marks_file_io_failure_lines_with_the_attempted_path() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    std::fs::write(
+        &log,
+        "ordinary line\nPermission denied: \"C:\\Tables\\debug.log\"\n",
+    )?;
+    let output = run(&["--player-log", "--file", log.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    let line = report["key_lines"]
+        .as_array()
+        .and_then(|lines| lines.iter().find(|line| line["kind"] == "file-io-error"))
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    assert!(
+        line["path"]
+            .as_str()
+            .unwrap_or_default()
+            .ends_with("debug.log"),
+        "{line}"
+    );
     Ok(())
 }

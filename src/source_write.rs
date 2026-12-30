@@ -19,6 +19,20 @@ use std::{
 };
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct LargeScriptReplacement {
+    /// True when VPX_ASSETS_ROOT and VPX_OUTPUT_ROOT are set to existing,
+    /// disjoint directories and large-script replacement planning can run.
+    pub ready: bool,
+    pub assets_root: Option<String>,
+    pub output_root: Option<String>,
+    /// Missing or invalid environment variable / overlap, when not ready.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remedy: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Capabilities {
     pub schema_version: u32,
     pub source_writes_enabled: bool,
@@ -27,6 +41,9 @@ pub struct Capabilities {
     pub requires_explicit_confirmation: bool,
     pub worker_deadline_seconds: u64,
     pub modes: Vec<String>,
+    /// Readiness of VPX_ASSETS_ROOT / VPX_OUTPUT_ROOT for large-script
+    /// replacement planning and asset operations.
+    pub large_script_replacement: LargeScriptReplacement,
 }
 
 pub(crate) fn enabled() -> bool {
@@ -39,6 +56,93 @@ pub(crate) fn output_root(root: &Path) -> Result<PathBuf> {
         env::var_os("VPX_OUTPUT_ROOT").context("Set VPX_OUTPUT_ROOT for mandatory backups")?,
     );
     apply_plan::output_directory(root, &configured)
+}
+
+/// Reports whether external asset and large-script replacement planning has
+/// the required environment: an existing VPX_ASSETS_ROOT disjoint from an
+/// existing VPX_OUTPUT_ROOT.
+pub fn large_script_replacement(root: Option<&Path>) -> LargeScriptReplacement {
+    let assets_env = env::var_os("VPX_ASSETS_ROOT")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let output_env = env::var_os("VPX_OUTPUT_ROOT")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let mut readiness = LargeScriptReplacement {
+        ready: false,
+        assets_root: assets_env.as_ref().map(|path| path.display().to_string()),
+        output_root: output_env.as_ref().map(|path| path.display().to_string()),
+        issue: None,
+        remedy: None,
+    };
+    let Some(assets_path) = assets_env else {
+        readiness.issue = Some("VPX_ASSETS_ROOT is not set".into());
+        readiness.remedy = Some(
+            "Set VPX_ASSETS_ROOT to an existing directory disjoint from VPX_OUTPUT_ROOT, for example a sibling vpx-assets folder. Run `vpx-mcp --doctor` to check readiness.".into(),
+        );
+        return readiness;
+    };
+    let assets = match dunce::canonicalize(&assets_path) {
+        Ok(path) if path.is_dir() => path,
+        _ => {
+            readiness.issue = Some(format!(
+                "VPX_ASSETS_ROOT ({}) is not an existing directory",
+                assets_path.display()
+            ));
+            readiness.remedy = Some(
+                "Create the directory and point VPX_ASSETS_ROOT at it, outside VPX_OUTPUT_ROOT."
+                    .into(),
+            );
+            return readiness;
+        }
+    };
+    let Some(output_path) = output_env else {
+        readiness.issue = Some("VPX_OUTPUT_ROOT is not set".into());
+        readiness.remedy = Some(
+            "Set VPX_OUTPUT_ROOT to an existing directory disjoint from VPX_TABLES_ROOT and VPX_ASSETS_ROOT.".into(),
+        );
+        return readiness;
+    };
+    let output = match dunce::canonicalize(&output_path) {
+        Ok(path) if path.is_dir() => path,
+        _ => {
+            readiness.issue = Some(format!(
+                "VPX_OUTPUT_ROOT ({}) is not an existing directory",
+                output_path.display()
+            ));
+            readiness.remedy = Some(
+                "Create the directory and point VPX_OUTPUT_ROOT at it, disjoint from the tables and assets roots.".into(),
+            );
+            return readiness;
+        }
+    };
+    if root.is_some_and(|root| {
+        dunce::canonicalize(root)
+            .is_ok_and(|source| output.starts_with(&source) || source.starts_with(&output))
+    }) {
+        readiness.issue = Some(format!(
+            "VPX_OUTPUT_ROOT ({}) overlaps VPX_TABLES_ROOT",
+            output.display()
+        ));
+        readiness.remedy =
+            Some("Move VPX_OUTPUT_ROOT to a separate directory outside VPX_TABLES_ROOT.".into());
+        return readiness;
+    }
+    if assets == output || assets.starts_with(&output) || output.starts_with(&assets) {
+        readiness.issue = Some(format!(
+            "VPX_ASSETS_ROOT ({}) must be disjoint from VPX_OUTPUT_ROOT ({})",
+            assets.display(),
+            output.display()
+        ));
+        readiness.remedy = Some(format!(
+            "Move one of the roots so they do not overlap; for example use {} and {}.",
+            assets.display(),
+            output.join("output").display()
+        ));
+        return readiness;
+    }
+    readiness.ready = true;
+    readiness
 }
 
 pub(crate) fn capabilities(root: &Path) -> Capabilities {
@@ -59,6 +163,7 @@ pub(crate) fn capabilities(root: &Path) -> Capabilities {
         } else {
             vec![]
         },
+        large_script_replacement: large_script_replacement(Some(root)),
     }
 }
 

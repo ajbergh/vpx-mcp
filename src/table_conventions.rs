@@ -329,7 +329,14 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             return 2;
         }
     };
-    let report = match audit(&options.table) {
+    let table = match crate::cli_path::resolve_table_file(&options.table) {
+        Ok(table) => table,
+        Err(error) => {
+            eprintln!("VPX_TABLE_CONVENTIONS_INVALID_INPUT: {error:#}");
+            return 2;
+        }
+    };
+    let report = match audit(&table) {
         Ok(report) => report,
         Err(error) => {
             eprintln!("VPX_TABLE_CONVENTIONS_EXECUTION_ERROR: {error:#}");

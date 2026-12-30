@@ -11,7 +11,7 @@ use crate::script_symbols;
 use anyhow::{Context, Result, bail};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -77,7 +77,20 @@ fn lamp_targets(table: &Path) -> Result<BTreeSet<String>> {
 }
 
 /// Audits one converted script against the table it belongs to.
+#[allow(dead_code)]
 pub fn audit(table: &Path) -> Result<ConversionAudit> {
+    audit_with(table, None, None, None)
+}
+
+/// Conversion audit with optional caller-supplied profile, inventory and map.
+/// A profile supplied here takes precedence over ROM matching; the inventory
+/// and map are only compared when a map is supplied.
+pub fn audit_with(
+    table: &Path,
+    supplied_profile: Option<&crate::controller_profiles::ControllerProfile>,
+    inventory: Option<&crate::device_map::Inventory>,
+    device_map: Option<&crate::device_map::DeviceMap>,
+) -> Result<ConversionAudit> {
     let (script, _warnings) = crate::gamedata_resilience::read_script(table)?;
     if script.len() > 8 * 1024 * 1024 {
         bail!("Decoded script exceeds 8 MiB analysis limit");
@@ -176,10 +189,15 @@ pub fn audit(table: &Path) -> Result<ConversionAudit> {
         _ => {}
     }
 
-    // device-range: runs when a bundled controller profile matches the script's ROM
-    let profile = match &description.rom {
-        Some(rom) if !rom.name.trim().is_empty() => crate::controller_profiles::for_rom(&rom.name)?,
-        _ => None,
+    // device-range: runs when a supplied/configured profile matches the script's ROM
+    let profile = match supplied_profile {
+        Some(profile) => Some(profile.clone()),
+        None => match &description.rom {
+            Some(rom) if !rom.name.trim().is_empty() => {
+                crate::controller_profiles::for_rom(&rom.name)?
+            }
+            _ => None,
+        },
     };
     match &profile {
         Some(profile) => {
@@ -270,9 +288,14 @@ pub fn audit(table: &Path) -> Result<ConversionAudit> {
         None => {
             let reason = match &description.rom {
                 Some(rom) => {
-                    format!("no bundled controller profile matches ROM '{}'", rom.name)
+                    format!(
+                        "no configured controller profile matches ROM '{}'; provide one with VPX_CONTROLLER_PROFILE=<profile.json> / VPX_CONTROLLER_PROFILES=<file-or-directory>, --profile-file <profile.json>, or --profile <id|profile.json>",
+                        rom.name
+                    )
                 }
-                None => "the script names no ROM constant a profile could match".into(),
+                None => {
+                    "the script names no ROM constant a profile could match; provide --profile <id|profile.json> or set VPX_CONTROLLER_PROFILE(S)".into()
+                }
             };
             for rule in ["device-range", "rest-switch", "signature-note"] {
                 rules_not_run.push(NotRun {
@@ -282,10 +305,84 @@ pub fn audit(table: &Path) -> Result<ConversionAudit> {
             }
         }
     }
-    rules_not_run.push(NotRun {
-        rule: "device-unmapped".into(),
-        reason: "no device map was supplied".into(),
-    });
+    match (device_map, inventory) {
+        (Some(map), inventory) => {
+            rules_run.push("device-unmapped".into());
+            let mut used: BTreeMap<(String, u32), usize> = BTreeMap::new();
+            for site in &sites {
+                let (Some(argument), Some(kind)) = (site.argument, device_kind(&site.kind)) else {
+                    continue;
+                };
+                used.entry((kind.to_string(), argument))
+                    .or_insert(site.line);
+            }
+            let mut mapped: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
+            for row in &map.rows {
+                mapped.entry(row.kind.clone()).or_default().insert(row.number);
+                if let Some(old) = row.old_number {
+                    mapped.entry(row.kind.clone()).or_default().insert(old);
+                }
+            }
+            for ((kind, number), line) in &used {
+                if !mapped
+                    .get(kind)
+                    .is_some_and(|numbers| numbers.contains(number))
+                {
+                    findings.push(Finding {
+                        rule: "device-unmapped".into(),
+                        severity: "warning".into(),
+                        line: Some(*line),
+                        message: format!(
+                            "{kind} {number} is used by the script but has no row in the device map"
+                        ),
+                    });
+                }
+            }
+            for row in &map.rows {
+                let used_row = used.contains_key(&(row.kind.clone(), row.number))
+                    || row
+                        .old_number
+                        .is_some_and(|old| used.contains_key(&(row.kind.clone(), old)));
+                if !used_row {
+                    findings.push(Finding {
+                        rule: "device-unmapped".into(),
+                        severity: "warning".into(),
+                        line: None,
+                        message: format!(
+                            "{} {} is mapped in the device map but never used by the script",
+                            row.kind, row.number
+                        ),
+                    });
+                }
+            }
+            if let Some(inventory) = inventory {
+                for (kind, device) in inventory.devices() {
+                    if !mapped
+                        .get(kind)
+                        .is_some_and(|numbers| numbers.contains(&device.number))
+                    {
+                        findings.push(Finding {
+                            rule: "device-unmapped".into(),
+                            severity: "warning".into(),
+                            line: None,
+                            message: format!(
+                                "{kind} {} is in the device inventory but has no row in the device map",
+                                device.number
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+        (None, Some(_)) => rules_not_run.push(NotRun {
+            rule: "device-unmapped".into(),
+            reason: "a device inventory was supplied but no device map; pass --device-map <map.json> (or the request's device_map) so inventory rows can be compared".into(),
+        }),
+        (None, None) => rules_not_run.push(NotRun {
+            rule: "device-unmapped".into(),
+            reason: "no device map was supplied; pass --device-map <map.json> (optional --inventory <inventory.json>)".into(),
+        }),
+    }
     Ok(ConversionAudit {
         schema_version: 1,
         controller: description.controller,
@@ -358,7 +455,89 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             return 2;
         }
     };
-    let report = match audit(&options.table) {
+    let table = match crate::cli_path::resolve_table_file(&options.table) {
+        Ok(table) => table,
+        Err(error) => {
+            eprintln!("VPX_CONVERSION_AUDIT_INVALID_INPUT: {error:#}");
+            return 2;
+        }
+    };
+    let profile = match (&options.profile, &options.profile_file) {
+        (Some(spec), _) => match crate::controller_profiles::find_spec(spec) {
+            Ok(profile) => Some(profile),
+            Err(error) => {
+                eprintln!("VPX_CONVERSION_AUDIT_INVALID_INPUT: {error:#}");
+                return 2;
+            }
+        },
+        (None, Some(path)) => match crate::device_map::rooted("VPX_ASSETS_ROOT", path) {
+            Ok((root, relative)) => {
+                let profile_path = match root.join(&relative).is_file() {
+                    true => root.join(&relative),
+                    false => path.clone(),
+                };
+                match crate::controller_profiles::load_file(&profile_path) {
+                    Ok(profile) => Some(profile),
+                    Err(error) => {
+                        eprintln!("VPX_CONVERSION_AUDIT_INVALID_INPUT: {error:#}");
+                        return 2;
+                    }
+                }
+            }
+            Err(_) => {
+                eprintln!(
+                    "VPX_CONVERSION_AUDIT_INVALID_INPUT: cannot resolve profile file {}",
+                    path.display()
+                );
+                return 2;
+            }
+        },
+        (None, None) => None,
+    };
+    let inventory = match &options.inventory {
+        Some(path) => match crate::device_map::rooted("VPX_ASSETS_ROOT", path) {
+            Ok((root, relative)) => match crate::device_map::read_inventory(&root, &relative) {
+                Ok((inventory, _)) => Some(inventory),
+                Err(error) => {
+                    eprintln!("VPX_CONVERSION_AUDIT_INVALID_INPUT: {error:#}");
+                    return 2;
+                }
+            },
+            Err(_) => {
+                eprintln!(
+                    "VPX_CONVERSION_AUDIT_INVALID_INPUT: cannot resolve inventory {}",
+                    path.display()
+                );
+                return 2;
+            }
+        },
+        None => None,
+    };
+    let device_map = match &options.device_map {
+        Some(path) => match crate::device_map::rooted("VPX_ASSETS_ROOT", path) {
+            Ok((root, relative)) => match crate::device_map::read_map(&root, &relative) {
+                Ok(map) => Some(map),
+                Err(error) => {
+                    eprintln!("VPX_CONVERSION_AUDIT_INVALID_INPUT: {error:#}");
+                    return 2;
+                }
+            },
+            Err(_) => {
+                eprintln!(
+                    "VPX_CONVERSION_AUDIT_INVALID_INPUT: cannot resolve device map {}",
+                    path.display()
+                );
+                return 2;
+            }
+        },
+        None => None,
+    };
+    let report = match audit_with(
+        &table,
+        profile.as_ref(),
+        inventory.as_ref(),
+        device_map.as_ref(),
+    ) {
         Ok(report) => report,
         Err(error) => {
             eprintln!("VPX_CONVERSION_AUDIT_EXECUTION_ERROR: {error:#}");
@@ -399,23 +578,39 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
 
 struct Options {
     table: std::path::PathBuf,
+    profile: Option<String>,
+    profile_file: Option<std::path::PathBuf>,
+    inventory: Option<std::path::PathBuf>,
+    device_map: Option<std::path::PathBuf>,
     json: Option<std::path::PathBuf>,
 }
 
 fn parse(args: Vec<std::ffi::OsString>) -> Result<Options> {
     let mut args = args.into_iter();
     let mut table = None;
+    let mut profile = None;
+    let mut profile_file = None;
+    let mut inventory = None;
+    let mut device_map = None;
     let mut json = None;
     while let Some(value) = args.next() {
         let text = value
             .into_string()
             .map_err(|_| anyhow::anyhow!("arguments must be Unicode"))?;
+        let mut next = |name: &str| -> Result<String> {
+            args.next()
+                .and_then(|value| value.into_string().ok())
+                .ok_or_else(|| anyhow::anyhow!("{name} requires a value"))
+        };
         match text.as_str() {
+            "--profile" => profile = Some(next("--profile")?),
+            "--profile-file" => {
+                profile_file = Some(std::path::PathBuf::from(next("--profile-file")?))
+            }
+            "--inventory" => inventory = Some(std::path::PathBuf::from(next("--inventory")?)),
+            "--device-map" | "--map" => device_map = Some(std::path::PathBuf::from(next(&text)?)),
             "--json" => {
-                let path = args
-                    .next()
-                    .and_then(|value| value.into_string().ok())
-                    .ok_or_else(|| anyhow::anyhow!("--json requires a path"))?;
+                let path = next("--json")?;
                 if json.replace(std::path::PathBuf::from(path)).is_some() {
                     anyhow::bail!("--json may be supplied once");
                 }
@@ -430,6 +625,10 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Options> {
     }
     Ok(Options {
         table: table.ok_or_else(|| anyhow::anyhow!("a table path is required"))?,
+        profile,
+        profile_file,
+        inventory,
+        device_map,
         json,
     })
 }

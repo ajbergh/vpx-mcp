@@ -24,6 +24,7 @@ mod catalog_remove;
 mod change_plan;
 mod changeset;
 mod cinemagi;
+mod cli_path;
 mod collection_edit;
 mod compatibility;
 mod compatibility_finding_diff;

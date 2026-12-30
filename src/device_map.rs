@@ -878,7 +878,9 @@ pub fn audit(
         );
     }
     if profile.is_none() {
-        notes.push("no controller profile supplied; device-range was not checked".into());
+        notes.push(
+            "no controller profile supplied; device-range was not checked (set VPX_CONTROLLER_PROFILES to a profile file/directory, pass --profile <id|profile.json>, or use a bundled profile id)".into(),
+        );
     }
     let mut accepted_numbers = numbers.clone();
     for row in &map.rows {
@@ -1138,7 +1140,7 @@ fn audit_row(
 // ---------------------------------------------------------------------------
 // CLI: `vpx-mcp --device-map plan|audit …`
 
-enum CliFailure {
+pub(crate) enum CliFailure {
     InvalidInput(String),
     Execution(String),
     Output(String),
@@ -1238,16 +1240,33 @@ fn run_plan(options: &PlanCli) -> std::result::Result<u8, CliFailure> {
     emit(&plan, options.json.as_deref(), 0)
 }
 
+fn load_profile_spec(
+    spec: &str,
+) -> std::result::Result<crate::controller_profiles::ControllerProfile, CliFailure> {
+    let path = Path::new(spec);
+    let looks_like_file =
+        spec.ends_with(".json") || spec.contains('/') || spec.contains('\\') || path.is_file();
+    if looks_like_file {
+        let resolved = if path.is_file() {
+            path.to_path_buf()
+        } else {
+            let (root, relative) = rooted("VPX_ASSETS_ROOT", path)?;
+            root.join(relative)
+        };
+        return crate::controller_profiles::load_file(&resolved)
+            .map_err(|error| CliFailure::InvalidInput(format!("{error:#}")));
+    }
+    crate::controller_profiles::find_spec(spec)
+        .map_err(|error| CliFailure::Execution(format!("{error:#}")))
+}
+
 fn run_audit(options: &AuditCli) -> std::result::Result<u8, CliFailure> {
     let table = resolve_path(&options.table)?;
     let (map_root, map_relative) = rooted("VPX_ASSETS_ROOT", &options.map)?;
     let map = read_map(&map_root, &map_relative)
         .map_err(|error| CliFailure::Execution(format!("{error:#}")))?;
     let profile = match &options.profile {
-        Some(id) => Some(
-            crate::controller_profiles::find(id)
-                .map_err(|error| CliFailure::Execution(format!("{error:#}")))?,
-        ),
+        Some(spec) => Some(load_profile_spec(spec)?),
         // Without an explicit profile the map's ROM is matched against the
         // bundled profiles; a map whose ROM matches none stays unchecked.
         None => match map.rom.as_deref() {
@@ -1288,16 +1307,15 @@ fn run_audit(options: &AuditCli) -> std::result::Result<u8, CliFailure> {
 }
 
 fn resolve_path(path: &Path) -> std::result::Result<std::path::PathBuf, CliFailure> {
-    dunce::canonicalize(path).map_err(|error| {
-        CliFailure::InvalidInput(format!("Cannot resolve {}: {error}", path.display()))
-    })
+    crate::cli_path::resolve_table_file(path)
+        .map_err(|error| CliFailure::InvalidInput(format!("{error:#}")))
 }
 
 /// Splits a CLI file path into `(root, relative)` for the rooted readers.
 /// `VPX_ASSETS_ROOT` is the root when the path is relative or below it;
 /// otherwise the file's own directory is the root, so a caller can name any
 /// file without setting the variable.
-fn rooted(
+pub(crate) fn rooted(
     root_env: &str,
     path: &Path,
 ) -> std::result::Result<(std::path::PathBuf, String), CliFailure> {
@@ -1473,7 +1491,7 @@ fn parse_audit(args: Vec<std::ffi::OsString>) -> Result<Mode> {
         match text.as_str() {
             "--table" => table = Some(std::path::PathBuf::from(next("--table")?)),
             "--map" => map = Some(std::path::PathBuf::from(next("--map")?)),
-            "--profile" => profile = Some(next("--profile")?),
+            "--profile" | "--profile-file" => profile = Some(next(&text)?),
             "--inventory" => inventory = Some(std::path::PathBuf::from(next("--inventory")?)),
             "--expect-converted" => expect_converted = true,
             "--json" => json = Some(std::path::PathBuf::from(next("--json")?)),

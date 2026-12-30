@@ -154,13 +154,10 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             return 2;
         }
     };
-    let table = match std::path::Path::new(&options.table).canonicalize() {
+    let table = match crate::cli_path::resolve_table_file(std::path::Path::new(&options.table)) {
         Ok(table) => table,
         Err(error) => {
-            eprintln!(
-                "VPX_BACKUP_CREATE_INVALID_INPUT: cannot resolve {}: {error}",
-                options.table
-            );
+            eprintln!("VPX_BACKUP_CREATE_INVALID_INPUT: {error:#}");
             return 2;
         }
     };

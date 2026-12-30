@@ -150,6 +150,9 @@ pub struct Finding {
     pub message: String,
     pub fix: String,
     pub source: String,
+    /// `new` or `existing` when a baseline was supplied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_state: Option<String>,
 }
 
 /// A rule that could not run, and why.
@@ -158,6 +161,55 @@ pub struct Finding {
 pub struct NotRun {
     pub rule: String,
     pub reason: String,
+}
+
+/// Counts by severity after exclusions and severity overrides.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SeveritySummary {
+    pub warning: usize,
+    pub info: usize,
+    pub other: usize,
+    pub total: usize,
+    /// Findings hidden by `--exclude` / severity `off`.
+    #[serde(default)]
+    pub excluded: usize,
+}
+
+/// Baseline comparison summary for CI-style "no new findings" checks.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BaselineSummary {
+    pub baseline_findings: usize,
+    pub new_findings: usize,
+    pub existing_findings: usize,
+    pub resolved_findings: usize,
+    pub new_only: bool,
+}
+
+/// Options accepted by both the CLI and the MCP tool.
+#[derive(Debug, Clone, Default)]
+pub struct LintOptions {
+    pub excluded: BTreeSet<String>,
+    pub severity_overrides: BTreeMap<String, String>,
+    pub baseline: Option<Vec<Finding>>,
+    pub new_only: bool,
+}
+
+impl LintOptions {
+    pub fn validate(&self) -> Result<()> {
+        for rule_id in self.excluded.iter().chain(self.severity_overrides.keys()) {
+            if rule(rule_id).is_none() {
+                bail!("unknown lint rule id '{rule_id}'");
+            }
+        }
+        for (rule_id, level) in &self.severity_overrides {
+            if !matches!(level.as_str(), "warning" | "info" | "off") {
+                bail!("severity override for '{rule_id}' must be warning, info or off");
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Result of one `vpx_audit_script_dialect` call.
@@ -170,6 +222,12 @@ pub struct ScriptDialect {
     /// SHA-256 of the script text.
     pub script_sha256: String,
     pub findings: Vec<Finding>,
+    /// Finding counts by severity after exclusions and overrides.
+    #[serde(default)]
+    pub summary: SeveritySummary,
+    /// Baseline comparison, present only when a baseline was supplied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<BaselineSummary>,
     /// Rules that ran, in table order.
     pub rules_run: Vec<String>,
     /// Rules that could not run, with the reason.
@@ -219,6 +277,7 @@ fn push(
         message,
         fix: spec.fix.to_string(),
         source: spec.source.to_string(),
+        baseline_state: None,
     });
 }
 
@@ -605,13 +664,31 @@ fn lint_script(
     findings: &mut Vec<Finding>,
 ) -> Result<()> {
     let mut procedures: BTreeMap<String, usize> = BTreeMap::new();
+    let mut class_stack: Vec<String> = Vec::new();
     let mut dims: BTreeSet<String> = BTreeSet::new();
     let mut colours: BTreeSet<String> = BTreeSet::new();
     scan_statements(script, |line, tokens| {
+        // Class blocks scope their members: class methods are not global
+        // procedures and do not share the table/system namespace.
+        if word_is(tokens.first(), "end") && word_is(tokens.get(1), "class") {
+            class_stack.pop();
+            dims.clear();
+            colours.clear();
+            return;
+        }
+        if word_is(tokens.first(), "class") {
+            let name = word(tokens.get(1)).unwrap_or("class").to_ascii_lowercase();
+            class_stack.push(name);
+            dims.clear();
+            colours.clear();
+            return;
+        }
         if let Some((name, kind)) = declaration(tokens) {
             let params = declaration_params(tokens);
             let lower = name.to_ascii_lowercase();
-            match procedures.get(&lower) {
+            let scope = class_stack.join(".");
+            let key = format!("{scope}\0{lower}");
+            match procedures.get(&key) {
                 Some(first) => push(
                     findings,
                     "script.duplicate-procedure",
@@ -622,7 +699,7 @@ fn lint_script(
                     ),
                 ),
                 None => {
-                    procedures.insert(lower.clone(), line);
+                    procedures.insert(key, line);
                 }
             }
             dims.clear();
@@ -638,7 +715,7 @@ fn lint_script(
                     ),
                 );
             }
-            if plugin.is_some_and(|declared| declared.contains(&lower)) {
+            if scope.is_empty() && plugin.is_some_and(|declared| declared.contains(&lower)) {
                 push(
                     findings,
                     "script.globalplugin-collision",
@@ -649,7 +726,9 @@ fn lint_script(
                     ),
                 );
             }
-            if let Some(declarations) = system.and_then(|declarations| declarations.get(&lower)) {
+            if scope.is_empty()
+                && let Some(declarations) = system.and_then(|declarations| declarations.get(&lower))
+            {
                 let own = format!("{} {}{}", kind_label(kind), name, params.display);
                 for declaration in declarations {
                     let own_property = kind.starts_with("property_");
@@ -977,8 +1056,122 @@ fn scan_script_roots_from(roots: &BTreeMap<String, String>) -> Result<RootDeclar
     })
 }
 
-/// Lints the embedded script of a table.
+/// Lints the embedded script of a table with default options.
+#[allow(dead_code)]
 pub fn audit(table: &Path) -> Result<ScriptDialect> {
+    audit_with(table, &LintOptions::default())
+}
+
+fn finding_key(finding: &Finding) -> String {
+    format!(
+        "{}\u{1f}{:?}\u{1f}{:?}\u{1f}{}",
+        finding.rule, finding.line, finding.object, finding.message
+    )
+}
+
+/// Applies exclusions, severity overrides and an optional baseline to findings.
+pub fn apply_options(
+    mut findings: Vec<Finding>,
+    options: &LintOptions,
+) -> Result<(Vec<Finding>, SeveritySummary, Option<BaselineSummary>)> {
+    options.validate()?;
+    let mut excluded_count = 0usize;
+    let mut kept = Vec::with_capacity(findings.len());
+    for mut finding in findings.drain(..) {
+        if options.excluded.contains(&finding.rule)
+            || options
+                .severity_overrides
+                .get(&finding.rule)
+                .is_some_and(|level| level == "off")
+        {
+            excluded_count += 1;
+            continue;
+        }
+        if let Some(level) = options.severity_overrides.get(&finding.rule)
+            && level != "off"
+        {
+            finding.severity = level.clone();
+        }
+        kept.push(finding);
+    }
+    findings = kept;
+    let baseline_summary = if let Some(baseline) = &options.baseline {
+        let baseline_keys: BTreeSet<String> = baseline.iter().map(finding_key).collect();
+        let current_keys: BTreeSet<String> = findings.iter().map(finding_key).collect();
+        let mut new_findings = 0usize;
+        let mut existing_findings = 0usize;
+        for finding in &mut findings {
+            let is_new = !baseline_keys.contains(&finding_key(finding));
+            if is_new {
+                new_findings += 1;
+                finding.baseline_state = Some("new".into());
+            } else {
+                existing_findings += 1;
+                finding.baseline_state = Some("existing".into());
+            }
+        }
+        let resolved_findings = baseline_keys
+            .iter()
+            .filter(|key| !current_keys.contains(*key))
+            .count();
+        if options.new_only {
+            findings.retain(|finding| finding.baseline_state.as_deref() == Some("new"));
+        }
+        Some(BaselineSummary {
+            baseline_findings: baseline.len(),
+            new_findings,
+            existing_findings,
+            resolved_findings,
+            new_only: options.new_only,
+        })
+    } else {
+        None
+    };
+    let mut summary = SeveritySummary {
+        excluded: excluded_count,
+        ..SeveritySummary::default()
+    };
+    for finding in &findings {
+        summary.total += 1;
+        match finding.severity.as_str() {
+            "warning" => summary.warning += 1,
+            "info" => summary.info += 1,
+            _ => summary.other += 1,
+        }
+    }
+    Ok((findings, summary, baseline_summary))
+}
+
+/// Parses a baseline file: either a previous lint report with a `findings`
+/// array or a bare findings array. Bounded by the caller.
+pub fn parse_baseline(bytes: &[u8]) -> Result<Vec<Finding>> {
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).context("Baseline is not valid JSON")?;
+    let array = match &value {
+        serde_json::Value::Array(_) => &value,
+        serde_json::Value::Object(object) => object
+            .get("findings")
+            .context("Baseline JSON object has no findings array")?,
+        _ => bail!("Baseline must be a lint report object or a findings array"),
+    };
+    let values = array
+        .as_array()
+        .context("Baseline findings must be an array")?;
+    if values.len() > 20_000 {
+        bail!("Baseline exceeds the 20000-finding limit");
+    }
+    values
+        .iter()
+        .cloned()
+        .map(|entry| {
+            serde_json::from_value::<Finding>(entry).context("Baseline contains an invalid finding")
+        })
+        .collect()
+}
+
+/// Lints the embedded script of a table with explicit lint options.
+pub fn audit_with(table: &Path, options: &LintOptions) -> Result<ScriptDialect> {
+    options.validate()?;
     let (script, _warnings) = crate::gamedata_resilience::read_script(table)?;
     if script.len() > MAX_SCRIPT {
         bail!("Decoded script exceeds 8 MiB analysis limit");
@@ -992,6 +1185,7 @@ pub fn audit(table: &Path) -> Result<ScriptDialect> {
     let items = file.read_gameitems().context("Cannot read game items")?;
     let names: Vec<String> = items.iter().map(|item| item.name().to_string()).collect();
     check_object_names(&names, &mut findings);
+    let (findings, summary, baseline) = apply_options(findings, options)?;
     let mut rules_not_run = Vec::new();
     if plugin.is_none() {
         let reason = roots.plugin_reason.unwrap_or_else(|| {
@@ -1025,6 +1219,8 @@ pub fn audit(table: &Path) -> Result<ScriptDialect> {
         script_lines: script.lines().count(),
         script_sha256: crate::change_plan::sha(script.as_bytes()),
         findings,
+        summary,
+        baseline,
         rules_run,
         rules_not_run,
     })
@@ -1057,7 +1253,47 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             return 2;
         }
     };
-    let report = match audit(&options.table) {
+    let table = match crate::cli_path::resolve_table_file(&options.table) {
+        Ok(table) => table,
+        Err(error) => {
+            eprintln!("VPX_SCRIPT_LINT_INVALID_INPUT: {error:#}");
+            return 2;
+        }
+    };
+    let baseline = match &options.baseline {
+        Some(path) => match std::fs::read(path) {
+            Ok(bytes) if bytes.len() <= 8 * 1024 * 1024 => match parse_baseline(&bytes) {
+                Ok(findings) => Some(findings),
+                Err(error) => {
+                    eprintln!("VPX_SCRIPT_LINT_INVALID_INPUT: {error:#}");
+                    return 2;
+                }
+            },
+            Ok(_) => {
+                eprintln!("VPX_SCRIPT_LINT_INVALID_INPUT: baseline exceeds the 8 MiB limit");
+                return 2;
+            }
+            Err(error) => {
+                eprintln!(
+                    "VPX_SCRIPT_LINT_INVALID_INPUT: cannot read baseline {}: {error}",
+                    path.display()
+                );
+                return 2;
+            }
+        },
+        None => None,
+    };
+    let lint_options = LintOptions {
+        excluded: options.excluded,
+        severity_overrides: options.severity_overrides,
+        baseline,
+        new_only: options.new_only,
+    };
+    if let Err(error) = lint_options.validate() {
+        eprintln!("VPX_SCRIPT_LINT_INVALID_INPUT: {error:#}");
+        return 2;
+    }
+    let report = match audit_with(&table, &lint_options) {
         Ok(report) => report,
         Err(error) => {
             eprintln!("VPX_SCRIPT_LINT_EXECUTION_ERROR: {error:#}");
@@ -1085,32 +1321,78 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
         }
     }
     println!("{text}");
-    if report.findings.is_empty() { 0 } else { 3 }
+    let has_new = report
+        .baseline
+        .as_ref()
+        .map(|baseline| baseline.new_findings > 0)
+        .unwrap_or(!report.findings.is_empty());
+    if has_new { 3 } else { 0 }
 }
 
 struct Cli {
     table: std::path::PathBuf,
     json: Option<std::path::PathBuf>,
+    excluded: BTreeSet<String>,
+    severity_overrides: BTreeMap<String, String>,
+    baseline: Option<std::path::PathBuf>,
+    new_only: bool,
 }
 
 fn parse(args: Vec<std::ffi::OsString>) -> Result<Cli> {
     let mut args = args.into_iter();
     let mut table = None;
     let mut json = None;
+    let mut excluded = BTreeSet::new();
+    let mut severity_overrides = BTreeMap::new();
+    let mut baseline = None;
+    let mut new_only = false;
+    let next = |args: &mut std::vec::IntoIter<std::ffi::OsString>, name: &str| -> Result<String> {
+        args.next()
+            .and_then(|value| value.into_string().ok())
+            .ok_or_else(|| anyhow::anyhow!("{name} requires a value"))
+    };
     while let Some(value) = args.next() {
         let text = value
             .into_string()
             .map_err(|_| anyhow::anyhow!("arguments must be Unicode"))?;
         match text.as_str() {
             "--json" => {
-                let path = args
-                    .next()
-                    .and_then(|value| value.into_string().ok())
-                    .ok_or_else(|| anyhow::anyhow!("--json requires a path"))?;
-                if json.replace(std::path::PathBuf::from(path)).is_some() {
+                if json
+                    .replace(std::path::PathBuf::from(next(&mut args, "--json")?))
+                    .is_some()
+                {
                     bail!("--json may be supplied once");
                 }
             }
+            "--exclude" => {
+                for entry in next(&mut args, "--exclude")?.split(',') {
+                    let entry = entry.trim();
+                    if entry.is_empty() {
+                        bail!("--exclude needs a rule id");
+                    }
+                    excluded.insert(entry.to_string());
+                }
+            }
+            "--severity" => {
+                let value = next(&mut args, "--severity")?;
+                let Some((rule_id, level)) = value.split_once('=') else {
+                    bail!("--severity expects rule=warning|info|off");
+                };
+                let level = level.trim().to_ascii_lowercase();
+                if !matches!(level.as_str(), "warning" | "info" | "off") {
+                    bail!("--severity level must be warning, info or off");
+                }
+                severity_overrides.insert(rule_id.trim().to_string(), level);
+            }
+            "--baseline" => {
+                if baseline
+                    .replace(std::path::PathBuf::from(next(&mut args, "--baseline")?))
+                    .is_some()
+                {
+                    bail!("--baseline may be supplied once");
+                }
+            }
+            "--new-only" => new_only = true,
             other if other.starts_with("--") => bail!("unknown option {other}"),
             other => {
                 if table.replace(std::path::PathBuf::from(other)).is_some() {
@@ -1119,10 +1401,22 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Cli> {
             }
         }
     }
-    Ok(Cli {
+    let cli = Cli {
         table: table.ok_or_else(|| anyhow::anyhow!("a table path is required"))?,
         json,
-    })
+        excluded,
+        severity_overrides,
+        baseline,
+        new_only,
+    };
+    LintOptions {
+        excluded: cli.excluded.clone(),
+        severity_overrides: cli.severity_overrides.clone(),
+        baseline: None,
+        new_only: cli.new_only,
+    }
+    .validate()?;
+    Ok(cli)
 }
 
 #[cfg(test)]
