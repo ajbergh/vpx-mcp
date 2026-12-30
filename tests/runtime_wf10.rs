@@ -1344,6 +1344,9 @@ fn hidden_background_startup_timeout_with_empty_steps_leave_is_terminated() -> a
     let (code, report, stderr) = run_session(&request, dir.path(), true)?;
     assert_eq!(code, 3, "{stderr} {report}");
     assert_eq!(report["result"], "timeout", "{report}");
+    assert_eq!(report["stop"]["killed"], true, "{report}");
+    assert_eq!(report["stop"]["path"], "killed", "{report}");
+    assert_eq!(report["stop"]["exited_by_itself"], false, "{report}");
     let notes = report["notes"].as_array().cloned().unwrap_or_default();
     assert!(
         notes.iter().any(|note| note

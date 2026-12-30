@@ -4624,11 +4624,19 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     };
     let mut exit_code: Option<i32> = None;
     let mut exited_by_itself = false;
-    if let Ok(Some(status)) = child.try_wait() {
-        exit_code = status.code();
-        exited_by_itself = true;
-    }
-    if exited_by_itself {
+    if startup_timed_out {
+        // The startup timeout path already killed and reaped the child; report
+        // that session kill explicitly rather than as a self-exit.
+        stop.killed = true;
+        stop.path = "killed".to_string();
+        stop.exited_by_itself = false;
+    } else if {
+        if let Ok(Some(status)) = child.try_wait() {
+            exit_code = status.code();
+            exited_by_itself = true;
+        }
+        exited_by_itself
+    } {
         stop.exited_by_itself = true;
         stop.path = "already_exited".to_string();
     } else {
