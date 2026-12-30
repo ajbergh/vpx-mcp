@@ -3,6 +3,7 @@
 Source reports:
 - `vpx-mcp-next-update-report.md` (2026-12-29) — NU-01–NU-14, implemented below.
 - `Transformers LE/vpx-mcp_usage_report_whitewood.md` (2026-12-30) — white-wood build follow-ups WW-01–WW-14, added below; already-covered observations are recorded so they are not re-added.
+- `Transformers LE/vpx-mcp_findings_whitewood_0.2.md` (2026-12-30) — white-wood 0.2 functional ramps/inserts pass WF-01–WF-11, added below; related WW/NU/AB observations are recorded so they are not re-added.
 
 This roadmap records every valid issue from those reports, its acceptance
 criteria and the planned diagnostics. All items are implemented and tested
@@ -135,3 +136,65 @@ re-added; see the coverage notes after the table.
 - **External runtime runner (AB-21):** already listed as blocked on a disposable
   Windows host in `ROADMAP-STATUS.md`; WW-14 adds the state-injection and
   self-driver contract details without duplicating the host requirement.
+
+## White-wood 0.2 functional ramps/inserts follow-ups — 2026-12-30
+
+Source: `Transformers LE/vpx-mcp_findings_whitewood_0.2.md` (field pass adding
+functional collidable ramps, ramp opto switches and inserts to
+`Transformers_MTMTE_LE_WhiteWood_0.2` with `vpx-mcp 0.3.0-beta.1` and the
+WW-01 headless-capture fix). The findings are distinct gaps left after
+WW-01–WW-14; related observations already covered by WW/NU/AB work are recorded
+below and not re-added as new items.
+
+| ID | Report | Size | Issue | Acceptance | Status |
+| --- | --- | --- | --- | --- | --- |
+| WF-01 | WF-01 | M | `capture` frames the full desktop/window at the user's display size (for example a 3440×1440 frame with a tiny letterboxed playfield, 898×376 after `--max-width`) instead of a usable playfield crop; no viewport, display-size, crop or startup-wait options. | Generated capture specs default to a playfield/portrait viewport or crop uniform black borders after decode; explicit `--view` (`desktop`, `cabinet` or `system`), `--width`/`--height`, `--crop` and `--startup-wait` are validated, forwarded to the spec/report and covered by stub-player/spec tests that assert useful playfield dimensions; capture reports geometry and docs describe the defaults. | Open |
+| WF-02 | WF-02 | L | `assemble`/`verify` have no physics or spatial preflight: collidable ramps crossing bumpers, flippers, targets or walls; smooth wall spline overshoot; narrow gaps below `BallSize`; zero-thickness collinear lane walls; and trigger `hit_height` below elevated ramp balls all pass as `mac=valid` and only fail as stuck balls in VPX. | Add a bounded static geometry preflight surfaced through `assemble --dry-run` validation, `--assemble-validate`, `verify`/structured verify and reviewed MCP validation. Using the table's `BallSize` and stored geometry, report stable findings for ramp/wall collider interference (ramp polylines inflated by ramp width plus ball radius), wall/ramp endpoint `smooth`/spline deviation or self-intersection, free gaps below `BallSize`, duplicate/degenerate two-point or lane-collinear zero-thickness walls, and triggers whose `hit_height` is below a nearby ramp surface plus ball radius. Deterministic generated fixtures include each defect and clean false-positive controls; docs state this is static geometry analysis, not physics simulation. | Open |
+| WF-03 | WF-03 | M | `verify`/`assemble` do not catch VBScript compile errors; a generated script with a duplicate local `Dim` assembled and only reported `Compile error on line …: Name redefined` in `vpinball.log` after launching VPX. | Add a bounded non-executing VBScript syntax/compile preflight covering at least duplicate local declarations (the existing `script.duplicate-declaration` rule must be surfaced here too), missing `End Sub`/`End Function`/`End If`/`End Select`/`End With`, malformed statements or block nesting and detectable `Option Explicit` undeclared names. Findings with rule ID, line and column appear in `verify --json`, assemble validation/dry-run reports, `vpx_verify_table`/audit and script-replace/edit summaries, with findings exit code 3 where applicable; tests cover valid scripts, duplicate `Dim`, missing block terminators, malformed statements and scripts that do not execute. | Open |
+| WF-04 | WF-04 | L | No deterministic gameplay test surface: NVRAM credits/Start state is not reported or reset, testing needs hand-written self-drivers/ball placement/log scraping, and a zero-velocity stuck ball is only visible in handwritten logs. | Extend the opt-in WW-14 player-session/runtime contract with a deterministic NVRAM fixture (restore or seed a named snapshot before launch, or explicitly report credit/start state when unavailable), built-in observation summaries from self-driver `VPX_MCP_STATE` markers for switch, coil, lamp, ball and trough state, runtime errors and stuck-ball detection (`ball count > 0` with no ball movement for N ms). Reports and receipts carry bounded fixture/observation fields with path-safety and validation tests; static/stub parsing and lifecycle tests cover each summary, while real VPX-host execution remains blocked on the external host per AB-21. | Open |
+| WF-05 | WF-05 | M | `capture` is attract-mode still only: no option to capture after N seconds or after scripted input, and no documentation of the generated spec location/format or progress events. | Add bounded timing controls (`--wait-seconds`/`--after-seconds`, optional `--during-play` using the runtime self-driver) so a capture can be taken after a requested delay or scripted input sequence, emitting structured progress events and reporting the effective timing/spec path; tests cover option validation, timeout behavior, request/spec planning and progress reporting. Viewport controls are covered by WF-01 and output-path controls by WF-11. | Open |
+| WF-06 | WF-06 | M | No spatial/collider inspection query: `vpx_list_game_items`/`vpx_find_game_items` lack coordinate-distance queries, so finding a collider trapping a ball at `(637,1858)` required a separate JSON geometry scanner. | Add read-only spatial query support (for example `vpx_query_nearby_objects(path, x, y, radius)` and `vpx_report_collisions(path, ball_size)`) returning object type, name, distance, closest segment/vertex, stored collidability and height, with radius/coordinate validation and bounded output. Provide CLI parity or clearly documented equivalent surfaces, deterministic fixture tests for nearest colliders across walls/ramps/flippers/targets/bumpers/triggers, and reconcile tool counts/docs if new MCP tools are added. | Open |
+| WF-07 | WF-07 | S | Running `cargo test --manifest-path vendor/vpxtool/Cargo.toml` creates untracked `vendor/vpxtool/target/` and `vendor/vpxtool/Cargo.lock`, polluting the worktree. | Ignore `vendor/vpxtool/target/` and `vendor/vpxtool/Cargo.lock` in `.gitignore` or include the vendored crate in the root workspace so it shares the root target directory and lockfile. Verify that running the vendored crate tests leaves `git status --short` clean and document the chosen layout. | Open |
+| WF-08 | WF-08 | M | Gameplay `-Play`/player-session launches a visible VPX window that steals desktop focus; there is no hidden/offscreen background play mode, and key injection needs foreground focus. | Add a background gameplay mode for player-session/CLI (and MCP if a surface is added) that launches `-Play` hidden or offscreen with isolated preferences/ini and a self-driver instead of foreground key injection, collecting logs, runtime errors and optional frames. Validate on Windows whether hidden-window or offscreen SDL/BGFX play still advances physics and renders; if unsupported, fail closed with an actionable diagnostic and document the separate-desktop/session approach. Tests cover request validation, command construction and stub process lifecycle without assuming display-specific behavior. | Open |
+| WF-09 | WF-09 | L | No isolated parallel worker pool: concurrent VPX runs share NVRAM, `vpinball.log`/preferences, window focus, audio and GPU resources. | Add an isolated worker-pool runner with bounded `--jobs N`, per-job work directory/table copy, per-job `-PrefPath`/ini, NVRAM snapshot restore or private PinMAME folder, unique logs, per-run timeouts and process cleanup, plus a combined report of exit codes, findings, traces and captures. Stub-worker tests exercise parallel execution, isolation paths, partial failures, cancellation and cleanup; docs state remaining shared GPU/audio constraints. | Open |
+| WF-10 | WF-10 | L | No declarative ball-shot/physics assertion DSL: every functional-ramp test requires a hand-patched temporary script with timers, kickers, switch pulses, ball-position logging and manual log inspection. | Extend the runtime request schema with declarative bounded steps and assertions such as `ball_inject {x,y,vx,vy,vz}`, `switch_pulse {n,ms}`, `key_down`/`key_up`, `wait {ms}`, optional `capture`, `expect_switch {n,min_hits}`, `expect_coil {n}`, `expect_ball` (region, drained or not stuck) and `stuck_ball {ms}`. Return a bounded timeline/trace (ball positions, switch/coil/lamp transitions) plus pass/fail findings without editing the source table; validation and stub/static tests cover every step/assertion, failure paths and report/receipt serialization. | Open |
+| WF-11 | WF-11 | M | `capture` always writes `<table dir>/media/table.<ext>` regardless of the `.vpx` filename, so two tables in one folder (such as WhiteWood 0.1 and 0.2) or a batch capture overwrite each other's image silently. | Add `--out <path>` and a table-specific default path/subfolder (for example `media/<vpx-stem>.<ext>`) while retaining an explicit legacy `media/table.<ext>` compatibility option; batch capture detects duplicate resolved output paths and refuses or warns instead of overwriting. Tests cover same-folder multi-table captures, explicit paths, legacy compatibility, batch duplicate refusal/warning and docs note the vpinfe compatibility trade-off. | Open |
+
+### Progress log — white-wood 0.2 functional ramps/inserts follow-ups
+
+- Roadmap created from `vpx-mcp_findings_whitewood_0.2.md` on 2026-12-30; all WF-01–WF-11 items are open and unclaimed.
+
+### Already covered or related — not re-added
+
+- **Headless capture discovery and basic PNG output (WF-01/WF-11 context):**
+  WW-01 already resolved non-interactive player/config discovery and generated
+  spec execution; this report confirms it worked in real use. WF-01 adds
+  framing/viewport controls and WF-11 adds collision-safe output paths.
+- **Capture runtime geometry and options (WF-01/WF-05 context):**
+  NU-05 and WW-14 provide player-session window capture geometry and
+  format/scale options; WF-01/WF-05 target embedded `capture` defaults,
+  framing/delay controls and play-time capture.
+- **Script lint and structured verify (WF-03 context):**
+  WW-11/WW-12 already surface a bounded `script_lint` summary in
+  `vpx_verify_table` and script replacement and include
+  `script.duplicate-declaration`; WF-03 adds compile/syntax validation
+  (block balancing, malformed statements and detectable `Option Explicit`
+  checks) through normal verify/assemble paths.
+- **Runtime observation and self-driver hooks (WF-04/WF-10 context):**
+  WW-14 added planned switch steps, `self_driver`/`self_driver_file`,
+  `runtime_errors`, `VPX_MCP_STATE` observations, NVRAM before/after hashing
+  and receipt validation. WF-04 adds deterministic NVRAM fixtures,
+  ball/trough/stuck-ball observation and start-state reporting; WF-10 adds a
+  declarative ball-shot/assertion DSL on top.
+- **Structure validation (WF-02 context):** WW-08 validates extracted-tree
+  schemas and object semantics; WF-02 adds static physics/spatial geometry
+  checks.
+- **`Server busy` under batched MCP reads (not re-filed):** the report saw
+  this again on the older binary; WW-03 already added bounded 30-second
+  slots and parallel-read coverage on current `main`. No new item is added
+  unless a fresh field run reproduces it.
+- **External runtime host (WF-08/WF-09/WF-10 context):** AB-21 remains
+  blocked on a disposable Windows VPX host in `ROADMAP-STATUS.md`; these
+  items specify the background runner, isolated worker pool and declarative
+  test contract needed when that host is available, without duplicating the
+  host requirement.
