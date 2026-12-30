@@ -467,7 +467,10 @@ fn pool_validation_rejects_untrimmed_and_windows_colliding_ids_and_names() -> an
     let stub = write_stub(dir.path(), "noop.cmd", "exit /b 0")?;
     let base = || request(vec![job("ok", &table, &stub)]);
 
-    for bad_id in ["a ", "a.", " a", ".", "..", "a..b", "", "a/b", "a\\b"] {
+    for bad_id in [
+        "a ", "a.", " a", ".", "..", "a..b", "", "a/b", "a\\b", "CON", "con", "PRN", "AUX", "NUL",
+        "COM1", "com9", "LPT1", "lpt9", "NUL.txt",
+    ] {
         let mut pool = base();
         pool.jobs[0].id = bad_id.into();
         assert!(
@@ -475,7 +478,7 @@ fn pool_validation_rejects_untrimmed_and_windows_colliding_ids_and_names() -> an
             "job id {bad_id:?} must be rejected"
         );
     }
-    for bad_id in ["a ", "a.", " a"] {
+    for bad_id in ["a ", "a.", " a", "CON", "nul"] {
         let mut pool = base();
         pool.id = Some(bad_id.into());
         assert!(
@@ -483,7 +486,9 @@ fn pool_validation_rejects_untrimmed_and_windows_colliding_ids_and_names() -> an
             "pool id {bad_id:?} must be rejected"
         );
     }
-    for bad_name in ["a ", "a.", " a"] {
+    for bad_name in [
+        "a ", "a.", " a", "CON", "con", "PRN", "AUX", "NUL", "COM1", "lpt9", "NUL.nv", "nul.nv",
+    ] {
         let mut job_rom = base();
         job_rom.jobs[0].rom = Some(bad_name.into());
         assert!(
@@ -524,6 +529,30 @@ fn pool_validation_rejects_untrimmed_and_windows_colliding_ids_and_names() -> an
         filename: Some("acdr_087h.nv".into()),
     });
     validate_request(&valid)?;
+
+    let max_target = format!("{}.nv", "a".repeat(125));
+    assert_eq!(max_target.len(), 128);
+    let mut max_valid = base();
+    max_valid.jobs[0].nvram_fixture = Some(NvramFixture {
+        snapshot: "snap.nv".into(),
+        mode: Some("restore".into()),
+        rom: None,
+        filename: Some(max_target),
+    });
+    validate_request(&max_valid)?;
+    for too_long in ["a".repeat(126), format!("{}.nv", "a".repeat(126))] {
+        let mut invalid = base();
+        invalid.jobs[0].nvram_fixture = Some(NvramFixture {
+            snapshot: "snap.nv".into(),
+            mode: Some("restore".into()),
+            rom: None,
+            filename: Some(too_long),
+        });
+        assert!(
+            validate_request(&invalid).is_err(),
+            "a fixture filename whose .nv target exceeds 128 characters must be rejected"
+        );
+    }
 
     let duplicate = request(vec![job("dup", &table, &stub), job("dup", &table, &stub)]);
     assert!(validate_request(&duplicate).is_err());
@@ -990,8 +1019,9 @@ fn pool_cli_classifies_validation_and_execution_errors() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Reviewer regression OI-39: cancelled is derived from actual job statuses,
-/// not read live from the token after jobs have already completed.
+/// Reviewer regression OI-39: report assembly derives cancelled from actual
+/// job statuses, never from a live token that may have fired after all jobs
+/// completed.
 #[test]
 fn pool_report_cancelled_uses_job_statuses_not_a_late_cancel_token() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
@@ -1007,12 +1037,23 @@ fn pool_report_cancelled_uses_job_statuses_not_a_late_cancel_token() -> anyhow::
     assert!(!report.cancelled);
     assert!(!runtime_pool::derive_cancelled(&report.jobs));
 
-    // Simulate a cancel timer firing after all jobs completed: the token is
-    // now cancelled, but the report must remain not-cancelled.
+    // Assemble a report from those completed jobs while the live token is
+    // cancelled, simulating a timer firing after all jobs completed. A report
+    // that copied the token would incorrectly flip cancelled to true.
     cancel.cancel();
-    assert!(!report.cancelled);
-    assert!(!runtime_pool::derive_cancelled(&report.jobs));
+    let assembled = runtime_pool::assemble_pool_report(
+        &pool,
+        &out_root,
+        1,
+        report.duration_ms,
+        report.jobs,
+        &cancel,
+    );
+    assert_eq!(assembled.jobs_completed, 1, "{assembled:?}");
+    assert!(!assembled.cancelled, "{assembled:?}");
 
+    // A genuinely cancelled job still marks the report cancelled even when
+    // the token passed at assembly is not set.
     let cancelled_root = dir.path().join("out-cancelled");
     let cancelled_token = CancelToken::new();
     cancelled_token.cancel();
@@ -1021,5 +1062,106 @@ fn pool_report_cancelled_uses_job_statuses_not_a_late_cancel_token() -> anyhow::
     assert_eq!(cancelled_report.jobs[0].status, "cancelled");
     assert!(cancelled_report.cancelled);
     assert!(runtime_pool::derive_cancelled(&cancelled_report.jobs));
+    let live_token = CancelToken::new();
+    let reassembled = runtime_pool::assemble_pool_report(
+        &pool,
+        &cancelled_root,
+        1,
+        cancelled_report.duration_ms,
+        cancelled_report.jobs,
+        &live_token,
+    );
+    assert!(reassembled.cancelled, "{reassembled:?}");
+    Ok(())
+}
+
+/// Reviewer regression: an explicit request.pinmame_dir must fail closed when
+/// it cannot be copied; jobs must not launch with an empty private folder.
+#[test]
+fn pool_fails_closed_when_explicit_pinmame_dir_cannot_be_copied() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let tables = dir.path().join("tables");
+    std::fs::create_dir_all(&tables)?;
+    let table = tables.join("Stub.vpx");
+    std::fs::write(&table, b"table")?;
+    let stub = write_stub(
+        dir.path(),
+        "launch-marker.cmd",
+        concat!(
+            "echo launched>\"%VPX_MCP_WORK_DIR%\\launched.txt\"\r\n",
+            "exit /b 0"
+        ),
+    )?;
+    let file_source = dir.path().join("pinmame-file");
+    std::fs::write(&file_source, b"not a directory")?;
+    let missing_source = dir.path().join("missing-pinmame");
+
+    for (index, source) in [missing_source, file_source].into_iter().enumerate() {
+        let out_root = dir.path().join(format!("out-{index}"));
+        let mut pool = request(vec![job("pinmame-fail", &table, &stub)]);
+        pool.pinmame_dir = Some(source.display().to_string());
+        validate_request(&pool)?;
+        let report = runtime_pool::run(&pool, &out_root, 1)?;
+        assert_eq!(report.jobs_failed, 1, "{report:?}");
+        let job_report = &report.jobs[0];
+        assert_eq!(job_report.status, "invalid", "{job_report:?}");
+        assert_eq!(job_report.exit_code, None);
+        assert!(
+            job_report
+                .notes
+                .iter()
+                .any(|note| note.contains("pinmame_dir") && note.contains("refusing")),
+            "{:?}",
+            job_report.notes
+        );
+        let work_dir = PathBuf::from(job_report.work_dir.as_deref().unwrap());
+        assert!(
+            !work_dir.join("launched.txt").exists(),
+            "stub must not launch when the supplied pinmame_dir cannot be copied"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn pool_fails_closed_when_derived_fixture_target_exceeds_limit_after_nv_suffix()
+-> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let out_root = dir.path().join("out");
+    let table = dir.path().join("Stub.vpx");
+    std::fs::write(&table, b"table")?;
+    let stub = write_stub(
+        dir.path(),
+        "fixture-length.cmd",
+        concat!(
+            "echo launched>\"%VPX_MCP_WORK_DIR%\\launched.txt\"\r\n",
+            "exit /b 0"
+        ),
+    )?;
+    let long_snapshot = dir.path().join("a".repeat(126));
+    std::fs::write(&long_snapshot, b"snapshot-bytes")?;
+    let mut job = job("long-target", &table, &stub);
+    job.nvram_fixture = Some(NvramFixture {
+        snapshot: long_snapshot.display().to_string(),
+        mode: Some("restore".into()),
+        rom: None,
+        filename: None,
+    });
+    let pool = request(vec![job]);
+    validate_request(&pool)?;
+    let report = runtime_pool::run(&pool, &out_root, 1)?;
+    assert_eq!(report.jobs_failed, 1, "{report:?}");
+    let job_report = &report.jobs[0];
+    assert_eq!(job_report.status, "invalid", "{job_report:?}");
+    assert!(
+        job_report
+            .notes
+            .iter()
+            .any(|note| note.contains("final .nv target is 1-128 characters")),
+        "{:?}",
+        job_report.notes
+    );
+    let work_dir = PathBuf::from(job_report.work_dir.as_deref().unwrap());
+    assert!(!work_dir.join("launched.txt").exists());
     Ok(())
 }

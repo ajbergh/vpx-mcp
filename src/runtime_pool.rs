@@ -277,13 +277,16 @@ Pool request schema (schema_version 1):
   timeout_ms       optional default per-job timeout (1-3600000 ms)
   pinmame_dir      optional shared PinMAME folder copied into each job's private folder
   nvram_fixture    optional shared fixture object { snapshot, mode?, rom?, filename? };
-                   snapshot is a safe path, mode is "restore" (default) or "seed"
+                   snapshot is a safe path, mode is "restore" (default) or "seed";
+                   fixture rom/filename are plain names and the final target after
+                   adding .nv must be 1-128 characters
   jobs             required array of 1-64 job objects:
                    { id, table, exe|command|player_exe, args?, timeout_ms?,
                      env?, rom?, nvram_fixture? }
   Job fields:
     id             unique plain id (1-64 chars: letters, digits, '_', '-', '.';
-                   no leading/trailing whitespace, trailing dot or '..')
+                   no leading/trailing whitespace, trailing dot, '..' or Windows
+                   reserved device names such as CON, PRN, AUX, NUL, COM1-9, LPT1-9)
     table          path to the .vpx table (copied into the job workdir)
     exe            path to the worker executable (aliases: command, player_exe)
     args           optional array (up to 64) expanded with placeholders
@@ -329,8 +332,38 @@ GPU-heavy session or a separate desktop/session for focus-sensitive captures.
 Stub workers do not need a display."#
 }
 
+fn is_windows_reserved_device_name(value: &str) -> bool {
+    let stem = value.split('.').next().unwrap_or(value);
+    matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
 fn valid_job_id(id: &str) -> bool {
-    if id.is_empty() || id != id.trim() || id.ends_with('.') {
+    if id.is_empty() || id != id.trim() || id.ends_with('.') || is_windows_reserved_device_name(id)
+    {
         return false;
     }
     id.chars().count() <= 64
@@ -351,7 +384,11 @@ fn valid_path_text(value: &str, max: usize) -> bool {
 }
 
 fn valid_plain_name(value: &str, max: usize) -> bool {
-    if value.is_empty() || value != value.trim() || value.ends_with('.') {
+    if value.is_empty()
+        || value != value.trim()
+        || value.ends_with('.')
+        || is_windows_reserved_device_name(value)
+    {
         return false;
     }
     value.chars().count() <= max
@@ -360,6 +397,18 @@ fn valid_plain_name(value: &str, max: usize) -> bool {
         && !value.contains("..")
         && !value.contains(['/', '\\', ':'])
         && !value.contains('\0')
+}
+
+fn nvram_suffix_name(name: &str) -> String {
+    if name.to_ascii_lowercase().ends_with(".nv") {
+        name.to_string()
+    } else {
+        format!("{name}.nv")
+    }
+}
+
+fn valid_fixture_target_name(name: &str) -> bool {
+    valid_plain_name(name, 128) && valid_plain_name(&nvram_suffix_name(name), 128)
 }
 
 fn validate_timeout(value: u64, label: &str) -> Result<()> {
@@ -386,9 +435,11 @@ fn validate_fixture(fixture: &NvramFixture) -> Result<()> {
         bail!("nvram_fixture.rom must be a plain ROM name of 1-64 characters");
     }
     if let Some(filename) = &fixture.filename
-        && !valid_plain_name(filename, 128)
+        && !valid_fixture_target_name(filename)
     {
-        bail!("nvram_fixture.filename must be a plain file name of 1-128 characters");
+        bail!(
+            "nvram_fixture.filename must be a plain file name whose final .nv target is 1-128 characters"
+        );
     }
     Ok(())
 }
@@ -690,14 +741,15 @@ fn prepare_nvram(
     let nvram = pinmame.join("nvram");
     std::fs::create_dir_all(&nvram)?;
     if let Some(source) = pinmame_source {
-        match copy_pinmame_dir(source, &pinmame) {
-            Ok(files) => notes.push(format!(
-                "copied {files} file(s) from shared pinmame_dir into the job's private PinMAME folder"
-            )),
-            Err(error) => notes.push(format!(
-                "pinmame_dir was not copied into the private folder: {error:#}"
-            )),
-        }
+        let files = copy_pinmame_dir(source, &pinmame).with_context(|| {
+            format!(
+                "explicit pinmame_dir '{}' could not be copied into the job's private PinMAME folder; refusing to launch",
+                source.display()
+            )
+        })?;
+        notes.push(format!(
+            "copied {files} file(s) from shared pinmame_dir into the job's private PinMAME folder"
+        ));
     }
     let Some(fixture) = fixture else {
         return Ok((pinmame, nvram, None, notes));
@@ -738,17 +790,13 @@ fn prepare_nvram(
                     .map(str::to_string)
             })
             .unwrap_or_else(|| "nvram.nv".to_string());
-        if !valid_plain_name(&target_name, 128) {
+        if !valid_fixture_target_name(&target_name) {
             bail!(
-                "nvram_fixture target filename '{}' must be a plain file name of 1-128 characters",
+                "nvram_fixture target filename '{}' must be a plain file name whose final .nv target is 1-128 characters",
                 target_name
             );
         }
-        let target_name = if target_name.to_ascii_lowercase().ends_with(".nv") {
-            target_name
-        } else {
-            format!("{target_name}.nv")
-        };
+        let target_name = nvram_suffix_name(&target_name);
         let target = nvram.join(&target_name);
         let mode = fixture.mode.clone().unwrap_or_else(|| "restore".into());
         if mode == "seed" && target.is_file() {
@@ -1231,6 +1279,36 @@ pub(crate) fn derive_cancelled(jobs: &[JobReport]) -> bool {
     jobs.iter().any(|job| job.status == "cancelled")
 }
 
+/// Builds the final combined report from completed job reports. `cancelled`
+/// reflects actual job statuses only; the live token is accepted at
+/// finalization so a timer that fires after all jobs complete cannot flip the
+/// report or exit code.
+pub(crate) fn assemble_pool_report(
+    request: &PoolRequest,
+    out_root: &Path,
+    max_jobs: usize,
+    duration_ms: u64,
+    jobs: Vec<JobReport>,
+    _cancel_at_finalization: &CancelToken,
+) -> PoolReport {
+    let jobs_completed = jobs.iter().filter(|job| job.status == "completed").count();
+    let jobs_failed = jobs.len().saturating_sub(jobs_completed);
+    let cancelled = derive_cancelled(&jobs);
+    PoolReport {
+        schema_version: SCHEMA_VERSION,
+        id: request.id.clone(),
+        out_root: out_root.display().to_string(),
+        max_jobs,
+        jobs_requested: request.jobs.len(),
+        jobs_completed,
+        jobs_failed,
+        duration_ms,
+        cancelled,
+        shared_constraints: SHARED_CONSTRAINTS.to_vec(),
+        jobs,
+    }
+}
+
 /// Runs the pool with bounded concurrency (`max_jobs` 1-16) and no external
 /// cancellation token.
 pub fn run(
@@ -1333,22 +1411,14 @@ pub fn run_with_cancel(
             })
         })
         .collect();
-    let jobs_completed = jobs.iter().filter(|job| job.status == "completed").count();
-    let jobs_failed = jobs.len().saturating_sub(jobs_completed);
-    let cancelled = derive_cancelled(&jobs);
-    Ok(PoolReport {
-        schema_version: SCHEMA_VERSION,
-        id: request.id.clone(),
-        out_root: out_root.display().to_string(),
+    Ok(assemble_pool_report(
+        request,
+        &out_root,
         max_jobs,
-        jobs_requested: request.jobs.len(),
-        jobs_completed,
-        jobs_failed,
-        duration_ms: started.elapsed().as_millis() as u64,
-        cancelled,
-        shared_constraints: SHARED_CONSTRAINTS.to_vec(),
+        started.elapsed().as_millis() as u64,
         jobs,
-    })
+        cancel,
+    ))
 }
 
 fn write_fresh_output(path: &Path, text: &str) -> std::io::Result<()> {
