@@ -161,7 +161,48 @@ fn scan<'a>(source: &'a str, visit: impl FnMut(usize, &[Token<'a>])) -> Result<(
 /// `source`. Used by planners that rewrite a token in place.
 pub(crate) fn scan_statements_offsets<'a>(
     source: &'a str,
+    visit: impl FnMut(usize, &[(Token<'a>, usize, usize)]),
+) -> Result<bool> {
+    scan_statements_core(source, visit, |_, _| {}, true)
+}
+
+/// Like `scan_statements_offsets`, but reports statements that exceed the
+/// per-statement token budget through `on_oversized(line, absolute byte
+/// offset)` and skips the rest of that statement instead of aborting the whole
+/// scan. This keeps a single huge valid statement from failing an entire lint.
+pub(crate) fn scan_statements_with_limits<'a>(
+    source: &'a str,
+    visit: impl FnMut(usize, &[(Token<'a>, usize, usize)]),
+    on_oversized: impl FnMut(usize, usize),
+) -> Result<bool> {
+    scan_statements_core(source, visit, on_oversized, false)
+}
+
+/// Token-slice variant of `scan_statements_with_limits` for bounded lint
+/// passes that must keep scanning after an oversized statement.
+pub(crate) fn scan_statements_bounded<'a>(
+    source: &'a str,
+    mut visit: impl FnMut(usize, &[Token<'a>]),
+    on_oversized: impl FnMut(usize, usize),
+) -> Result<bool> {
+    let mut owned: Vec<Token<'a>> = Vec::new();
+    scan_statements_core(
+        source,
+        |line, tokens| {
+            owned.clear();
+            owned.extend(tokens.iter().map(|(token, _, _)| token.clone()));
+            visit(line, &owned);
+        },
+        on_oversized,
+        false,
+    )
+}
+
+fn scan_statements_core<'a>(
+    source: &'a str,
     mut visit: impl FnMut(usize, &[(Token<'a>, usize, usize)]),
+    mut on_oversized: impl FnMut(usize, usize),
+    fail_oversized: bool,
 ) -> Result<bool> {
     if source.len() > MAX_SCRIPT {
         bail!("Decoded script exceeds 8 MiB analysis limit");
@@ -170,6 +211,7 @@ pub(crate) fn scan_statements_offsets<'a>(
     let mut statement_line = 1;
     let mut line_start = 0usize;
     let mut line_no = 0usize;
+    let mut discard_statement = false;
     for chunk in source.split_inclusive('\n') {
         line_no += 1;
         let had_newline = chunk.ends_with('\n');
@@ -182,8 +224,48 @@ pub(crate) fn scan_statements_offsets<'a>(
         }
         let bytes = line.as_bytes();
         let mut i = 0;
+        if line_start == 0 && bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+            i = 3;
+        }
         let mut continued = false;
         while i < bytes.len() {
+            if discard_statement {
+                let b = bytes[i];
+                if b == b'\'' {
+                    break;
+                }
+                if b == b'"' {
+                    i += 1;
+                    while i < bytes.len() {
+                        if bytes[i] == b'"' {
+                            i += 1;
+                            if i < bytes.len() && bytes[i] == b'"' {
+                                i += 1;
+                            } else {
+                                break;
+                            }
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    continue;
+                }
+                if b == b'_'
+                    && i > 0
+                    && bytes[i - 1].is_ascii_whitespace()
+                    && bytes[i + 1..].iter().all(u8::is_ascii_whitespace)
+                {
+                    continued = true;
+                    break;
+                }
+                if b == b':' && bytes.get(i + 1) != Some(&b'=') {
+                    discard_statement = false;
+                    i += 1;
+                    continue;
+                }
+                i += 1;
+                continue;
+            }
             let b = bytes[i];
             if b.is_ascii_whitespace() {
                 i += 1;
@@ -192,7 +274,8 @@ pub(crate) fn scan_statements_offsets<'a>(
             if b == b'\'' {
                 break;
             }
-            if b == b':' {
+            // `:=` is a named-argument marker, not a statement separator.
+            if b == b':' && bytes.get(i + 1) != Some(&b'=') {
                 if !tokens.is_empty() {
                     visit(statement_line, &tokens);
                     tokens.clear();
@@ -238,6 +321,34 @@ pub(crate) fn scan_statements_offsets<'a>(
                 } else {
                     Token::Unterminated
                 }
+            } else if b == b'&'
+                && bytes.get(i + 1).is_some_and(|base| {
+                    matches!(base, b'H' | b'h' | b'O' | b'o')
+                        && bytes.get(i + 2).is_some_and(|digit| {
+                            if matches!(base, b'O' | b'o') {
+                                matches!(digit, b'0'..=b'7')
+                            } else {
+                                digit.is_ascii_hexdigit()
+                            }
+                        })
+                })
+            {
+                let start = i;
+                let octal = matches!(bytes[i + 1], b'O' | b'o');
+                i += 2;
+                while i < bytes.len() {
+                    let c = bytes[i];
+                    let valid = if octal {
+                        matches!(c, b'0'..=b'7')
+                    } else {
+                        c.is_ascii_hexdigit()
+                    };
+                    if !valid {
+                        break;
+                    }
+                    i += 1;
+                }
+                Token::Number(&line[start..i])
             } else if b.is_ascii_alphabetic() || b == b'_' {
                 let start = i;
                 i += 1;
@@ -253,11 +364,37 @@ pub(crate) fn scan_statements_offsets<'a>(
                     break;
                 }
                 Token::Word(s)
-            } else if b.is_ascii_digit() {
+            } else if b.is_ascii_digit()
+                || (b == b'.' && bytes.get(i + 1).is_some_and(|c| c.is_ascii_digit()))
+            {
                 let start = i;
-                i += 1;
-                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                if b == b'.' {
                     i += 1;
+                    while i < bytes.len() && bytes[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                } else {
+                    while i < bytes.len() && bytes[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                    if i < bytes.len() && bytes[i] == b'.' {
+                        i += 1;
+                        while i < bytes.len() && bytes[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                    }
+                }
+                if i < bytes.len() && matches!(bytes[i], b'E' | b'e') {
+                    let mut exponent = i + 1;
+                    if exponent < bytes.len() && matches!(bytes[exponent], b'+' | b'-') {
+                        exponent += 1;
+                    }
+                    if exponent < bytes.len() && bytes[exponent].is_ascii_digit() {
+                        i = exponent;
+                        while i < bytes.len() && bytes[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                    }
                 }
                 Token::Number(&line[start..i])
             } else {
@@ -268,14 +405,25 @@ pub(crate) fn scan_statements_offsets<'a>(
                     Token::Other
                 }
             };
-            tokens.push((token, line_start + token_start, line_start + i));
-            if tokens.len() > MAX_STATEMENT_TOKENS {
-                bail!("Script statement exceeds token limit");
+            if tokens.len() >= MAX_STATEMENT_TOKENS {
+                if fail_oversized {
+                    bail!("Script statement exceeds token limit");
+                }
+                on_oversized(statement_line, line_start + token_start);
+                tokens.clear();
+                discard_statement = true;
+                continue;
             }
+            tokens.push((token, line_start + token_start, line_start + i));
         }
-        if !continued && !tokens.is_empty() {
-            visit(statement_line, &tokens);
-            tokens.clear();
+        if !continued {
+            if discard_statement {
+                discard_statement = false;
+            }
+            if !tokens.is_empty() {
+                visit(statement_line, &tokens);
+                tokens.clear();
+            }
         }
         line_start += chunk.len();
     }
@@ -283,7 +431,7 @@ pub(crate) fn scan_statements_offsets<'a>(
         visit(statement_line, &tokens);
         return Ok(false);
     }
-    Ok(true)
+    Ok(!discard_statement)
 }
 
 /// Return false if EOF interrupts a continued statement. Existing lexical
@@ -711,6 +859,25 @@ mod tests {
         assert_eq!(p.total_matches, 2);
         assert_eq!(p.entries[0].owner_candidates, 2);
         assert_eq!(p.entries[1].owner_kind, "not_found_in_catalog");
+        Ok(())
+    }
+
+    #[test]
+    fn numeric_literals_and_named_arg_colons_lex_as_units() -> Result<()> {
+        let source =
+            "x = &HFF0000 : y = &Hff : z = &O17 : a = 1E3 : b = 1.5E+3 : MsgBox Prompt:=\"x\"";
+        let mut numbers = Vec::new();
+        let mut statements = 0usize;
+        scan_statements(source, |_, tokens| {
+            statements += 1;
+            for token in tokens {
+                if let Token::Number(value) = token {
+                    numbers.push((*value).to_string());
+                }
+            }
+        })?;
+        assert_eq!(numbers, ["&HFF0000", "&Hff", "&O17", "1E3", "1.5E+3"]);
+        assert_eq!(statements, 6);
         Ok(())
     }
 

@@ -68,7 +68,10 @@ fn args<'a>(mut t: &'a [&'a str]) -> Option<Vec<&'a [&'a str]>> {
 
 fn bits(t: &[&str]) -> Option<u32> {
     match t.strip_suffix(&["&"]).unwrap_or(t) {
-        [n] => n.parse().ok(),
+        [n] => match n.strip_prefix("&h") {
+            Some(hex) => u32::from_str_radix(hex.trim_end_matches('&'), 16).ok(),
+            None => n.parse().ok(),
+        },
         ["&", hex] => u32::from_str_radix(hex.strip_prefix('h')?, 16).ok(),
         _ => None,
     }

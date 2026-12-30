@@ -533,3 +533,440 @@ fn external_script_loader_suppresses_undeclared_global_flood() -> anyhow::Result
     );
     Ok(())
 }
+
+/// OI-06: VBScript numeric literals, file I/O statements and Option Base/Compare
+/// must not produce false undeclared-name or malformed-statement findings.
+#[test]
+fn numeric_literals_file_io_and_option_statements_are_valid() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let script = concat!(
+        "Option Explicit\r\n",
+        "Option Base 1\r\n",
+        "Option Compare Text\r\n",
+        "Dim x, f\r\n",
+        "x = &HFF0000\r\n",
+        "x = &Hff\r\n",
+        "x = &O17\r\n",
+        "x = 1E3\r\n",
+        "x = 1.5E+3\r\n",
+        "x = 1.5E-3\r\n",
+        "Sub Main()\r\n",
+        "  Open f For Input As #1\r\n",
+        "  Close #1\r\n",
+        "End Sub\r\n",
+    );
+    let (code, report) = lint_json(dir.path(), "Literals.vpx", script)?;
+    assert_eq!(code, 0, "{report}");
+    assert_eq!(report["findings"].as_array().map(Vec::len), Some(0));
+    Ok(())
+}
+
+/// OI-07: colon-Else inline If forms keep their inline state through Else.
+#[test]
+fn inline_if_else_forms_preserve_inline_state() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let script = concat!(
+        "Option Explicit\r\n",
+        "Sub Main()\r\n",
+        "  Dim x, y\r\n",
+        "  If True Then x = 1 : Else x = 2\r\n",
+        "  If True Then x = 1 : Else x = 2 : End If\r\n",
+        "  If True Then x = 1 : Else x = 2 : y = 3 : End If\r\n",
+        "  If True Then x = 1 : Else : x = 2 : End If\r\n",
+        "  If True Then y = 1 Else y = 2\r\n",
+        "End Sub\r\n",
+    );
+    let (code, report) = lint_json(dir.path(), "InlineElse.vpx", script)?;
+    assert_eq!(code, 0, "{report}");
+    assert_eq!(report["findings"].as_array().map(Vec::len), Some(0));
+    Ok(())
+}
+
+/// OI-25: named arguments with `:=` are not statement separators.
+#[test]
+fn named_arguments_are_not_split_on_colon() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let script = concat!(
+        "Option Explicit\r\n",
+        "Sub Main()\r\n",
+        "  MsgBox Prompt:=\"x\", Buttons:=1\r\n",
+        "  MsgBox(Prompt:=\"x\", Buttons:=1)\r\n",
+        "End Sub\r\n",
+    );
+    let (code, report) = lint_json(dir.path(), "NamedArgs.vpx", script)?;
+    assert_eq!(code, 0, "{report}");
+    assert_eq!(report["findings"].as_array().map(Vec::len), Some(0));
+    Ok(())
+}
+
+/// OI-26: duplicate declarations span parameters, class members, visibility,
+/// Dim/Const, and duplicate branch markers; property accessors coexist.
+#[test]
+fn duplicate_declaration_covers_parameters_members_consts_and_blocks() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let cases = [
+        (
+            "ParamDim.vpx",
+            "Sub Main(x)\r\n  Dim x\r\nEnd Sub\r\n",
+            2,
+            "x",
+        ),
+        (
+            "ClassMemberDim.vpx",
+            "Class C\r\n  Private value\r\n  Dim value\r\nEnd Class\r\n",
+            3,
+            "value",
+        ),
+        (
+            "ClassVisibility.vpx",
+            "Class C\r\n  Public value\r\n  Private value\r\nEnd Class\r\n",
+            3,
+            "value",
+        ),
+        (
+            "ModuleDimConst.vpx",
+            "Dim Shared\r\nConst Shared = 1\r\n",
+            2,
+            "Shared",
+        ),
+        (
+            "ParamConst.vpx",
+            "Sub Main(x)\r\n  Const x = 1\r\nEnd Sub\r\n",
+            2,
+            "x",
+        ),
+    ];
+    for (name, script, expected_line, expected_name) in cases {
+        let (code, report) = lint_json(dir.path(), name, script)?;
+        assert_eq!(code, 3, "{name}: {report}");
+        let entries = findings(&report, "script.duplicate-declaration");
+        assert!(
+            entries.iter().any(|finding| {
+                finding["line"] == expected_line
+                    && finding["message"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .contains(expected_name)
+            }),
+            "{name}: {entries:?} report={report}"
+        );
+    }
+
+    // A dynamic array ReDim after Dim is legal resizing, not a duplicate.
+    let (_, report) = lint_json(
+        dir.path(),
+        "Redim.vpx",
+        "Sub Main()\r\n  Dim arr()\r\n  ReDim arr(2)\r\nEnd Sub\r\n",
+    )?;
+    assert!(
+        findings(&report, "script.duplicate-declaration").is_empty(),
+        "{report}"
+    );
+
+    let branches = concat!(
+        "Sub Main()\r\n",
+        "  If True Then\r\n",
+        "    x = 1\r\n",
+        "  Else\r\n",
+        "    x = 2\r\n",
+        "  Else\r\n",
+        "    x = 3\r\n",
+        "  End If\r\n",
+        "  If True Then\r\n",
+        "  Else\r\n",
+        "  ElseIf True Then\r\n",
+        "  End If\r\n",
+        "  Select Case 1\r\n",
+        "    Case 1\r\n",
+        "    Case Else\r\n",
+        "    Case 2\r\n",
+        "  End Select\r\n",
+        "End Sub\r\n",
+    );
+    let (code, report) = lint_json(dir.path(), "Branches.vpx", branches)?;
+    assert_eq!(code, 3, "{report}");
+    let nesting = findings(&report, "script.block-nesting");
+    let lines: Vec<u64> = nesting
+        .iter()
+        .filter_map(|finding| finding["line"].as_u64())
+        .collect();
+    for expected in [6, 11, 16] {
+        assert!(lines.contains(&expected), "{lines:?} {report}");
+    }
+    assert_eq!(nesting.len(), 3, "{nesting:?}");
+
+    let valid_branches = concat!(
+        "Sub Main()\r\n",
+        "  If True Then\r\n",
+        "  ElseIf False Then\r\n",
+        "  Else\r\n",
+        "  End If\r\n",
+        "  Select Case 1\r\n",
+        "    Case 1\r\n",
+        "    Case 2\r\n",
+        "    Case Else\r\n",
+        "  End Select\r\n",
+        "End Sub\r\n",
+    );
+    let (code, report) = lint_json(dir.path(), "ValidBranches.vpx", valid_branches)?;
+    assert_eq!(code, 0, "{report}");
+    assert_eq!(report["findings"].as_array().map(Vec::len), Some(0));
+
+    let accessors = concat!(
+        "Property Get Value()\r\nEnd Property\r\n",
+        "Property Let Value(v)\r\nEnd Property\r\n",
+        "Property Set Value(o)\r\nEnd Property\r\n",
+    );
+    let (code, report) = lint_json(dir.path(), "Accessors.vpx", accessors)?;
+    assert_eq!(code, 0, "{report}");
+    assert_eq!(report["findings"].as_array().map(Vec::len), Some(0));
+
+    let duplicate_accessor = concat!(
+        "Property Get Value()\r\nEnd Property\r\n",
+        "Property Get Value()\r\nEnd Property\r\n",
+    );
+    let (_, report) = lint_json(dir.path(), "DupAccessor.vpx", duplicate_accessor)?;
+    assert_eq!(
+        findings(&report, "script.duplicate-procedure").len(),
+        1,
+        "{report}"
+    );
+    Ok(())
+}
+
+/// OI-28: finding cap is explicit, large scripts complete, and a >4096-token
+/// statement becomes a bounded finding rather than aborting the whole lint.
+#[test]
+fn compile_preflight_bounds_findings_large_scripts_and_huge_statements() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut many = String::from("Sub Main()\r\n  Dim x\r\n");
+    for _ in 0..249 {
+        many.push_str("  Dim x\r\n");
+    }
+    many.push_str("End Sub\r\n");
+    let (code, report) = lint_json(dir.path(), "ManyFindings.vpx", &many)?;
+    assert_eq!(code, 3, "{report}");
+    assert_eq!(findings(&report, "script.duplicate-declaration").len(), 200);
+    assert_eq!(report["findings_truncated"], true, "{report}");
+
+    let mut large = String::from("Option Explicit\r\n");
+    for index in 0..3000 {
+        large.push_str(&format!(
+            "Sub Proc{index}()\r\n  Dim value\r\n  value = {index}\r\nEnd Sub\r\n"
+        ));
+    }
+    let (code, report) = lint_json(dir.path(), "LargeScript.vpx", &large)?;
+    assert_eq!(code, 0, "{report}");
+
+    let mut expression = String::from("x = 1");
+    for _ in 0..3000 {
+        expression.push_str(" + 1");
+    }
+    let huge = format!(
+        "Option Explicit\r\nSub Main()\r\n  Dim x\r\n  {expression}\r\n  missing = 1\r\nEnd Sub\r\n"
+    );
+    let (code, report) = lint_json(dir.path(), "HugeStatement.vpx", &huge)?;
+    assert_eq!(code, 3, "{report}");
+    let malformed = findings(&report, "script.malformed-statement");
+    assert!(
+        malformed.iter().any(|finding| finding["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("4096-token")),
+        "{malformed:?} report={report}"
+    );
+    let undeclared = findings(&report, "script.option-explicit-undeclared");
+    assert!(
+        undeclared.iter().any(|finding| finding["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("missing")),
+        "{undeclared:?} report={report}"
+    );
+    let not_run = report["rules_not_run"].as_array().expect("rules_not_run");
+    assert!(
+        not_run.iter().any(|entry| entry["reason"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("4096-token")),
+        "{not_run:?} report={report}"
+    );
+    Ok(())
+}
+
+/// OI-29: Option Explicit checks receiver bases, array targets, calls, New
+/// classes and vb-prefixed variables, while loader suppression is scoped.
+#[test]
+fn option_explicit_checks_common_expression_forms_and_loader_scope() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let cases = [
+        (
+            "Dotted.vpx",
+            "Option Explicit\r\nSub Main()\r\n  shlll.Run \"x\"\r\nEnd Sub\r\n",
+            "shlll",
+        ),
+        (
+            "Bogus.vpx",
+            "Option Explicit\r\nSub Main()\r\n  bogus.Prop = 1\r\nEnd Sub\r\n",
+            "bogus",
+        ),
+        (
+            "ArrayLhs.vpx",
+            "Option Explicit\r\nSub Main()\r\n  arr(1) = 2\r\nEnd Sub\r\n",
+            "arr",
+        ),
+        (
+            "Call.vpx",
+            "Option Explicit\r\nSub Main()\r\n  Dim x\r\n  x = MissingFunc(1)\r\nEnd Sub\r\n",
+            "MissingFunc",
+        ),
+        (
+            "NewClass.vpx",
+            "Option Explicit\r\nSub Main()\r\n  Dim x\r\n  Set x = New MissingClass\r\nEnd Sub\r\n",
+            "MissingClass",
+        ),
+        (
+            "VbPrefix.vpx",
+            "Option Explicit\r\nSub Main()\r\n  vball = 1\r\nEnd Sub\r\n",
+            "vball",
+        ),
+    ];
+    for (name, script, expected) in cases {
+        let (code, report) = lint_json(dir.path(), name, script)?;
+        assert_eq!(code, 3, "{name}: {report}");
+        let undeclared = findings(&report, "script.option-explicit-undeclared");
+        assert_eq!(undeclared.len(), 1, "{name}: {report}");
+        assert!(
+            undeclared[0]["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(expected),
+            "{name}: {undeclared:?}"
+        );
+    }
+
+    let valid = concat!(
+        "Option Explicit\r\n",
+        "Dim arr(2), x\r\n",
+        "Class Counter\r\n",
+        "End Class\r\n",
+        "Sub Main()\r\n",
+        "  arr(1) = 2\r\n",
+        "  x = vbCrLf & vbTab\r\n",
+        "  Set x = New Counter\r\n",
+        "End Sub\r\n",
+    );
+    let (code, report) = lint_json(dir.path(), "ValidExpressions.vpx", valid)?;
+    assert_eq!(code, 0, "{report}");
+
+    let loadvpm = concat!(
+        "Option Explicit\r\n",
+        "LoadVPM \"01560000\", \"core.vbs\"\r\n",
+        "Sub Main()\r\n",
+        "  Dim local\r\n",
+        "  genuinelyMissing = 5\r\n",
+        "End Sub\r\n",
+    );
+    let (code, report) = lint_json(dir.path(), "LoadVpm.vpx", loadvpm)?;
+    assert_eq!(code, 3, "{report}");
+    let undeclared = findings(&report, "script.option-explicit-undeclared");
+    assert_eq!(undeclared.len(), 1, "{report}");
+    assert!(
+        undeclared[0]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("genuinelyMissing"),
+        "{undeclared:?}"
+    );
+
+    let gettext = concat!(
+        "Option Explicit\r\n",
+        "Sub Main()\r\n",
+        "  Dim text\r\n",
+        "  text = GetTextFile(\"x.vbs\")\r\n",
+        "  stillMissing = 1\r\n",
+        "End Sub\r\n",
+    );
+    let (code, report) = lint_json(dir.path(), "GetText.vpx", gettext)?;
+    assert_eq!(code, 3, "{report}");
+    let undeclared = findings(&report, "script.option-explicit-undeclared");
+    assert_eq!(undeclared.len(), 1, "{report}");
+    assert!(
+        undeclared[0]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("stillMissing"),
+        "{undeclared:?}"
+    );
+
+    // ExecuteGlobal dynamic code suppresses the undeclared-name flood because
+    // the loaded declarations are unknown; this is the documented behavior.
+    let dynamic = concat!(
+        "Option Explicit\r\n",
+        "ExecuteGlobal GetTextFile(\"controller.vbs\")\r\n",
+        "Sub Main()\r\n",
+        "  MysteryExternal = 1\r\n",
+        "End Sub\r\n",
+    );
+    let (code, report) = lint_json(dir.path(), "Dynamic.vpx", dynamic)?;
+    assert_eq!(code, 0, "{report}");
+    assert!(findings(&report, "script.option-explicit-undeclared").is_empty());
+    Ok(())
+}
+
+/// OI-36: a UTF-8 BOM before Option Explicit must not disable the check.
+#[test]
+fn utf8_bom_before_option_explicit_is_ignored() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let script = "\u{feff}Option Explicit\r\nSub Main()\r\n  missing = 1\r\nEnd Sub\r\n";
+    let (code, report) = lint_json(dir.path(), "Bom.vpx", script)?;
+    assert_eq!(code, 3, "{report}");
+    let undeclared = findings(&report, "script.option-explicit-undeclared");
+    assert_eq!(undeclared.len(), 1, "{report}");
+    assert!(
+        undeclared[0]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("missing"),
+        "{undeclared:?}"
+    );
+    Ok(())
+}
+
+/// OI-37: mid-statement invalid symbols are flagged with character columns,
+/// including on lines containing earlier non-ASCII characters.
+#[test]
+fn invalid_symbols_and_non_ascii_columns_are_reported() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (code, report) = lint_json(
+        dir.path(),
+        "Semicolon.vpx",
+        "Sub Main()\r\n  x=1; y=2\r\nEnd Sub\r\n",
+    )?;
+    assert_eq!(code, 3, "{report}");
+    let malformed = findings(&report, "script.malformed-statement");
+    assert!(
+        malformed.iter().any(|finding| finding["line"] == 2
+            && finding["column"] == 6
+            && finding["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("';'")),
+        "{malformed:?} report={report}"
+    );
+
+    let non_ascii = "Sub Main()\r\n  x = \"é\"; y = 2\r\nEnd Sub\r\n";
+    let (code, report) = lint_json(dir.path(), "NonAsciiColumn.vpx", non_ascii)?;
+    assert_eq!(code, 3, "{report}");
+    let malformed = findings(&report, "script.malformed-statement");
+    assert!(
+        malformed.iter().any(|finding| finding["line"] == 2
+            && finding["column"] == 10
+            && finding["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("';'")),
+        "{malformed:?} report={report}"
+    );
+    Ok(())
+}

@@ -5,7 +5,9 @@
 //! script shapes that fail silently in every host. Each rule is one row in
 //! [`RULES`] with the source it was learned from; the source text itself is not
 //! copied. Lexical only: nothing here evaluates the script or launches a player.
-use crate::script_analysis::{Token, declaration, scan_statements, scan_statements_offsets};
+use crate::script_analysis::{
+    Token, declaration, scan_statements, scan_statements_bounded, scan_statements_with_limits,
+};
 use anyhow::{Context, Result, bail};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -308,6 +310,9 @@ pub struct ScriptDialect {
     /// Finding counts by severity after exclusions and overrides.
     #[serde(default)]
     pub summary: SeveritySummary,
+    /// True when finding or analysis caps truncated the lint report.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub findings_truncated: bool,
     /// Baseline comparison, present only when a baseline was supplied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline: Option<BaselineSummary>,
@@ -738,6 +743,8 @@ fn colour_use<'a>(tokens: &[Token<'a>], colours: &BTreeSet<String>) -> Option<&'
 
 /// Maximum compile-preflight findings produced for one script.
 const MAX_COMPILE_FINDINGS: usize = 200;
+/// Maximum pending undeclared-name candidates kept for one procedure.
+const MAX_PENDING_REFS: usize = 4096;
 
 /// Bounded, non-executing VBScript syntax/compile preflight report.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -748,6 +755,10 @@ pub struct CompilePreflight {
     pub option_explicit: bool,
     pub findings: Vec<Finding>,
     pub summary: SeveritySummary,
+    /// True when findings (or undeclared-name candidates) were capped and the
+    /// report is incomplete. Omitted from JSON when false for compatibility.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub findings_truncated: bool,
 }
 
 /// Runs the bounded static compile preflight without table context.
@@ -763,7 +774,7 @@ pub fn compile_preflight_with_known(
     script: &str,
     known_names: &BTreeSet<String>,
 ) -> Result<CompilePreflight> {
-    compile_preflight_impl(script, known_names)
+    compile_preflight_detailed(script, known_names).map(|(preflight, _)| preflight)
 }
 
 /// Convenience wrapper returning only the compile-preflight findings.
@@ -791,34 +802,217 @@ fn line_starts(source: &str) -> Vec<usize> {
     starts
 }
 
-fn offset_position(starts: &[usize], offset: usize) -> (usize, usize) {
+/// One-based physical line and one-based character (not byte) column.
+fn offset_position(source: &str, starts: &[usize], offset: usize) -> (usize, usize) {
     let line_index = match starts.binary_search(&offset) {
         Ok(index) => index,
         Err(index) => index.saturating_sub(1),
     };
     let line_start = starts.get(line_index).copied().unwrap_or(0);
-    (line_index + 1, offset.saturating_sub(line_start) + 1)
+    let mut end = offset.min(source.len());
+    while end > line_start && !source.is_char_boundary(end) {
+        end -= 1;
+    }
+    let column = source
+        .get(line_start..end)
+        .map(|prefix| prefix.chars().count() + 1)
+        .unwrap_or_else(|| offset.saturating_sub(line_start) + 1);
+    (line_index + 1, column)
 }
 
 fn token_position(
+    source: &str,
     spans: &[(usize, usize)],
     starts: &[usize],
     index: usize,
 ) -> Option<(usize, usize)> {
     spans
         .get(index)
-        .map(|(start, _)| offset_position(starts, *start))
+        .map(|(start, _)| offset_position(source, starts, *start))
+}
+
+/// An executable `ExecuteGlobal` statement can introduce arbitrary global
+/// declarations, so Option Explicit checking is suppressed for the whole
+/// script when one is present. `LoadVPM` and a bare `GetTextFile` call just
+/// invoke known runtime helpers/read text and do not suppress the check.
+fn is_external_loader_statement(tokens: &[Token<'_>]) -> bool {
+    if tokens.is_empty()
+        || declaration(tokens).is_some()
+        || word_is(tokens.first(), "dim")
+        || word_is(tokens.first(), "const")
+        || word_is(tokens.first(), "redim")
+        || word_is(tokens.first(), "option")
+    {
+        return false;
+    }
+    tokens.iter().enumerate().any(|(index, token)| {
+        word_is(Some(token), "executeglobal")
+            && !(index > 0 && matches!(tokens.get(index - 1), Some(Token::Symbol(b'.'))))
+    })
+}
+
+/// First-pass declaration/option/index metadata kept bounded to names, not
+/// per-procedure scopes or references, so large scripts do not retain all
+/// procedure scopes until the end of the file.
+struct Prepass {
+    option_explicit: bool,
+    external_declarations: bool,
+    global_names: BTreeSet<String>,
+    class_members: BTreeMap<String, BTreeSet<String>>,
+    class_stack: Vec<String>,
+    proc_depth: usize,
+}
+
+impl Prepass {
+    fn scan(script: &str) -> Result<Self> {
+        let mut prepass = Self {
+            option_explicit: false,
+            external_declarations: false,
+            global_names: BTreeSet::new(),
+            class_members: BTreeMap::new(),
+            class_stack: Vec::new(),
+            proc_depth: 0,
+        };
+        scan_statements_bounded(script, |_, tokens| prepass.visit(tokens), |_, _| {})?;
+        Ok(prepass)
+    }
+
+    fn add_name(&mut self, name: &str) {
+        let lower = name.to_ascii_lowercase();
+        if let Some(class) = self.class_stack.last() {
+            self.class_members
+                .entry(class.clone())
+                .or_default()
+                .insert(lower);
+        } else {
+            self.global_names.insert(lower);
+        }
+    }
+
+    fn visit(&mut self, tokens: &[Token<'_>]) {
+        if tokens.is_empty() {
+            return;
+        }
+        if word_is(tokens.first(), "option") {
+            if word_is(tokens.get(1), "explicit") {
+                self.option_explicit = true;
+            }
+            return;
+        }
+        if is_external_loader_statement(tokens) {
+            self.external_declarations = true;
+        }
+        if word_is(tokens.first(), "end") {
+            if ["sub", "function", "property"]
+                .iter()
+                .any(|kind| word_is(tokens.get(1), kind))
+            {
+                self.proc_depth = self.proc_depth.saturating_sub(1);
+            } else if word_is(tokens.get(1), "class") {
+                self.class_stack.pop();
+            }
+            return;
+        }
+        if word_is(tokens.first(), "class") {
+            if let Some(name) = word(tokens.get(1)) {
+                let lower = name.to_ascii_lowercase();
+                if self.proc_depth == 0 {
+                    if let Some(parent_class) = self.class_stack.last() {
+                        self.class_members
+                            .entry(parent_class.clone())
+                            .or_default()
+                            .insert(lower.clone());
+                    } else {
+                        self.global_names.insert(lower.clone());
+                    }
+                }
+                self.class_members.entry(lower.clone()).or_default();
+                self.class_stack.push(lower);
+            }
+            return;
+        }
+        if let Some((name, _)) = declaration(tokens) {
+            if self.proc_depth == 0 {
+                self.add_name(name);
+            }
+            self.proc_depth += 1;
+            return;
+        }
+        if self.proc_depth != 0 {
+            return;
+        }
+        if keyword_after_visibility(tokens, "const").is_some() {
+            for name in const_names(tokens) {
+                self.add_name(name);
+            }
+            return;
+        }
+        if let Some(index) = keyword_after_visibility(tokens, "dim") {
+            for (name, _) in declaration_names_after(tokens, index + 1, false) {
+                self.add_name(name);
+            }
+            return;
+        }
+        if let Some(index) = keyword_after_visibility(tokens, "redim") {
+            for (name, _) in declaration_names_after(tokens, index + 1, true) {
+                self.add_name(name);
+            }
+            return;
+        }
+        if ["public", "private"]
+            .iter()
+            .any(|keyword| word_is(tokens.first(), keyword))
+        {
+            for (name, _) in declaration_names_after(tokens, 1, false) {
+                self.add_name(name);
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeclKind {
+    Dim,
+    Redim,
+    Const,
+    Parameter,
+    Visibility,
+}
+
+impl DeclKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Dim => "Dim",
+            Self::Redim => "ReDim",
+            Self::Const => "Const",
+            Self::Parameter => "a procedure parameter",
+            Self::Visibility => "a Public/Private declaration",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct DeclRecord {
+    #[allow(dead_code)]
+    line: usize,
+    #[allow(dead_code)]
+    column: usize,
+    kind: DeclKind,
 }
 
 #[derive(Debug)]
 struct DeclScope {
     parent: Option<usize>,
     names: BTreeSet<String>,
-    dims: BTreeMap<String, (usize, usize)>,
+    decls: BTreeMap<String, DeclRecord>,
+    refs: BTreeMap<String, NameRef>,
+    is_procedure: bool,
+    class_name: Option<String>,
 }
 
 #[derive(Debug)]
 struct NameRef {
+    #[allow(dead_code)]
     scope: usize,
     name: String,
     display: String,
@@ -882,12 +1076,31 @@ struct Block {
     line: usize,
     column: usize,
     scope: Option<usize>,
+    else_seen: bool,
+    case_else_seen: bool,
 }
 
-struct CompileState {
+impl Block {
+    fn new(kind: BlockKind, line: usize, column: usize, scope: Option<usize>) -> Self {
+        Self {
+            kind,
+            line,
+            column,
+            scope,
+            else_seen: false,
+            case_else_seen: false,
+        }
+    }
+}
+
+struct CompileState<'a> {
+    source: &'a str,
     findings: Vec<Finding>,
+    findings_truncated: bool,
     option_explicit: bool,
     known: BTreeSet<String>,
+    global_names: BTreeSet<String>,
+    class_members: BTreeMap<String, BTreeSet<String>>,
     scopes: Vec<DeclScope>,
     current_class: Option<usize>,
     current_proc: Option<usize>,
@@ -895,16 +1108,19 @@ struct CompileState {
     pending_inline_if: bool,
     inline_if_line: Option<usize>,
     last_statement_line: Option<usize>,
+    /// True when an executable `ExecuteGlobal` can inject unknown globals.
     external_declarations: bool,
-    refs: Vec<NameRef>,
+    reported: BTreeSet<(String, String)>,
     last_position: Option<(usize, usize)>,
 }
 
-impl CompileState {
-    fn new(known_names: &BTreeSet<String>) -> Self {
+impl<'a> CompileState<'a> {
+    fn new(source: &'a str, known_names: &BTreeSet<String>, prepass: Prepass) -> Self {
         Self {
+            source,
             findings: Vec::new(),
-            option_explicit: false,
+            findings_truncated: false,
+            option_explicit: prepass.option_explicit,
             known: known_names
                 .iter()
                 .map(|name| name.to_ascii_lowercase())
@@ -929,15 +1145,30 @@ impl CompileState {
                         "dofcontactors",
                         "dofknocker",
                         "dof",
+                        "loadvpm",
+                        "gettextfile",
+                        "vpminit",
+                        "solcallback",
+                        "solmodcallback",
+                        "solmask",
+                        "vpmtimer",
+                        "uselamps",
+                        "usesolenoids",
+                        "usevpmmodsol",
                     ]
                     .into_iter()
                     .map(str::to_string),
                 )
                 .collect(),
+            global_names: prepass.global_names,
+            class_members: prepass.class_members,
             scopes: vec![DeclScope {
                 parent: None,
                 names: BTreeSet::new(),
-                dims: BTreeMap::new(),
+                decls: BTreeMap::new(),
+                refs: BTreeMap::new(),
+                is_procedure: false,
+                class_name: None,
             }],
             current_class: None,
             current_proc: None,
@@ -945,10 +1176,19 @@ impl CompileState {
             pending_inline_if: false,
             inline_if_line: None,
             last_statement_line: None,
-            external_declarations: false,
-            refs: Vec::new(),
+            external_declarations: prepass.external_declarations,
+            reported: BTreeSet::new(),
             last_position: None,
         }
+    }
+
+    fn pos(
+        &self,
+        spans: &[(usize, usize)],
+        starts: &[usize],
+        index: usize,
+    ) -> Option<(usize, usize)> {
+        token_position(self.source, spans, starts, index)
     }
 
     fn push(
@@ -960,6 +1200,7 @@ impl CompileState {
         message: String,
     ) {
         if self.findings.len() >= MAX_COMPILE_FINDINGS {
+            self.findings_truncated = true;
             return;
         }
         push_at(&mut self.findings, id, Some(line), column, object, message);
@@ -967,6 +1208,20 @@ impl CompileState {
 
     fn current_scope(&self) -> usize {
         self.current_proc.or(self.current_class).unwrap_or(0)
+    }
+
+    fn scope_label(&self, scope: usize) -> String {
+        if scope == 0 {
+            return "0".to_string();
+        }
+        if let Some(name) = self
+            .scopes
+            .get(scope)
+            .and_then(|decl| decl.class_name.as_ref())
+        {
+            return format!("class:{name}");
+        }
+        format!("scope:{scope}")
     }
 
     fn sync_scopes(&mut self) {
@@ -982,15 +1237,58 @@ impl CompileState {
         });
     }
 
+    fn resolve_scope_refs(&mut self, scope: usize) {
+        if !self.scopes.get(scope).is_some_and(|decl| decl.is_procedure) {
+            return;
+        }
+        let mut refs: Vec<NameRef> = std::mem::take(&mut self.scopes[scope].refs)
+            .into_values()
+            .collect();
+        if refs.is_empty() {
+            return;
+        }
+        refs.sort_by_key(|reference| (reference.line, reference.column));
+        for reference in refs {
+            if self.is_resolved(scope, &reference.name) {
+                continue;
+            }
+            self.push(
+                "script.option-explicit-undeclared",
+                reference.line,
+                Some(reference.column),
+                None,
+                format!(
+                    "'{}' is used on line {} but is not declared while Option Explicit is in effect; declare it with Dim, Const, ReDim or a procedure parameter",
+                    bounded_label(&reference.display),
+                    reference.line
+                ),
+            );
+        }
+    }
+
+    fn leave_scope(&mut self, scope: Option<usize>) {
+        let Some(scope) = scope else {
+            return;
+        };
+        if self.scopes.get(scope).is_some_and(|decl| decl.is_procedure) {
+            self.resolve_scope_refs(scope);
+        }
+        if scope < self.scopes.len() {
+            self.scopes.truncate(scope);
+        }
+    }
+
     fn close_block(&mut self, kind: BlockKind, line: usize, column: usize) {
         if self.blocks.last().is_some_and(|block| block.kind == kind) {
-            self.blocks.pop();
+            if let Some(block) = self.blocks.pop() {
+                self.leave_scope(block.scope);
+            }
             self.sync_scopes();
             return;
         }
         if let Some(index) = self.blocks.iter().rposition(|block| block.kind == kind) {
             let unclosed: Vec<Block> = self.blocks.drain(index + 1..).collect();
-            for block in unclosed {
+            for block in &unclosed {
                 self.push(
                     "script.missing-end",
                     block.line,
@@ -1006,7 +1304,12 @@ impl CompileState {
                     ),
                 );
             }
-            self.blocks.pop();
+            for block in unclosed.into_iter().rev() {
+                self.leave_scope(block.scope);
+            }
+            if let Some(block) = self.blocks.pop() {
+                self.leave_scope(block.scope);
+            }
             self.sync_scopes();
             return;
         }
@@ -1039,6 +1342,44 @@ impl CompileState {
         self.scopes[scope].names.insert(name.to_ascii_lowercase());
     }
 
+    fn record_declaration(
+        &mut self,
+        scope: usize,
+        name: &str,
+        kind: DeclKind,
+        line: usize,
+        column: usize,
+        report_duplicate: bool,
+    ) {
+        let lower = name.to_ascii_lowercase();
+        self.scopes[scope].names.insert(lower.clone());
+        if let Some(existing) = self.scopes[scope].decls.get(&lower).copied() {
+            if report_duplicate && !(kind == DeclKind::Const && existing.kind == DeclKind::Const) {
+                let message = if kind == DeclKind::Dim && existing.kind == DeclKind::Dim {
+                    format!(
+                        "'{name}' is Dimmed more than once in this scope; the last definition wins silently"
+                    )
+                } else {
+                    format!(
+                        "'{name}' is already declared as {} in this scope; the later declaration is a duplicate",
+                        existing.kind.label()
+                    )
+                };
+                self.push(
+                    "script.duplicate-declaration",
+                    line,
+                    Some(column),
+                    None,
+                    message,
+                );
+            }
+            return;
+        }
+        self.scopes[scope]
+            .decls
+            .insert(lower, DeclRecord { line, column, kind });
+    }
+
     fn add_ref(
         &mut self,
         scope: usize,
@@ -1047,44 +1388,71 @@ impl CompileState {
         starts: &[usize],
         index: usize,
     ) {
-        let Some((line, column)) = token_position(spans, starts, index) else {
+        if !self.option_explicit || self.external_declarations {
+            return;
+        }
+        let lower = display.to_ascii_lowercase();
+        if self.known.contains(&lower) || is_vb_reserved_word(&lower) {
+            return;
+        }
+        if self.is_resolved(scope, &lower) {
+            return;
+        }
+        let Some((line, column)) = self.pos(spans, starts, index) else {
             return;
         };
-        self.refs.push(NameRef {
-            scope,
-            name: display.to_ascii_lowercase(),
-            display: display.to_string(),
-            line,
-            column,
-        });
+        if self.scopes.get(scope).is_some_and(|decl| decl.is_procedure) {
+            let decl = &mut self.scopes[scope];
+            if decl.refs.len() >= MAX_PENDING_REFS && !decl.refs.contains_key(&lower) {
+                self.findings_truncated = true;
+                return;
+            }
+            decl.refs.entry(lower.clone()).or_insert_with(|| NameRef {
+                scope,
+                name: lower,
+                display: display.to_string(),
+                line,
+                column,
+            });
+            return;
+        }
+        let label = self.scope_label(scope);
+        if self.reported.insert((label, lower)) {
+            self.push(
+                "script.option-explicit-undeclared",
+                line,
+                Some(column),
+                None,
+                format!(
+                    "'{}' is used on line {} but is not declared while Option Explicit is in effect; declare it with Dim, Const, ReDim or a procedure parameter",
+                    bounded_label(display),
+                    line
+                ),
+            );
+        }
     }
 
-    fn visit<'a>(
+    fn visit<'t>(
         &mut self,
         statement_line: usize,
-        raw: &[(Token<'a>, usize, usize)],
+        raw: &[(Token<'t>, usize, usize)],
         starts: &[usize],
     ) {
         if raw.is_empty() {
             return;
         }
-        let tokens: Vec<Token<'a>> = raw.iter().map(|(token, _, _)| token.clone()).collect();
+        let tokens: Vec<Token<'t>> = raw.iter().map(|(token, _, _)| token.clone()).collect();
         let spans: Vec<(usize, usize)> = raw.iter().map(|(_, start, end)| (*start, *end)).collect();
-        let first_pos = token_position(&spans, starts, 0).unwrap_or((statement_line, 1));
+        let first_pos = self.pos(&spans, starts, 0).unwrap_or((statement_line, 1));
         self.last_position = Some(
-            token_position(&spans, starts, spans.len().saturating_sub(1)).unwrap_or(first_pos),
+            self.pos(&spans, starts, spans.len().saturating_sub(1))
+                .unwrap_or(first_pos),
         );
 
-        if tokens.iter().any(|token| {
-            word_is(Some(token), "executeglobal")
-                || word_is(Some(token), "gettextfile")
-                || word_is(Some(token), "loadvpm")
-        }) {
-            self.external_declarations = true;
-        }
-
-        if word_is(tokens.first(), "option") && word_is(tokens.get(1), "explicit") {
-            self.option_explicit = true;
+        if word_is(tokens.first(), "option") {
+            if word_is(tokens.get(1), "explicit") {
+                self.option_explicit = true;
+            }
             return;
         }
 
@@ -1145,7 +1513,7 @@ impl CompileState {
                 }
                 None => return,
                 Some(other) => {
-                    let (line, column) = token_position(&spans, starts, 1).unwrap_or(first_pos);
+                    let (line, column) = self.pos(&spans, starts, 1).unwrap_or(first_pos);
                     self.push(
                         "script.malformed-statement",
                         line,
@@ -1160,6 +1528,7 @@ impl CompileState {
 
         if word_is(tokens.first(), "class") {
             let (line, column) = first_pos;
+            let mut class_name = None;
             if let Some(name) = word(tokens.get(1)) {
                 if self.current_proc.is_some() {
                     self.push(
@@ -1172,6 +1541,7 @@ impl CompileState {
                 }
                 let owner = self.current_scope();
                 self.declare(owner, name);
+                class_name = Some(name.to_ascii_lowercase());
             } else {
                 self.push(
                     "script.malformed-statement",
@@ -1185,15 +1555,18 @@ impl CompileState {
             self.scopes.push(DeclScope {
                 parent: None,
                 names: BTreeSet::new(),
-                dims: BTreeMap::new(),
+                decls: BTreeMap::new(),
+                refs: BTreeMap::new(),
+                is_procedure: false,
+                class_name,
             });
             self.current_class = Some(class_scope);
-            self.blocks.push(Block {
-                kind: BlockKind::Class,
+            self.blocks.push(Block::new(
+                BlockKind::Class,
                 line,
                 column,
-                scope: Some(class_scope),
-            });
+                Some(class_scope),
+            ));
             return;
         }
 
@@ -1202,7 +1575,7 @@ impl CompileState {
             return;
         }
         if let Some(keyword_index) = procedure_keyword_index(&tokens) {
-            let (line, column) = token_position(&spans, starts, keyword_index).unwrap_or(first_pos);
+            let (line, column) = self.pos(&spans, starts, keyword_index).unwrap_or(first_pos);
             self.push(
                 "script.malformed-statement",
                 line,
@@ -1215,10 +1588,9 @@ impl CompileState {
         }
 
         if let Some(keyword_index) = keyword_after_visibility(&tokens, "const") {
-            let names = const_names(&tokens);
+            let names = const_names_indexed(&tokens);
             if names.is_empty() {
-                let (line, column) =
-                    token_position(&spans, starts, keyword_index).unwrap_or(first_pos);
+                let (line, column) = self.pos(&spans, starts, keyword_index).unwrap_or(first_pos);
                 self.push(
                     "script.malformed-statement",
                     line,
@@ -1228,8 +1600,9 @@ impl CompileState {
                 );
             } else {
                 let scope = self.current_scope();
-                for name in names {
-                    self.declare(scope, name);
+                for (name, index) in names {
+                    let (line, column) = self.pos(&spans, starts, index).unwrap_or(first_pos);
+                    self.record_declaration(scope, name, DeclKind::Const, line, column, true);
                 }
             }
             return;
@@ -1259,8 +1632,9 @@ impl CompileState {
                 );
             } else {
                 let scope = self.current_scope();
-                for (name, _) in names {
-                    self.declare(scope, name);
+                for (name, index) in names {
+                    let (line, column) = self.pos(&spans, starts, index).unwrap_or(first_pos);
+                    self.record_declaration(scope, name, DeclKind::Visibility, line, column, true);
                 }
             }
             return;
@@ -1278,12 +1652,8 @@ impl CompileState {
             Some("while") => self.handle_while(&tokens, first_pos),
             Some("do") => {
                 let (line, column) = first_pos;
-                self.blocks.push(Block {
-                    kind: BlockKind::Do,
-                    line,
-                    column,
-                    scope: None,
-                });
+                self.blocks
+                    .push(Block::new(BlockKind::Do, line, column, None));
             }
             Some("loop") => self.close_block(BlockKind::Do, first_pos.0, first_pos.1),
             Some("next") => self.close_block(BlockKind::ForLoop, first_pos.0, first_pos.1),
@@ -1295,18 +1665,18 @@ impl CompileState {
         self.collect_refs(&tokens, &spans, starts, scope);
     }
 
-    fn handle_procedure<'a>(
+    fn handle_procedure<'t>(
         &mut self,
-        name: &'a str,
+        name: &'t str,
         kind: &'static str,
-        tokens: &[Token<'a>],
+        tokens: &[Token<'t>],
         spans: &[(usize, usize)],
         starts: &[usize],
         statement_line: usize,
     ) {
-        let first_pos = token_position(spans, starts, 0).unwrap_or((statement_line, 1));
+        let first_pos = self.pos(spans, starts, 0).unwrap_or((statement_line, 1));
         let name_index = procedure_name_index(tokens).unwrap_or(0);
-        let (line, column) = token_position(spans, starts, name_index).unwrap_or(first_pos);
+        let (line, column) = self.pos(spans, starts, name_index).unwrap_or(first_pos);
         if self.current_proc.is_some() {
             self.push(
                 "script.block-nesting",
@@ -1320,7 +1690,7 @@ impl CompileState {
             && !matches!(next, Token::Symbol(b'('))
         {
             let (next_line, next_column) =
-                token_position(spans, starts, name_index + 1).unwrap_or(first_pos);
+                self.pos(spans, starts, name_index + 1).unwrap_or(first_pos);
             self.push(
                 "script.malformed-statement",
                 next_line,
@@ -1347,22 +1717,29 @@ impl CompileState {
         self.scopes.push(DeclScope {
             parent: self.current_class,
             names: BTreeSet::new(),
-            dims: BTreeMap::new(),
+            decls: BTreeMap::new(),
+            refs: BTreeMap::new(),
+            is_procedure: true,
+            class_name: None,
         });
         self.current_proc = Some(proc_scope);
-        for parameter in parameter_names(tokens, name_index) {
-            self.declare(proc_scope, &parameter);
+        for (parameter, index) in parameter_names(tokens, name_index) {
+            let (line, column) = self.pos(spans, starts, index).unwrap_or(first_pos);
+            self.record_declaration(
+                proc_scope,
+                &parameter,
+                DeclKind::Parameter,
+                line,
+                column,
+                true,
+            );
         }
         if kind == "function" || kind == "property_get" {
             self.declare(proc_scope, name);
         }
         let (line, column) = first_pos;
-        self.blocks.push(Block {
-            kind: block_kind,
-            line,
-            column,
-            scope: Some(proc_scope),
-        });
+        self.blocks
+            .push(Block::new(block_kind, line, column, Some(proc_scope)));
     }
 
     fn handle_dim(
@@ -1386,24 +1763,8 @@ impl CompileState {
         }
         let scope = self.current_scope();
         for (name, index) in names {
-            let lower = name.to_ascii_lowercase();
-            let (line, column) = token_position(spans, starts, index).unwrap_or(first_pos);
-            if self.scopes[scope].dims.contains_key(&lower) {
-                self.push(
-                    "script.duplicate-declaration",
-                    line,
-                    Some(column),
-                    None,
-                    format!(
-                        "'{name}' is Dimmed more than once in this scope; the last definition wins silently"
-                    ),
-                );
-            } else {
-                self.scopes[scope]
-                    .dims
-                    .insert(lower.clone(), (line, column));
-            }
-            self.scopes[scope].names.insert(lower);
+            let (line, column) = self.pos(spans, starts, index).unwrap_or(first_pos);
+            self.record_declaration(scope, name, DeclKind::Dim, line, column, true);
         }
     }
 
@@ -1427,10 +1788,10 @@ impl CompileState {
             return;
         }
         let scope = self.current_scope();
-        for (name, _) in names {
-            self.declare(scope, name);
+        for (name, index) in names {
+            let (line, column) = self.pos(spans, starts, index).unwrap_or(first_pos);
+            self.record_declaration(scope, name, DeclKind::Redim, line, column, false);
         }
-        let _ = (spans, starts);
     }
 
     fn handle_if(
@@ -1451,7 +1812,7 @@ impl CompileState {
             return;
         };
         if then_index == 1 {
-            let (line, column) = token_position(spans, starts, then_index).unwrap_or(first_pos);
+            let (line, column) = self.pos(spans, starts, then_index).unwrap_or(first_pos);
             self.push(
                 "script.malformed-statement",
                 line,
@@ -1461,12 +1822,8 @@ impl CompileState {
             );
         }
         if then_index + 1 == tokens.len() {
-            self.blocks.push(Block {
-                kind: BlockKind::If,
-                line: first_pos.0,
-                column: first_pos.1,
-                scope: None,
-            });
+            self.blocks
+                .push(Block::new(BlockKind::If, first_pos.0, first_pos.1, None));
         } else {
             let has_else = tokens[then_index + 1..]
                 .iter()
@@ -1485,11 +1842,19 @@ impl CompileState {
         starts: &[usize],
         first_pos: (usize, usize),
     ) {
-        if !self
-            .blocks
-            .last()
-            .is_some_and(|block| block.kind == BlockKind::If)
+        if let Some(block) = self.blocks.last()
+            && block.kind == BlockKind::If
         {
+            if block.else_seen {
+                self.push(
+                    "script.block-nesting",
+                    first_pos.0,
+                    Some(first_pos.1),
+                    None,
+                    "unexpected `ElseIf` after `Else` in the same `If` block".to_string(),
+                );
+            }
+        } else {
             self.push(
                 "script.block-nesting",
                 first_pos.0,
@@ -1509,7 +1874,7 @@ impl CompileState {
             return;
         };
         if then_index == 1 {
-            let (line, column) = token_position(spans, starts, then_index).unwrap_or(first_pos);
+            let (line, column) = self.pos(spans, starts, then_index).unwrap_or(first_pos);
             self.push(
                 "script.malformed-statement",
                 line,
@@ -1521,14 +1886,25 @@ impl CompileState {
     }
 
     fn handle_else(&mut self, was_pending_inline_if: bool, first_pos: (usize, usize)) {
-        if was_pending_inline_if
-            || self.inline_if_line == Some(first_pos.0)
-            || self
-                .blocks
-                .last()
-                .is_some_and(|block| block.kind == BlockKind::If)
+        if was_pending_inline_if || self.inline_if_line == Some(first_pos.0) {
+            // Keep inline_if_line set so `If ... Then x : Else y : End If`
+            // still recognizes the matching End If on the same physical line.
+            return;
+        }
+        if let Some(block) = self.blocks.last_mut()
+            && block.kind == BlockKind::If
         {
-            self.inline_if_line = None;
+            if block.else_seen {
+                self.push(
+                    "script.block-nesting",
+                    first_pos.0,
+                    Some(first_pos.1),
+                    None,
+                    "duplicate `Else` in the same `If` block".to_string(),
+                );
+            } else {
+                block.else_seen = true;
+            }
             return;
         }
         self.push(
@@ -1553,10 +1929,10 @@ impl CompileState {
                 first_pos.0,
                 Some(first_pos.1),
                 None,
-                "`Select` must be followed by `Case'".to_string(),
+                "`Select` must be followed by `Case`".to_string(),
             );
         } else if tokens.len() < 3 {
-            let (line, column) = token_position(spans, starts, 1).unwrap_or(first_pos);
+            let (line, column) = self.pos(spans, starts, 1).unwrap_or(first_pos);
             self.push(
                 "script.malformed-statement",
                 line,
@@ -1565,20 +1941,31 @@ impl CompileState {
                 "`Select Case` requires an expression".to_string(),
             );
         }
-        self.blocks.push(Block {
-            kind: BlockKind::Select,
-            line: first_pos.0,
-            column: first_pos.1,
-            scope: None,
-        });
+        self.blocks.push(Block::new(
+            BlockKind::Select,
+            first_pos.0,
+            first_pos.1,
+            None,
+        ));
     }
 
     fn handle_case(&mut self, tokens: &[Token<'_>], first_pos: (usize, usize)) {
-        if !self
-            .blocks
-            .last()
-            .is_some_and(|block| block.kind == BlockKind::Select)
+        if let Some(block) = self.blocks.last_mut()
+            && block.kind == BlockKind::Select
         {
+            if block.case_else_seen {
+                self.push(
+                    "script.block-nesting",
+                    first_pos.0,
+                    Some(first_pos.1),
+                    None,
+                    "unexpected `Case` after `Case Else` in the same `Select Case` block"
+                        .to_string(),
+                );
+            } else if word_is(tokens.get(1), "else") {
+                block.case_else_seen = true;
+            }
+        } else {
             self.push(
                 "script.block-nesting",
                 first_pos.0,
@@ -1608,12 +1995,8 @@ impl CompileState {
                 "`With` requires an object expression".to_string(),
             );
         }
-        self.blocks.push(Block {
-            kind: BlockKind::With,
-            line: first_pos.0,
-            column: first_pos.1,
-            scope: None,
-        });
+        self.blocks
+            .push(Block::new(BlockKind::With, first_pos.0, first_pos.1, None));
     }
 
     fn handle_for(&mut self, tokens: &[Token<'_>], first_pos: (usize, usize)) {
@@ -1656,12 +2039,12 @@ impl CompileState {
                 },
             );
         }
-        self.blocks.push(Block {
-            kind: BlockKind::ForLoop,
-            line: first_pos.0,
-            column: first_pos.1,
-            scope: None,
-        });
+        self.blocks.push(Block::new(
+            BlockKind::ForLoop,
+            first_pos.0,
+            first_pos.1,
+            None,
+        ));
     }
 
     fn handle_while(&mut self, tokens: &[Token<'_>], first_pos: (usize, usize)) {
@@ -1674,12 +2057,12 @@ impl CompileState {
                 "`While` requires a condition".to_string(),
             );
         }
-        self.blocks.push(Block {
-            kind: BlockKind::WhileLoop,
-            line: first_pos.0,
-            column: first_pos.1,
-            scope: None,
-        });
+        self.blocks.push(Block::new(
+            BlockKind::WhileLoop,
+            first_pos.0,
+            first_pos.1,
+            None,
+        ));
     }
 
     fn check_malformed_tokens(
@@ -1690,7 +2073,7 @@ impl CompileState {
     ) {
         for (index, token) in tokens.iter().enumerate() {
             if matches!(token, Token::Unterminated) {
-                let (line, column) = token_position(spans, starts, index).unwrap_or((1, 1));
+                let (line, column) = self.pos(spans, starts, index).unwrap_or((1, 1));
                 self.push(
                     "script.malformed-statement",
                     line,
@@ -1701,13 +2084,28 @@ impl CompileState {
             }
         }
 
+        for (index, token) in tokens.iter().enumerate().skip(1) {
+            if let Token::Symbol(symbol) = token
+                && !is_valid_vb_symbol(*symbol)
+            {
+                let (line, column) = self.pos(spans, starts, index).unwrap_or((1, 1));
+                self.push(
+                    "script.malformed-statement",
+                    line,
+                    Some(column),
+                    None,
+                    format!("unexpected symbol '{}' in statement", char::from(*symbol)),
+                );
+            }
+        }
+
         let mut open_parens: Vec<usize> = Vec::new();
         for (index, token) in tokens.iter().enumerate() {
             match token {
                 Token::Symbol(b'(') => open_parens.push(index),
                 Token::Symbol(b')') => {
                     if open_parens.pop().is_none() {
-                        let (line, column) = token_position(spans, starts, index).unwrap_or((1, 1));
+                        let (line, column) = self.pos(spans, starts, index).unwrap_or((1, 1));
                         self.push(
                             "script.malformed-statement",
                             line,
@@ -1721,7 +2119,7 @@ impl CompileState {
             }
         }
         if let Some(index) = open_parens.pop() {
-            let (line, column) = token_position(spans, starts, index).unwrap_or((1, 1));
+            let (line, column) = self.pos(spans, starts, index).unwrap_or((1, 1));
             self.push(
                 "script.malformed-statement",
                 line,
@@ -1734,7 +2132,7 @@ impl CompileState {
         if let Some(Token::Symbol(symbol)) = tokens.first()
             && *symbol != b'.'
         {
-            let (line, column) = token_position(spans, starts, 0).unwrap_or((1, 1));
+            let (line, column) = self.pos(spans, starts, 0).unwrap_or((1, 1));
             self.push(
                 "script.malformed-statement",
                 line,
@@ -1751,7 +2149,7 @@ impl CompileState {
         while index < tokens.len() {
             if matches!(tokens[index], Token::Symbol(b'=')) {
                 if matches!(tokens.get(index + 1), Some(Token::Symbol(b'='))) {
-                    let (line, column) = token_position(spans, starts, index + 1).unwrap_or((1, 1));
+                    let (line, column) = self.pos(spans, starts, index + 1).unwrap_or((1, 1));
                     self.push(
                         "script.malformed-statement",
                         line,
@@ -1763,7 +2161,7 @@ impl CompileState {
                     continue;
                 }
                 if index + 1 == tokens.len() {
-                    let (line, column) = token_position(spans, starts, index).unwrap_or((1, 1));
+                    let (line, column) = self.pos(spans, starts, index).unwrap_or((1, 1));
                     self.push(
                         "script.malformed-statement",
                         line,
@@ -1788,7 +2186,7 @@ impl CompileState {
                 _ => false,
             };
             if trailing {
-                let (line, column) = token_position(spans, starts, last_index).unwrap_or((1, 1));
+                let (line, column) = self.pos(spans, starts, last_index).unwrap_or((1, 1));
                 self.push(
                     "script.malformed-statement",
                     line,
@@ -1807,57 +2205,35 @@ impl CompileState {
         starts: &[usize],
         scope: usize,
     ) {
-        let starts_indices = branch_start_indices(tokens);
-        let mut skip = BTreeSet::new();
-        for (position, start) in starts_indices.iter().copied().enumerate() {
-            let end = starts_indices
-                .get(position + 1)
-                .copied()
-                .unwrap_or(tokens.len());
-            let Some(Token::Word(raw)) = tokens.get(start) else {
-                continue;
-            };
-            let lower = raw.to_ascii_lowercase();
-            if is_vb_reserved_word(&lower) {
-                continue;
-            }
-            if matches!(tokens.get(start + 1), Some(Token::Symbol(b'.'))) {
-                skip.insert(start);
-                continue;
-            }
-            if let Some(_assignment) = find_assignment_index(tokens, start, end) {
-                if matches!(tokens.get(start + 1), Some(Token::Symbol(b'('))) {
-                    skip.insert(start);
-                } else {
-                    self.add_ref(scope, raw, spans, starts, start);
-                    skip.insert(start);
-                }
-            } else {
-                skip.insert(start);
-            }
-        }
-
         for (index, token) in tokens.iter().enumerate() {
-            if skip.contains(&index) {
-                continue;
-            }
             let Token::Word(raw) = token else {
                 continue;
             };
+            // Named-argument labels (`Prompt:="x"`) are not variable uses.
+            if is_named_arg_label(tokens, index) {
+                continue;
+            }
             let lower = raw.to_ascii_lowercase();
             if is_vb_reserved_word(&lower) {
                 continue;
             }
+            // Member names after `.` are properties/methods of the receiver;
+            // the receiver base itself is still checked.
             if index > 0 && matches!(tokens.get(index - 1), Some(Token::Symbol(b'.'))) {
                 continue;
             }
-            if matches!(tokens.get(index + 1), Some(Token::Symbol(b'.'))) {
+            // Labels after GoTo/GoSub are not variables.
+            if index > 0
+                && (word_is(tokens.get(index - 1), "goto")
+                    || word_is(tokens.get(index - 1), "gosub"))
+            {
                 continue;
             }
-            if matches!(tokens.get(index + 1), Some(Token::Symbol(b'('))) {
-                continue;
-            }
-            if index > 0 && word_is(tokens.get(index - 1), "new") {
+            // A bare statement-level call (`PulseSw 3`, `PlaySound "x"`) is
+            // treated as a runtime procedure call, not an undeclared variable
+            // reference. Calls with parentheses, dotted receiver bases and
+            // assignment targets are still checked.
+            if index == 0 && !matches!(tokens.get(1), Some(Token::Symbol(b'.' | b'(' | b'='))) {
                 continue;
             }
             self.add_ref(scope, raw, spans, starts, index);
@@ -1880,48 +2256,50 @@ impl CompileState {
                 ),
             );
         }
-        let refs = std::mem::take(&mut self.refs);
         if !self.option_explicit || self.external_declarations {
             return;
         }
-        let mut reported: BTreeSet<(usize, String)> = BTreeSet::new();
-        for reference in refs {
-            if self.is_resolved(reference.scope, &reference.name) {
-                continue;
-            }
-            if self.known.contains(&reference.name) || is_vb_reserved_word(&reference.name) {
-                continue;
-            }
-            if !reported.insert((reference.scope, reference.name.clone())) {
-                continue;
-            }
-            self.push(
-                "script.option-explicit-undeclared",
-                reference.line,
-                Some(reference.column),
-                None,
-                format!(
-                    "'{}' is used on line {} but is not declared while Option Explicit is in effect; declare it with Dim, Const, ReDim or a procedure parameter",
-                    bounded_label(&reference.display),
-                    reference.line
-                ),
-            );
+        let mut proc_scopes: Vec<usize> = self
+            .scopes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, decl)| (index > 0 && decl.is_procedure).then_some(index))
+            .collect();
+        proc_scopes.sort_unstable_by(|a, b| b.cmp(a));
+        for scope in proc_scopes {
+            self.resolve_scope_refs(scope);
         }
     }
 
     fn is_resolved(&self, scope: usize, name: &str) -> bool {
-        if self.scopes[0].names.contains(name) {
+        if self.global_names.contains(name) || self.scopes[0].names.contains(name) {
             return true;
         }
-        if let Some(decl) = self.scopes.get(scope) {
-            if decl.names.contains(name) {
+        let Some(decl) = self.scopes.get(scope) else {
+            return false;
+        };
+        if decl.names.contains(name) {
+            return true;
+        }
+        if let Some(class) = &decl.class_name
+            && self
+                .class_members
+                .get(class)
+                .is_some_and(|members| members.contains(name))
+        {
+            return true;
+        }
+        if let Some(parent) = decl.parent
+            && let Some(parent_scope) = self.scopes.get(parent)
+        {
+            if parent_scope.names.contains(name) {
                 return true;
             }
-            if let Some(parent) = decl.parent
+            if let Some(class) = &parent_scope.class_name
                 && self
-                    .scopes
-                    .get(parent)
-                    .is_some_and(|scope| scope.names.contains(name))
+                    .class_members
+                    .get(class)
+                    .is_some_and(|members| members.contains(name))
             {
                 return true;
             }
@@ -1930,15 +2308,29 @@ impl CompileState {
     }
 }
 
-fn compile_preflight_impl(
+fn compile_preflight_detailed(
     script: &str,
     known_names: &BTreeSet<String>,
-) -> Result<CompilePreflight> {
+) -> Result<(CompilePreflight, bool)> {
+    let script = script.strip_prefix('\u{feff}').unwrap_or(script);
+    let prepass = Prepass::scan(script)?;
     let starts = line_starts(script);
-    let mut state = CompileState::new(known_names);
-    let complete = scan_statements_offsets(script, |line, raw| {
-        state.visit(line, raw, &starts);
-    })?;
+    let mut state = CompileState::new(script, known_names, prepass);
+    let mut oversized: Vec<(usize, usize)> = Vec::new();
+    let mut oversized_overflow = false;
+    let complete = scan_statements_with_limits(
+        script,
+        |line, raw| {
+            state.visit(line, raw, &starts);
+        },
+        |line, offset| {
+            if oversized.len() < MAX_COMPILE_FINDINGS {
+                oversized.push((line, offset));
+            } else {
+                oversized_overflow = true;
+            }
+        },
+    )?;
     if !complete {
         let (line, column) = state.last_position.unwrap_or((1, 1));
         state.push(
@@ -1950,9 +2342,25 @@ fn compile_preflight_impl(
                 .to_string(),
         );
     }
+    let token_limit_skipped = !oversized.is_empty() || oversized_overflow;
+    for (_, offset) in oversized {
+        let (line, column) = offset_position(script, &starts, offset);
+        state.push(
+            "script.malformed-statement",
+            line,
+            Some(column),
+            None,
+            "statement exceeds the 4096-token analysis limit and was skipped; split it into smaller statements"
+                .to_string(),
+        );
+    }
+    if oversized_overflow {
+        state.findings_truncated = true;
+    }
     state.finish();
     let option_explicit = state.option_explicit;
     let findings = state.findings;
+    let findings_truncated = state.findings_truncated;
     let mut summary = SeveritySummary::default();
     for finding in &findings {
         summary.total += 1;
@@ -1962,12 +2370,47 @@ fn compile_preflight_impl(
             _ => summary.other += 1,
         }
     }
-    Ok(CompilePreflight {
-        schema_version: 1,
-        option_explicit,
-        findings,
-        summary,
-    })
+    Ok((
+        CompilePreflight {
+            schema_version: 1,
+            option_explicit,
+            findings,
+            summary,
+            findings_truncated,
+        },
+        token_limit_skipped,
+    ))
+}
+
+/// Characters VBScript accepts as statement symbols. Semicolon and other
+/// foreign BASIC punctuation are rejected by the parser rules.
+fn is_valid_vb_symbol(symbol: u8) -> bool {
+    matches!(
+        symbol,
+        b'+' | b'-'
+            | b'*'
+            | b'/'
+            | b'\\'
+            | b'^'
+            | b'&'
+            | b'='
+            | b'<'
+            | b'>'
+            | b'('
+            | b')'
+            | b','
+            | b'.'
+            | b':'
+            | b'#'
+            | b'!'
+    )
+}
+
+/// Named-argument label followed by `:=`.
+fn is_named_arg_label(tokens: &[Token<'_>], index: usize) -> bool {
+    matches!(tokens.get(index), Some(Token::Word(_)))
+        && matches!(tokens.get(index + 1), Some(Token::Symbol(b':')))
+        && matches!(tokens.get(index + 2), Some(Token::Symbol(b'=')))
 }
 
 fn procedure_keyword_index(tokens: &[Token<'_>]) -> Option<usize> {
@@ -2019,18 +2462,21 @@ fn procedure_name_index(tokens: &[Token<'_>]) -> Option<usize> {
     None
 }
 
-fn parameter_names(tokens: &[Token<'_>], name_index: usize) -> Vec<String> {
+fn parameter_names(tokens: &[Token<'_>], name_index: usize) -> Vec<(String, usize)> {
     let Some(Token::Symbol(b'(')) = tokens.get(name_index + 1) else {
         return Vec::new();
     };
     let mut depth = 0usize;
-    let mut segments: Vec<Vec<&Token<'_>>> = vec![Vec::new()];
-    for token in tokens.iter().skip(name_index + 1) {
+    let mut segments: Vec<Vec<(usize, &Token<'_>)>> = vec![Vec::new()];
+    for (index, token) in tokens.iter().enumerate().skip(name_index + 1) {
         match token {
             Token::Symbol(b'(') => {
                 depth += 1;
                 if depth > 1 {
-                    segments.last_mut().expect("parameter list").push(token);
+                    segments
+                        .last_mut()
+                        .expect("parameter list")
+                        .push((index, token));
                 }
             }
             Token::Symbol(b')') => {
@@ -2038,15 +2484,21 @@ fn parameter_names(tokens: &[Token<'_>], name_index: usize) -> Vec<String> {
                 if depth == 0 {
                     break;
                 }
-                segments.last_mut().expect("parameter list").push(token);
+                segments
+                    .last_mut()
+                    .expect("parameter list")
+                    .push((index, token));
             }
             Token::Symbol(b',') if depth == 1 => segments.push(Vec::new()),
-            _ => segments.last_mut().expect("parameter list").push(token),
+            _ => segments
+                .last_mut()
+                .expect("parameter list")
+                .push((index, token)),
         }
     }
     let mut names = Vec::new();
     for segment in segments {
-        for token in segment {
+        for (index, token) in segment {
             if let Token::Word(word) = token {
                 if ["byval", "byref", "optional", "paramarray"]
                     .iter()
@@ -2054,7 +2506,7 @@ fn parameter_names(tokens: &[Token<'_>], name_index: usize) -> Vec<String> {
                 {
                     continue;
                 }
-                names.push(word.to_string());
+                names.push((word.to_string(), index));
                 break;
             }
         }
@@ -2083,48 +2535,6 @@ fn declaration_names_after<'a>(
         }
     }
     names
-}
-
-fn branch_start_indices(tokens: &[Token<'_>]) -> Vec<usize> {
-    let mut starts = vec![0usize];
-    for (index, token) in tokens.iter().enumerate() {
-        if (word_is(Some(token), "then") || word_is(Some(token), "else"))
-            && index + 1 < tokens.len()
-        {
-            starts.push(index + 1);
-        }
-    }
-    starts.sort_unstable();
-    starts.dedup();
-    starts
-}
-
-fn find_assignment_index(tokens: &[Token<'_>], start: usize, end: usize) -> Option<usize> {
-    let mut depth = 0usize;
-    for index in start..end.min(tokens.len()) {
-        match &tokens[index] {
-            Token::Symbol(b'(') => depth += 1,
-            Token::Symbol(b')') => depth = depth.saturating_sub(1),
-            Token::Symbol(b'=') if depth == 0 => {
-                if index > start
-                    && matches!(
-                        tokens.get(index - 1),
-                        Some(Token::Symbol(b'<'))
-                            | Some(Token::Symbol(b'>'))
-                            | Some(Token::Symbol(b':'))
-                    )
-                {
-                    continue;
-                }
-                if matches!(tokens.get(index + 1), Some(Token::Symbol(b'='))) {
-                    continue;
-                }
-                return Some(index);
-            }
-            _ => {}
-        }
-    }
-    None
 }
 
 fn is_vb_reserved_word(word: &str) -> bool {
@@ -2302,7 +2712,115 @@ fn is_vb_reserved_word(word: &str) -> bool {
             | "cverr"
             | "escape"
             | "unescape"
-    ) || lower.starts_with("vb")
+            | "open"
+            | "close"
+            | "input"
+            | "output"
+            | "append"
+            | "random"
+            | "binary"
+            | "as"
+            | "lock"
+            | "unlock"
+            | "read"
+            | "write"
+            | "shared"
+            | "base"
+            | "compare"
+            | "text"
+            | "database"
+            | "print"
+            | "line"
+            | "seek"
+            | "erase"
+    ) || is_vb_constant(&lower)
+}
+
+/// True only for real VBScript `vb*` constants; other identifiers such as
+/// `vball` or `vbCounter` remain normal names that Option Explicit checks.
+fn is_vb_constant(lower: &str) -> bool {
+    matches!(
+        lower,
+        "vbcrlf"
+            | "vbcr"
+            | "vblf"
+            | "vbnewline"
+            | "vbtab"
+            | "vbback"
+            | "vbformfeed"
+            | "vbverticaltab"
+            | "vbnullchar"
+            | "vbnullstring"
+            | "vbobjecterror"
+            | "vbempty"
+            | "vbnull"
+            | "vbinteger"
+            | "vblong"
+            | "vbsingle"
+            | "vbdouble"
+            | "vbcurrency"
+            | "vbdate"
+            | "vbstring"
+            | "vbobject"
+            | "vberror"
+            | "vbboolean"
+            | "vbvariant"
+            | "vbdataobject"
+            | "vbdecimal"
+            | "vbbyte"
+            | "vbarray"
+            | "vbbinarycompare"
+            | "vbtextcompare"
+            | "vbdatabasecompare"
+            | "vbokonly"
+            | "vbokcancel"
+            | "vbabortretryignore"
+            | "vbyesnocancel"
+            | "vbyesno"
+            | "vbretrycancel"
+            | "vbcritical"
+            | "vbquestion"
+            | "vbexclamation"
+            | "vbinformation"
+            | "vbdefaultbutton1"
+            | "vbdefaultbutton2"
+            | "vbdefaultbutton3"
+            | "vbdefaultbutton4"
+            | "vbapplicationmodal"
+            | "vbsystemmodal"
+            | "vbok"
+            | "vbcancel"
+            | "vbabort"
+            | "vbretry"
+            | "vbignore"
+            | "vbyes"
+            | "vbno"
+            | "vbmsgboxhelpbutton"
+            | "vbmsgboxsetforeground"
+            | "vbmsgboxright"
+            | "vbmsgboxrtlreading"
+            | "vbinfo"
+            | "vbnormal"
+            | "vbhide"
+            | "vbminimized"
+            | "vbmaximized"
+            | "vbnormalnofocus"
+            | "vbminimizednofocus"
+            | "vbsunday"
+            | "vbmonday"
+            | "vbtuesday"
+            | "vbwednesday"
+            | "vbthursday"
+            | "vbfriday"
+            | "vbsaturday"
+            | "vbusesystemdayofweek"
+            | "vbusesystem"
+            | "vbgeneraldate"
+            | "vblongdate"
+            | "vbshortdate"
+            | "vblongtime"
+            | "vbshorttime"
+    )
 }
 
 /// Table-object names the statement pass needs for object-binding rules.
@@ -2357,8 +2875,8 @@ fn split_event<'a>(name: &'a str, events: &[&str]) -> Option<(&'a str, &'a str)>
         .then_some((owner, event))
 }
 
-/// Names introduced by a `Const` statement (`Const a = 1, b = 2`).
-fn const_names<'a>(tokens: &[Token<'a>]) -> Vec<&'a str> {
+/// Names introduced by a `Const` statement (`Const a = 1, b = 2`) with token indices.
+fn const_names_indexed<'a>(tokens: &[Token<'a>]) -> Vec<(&'a str, usize)> {
     let mut start = 0;
     while ["public", "private", "global"]
         .iter()
@@ -2372,13 +2890,13 @@ fn const_names<'a>(tokens: &[Token<'a>]) -> Vec<&'a str> {
     let mut names = Vec::new();
     let mut expect_name = true;
     let mut depth = 0usize;
-    for token in tokens.iter().skip(start + 1) {
+    for (index, token) in tokens.iter().enumerate().skip(start + 1) {
         match token {
             Token::Symbol(b'(') => depth += 1,
             Token::Symbol(b')') => depth = depth.saturating_sub(1),
             Token::Symbol(b',') if depth == 0 => expect_name = true,
             Token::Word(word) if depth == 0 && expect_name => {
-                names.push(*word);
+                names.push((*word, index));
                 expect_name = false;
             }
             _ => {}
@@ -2387,7 +2905,14 @@ fn const_names<'a>(tokens: &[Token<'a>]) -> Vec<&'a str> {
     names
 }
 
-/// `UseLamps = …`, `UseSolenoids = …` or `UseVPMModSol = …` assignment (with
+/// Names introduced by a `Const` statement (`Const a = 1, b = 2`).
+fn const_names<'a>(tokens: &[Token<'a>]) -> Vec<&'a str> {
+    const_names_indexed(tokens)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect()
+}
+
 /// optional `Const`/visibility prefix).
 fn option_assignment<'a>(tokens: &[Token<'a>]) -> Option<&'a str> {
     let mut start = 0;
@@ -2506,6 +3031,13 @@ fn callback_registration(tokens: &[Token<'_>]) -> Option<String> {
     Some(name.to_string())
 }
 
+/// Extra bounded-analysis state reported by the statement pass.
+#[derive(Debug, Default, Clone, Copy)]
+struct LintPass {
+    findings_truncated: bool,
+    token_limit_skipped: bool,
+}
+
 /// Findings of the statement pass: the script rules of [`RULES`].
 #[allow(clippy::too_many_arguments)]
 fn lint_script_with(
@@ -2514,7 +3046,8 @@ fn lint_script_with(
     system: Option<&SystemDeclarations>,
     table: Option<&TableContext>,
     findings: &mut Vec<Finding>,
-) -> Result<()> {
+) -> Result<LintPass> {
+    let script = script.strip_prefix('\u{feff}').unwrap_or(script);
     let mut procedures: BTreeMap<String, usize> = BTreeMap::new();
     let mut class_stack: Vec<String> = Vec::new();
     let mut procedure: Option<String> = None;
@@ -2527,232 +3060,243 @@ fn lint_script_with(
     let mut option_assignments: Vec<(usize, String)> = Vec::new();
     let mut init_line: Option<usize> = None;
     let mut script_words: BTreeSet<String> = BTreeSet::new();
-    scan_statements(script, |line, tokens| {
-        for token in tokens {
-            if let Token::Word(word) = token {
-                script_words.insert(word.to_ascii_lowercase());
-            }
-        }
-        // Class blocks scope their members: class methods are not global
-        // procedures and do not share the table/system namespace.
-        if word_is(tokens.first(), "end") && word_is(tokens.get(1), "class") {
-            class_stack.pop();
-            colours.clear();
-            return;
-        }
-        if word_is(tokens.first(), "class") {
-            let name = word(tokens.get(1)).unwrap_or("class").to_ascii_lowercase();
-            class_stack.push(name);
-            colours.clear();
-            return;
-        }
-        if let Some((name, kind)) = declaration(tokens) {
-            let params = declaration_params(tokens);
-            let lower = name.to_ascii_lowercase();
-            let scope = class_stack.join(".");
-            let key = format!("{scope}\0{lower}");
-            match procedures.get(&key) {
-                Some(first) => push(
-                    findings,
-                    "script.duplicate-procedure",
-                    Some(line),
-                    None,
-                    format!(
-                        "'{name}' is already declared on line {first}; the later definition silently replaces the first"
-                    ),
-                ),
-                None => {
-                    procedures.insert(key, line);
+    scan_statements_bounded(
+        script,
+        |line, tokens| {
+            for token in tokens {
+                if let Token::Word(word) = token {
+                    script_words.insert(word.to_ascii_lowercase());
                 }
             }
-            colours.clear();
-            procedure = Some(lower.clone());
-            if scope.is_empty() && kind == "sub" {
-                if let Some((owner, _)) = split_event(name, &["timer"]) {
-                    timer_refs.push((line, owner.to_string(), "handler"));
-                    handler_owners.insert(owner.to_ascii_lowercase());
-                }
-                if let Some((owner, event)) =
-                    split_event(name, &["hit", "unhit", "slingshot", "spin"])
-                {
-                    handler_owners.insert(owner.to_ascii_lowercase());
-                    handler_candidates.push((
-                        line,
-                        name.to_string(),
-                        owner.to_string(),
-                        event.to_string(),
-                    ));
-                }
+            // Class blocks scope their members: class methods are not global
+            // procedures and do not share the table/system namespace.
+            if word_is(tokens.first(), "end") && word_is(tokens.get(1), "class") {
+                class_stack.pop();
+                colours.clear();
+                return;
             }
-            if let Some(word) = reserved_parameter(tokens) {
-                push(
-                    findings,
-                    "dialect.reserved-parameter",
-                    Some(line),
-                    None,
-                    format!(
-                        "'{name}' has a parameter named '{word}'; 'On' is reserved (On Error) and Windows fails at load with \"Expected '('\"",
-                    ),
-                );
+            if word_is(tokens.first(), "class") {
+                let name = word(tokens.get(1)).unwrap_or("class").to_ascii_lowercase();
+                class_stack.push(name);
+                colours.clear();
+                return;
             }
-            if scope.is_empty() && plugin.is_some_and(|declared| declared.contains(&lower)) {
-                push(
-                    findings,
-                    "script.globalplugin-collision",
-                    Some(line),
-                    None,
-                    format!(
-                        "'{name}' is also declared in globalplugin.vbs; the plugin's definition silently overrides this one"
-                    ),
-                );
-            }
-            if scope.is_empty()
-                && let Some(declarations) = system.and_then(|declarations| declarations.get(&lower))
-            {
-                let own = format!("{} {}{}", kind_label(kind), name, params.display);
-                for declaration in declarations {
-                    let own_property = kind.starts_with("property_");
-                    let external_property = declaration.kind.starts_with("property_");
-                    if own_property && external_property && kind != declaration.kind {
-                        // Property Get/Let/Set accessors legitimately coexist
-                        // under one property name.
-                        continue;
-                    }
-                    let external = format!(
-                        "{} {}{}",
-                        kind_label(declaration.kind),
-                        name,
-                        declaration.params.display
-                    );
-                    let message = if kind != declaration.kind {
-                        format!(
-                            "'{name}' is declared here as {own} but {} declares {external}; the table loads and a call fails at runtime with \"Wrong number of arguments or invalid property assignment: '{name}'\"",
-                            declaration.script
-                        )
-                    } else if params.call_key != declaration.params.call_key {
-                        format!(
-                            "'{name}' is declared here as {own} but {} declares {external}; the table loads and a call fails at runtime with \"Wrong number of arguments or invalid property assignment: '{name}'\"",
-                            declaration.script
-                        )
-                    } else if params.key != declaration.params.key {
-                        format!(
-                            "'{name}' is declared here as {own} but {} declares {external}; the parameter passing direction differs (ByVal/ByRef)",
-                            declaration.script
-                        )
-                    } else {
-                        format!(
-                            "'{name}' is declared here as {own} with the same signature as {} ({external}); the system definition replaces or shadows the table's routine",
-                            declaration.script
-                        )
-                    };
-                    push(
+            if let Some((name, kind)) = declaration(tokens) {
+                let params = declaration_params(tokens);
+                let lower = name.to_ascii_lowercase();
+                let scope = class_stack.join(".");
+                // Property Get/Let/Set accessors legitimately share one name;
+                // duplicate-procedure only collides matching accessor kinds.
+                let key = if kind.starts_with("property_") {
+                    format!("{scope}\0{lower}\0{kind}")
+                } else {
+                    format!("{scope}\0{lower}")
+                };
+                match procedures.get(&key) {
+                    Some(first) => push(
                         findings,
-                        "script.core-vbs-collision",
+                        "script.duplicate-procedure",
                         Some(line),
                         None,
-                        message,
+                        format!(
+                            "'{name}' is already declared on line {first}; the later definition silently replaces the first"
+                        ),
+                    ),
+                    None => {
+                        procedures.insert(key, line);
+                    }
+                }
+                colours.clear();
+                procedure = Some(lower.clone());
+                if scope.is_empty() && kind == "sub" {
+                    if let Some((owner, _)) = split_event(name, &["timer"]) {
+                        timer_refs.push((line, owner.to_string(), "handler"));
+                        handler_owners.insert(owner.to_ascii_lowercase());
+                    }
+                    if let Some((owner, event)) =
+                        split_event(name, &["hit", "unhit", "slingshot", "spin"])
+                    {
+                        handler_owners.insert(owner.to_ascii_lowercase());
+                        handler_candidates.push((
+                            line,
+                            name.to_string(),
+                            owner.to_string(),
+                            event.to_string(),
+                        ));
+                    }
+                }
+                if let Some(word) = reserved_parameter(tokens) {
+                    push(
+                        findings,
+                        "dialect.reserved-parameter",
+                        Some(line),
+                        None,
+                        format!(
+                            "'{name}' has a parameter named '{word}'; 'On' is reserved (On Error) and Windows fails at load with \"Expected '('\"",
+                        ),
                     );
                 }
+                if scope.is_empty() && plugin.is_some_and(|declared| declared.contains(&lower)) {
+                    push(
+                        findings,
+                        "script.globalplugin-collision",
+                        Some(line),
+                        None,
+                        format!(
+                            "'{name}' is also declared in globalplugin.vbs; the plugin's definition silently overrides this one"
+                        ),
+                    );
+                }
+                if scope.is_empty()
+                    && let Some(declarations) =
+                        system.and_then(|declarations| declarations.get(&lower))
+                {
+                    let own = format!("{} {}{}", kind_label(kind), name, params.display);
+                    for declaration in declarations {
+                        let own_property = kind.starts_with("property_");
+                        let external_property = declaration.kind.starts_with("property_");
+                        if own_property && external_property && kind != declaration.kind {
+                            // Property Get/Let/Set accessors legitimately coexist
+                            // under one property name.
+                            continue;
+                        }
+                        let external = format!(
+                            "{} {}{}",
+                            kind_label(declaration.kind),
+                            name,
+                            declaration.params.display
+                        );
+                        let message = if kind != declaration.kind {
+                            format!(
+                                "'{name}' is declared here as {own} but {} declares {external}; the table loads and a call fails at runtime with \"Wrong number of arguments or invalid property assignment: '{name}'\"",
+                                declaration.script
+                            )
+                        } else if params.call_key != declaration.params.call_key {
+                            format!(
+                                "'{name}' is declared here as {own} but {} declares {external}; the table loads and a call fails at runtime with \"Wrong number of arguments or invalid property assignment: '{name}'\"",
+                                declaration.script
+                            )
+                        } else if params.key != declaration.params.key {
+                            format!(
+                                "'{name}' is declared here as {own} but {} declares {external}; the parameter passing direction differs (ByVal/ByRef)",
+                                declaration.script
+                            )
+                        } else {
+                            format!(
+                                "'{name}' is declared here as {own} with the same signature as {} ({external}); the system definition replaces or shadows the table's routine",
+                                declaration.script
+                            )
+                        };
+                        push(
+                            findings,
+                            "script.core-vbs-collision",
+                            Some(line),
+                            None,
+                            message,
+                        );
+                    }
+                }
+                return;
             }
-            return;
-        }
-        if is_end_procedure(tokens) {
-            procedure = None;
-            colours.clear();
-            return;
-        }
-        let const_scope = format!(
-            "{}\0{}\0",
-            class_stack.join("."),
-            procedure.as_deref().unwrap_or("")
-        );
-        for name in const_names(tokens) {
-            let key = format!("{const_scope}{}", name.to_ascii_lowercase());
-            match consts.get(&key) {
-                Some(first) => push(
+            if is_end_procedure(tokens) {
+                procedure = None;
+                colours.clear();
+                return;
+            }
+            let const_scope = format!(
+                "{}\0{}\0",
+                class_stack.join("."),
+                procedure.as_deref().unwrap_or("")
+            );
+            for name in const_names(tokens) {
+                let key = format!("{const_scope}{}", name.to_ascii_lowercase());
+                match consts.get(&key) {
+                    Some(first) => push(
+                        findings,
+                        "script.const-redefinition",
+                        Some(line),
+                        None,
+                        format!(
+                            "'{name}' is already declared with Const on line {first}; the later declaration is a duplicate in the same scope"
+                        ),
+                    ),
+                    None => {
+                        consts.insert(key, line);
+                    }
+                }
+            }
+            if let Some(name) = option_assignment(tokens) {
+                option_assignments.push((line, name.to_string()));
+            }
+            if assigns_gamename(tokens) || calls_vpm_init(tokens) {
+                init_line = Some(init_line.map_or(line, |existing| existing.min(line)));
+            }
+            if vpmtimer_reference(tokens) {
+                timer_refs.push((line, "PulseTimer".to_string(), "vpmTimer"));
+            }
+            if let Some(owner) = timer_property_reference(tokens) {
+                timer_refs.push((line, owner.to_string(), "property"));
+            }
+            if let Some(name) = callback_registration(tokens) {
+                callbacks.push((line, name));
+            }
+            if word_is(tokens.first(), "dim") {
+                // Duplicate declarations are checked with line/column in the
+                // bounded compile preflight below.
+                return;
+            }
+            if vpmtimer_add(tokens) {
+                push(
                     findings,
-                    "script.const-redefinition",
+                    "script.vpmtimer-add",
+                    Some(line),
+                    None,
+                    "vpmTimer.Add is broken; use a VPX timer or a queue/tick timer".to_string(),
+                );
+            }
+            if let Some((value, expected)) = flasher_filter(tokens) {
+                push(
+                    findings,
+                    "script.flasher-filter-case",
                     Some(line),
                     None,
                     format!(
-                        "'{name}' is already declared with Const on line {first}; the later declaration is a duplicate in the same scope"
+                        "flasher filter is \"{value}\"; VPX matches the filter string case-sensitively, expected \"{expected}\""
                     ),
-                ),
-                None => {
-                    consts.insert(key, line);
-                }
+                );
             }
-        }
-        if let Some(name) = option_assignment(tokens) {
-            option_assignments.push((line, name.to_string()));
-        }
-        if assigns_gamename(tokens) || calls_vpm_init(tokens) {
-            init_line = Some(init_line.map_or(line, |existing| existing.min(line)));
-        }
-        if vpmtimer_reference(tokens) {
-            timer_refs.push((line, "PulseTimer".to_string(), "vpmTimer"));
-        }
-        if let Some(owner) = timer_property_reference(tokens) {
-            timer_refs.push((line, owner.to_string(), "property"));
-        }
-        if let Some(name) = callback_registration(tokens) {
-            callbacks.push((line, name));
-        }
-        if word_is(tokens.first(), "dim") {
-            // Duplicate declarations are checked with line/column in the
-            // bounded compile preflight below.
-            return;
-        }
-        if vpmtimer_add(tokens) {
-            push(
-                findings,
-                "script.vpmtimer-add",
-                Some(line),
-                None,
-                "vpmTimer.Add is broken; use a VPX timer or a queue/tick timer".to_string(),
-            );
-        }
-        if let Some((value, expected)) = flasher_filter(tokens) {
-            push(
-                findings,
-                "script.flasher-filter-case",
-                Some(line),
-                None,
-                format!(
-                    "flasher filter is \"{value}\"; VPX matches the filter string case-sensitively, expected \"{expected}\""
-                ),
-            );
-        }
-        if let Some(name) = then_bare_else(tokens) {
-            push(
-                findings,
-                "dialect.then-bare-else",
-                Some(line),
-                None,
-                format!(
-                    "one-line `If … Then {name} Else` fails to compile on the Windows VBScript host at the Else"
-                ),
-            );
-        }
-        if let Some(outputs) = getmaterial_colour_outputs(tokens) {
-            colours.extend(outputs);
-            return;
-        }
-        if !colours.is_empty()
-            && !has_word(tokens, "updatematerial")
-            && let Some(word) = colour_use(tokens, &colours)
-        {
-            push(
-                findings,
-                "dialect.getmaterial-color-arith",
-                Some(line),
-                None,
-                format!(
-                    "'{word}' holds a GetMaterial colour output (unsigned 32-bit VT_UI4 on Windows); using it in an expression fails with \"Variable uses an Automation type not supported in VBScript\""
-                ),
-            );
-        }
-    })?;
+            if let Some(name) = then_bare_else(tokens) {
+                push(
+                    findings,
+                    "dialect.then-bare-else",
+                    Some(line),
+                    None,
+                    format!(
+                        "one-line `If … Then {name} Else` fails to compile on the Windows VBScript host at the Else"
+                    ),
+                );
+            }
+            if let Some(outputs) = getmaterial_colour_outputs(tokens) {
+                colours.extend(outputs);
+                return;
+            }
+            if !colours.is_empty()
+                && !has_word(tokens, "updatematerial")
+                && let Some(word) = colour_use(tokens, &colours)
+            {
+                push(
+                    findings,
+                    "dialect.getmaterial-color-arith",
+                    Some(line),
+                    None,
+                    format!(
+                        "'{word}' holds a GetMaterial colour output (unsigned 32-bit VT_UI4 on Windows); using it in an expression fails with \"Variable uses an Automation type not supported in VBScript\""
+                    ),
+                );
+            }
+        },
+        |_, _| {},
+    )?;
     if let Some(table) = table {
         let mut reported_timers: BTreeSet<String> = BTreeSet::new();
         for (line, name, usage) in &timer_refs {
@@ -2876,9 +3420,13 @@ fn lint_script_with(
     if let Some(plugin) = plugin {
         compile_known.extend(plugin.iter().cloned());
     }
-    let compile = compile_preflight_with_known(script, &compile_known)?;
+    let (compile, token_limit_skipped) = compile_preflight_detailed(script, &compile_known)?;
+    let findings_truncated = compile.findings_truncated || token_limit_skipped;
     findings.extend(compile.findings);
-    Ok(())
+    Ok(LintPass {
+        findings_truncated,
+        token_limit_skipped,
+    })
 }
 
 /// Findings of the statement pass without table or system context.
@@ -2889,7 +3437,8 @@ fn lint_script(
     system: Option<&SystemDeclarations>,
     findings: &mut Vec<Finding>,
 ) -> Result<()> {
-    lint_script_with(script, plugin, system, None, findings)
+    let _ = lint_script_with(script, plugin, system, None, findings)?;
+    Ok(())
 }
 
 /// Object names that break the script identifiers VPX generates for them.
@@ -3229,8 +3778,6 @@ pub fn audit_script_with(
         bail!("Decoded script exceeds 8 MiB analysis limit");
     }
     let roots = scan_script_roots()?;
-    let plugin = roots.plugin;
-    let system = roots.system;
     // A short CODE length is read through a temporary repaired copy without
     // touching the source table; canonical tables use the original path.
     let readable = crate::gamedata_resilience::readable_table(table)?;
@@ -3280,18 +3827,65 @@ pub fn audit_script_with(
         }
     }
     let mut findings: Vec<Finding> = Vec::new();
-    lint_script_with(
+    let pass = lint_script_with(
         script,
-        plugin.as_ref(),
-        system.as_ref(),
+        roots.plugin.as_ref(),
+        roots.system.as_ref(),
         Some(&context),
         &mut findings,
     )?;
     check_object_names(&names, &mut findings);
+    finish_dialect(script, findings, options, &roots, pass)
+}
+
+/// Lints extracted script text with no VPX table. `known_names` are table
+/// object/collection/timer names assumed available to the script (case-
+/// insensitive); they resolve handler and timer references and Option Explicit
+/// names without requiring a table file. Configured script roots are still
+/// consulted exactly as in [`audit_script_with`], and the script is bounded by
+/// the same 8 MiB analysis limit and compile-preflight caps.
+#[allow(dead_code)]
+pub fn audit_script_text_with_known(
+    script: &str,
+    known_names: &BTreeSet<String>,
+    options: &LintOptions,
+) -> Result<ScriptDialect> {
+    options.validate()?;
+    if script.len() > MAX_SCRIPT {
+        bail!("Decoded script exceeds 8 MiB analysis limit");
+    }
+    let roots = scan_script_roots()?;
+    let mut context = TableContext::default();
+    for name in known_names {
+        if name.is_empty() {
+            continue;
+        }
+        let lower = name.to_ascii_lowercase();
+        context.all_names.insert(lower.clone());
+        context.timer_names.insert(lower);
+    }
+    let mut findings: Vec<Finding> = Vec::new();
+    let pass = lint_script_with(
+        script,
+        roots.plugin.as_ref(),
+        roots.system.as_ref(),
+        Some(&context),
+        &mut findings,
+    )?;
+    finish_dialect(script, findings, options, &roots, pass)
+}
+
+fn finish_dialect(
+    script: &str,
+    findings: Vec<Finding>,
+    options: &LintOptions,
+    roots: &RootDeclarations,
+    pass: LintPass,
+) -> Result<ScriptDialect> {
     let (findings, summary, baseline) = apply_options(findings, options)?;
     let mut rules_not_run = Vec::new();
-    if plugin.is_none() {
-        let reason = roots.plugin_reason.unwrap_or_else(|| {
+    if roots.plugin.is_none() {
+        let reason = roots.plugin_reason.clone().unwrap_or_else(|| {
             format!(
                 "{SCRIPT_ROOTS_ENV} names no folder with a globalplugin.vbs; the plugin namespace was not checked"
             )
@@ -3301,8 +3895,8 @@ pub fn audit_script_with(
             reason,
         });
     }
-    if system.is_none() {
-        let reason = roots.system_reason.unwrap_or_else(|| {
+    if roots.system.is_none() {
+        let reason = roots.system_reason.clone().unwrap_or_else(|| {
             format!(
                 "{SCRIPT_ROOTS_ENV} names no folder with a core.vbs, spike2.vbs or VPMKeys.vbs; the system-script namespace was not checked"
             )
@@ -3316,6 +3910,12 @@ pub fn audit_script_with(
             reason,
         });
     }
+    if pass.token_limit_skipped {
+        rules_not_run.push(NotRun {
+            rule: "script.compile".to_string(),
+            reason: "one or more statements exceeded the 4096-token analysis limit and were skipped; compile findings for those statements did not run".to_string(),
+        });
+    }
     let rules_run: Vec<String> = RULES
         .iter()
         .filter(|rule| !rules_not_run.iter().any(|not_run| not_run.rule == rule.id))
@@ -3327,6 +3927,7 @@ pub fn audit_script_with(
         script_sha256: crate::change_plan::sha(script.as_bytes()),
         findings,
         summary,
+        findings_truncated: pass.findings_truncated,
         baseline,
         rules_run,
         rules_not_run,
@@ -3545,7 +4146,7 @@ mod tests {
 
     #[test]
     fn clean_script_has_no_findings() -> Result<()> {
-        let script = "Option Explicit\r\nDim x, y, mat, ba, gl, cc\r\n\
+        let script = "Option Explicit\r\nDim x, y, mat, ba, gl, cc, Flasher1\r\n\
 Sub Init()\r\n  Dim local\r\n  If x Then y = 1 Else y = 2\r\n\
   If x Then\r\n    PulseSw 3\r\n  Else\r\n    PulseSw 4\r\n  End If\r\n\
   If x Then y = 3 : Else y = 4\r\n\
@@ -3961,6 +4562,56 @@ End Sub\r\n";
             findings[0].message.contains("same signature"),
             "{}",
             findings[0].message
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn audit_script_text_with_known_runs_full_dialect_without_table() -> Result<()> {
+        let mut known = BTreeSet::new();
+        known.insert("Timer1".to_string());
+        let script = concat!(
+            "Option Explicit\r\n",
+            "Sub Timer1_Timer()\r\n",
+            "  Dim local\r\n",
+            "  local = 1\r\n",
+            "  missing = 2\r\n",
+            "End Sub\r\n",
+            "Sub Ghost_Hit()\r\n",
+            "End Sub\r\n",
+        );
+        let report = audit_script_text_with_known(script, &known, &LintOptions::default())?;
+        assert!(!report.findings_truncated);
+        assert!(
+            report.findings.iter().any(|finding| {
+                finding.rule == "script.option-explicit-undeclared"
+                    && finding.message.contains("missing")
+            }),
+            "{:?}",
+            report.findings
+        );
+        assert!(
+            !report
+                .findings
+                .iter()
+                .any(|finding| finding.rule == "script.timer-missing"),
+            "{:?}",
+            report.findings
+        );
+        assert!(
+            !report.findings.iter().any(|finding| {
+                finding.rule == "script.handler-object-missing"
+                    && finding.message.contains("Timer1")
+            }),
+            "{:?}",
+            report.findings
+        );
+        assert!(
+            report.findings.iter().any(|finding| {
+                finding.rule == "script.handler-object-missing" && finding.message.contains("Ghost")
+            }),
+            "{:?}",
+            report.findings
         );
         Ok(())
     }
