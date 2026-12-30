@@ -146,6 +146,28 @@ fn main() -> std::process::ExitCode {
 fn run() -> Result<std::process::ExitCode> {
     let mut args = std::env::args_os().skip(1).peekable();
     if let Some(arg) = args.next() {
+        if matches!(arg.to_str(), Some("-v" | "--verbose")) {
+            // Normalise leading global verbose flags before the root verify
+            // dispatch; other embedded commands keep the vendor fallback.
+            let mut verbose_prefix = vec![arg];
+            while matches!(
+                args.peek().and_then(|value| value.to_str()),
+                Some("-v" | "--verbose")
+            ) {
+                if let Some(flag) = args.next() {
+                    verbose_prefix.push(flag);
+                }
+            }
+            match args.next() {
+                Some(command) if command == "verify" => {
+                    return verify_command_cli(args.collect(), verbose_prefix);
+                }
+                Some(command) if command == "--verify-table" => {
+                    return verify_table_cli(args.collect(), verbose_prefix);
+                }
+                _ => return Ok(run_embedded_vpxtool(vpxtool::cli::run)),
+            }
+        }
         if arg == "--internal-vpxtool" {
             return Ok(run_embedded_vpxtool(|| {
                 vpxtool::cli::run_from(std::iter::once(OsString::from("vpxtool")).chain(args))
@@ -167,23 +189,10 @@ fn run() -> Result<std::process::ExitCode> {
             return Ok(std::process::ExitCode::SUCCESS);
         }
         if arg == "--verify-table" {
-            return verify_table_cli(args.collect::<Vec<_>>());
+            return verify_table_cli(args.collect::<Vec<_>>(), Vec::new());
         }
         if arg == "verify" {
-            let rest = args.collect::<Vec<_>>();
-            if rest
-                .iter()
-                .any(|value| matches!(value.to_str(), Some("--help" | "-h")))
-            {
-                return Ok(run_embedded_vpxtool(|| {
-                    vpxtool::cli::run_from(
-                        std::iter::once(OsString::from("vpxtool"))
-                            .chain(std::iter::once(OsString::from("verify")))
-                            .chain(rest),
-                    )
-                }));
-            }
-            return verify_command_cli(rest);
+            return verify_command_cli(args.collect::<Vec<_>>(), Vec::new());
         }
         if arg == "--assemble-validate" {
             let code = assemble_validation::cli(args.collect());
@@ -257,15 +266,46 @@ fn is_top_level_help(command: &OsString, has_following: bool) -> bool {
 }
 
 /// `vpx-mcp --verify-table <table.vpx> [--json]`.
-fn verify_table_cli(args: Vec<OsString>) -> Result<std::process::ExitCode> {
+fn verify_table_cli(
+    args: Vec<OsString>,
+    verbose_prefix: Vec<OsString>,
+) -> Result<std::process::ExitCode> {
+    if verify_wants_help(&args) {
+        return verify_help_to_vendor(args, verbose_prefix);
+    }
     verify_cli(args, "--verify-table")
 }
 
 /// Root implementation of the embedded `verify <table.vpx> [--json]` command.
 /// Runs before the embedded VPXTool fallback so structure/MAC checks are
 /// combined with script lint and geometry preflight.
-fn verify_command_cli(args: Vec<OsString>) -> Result<std::process::ExitCode> {
+fn verify_command_cli(
+    args: Vec<OsString>,
+    verbose_prefix: Vec<OsString>,
+) -> Result<std::process::ExitCode> {
+    if verify_wants_help(&args) {
+        return verify_help_to_vendor(args, verbose_prefix);
+    }
     verify_cli(args, "verify")
+}
+
+fn verify_wants_help(args: &[OsString]) -> bool {
+    args.iter()
+        .any(|value| matches!(value.to_str(), Some("-h" | "--help")))
+}
+
+fn verify_help_to_vendor(
+    args: Vec<OsString>,
+    verbose_prefix: Vec<OsString>,
+) -> Result<std::process::ExitCode> {
+    Ok(run_embedded_vpxtool(|| {
+        vpxtool::cli::run_from(
+            std::iter::once(OsString::from("vpxtool"))
+                .chain(verbose_prefix)
+                .chain(std::iter::once(OsString::from("verify")))
+                .chain(args),
+        )
+    }))
 }
 
 fn verify_cli(args: Vec<OsString>, command: &str) -> Result<std::process::ExitCode> {
@@ -274,13 +314,18 @@ fn verify_cli(args: Vec<OsString>, command: &str) -> Result<std::process::ExitCo
     for arg in args {
         match arg.to_str() {
             Some("--json") => json = true,
-            Some(flag) if flag.starts_with("--") => {
-                anyhow::bail!("{command} accepts table paths and --json, not {flag}")
+            Some("-v" | "--verbose") => {}
+            Some(flag) if flag.starts_with('-') => {
+                eprintln!("{command} accepts table paths, --json and --verbose; not {flag}");
+                return Ok(std::process::ExitCode::from(2));
             }
             _ => paths.push(arg),
         }
     }
-    anyhow::ensure!(!paths.is_empty(), "{command} needs at least one table path");
+    if paths.is_empty() {
+        eprintln!("{command} needs at least one table path");
+        return Ok(std::process::ExitCode::from(2));
+    }
 
     let mut reports: Vec<(
         crate::structured_table::VerifyReport,

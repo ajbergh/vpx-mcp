@@ -1703,6 +1703,10 @@ impl Validator {
                 for rule in &dialect.rules_run {
                     self.run_rule(rule);
                 }
+                for not_run in dialect.rules_not_run {
+                    self.rules_run.remove(&not_run.rule);
+                    self.rules_not_run.insert(not_run.rule, not_run.reason);
+                }
                 if dialect.findings_truncated {
                     self.findings_truncated = self.findings_truncated.saturating_add(1);
                     self.note("script lint findings were truncated by analysis limits");

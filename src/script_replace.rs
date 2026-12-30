@@ -149,17 +149,11 @@ pub(crate) fn plan_json_with_lint(
     Ok(serde_json::to_string_pretty(&value)?)
 }
 
-/// Reads a reviewed plan file, ignoring the CLI-only `script_lint` report
-/// field when a plan was emitted by `--script-replace plan` or
-/// `--script-edit plan`.
+/// Reads a reviewed plan file. `Plan` tolerates and ignores the CLI-only
+/// top-level `script_lint` report emitted beside the manifest.
 pub(crate) fn read_reviewed_plan(path: &Path) -> Result<Plan> {
     let bytes = std::fs::read(path)?;
-    let mut value: serde_json::Value =
-        serde_json::from_slice(&bytes).context("Plan file is not a reviewed script plan")?;
-    if let Some(object) = value.as_object_mut() {
-        object.remove("script_lint");
-    }
-    serde_json::from_value(value).context("Plan file is not a reviewed script plan")
+    serde_json::from_slice(&bytes).context("Plan file is not a reviewed script plan")
 }
 
 struct PlanOptions {

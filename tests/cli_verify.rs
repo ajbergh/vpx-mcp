@@ -314,3 +314,99 @@ fn verify_corrupt_and_missing_tables_exit_four() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Reviewer regression: verbose flags around `verify` stay on the root
+/// structured path (including compile findings and exit 3), and help flags
+/// show help instead of being treated as table paths.
+#[test]
+fn verify_accepts_verbose_and_help_flags() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = table(dir.path(), "VerboseDuplicate.vpx", DUPLICATE_DIM_SCRIPT)?;
+    let path_arg = path.to_str().unwrap();
+
+    let cases: Vec<Vec<&str>> = vec![
+        vec!["--verbose", "verify", "--json", path_arg],
+        vec!["-v", "verify", "--json", path_arg],
+        vec!["verify", "--verbose", "--json", path_arg],
+        vec!["verify", "-v", "--json", path_arg],
+        vec!["--verbose", "--verify-table", "--json", path_arg],
+        vec!["--verify-table", "-v", "--json", path_arg],
+    ];
+    for args in cases {
+        let output = run(&args);
+        assert_eq!(
+            output.status.code(),
+            Some(3),
+            "args={args:?}: stdout={} stderr={}",
+            text(&output.stdout),
+            text(&output.stderr)
+        );
+        let report = json(&output);
+        let check = &report[0];
+        assert_eq!(check["valid"], true, "args={args:?}: {check}");
+        assert_eq!(check["mac_state"], "valid", "args={args:?}: {check}");
+        assert_eq!(
+            check["script_lint"]["available"], true,
+            "args={args:?}: {check}"
+        );
+        assert!(
+            check["script_lint"]["findings"]
+                .as_array()
+                .is_some_and(|findings| findings
+                    .iter()
+                    .any(|finding| finding["rule"] == "script.duplicate-declaration")),
+            "args={args:?}: {check}"
+        );
+    }
+
+    for args in [
+        vec!["verify", "--help"],
+        vec!["verify", "-h"],
+        vec!["--verify-table", "--help"],
+        vec!["--verify-table", "-h"],
+        vec!["--verbose", "verify", "--help"],
+        vec!["verify", "--verbose", "-h"],
+    ] {
+        let output = run(&args);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "args={args:?}: stdout={} stderr={}",
+            text(&output.stdout),
+            text(&output.stderr)
+        );
+        assert!(
+            text(&output.stdout).contains("Usage:"),
+            "args={args:?}: {}",
+            text(&output.stdout)
+        );
+    }
+    Ok(())
+}
+
+/// Reviewer regression: verify argument errors use documented exit code 2.
+#[test]
+fn verify_argument_errors_exit_two() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = table(dir.path(), "Args.vpx", CLEAN_SCRIPT)?;
+    let path_arg = path.to_str().unwrap();
+
+    for args in [
+        vec!["verify"],
+        vec!["verify", "-v"],
+        vec!["verify", "--bogus", path_arg],
+        vec!["--verify-table"],
+        vec!["--verify-table", "--bogus", path_arg],
+    ] {
+        let output = run(&args);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "args={args:?}: stdout={} stderr={}",
+            text(&output.stdout),
+            text(&output.stderr)
+        );
+        assert!(!text(&output.stderr).is_empty(), "args={args:?}");
+    }
+    Ok(())
+}

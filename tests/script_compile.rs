@@ -375,6 +375,7 @@ fn script_replace_and_edit_surface_compile_findings_with_columns() -> anyhow::Re
         .output()?;
     assert_eq!(planned.status.code(), Some(0), "{}", text(&planned.stderr));
     let planned_json: Value = serde_json::from_slice(&planned.stdout)?;
+    assert_eq!(planned_json["plan_id"].as_str().map(str::len), Some(64));
     let plan_lint = &planned_json["script_lint"];
     assert_eq!(plan_lint["available"], true, "{planned_json}");
     let plan_findings = plan_lint["findings"]
@@ -418,6 +419,7 @@ fn script_replace_and_edit_surface_compile_findings_with_columns() -> anyhow::Re
         .output()?;
     assert_eq!(applied.status.code(), Some(0), "{}", text(&applied.stderr));
     let receipt: Value = serde_json::from_slice(&applied.stdout)?;
+    assert_eq!(receipt["plan_id"], planned_json["plan_id"], "{receipt}");
     let summary = receipt["script_lint"]["findings"]
         .as_array()
         .expect("replace lint findings");

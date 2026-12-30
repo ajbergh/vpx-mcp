@@ -16,6 +16,7 @@ fn binary() -> &'static str {
 fn run(args: &[&str]) -> Output {
     Command::new(binary())
         .args(args)
+        .env_remove("VPX_SCRIPT_ROOTS")
         .output()
         .expect("run vpx-mcp")
 }
@@ -229,19 +230,26 @@ fn valid_minimal_tree_is_clean() -> anyhow::Result<()> {
     assert_eq!(report["counts"]["timers"], 1);
     assert_eq!(report["counts"]["findings"], 0);
     assert_eq!(report["findings"].as_array().map(Vec::len), Some(0));
-    assert_eq!(report["rules_not_run"].as_array().map(Vec::len), Some(0));
-    assert!(
-        report["rules_run"]
-            .as_array()
-            .expect("rules_run")
-            .iter()
-            .any(|rule| rule == "geometry.points")
-            && report["rules_run"]
-                .as_array()
-                .expect("rules_run")
-                .iter()
-                .any(|rule| rule == "geometry.preflight")
-    );
+    let rules_run: Vec<&str> = report["rules_run"]
+        .as_array()
+        .expect("rules_run")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(rules_run.contains(&"geometry.points"), "{report}");
+    assert!(rules_run.contains(&"geometry.preflight"), "{report}");
+    let not_run = report["rules_not_run"].as_array().expect("rules_not_run");
+    for rule in [
+        "script.globalplugin-collision",
+        "script.core-vbs-collision",
+        "script.solcallback-builtin-collision",
+    ] {
+        assert!(
+            not_run.iter().any(|entry| entry["rule"] == rule),
+            "{rule} missing: {report}"
+        );
+        assert!(!rules_run.contains(&rule), "{rule} in rules_run: {report}");
+    }
 
     let report_path = temp.path().join("report.json");
     let out = run(&[
@@ -1048,5 +1056,73 @@ fn geometry_notes_rules_and_truncation_are_propagated() -> anyhow::Result<()> {
         .collect::<Vec<_>>()
         .join(" ");
     assert!(many_notes.contains("truncated"), "{many_report}");
+    Ok(())
+}
+
+/// Reviewer regression: dialect rules_not_run propagate to the assemble report
+/// and a token-limited script removes `script.compile` from rules_run.
+#[test]
+fn dialect_rules_not_run_and_token_limit_compile_are_reported() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path().join("SkippedDialect");
+    single_wall_tree(&dir, "Sub Main()\r\nEnd Sub\r\n")?;
+    let out = run(&["--assemble-validate", dir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let report = parse_report(&out);
+    let rules_run: Vec<&str> = report["rules_run"]
+        .as_array()
+        .expect("rules_run")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    for rule in [
+        "script.globalplugin-collision",
+        "script.core-vbs-collision",
+        "script.solcallback-builtin-collision",
+    ] {
+        let entry = report["rules_not_run"]
+            .as_array()
+            .expect("rules_not_run")
+            .iter()
+            .find(|entry| entry["rule"] == rule)
+            .unwrap_or_else(|| panic!("{rule} missing: {report}"));
+        assert!(
+            !entry["reason"].as_str().unwrap_or_default().is_empty(),
+            "{entry}"
+        );
+        assert!(!rules_run.contains(&rule), "{rule} in rules_run: {report}");
+    }
+
+    let huge_dir = temp.path().join("HugeStatement");
+    let mut expression = String::from("x = 1");
+    for _ in 0..3000 {
+        expression.push_str(" + 1");
+    }
+    let script =
+        format!("Option Explicit\r\nSub Main()\r\n  Dim x\r\n  {expression}\r\nEnd Sub\r\n");
+    single_wall_tree(&huge_dir, &script)?;
+    let out = run(&["--assemble-validate", huge_dir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let report = parse_report(&out);
+    let not_run = report["rules_not_run"].as_array().expect("rules_not_run");
+    let compile = not_run
+        .iter()
+        .find(|entry| entry["rule"] == "script.compile")
+        .unwrap_or_else(|| panic!("script.compile not_run missing: {report}"));
+    assert!(
+        compile["reason"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("4096-token"),
+        "{compile}"
+    );
+    assert!(
+        !report["rules_run"]
+            .as_array()
+            .expect("rules_run")
+            .iter()
+            .any(|rule| rule == "script.compile"),
+        "script.compile must not remain in rules_run: {report}"
+    );
     Ok(())
 }

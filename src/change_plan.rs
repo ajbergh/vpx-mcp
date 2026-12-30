@@ -63,6 +63,24 @@ pub struct Plan {
     /// Lexical before/after summary of a whole-script replacement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script_summary: Option<ScriptSummary>,
+    /// CLI-only proposed-script lint report emitted beside the plan manifest.
+    /// Ignored when that manifest is fed back to validate or apply.
+    #[serde(
+        default,
+        skip_serializing,
+        deserialize_with = "ignore_script_lint_report"
+    )]
+    pub script_lint: Option<crate::structured_table::ScriptLintSummary>,
+}
+
+fn ignore_script_lint_report<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<crate::structured_table::ScriptLintSummary>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let _ = <serde::de::IgnoredAny as serde::Deserialize>::deserialize(deserializer)?;
+    Ok(None)
 }
 
 /// The caller's script file, resolved below the assets root.
@@ -236,6 +254,7 @@ fn build_plan(relative: &str, source: Fingerprint, script: &str, edit: &Edit) ->
         apply_enabled: false,
         script_file: None,
         script_summary: None,
+        script_lint: None,
     };
     // Domain-separated, versioned content fingerprint. NOT a signed token,
     // stored transaction, authorization, or proof of user approval.
@@ -313,6 +332,7 @@ pub fn plan_full(path: &Path, relative: &str, edit: &FullEdit) -> Result<Plan> {
         apply_enabled: false,
         script_file: None,
         script_summary: None,
+        script_lint: None,
     };
     let mut bytes = b"vpx-mcp-full-script-v1\0".to_vec();
     bytes.extend(serde_json::to_vec(&p)?);
@@ -449,6 +469,7 @@ pub fn plan_script_replace(path: &Path, relative: &str, edit: &FileEdit) -> Resu
             simplify_whitespace: edit.simplify_whitespace,
         }),
         script_summary: Some(summary(&old, &proposed)?),
+        script_lint: None,
     };
     let mut bytes = b"vpx-mcp-script-replace-file-v1\0".to_vec();
     bytes.extend(serde_json::to_vec(&p)?);
