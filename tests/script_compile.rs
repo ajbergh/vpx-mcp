@@ -581,7 +581,13 @@ fn contextual_keywords_and_vb_constants_keep_option_explicit_accurate() -> anyho
         "  Print #1, text\r\n",
         "  Seek #1, pos\r\n",
         "  Close #1\r\n",
-        "  Dim x\r\n",
+        "  Dim c, arr, x, line\r\n",
+        "  c = True\r\n",
+        "  If c Then Open f For Input As #1\r\n",
+        "  If c Then Print #1, text\r\n",
+        "  If c Then Erase arr\r\n",
+        "  If c Then Line Input #1, line\r\n",
+        "  x = Exp(1)\r\n",
         "  x = StrConv(\"abc\", vbUpperCase)\r\n",
         "  x = StrConv(\"ABC\", vbLowerCase)\r\n",
         "  x = StrConv(\"abc\", vbProperCase)\r\n",
@@ -596,6 +602,56 @@ fn contextual_keywords_and_vb_constants_keep_option_explicit_accurate() -> anyho
     );
     let (code, report) = lint_json(dir.path(), "ContextValid.vpx", valid)?;
     assert_eq!(code, 0, "{report}");
+
+    let open_array = "Option Explicit\r\nSub Main()\r\n  open(1)=2\r\nEnd Sub\r\n";
+    let (code, report) = lint_json(dir.path(), "OpenArray.vpx", open_array)?;
+    assert_eq!(code, 3, "{report}");
+    let undeclared = findings(&report, "script.option-explicit-undeclared");
+    assert_eq!(undeclared.len(), 1, "{report}");
+    assert!(
+        undeclared[0]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("'open' is used"),
+        "{undeclared:?}"
+    );
+
+    let clause_as_name = concat!(
+        "Option Explicit\r\n",
+        "Sub Main()\r\n",
+        "  Line Input #1, line\r\n",
+        "End Sub\r\n",
+    );
+    let (code, report) = lint_json(dir.path(), "LineVariable.vpx", clause_as_name)?;
+    assert_eq!(code, 3, "{report}");
+    let undeclared = findings(&report, "script.option-explicit-undeclared");
+    assert_eq!(undeclared.len(), 1, "{report}");
+    assert!(
+        undeclared[0]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("'line' is used"),
+        "{undeclared:?}"
+    );
+
+    let open_name = concat!(
+        "Option Explicit\r\n",
+        "Sub Main()\r\n",
+        "  Open read For Input As #1\r\n",
+        "  Close #1\r\n",
+        "End Sub\r\n",
+    );
+    let (code, report) = lint_json(dir.path(), "OpenReadVariable.vpx", open_name)?;
+    assert_eq!(code, 3, "{report}");
+    let undeclared = findings(&report, "script.option-explicit-undeclared");
+    assert_eq!(undeclared.len(), 1, "{report}");
+    assert!(
+        undeclared[0]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("'read' is used"),
+        "{undeclared:?}"
+    );
 
     let words = [
         "text", "line", "shared", "print", "open", "close", "random", "base", "compare", "read",
@@ -652,6 +708,10 @@ fn named_arguments_are_not_split_on_colon() -> anyhow::Result<()> {
         "Sub Main()\r\n",
         "  MsgBox Prompt:=\"x\", Buttons:=1\r\n",
         "  MsgBox(Prompt:=\"x\", Buttons:=1)\r\n",
+        "  Dim obj\r\n",
+        "  Set obj = CreateObject(\"Scripting.Dictionary\")\r\n",
+        "  obj.Default Foo:=1\r\n",
+        "  obj.End Bar:=1\r\n",
         "End Sub\r\n",
     );
     let (code, report) = lint_json(dir.path(), "NamedArgs.vpx", script)?;

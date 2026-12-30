@@ -297,6 +297,31 @@ impl LintOptions {
     }
 }
 
+/// Pre-cap filter from lint options: excluded rules and severity `off` rules
+/// do not consume the bounded finding budget.
+#[derive(Debug, Clone, Default)]
+struct FindingFilter {
+    excluded: BTreeSet<String>,
+    off: BTreeSet<String>,
+}
+
+impl FindingFilter {
+    fn from_options(options: &LintOptions) -> Self {
+        Self {
+            excluded: options.excluded.clone(),
+            off: options
+                .severity_overrides
+                .iter()
+                .filter_map(|(rule, level)| (level == "off").then_some(rule.clone()))
+                .collect(),
+        }
+    }
+
+    fn allows(&self, rule_id: &str) -> bool {
+        !self.excluded.contains(rule_id) && !self.off.contains(rule_id)
+    }
+}
+
 /// Result of one `vpx_audit_script_dialect` call.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -780,7 +805,8 @@ pub fn compile_preflight_with_known(
     script: &str,
     known_names: &BTreeSet<String>,
 ) -> Result<CompilePreflight> {
-    compile_preflight_detailed(script, known_names).map(|(preflight, _)| preflight)
+    compile_preflight_detailed(script, known_names, &FindingFilter::default())
+        .map(|(preflight, _, _)| preflight)
 }
 
 /// Convenience wrapper returning only the compile-preflight findings.
@@ -1118,10 +1144,17 @@ struct CompileState<'a> {
     external_declarations: bool,
     reported: BTreeSet<(String, String)>,
     last_position: Option<(usize, usize)>,
+    filter: FindingFilter,
+    excluded_count: usize,
 }
 
 impl<'a> CompileState<'a> {
-    fn new(source: &'a str, known_names: &BTreeSet<String>, prepass: Prepass) -> Self {
+    fn new(
+        source: &'a str,
+        known_names: &BTreeSet<String>,
+        prepass: Prepass,
+        filter: FindingFilter,
+    ) -> Self {
         Self {
             source,
             findings: Vec::new(),
@@ -1185,6 +1218,8 @@ impl<'a> CompileState<'a> {
             external_declarations: prepass.external_declarations,
             reported: BTreeSet::new(),
             last_position: None,
+            filter,
+            excluded_count: 0,
         }
     }
 
@@ -1205,6 +1240,10 @@ impl<'a> CompileState<'a> {
         object: Option<&str>,
         message: String,
     ) {
+        if !self.filter.allows(id) {
+            self.excluded_count += 1;
+            return;
+        }
         if self.findings.len() >= MAX_COMPILE_FINDINGS {
             self.findings_truncated = true;
             return;
@@ -2244,7 +2283,7 @@ impl<'a> CompileState<'a> {
         starts: &[usize],
         scope: usize,
     ) {
-        let file_io = is_file_io_statement(tokens);
+        let context_skips = file_io_context_skips(tokens);
         for (index, token) in tokens.iter().enumerate() {
             let Token::Word(raw) = token else {
                 continue;
@@ -2257,7 +2296,7 @@ impl<'a> CompileState<'a> {
             if is_vb_reserved_word(&lower) {
                 continue;
             }
-            if file_io && is_file_io_clause_word(&lower) {
+            if context_skips.contains(&index) {
                 continue;
             }
             // Member names after `.` are properties/methods of the receiver;
@@ -2354,11 +2393,12 @@ impl<'a> CompileState<'a> {
 fn compile_preflight_detailed(
     script: &str,
     known_names: &BTreeSet<String>,
-) -> Result<(CompilePreflight, bool)> {
+    filter: &FindingFilter,
+) -> Result<(CompilePreflight, bool, usize)> {
     let script = script.strip_prefix('\u{feff}').unwrap_or(script);
     let prepass = Prepass::scan(script)?;
     let starts = line_starts(script);
-    let mut state = CompileState::new(script, known_names, prepass);
+    let mut state = CompileState::new(script, known_names, prepass, filter.clone());
     let mut oversized: Vec<(usize, usize)> = Vec::new();
     let mut oversized_overflow = false;
     let complete = scan_statements_with_limits(
@@ -2404,6 +2444,7 @@ fn compile_preflight_detailed(
     let option_explicit = state.option_explicit;
     let findings = state.findings;
     let findings_truncated = state.findings_truncated || token_limit_skipped;
+    let excluded_count = state.excluded_count;
     let mut summary = SeveritySummary::default();
     for finding in &findings {
         summary.total += 1;
@@ -2422,6 +2463,7 @@ fn compile_preflight_detailed(
             findings_truncated,
         },
         token_limit_skipped,
+        excluded_count,
     ))
 }
 
@@ -2449,79 +2491,115 @@ fn is_valid_vb_symbol(symbol: u8) -> bool {
     )
 }
 
-/// Statement heads whose clause words are contextual keywords rather than
-/// global VBScript reserved words. Assignment-shaped statements such as
-/// `open = 1` are not treated as file I/O.
-fn is_file_io_statement(tokens: &[Token<'_>]) -> bool {
-    let Some(head) = word(tokens.first()) else {
-        return false;
-    };
-    if matches!(tokens.get(1), Some(Token::Symbol(b'='))) {
-        return false;
+/// Starts of statements within one physical logical line: index 0 plus
+/// positions after inline `Then`/`Else` branch markers.
+fn statement_segment_starts(tokens: &[Token<'_>]) -> Vec<usize> {
+    let mut starts = vec![0usize];
+    for (index, token) in tokens.iter().enumerate() {
+        if (word_is(Some(token), "then") || word_is(Some(token), "else"))
+            && index + 1 < tokens.len()
+        {
+            starts.push(index + 1);
+        }
     }
-    matches!(
-        head.to_ascii_lowercase().as_str(),
-        "open"
-            | "close"
-            | "input"
-            | "line"
-            | "print"
-            | "write"
-            | "lock"
-            | "unlock"
-            | "seek"
-            | "erase"
-            | "get"
-            | "put"
-            | "name"
-            | "kill"
-            | "filecopy"
-            | "mkdir"
-            | "rmdir"
-            | "setattr"
-            | "reset"
-            | "width"
-            | "chdir"
-            | "chdrive"
-    )
+    starts.sort_unstable();
+    starts.dedup();
+    starts
 }
 
-/// Clause words valid inside file-I/O statements (and Option clauses, which
-/// are handled by returning before reference collection).
-fn is_file_io_clause_word(lower: &str) -> bool {
-    matches!(
-        lower,
-        "open"
-            | "close"
-            | "input"
-            | "output"
-            | "append"
-            | "random"
-            | "binary"
-            | "as"
-            | "lock"
-            | "unlock"
-            | "read"
-            | "write"
-            | "shared"
-            | "print"
-            | "line"
-            | "seek"
-            | "erase"
-            | "access"
-            | "get"
-            | "put"
-            | "name"
-            | "kill"
-            | "filecopy"
-            | "mkdir"
-            | "rmdir"
-            | "setattr"
-            | "reset"
-            | "width"
-            | "chdir"
-            | "chdrive"
-    )
+/// Token indices that are contextual file-I/O keywords in actual clause
+/// positions, so clause words do not hide ordinary variable references such as
+/// `Line Input #1, line` or `Open read For Input As #1`.
+fn file_io_context_skips(tokens: &[Token<'_>]) -> BTreeSet<usize> {
+    let mut skip = BTreeSet::new();
+    let starts = statement_segment_starts(tokens);
+    for (position, start) in starts.iter().copied().enumerate() {
+        let end = starts.get(position + 1).copied().unwrap_or(tokens.len());
+        let Some(head) = word(tokens.get(start)) else {
+            continue;
+        };
+        let lower = head.to_ascii_lowercase();
+        if matches!(tokens.get(start + 1), Some(Token::Symbol(b'(' | b'='))) {
+            // `open(1)=2` / `line=1` are variable/array references, not file I/O.
+            continue;
+        }
+        match lower.as_str() {
+            "line" => {
+                if word_is(tokens.get(start + 1), "input") {
+                    skip.insert(start);
+                    skip.insert(start + 1);
+                }
+            }
+            "open" => {
+                skip.insert(start);
+                let mut seen_for = false;
+                let mut index = start + 1;
+                while index < end {
+                    if word_is(tokens.get(index), "for") {
+                        skip.insert(index);
+                        seen_for = true;
+                        index += 1;
+                        if index < end
+                            && ["input", "output", "append", "random", "binary"]
+                                .iter()
+                                .any(|mode| word_is(tokens.get(index), mode))
+                        {
+                            skip.insert(index);
+                            index += 1;
+                        }
+                        continue;
+                    }
+                    if seen_for && word_is(tokens.get(index), "access") {
+                        skip.insert(index);
+                        index += 1;
+                        while index < end
+                            && ["read", "write"]
+                                .iter()
+                                .any(|access| word_is(tokens.get(index), access))
+                        {
+                            skip.insert(index);
+                            index += 1;
+                        }
+                        continue;
+                    }
+                    if seen_for && word_is(tokens.get(index), "lock") {
+                        skip.insert(index);
+                        index += 1;
+                        while index < end
+                            && ["read", "write"]
+                                .iter()
+                                .any(|access| word_is(tokens.get(index), access))
+                        {
+                            skip.insert(index);
+                            index += 1;
+                        }
+                        continue;
+                    }
+                    if seen_for && word_is(tokens.get(index), "shared") {
+                        skip.insert(index);
+                        index += 1;
+                        continue;
+                    }
+                    if seen_for && word_is(tokens.get(index), "as") {
+                        skip.insert(index);
+                        index += 1;
+                        if matches!(tokens.get(index), Some(Token::Symbol(b'#'))) {
+                            index += 1;
+                        }
+                        continue;
+                    }
+                    index += 1;
+                }
+            }
+            "input" | "print" | "write" | "close" | "lock" | "unlock" | "seek" | "get" | "put"
+            | "name" | "kill" | "filecopy" | "mkdir" | "rmdir" | "setattr" | "reset" | "width"
+            | "chdir" | "chdrive" => {
+                skip.insert(start);
+            }
+            _ => {}
+        }
+    }
+    skip
 }
 
 /// Named-argument label followed by `:=` in a call/argument-list context.
@@ -2535,45 +2613,50 @@ fn is_named_arg_label(tokens: &[Token<'_>], index: usize) -> bool {
     }
     match tokens.get(index - 1) {
         Some(Token::Symbol(b'(' | b',')) => true,
-        Some(Token::Word(previous)) => !matches!(
-            previous.to_ascii_lowercase().as_str(),
-            "set"
-                | "let"
-                | "dim"
-                | "redim"
-                | "const"
-                | "public"
-                | "private"
-                | "static"
-                | "default"
-                | "global"
-                | "if"
-                | "then"
-                | "else"
-                | "elseif"
-                | "for"
-                | "each"
-                | "in"
-                | "while"
-                | "until"
-                | "select"
-                | "case"
-                | "with"
-                | "sub"
-                | "function"
-                | "property"
-                | "end"
-                | "exit"
-                | "call"
-                | "new"
-                | "option"
-                | "do"
-                | "loop"
-                | "next"
-                | "wend"
-                | "erase"
-                | "on"
-        ),
+        Some(Token::Word(previous)) => {
+            if index >= 2 && matches!(tokens.get(index - 2), Some(Token::Symbol(b'.'))) {
+                return true;
+            }
+            !matches!(
+                previous.to_ascii_lowercase().as_str(),
+                "set"
+                    | "let"
+                    | "dim"
+                    | "redim"
+                    | "const"
+                    | "public"
+                    | "private"
+                    | "static"
+                    | "default"
+                    | "global"
+                    | "if"
+                    | "then"
+                    | "else"
+                    | "elseif"
+                    | "for"
+                    | "each"
+                    | "in"
+                    | "while"
+                    | "until"
+                    | "select"
+                    | "case"
+                    | "with"
+                    | "sub"
+                    | "function"
+                    | "property"
+                    | "end"
+                    | "exit"
+                    | "call"
+                    | "new"
+                    | "option"
+                    | "do"
+                    | "loop"
+                    | "next"
+                    | "wend"
+                    | "erase"
+                    | "on"
+            )
+        }
         _ => false,
     }
 }
@@ -2879,6 +2962,8 @@ fn is_vb_reserved_word(word: &str) -> bool {
             | "cverr"
             | "escape"
             | "unescape"
+            | "erase"
+            | "exp"
     ) || is_vb_constant(&lower)
 }
 
@@ -3198,6 +3283,7 @@ struct LintPass {
     findings_truncated: bool,
     token_limit_skipped: bool,
     statement_token_limit_skipped: bool,
+    excluded_count: usize,
 }
 
 /// Findings of the statement pass: the script rules of [`RULES`].
@@ -3207,14 +3293,20 @@ fn lint_script_with(
     plugin: Option<&BTreeSet<String>>,
     system: Option<&SystemDeclarations>,
     table: Option<&TableContext>,
+    filter: &FindingFilter,
     findings: &mut Vec<Finding>,
 ) -> Result<LintPass> {
     let script = script.strip_prefix('\u{feff}').unwrap_or(script);
     let mut statement_truncated = false;
     let mut statement_oversized = false;
+    let mut excluded_count = 0usize;
     macro_rules! push_statement {
-        ($($arg:expr),* $(,)?) => {{
-            statement_truncated |= !push($($arg),*);
+        ($findings:expr, $id:expr, $line:expr, $object:expr, $message:expr $(,)?) => {{
+            if filter.allows($id) {
+                statement_truncated |= !push($findings, $id, $line, $object, $message);
+            } else {
+                excluded_count += 1;
+            }
         }};
     }
     let mut procedures: BTreeMap<String, BTreeMap<&'static str, usize>> = BTreeMap::new();
@@ -3601,8 +3693,9 @@ fn lint_script_with(
     if let Some(plugin) = plugin {
         compile_known.extend(plugin.iter().cloned());
     }
-    let (compile, compile_token_limit_skipped) =
-        compile_preflight_detailed(script, &compile_known)?;
+    let (compile, compile_token_limit_skipped, compile_excluded) =
+        compile_preflight_detailed(script, &compile_known, filter)?;
+    excluded_count += compile_excluded;
     let token_limit_skipped = compile_token_limit_skipped || statement_oversized;
     let remaining = MAX_COMPILE_FINDINGS.saturating_sub(findings.len());
     let compile_truncated = compile.findings_truncated || compile.findings.len() > remaining;
@@ -3612,6 +3705,7 @@ fn lint_script_with(
         findings_truncated,
         token_limit_skipped,
         statement_token_limit_skipped: statement_oversized,
+        excluded_count,
     })
 }
 
@@ -3623,51 +3717,61 @@ fn lint_script(
     system: Option<&SystemDeclarations>,
     findings: &mut Vec<Finding>,
 ) -> Result<()> {
-    let _ = lint_script_with(script, plugin, system, None, findings)?;
+    let filter = FindingFilter::default();
+    let _ = lint_script_with(script, plugin, system, None, &filter, findings)?;
     Ok(())
 }
 
 /// Object names that break the script identifiers VPX generates for them.
+#[allow(dead_code)]
 fn check_object_names(names: &[String], findings: &mut Vec<Finding>) -> bool {
+    let filter = FindingFilter::default();
+    let mut excluded = 0usize;
+    check_object_names_filtered(names, findings, &filter, &mut excluded)
+}
+
+fn check_object_names_filtered(
+    names: &[String],
+    findings: &mut Vec<Finding>,
+    filter: &FindingFilter,
+    excluded_count: &mut usize,
+) -> bool {
     let mut dropped = false;
     for name in names {
         if name.is_empty() {
             continue;
         }
+        let mut emit = |message: String| {
+            if filter.allows("object.name-identifier") {
+                dropped |= !push(
+                    findings,
+                    "object.name-identifier",
+                    None,
+                    Some(name),
+                    message,
+                );
+            } else {
+                *excluded_count += 1;
+            }
+        };
         if name.chars().count() > OBJECT_NAME_LIMIT {
-            dropped |= !push(
-                findings,
-                "object.name-identifier",
-                None,
-                Some(name),
-                format!(
-                    "object name is {} characters; VPX silently truncates names past {OBJECT_NAME_LIMIT}",
-                    name.chars().count()
-                ),
-            );
+            emit(format!(
+                "object name is {} characters; VPX silently truncates names past {OBJECT_NAME_LIMIT}",
+                name.chars().count()
+            ));
         }
         if name.chars().next().is_some_and(|c| c.is_ascii_digit()) {
-            dropped |= !push(
-                findings,
-                "object.name-identifier",
-                None,
-                Some(name),
-                format!("object name starts with a digit; a VBScript identifier cannot ({name})"),
-            );
+            emit(format!(
+                "object name starts with a digit; a VBScript identifier cannot ({name})"
+            ));
         }
         if let Some(character) = name
             .chars()
             .find(|c| !(c.is_ascii_alphanumeric() || *c == '_' || *c == ' '))
         {
-            dropped |= !push(
-                findings,
-                "object.name-identifier",
-                None,
-                Some(name),
-                format!(
-                    "object name contains '{character}', which breaks the VBScript arrays VPX generates for its objects"
-                ),
-            );
+            emit(format!(
+                "object name contains '{character}', which breaks the VBScript arrays VPX generates for its objects"
+            ));
         }
     }
     dropped
@@ -4014,17 +4118,21 @@ pub fn audit_script_with(
             _ => {}
         }
     }
+    let filter = FindingFilter::from_options(options);
     let mut findings: Vec<Finding> = Vec::new();
     let mut pass = lint_script_with(
         script,
         roots.plugin.as_ref(),
         roots.system.as_ref(),
         Some(&context),
+        &filter,
         &mut findings,
     )?;
-    if check_object_names(&names, &mut findings) {
+    let mut object_excluded = 0usize;
+    if check_object_names_filtered(&names, &mut findings, &filter, &mut object_excluded) {
         pass.findings_truncated = true;
     }
+    pass.excluded_count += object_excluded;
     finish_dialect(script, findings, options, &roots, pass)
 }
 
@@ -4080,14 +4188,18 @@ fn audit_script_text_with_context(
         if name.is_empty() {
             continue;
         }
-        context.timer_names.insert(name.to_ascii_lowercase());
+        let lower = name.to_ascii_lowercase();
+        context.all_names.insert(lower.clone());
+        context.timer_names.insert(lower);
     }
+    let filter = FindingFilter::from_options(options);
     let mut findings: Vec<Finding> = Vec::new();
     let pass = lint_script_with(
         script,
         roots.plugin.as_ref(),
         roots.system.as_ref(),
         Some(&context),
+        &filter,
         &mut findings,
     )?;
     finish_dialect(script, findings, options, &roots, pass)
@@ -4100,7 +4212,8 @@ fn finish_dialect(
     roots: &RootDeclarations,
     pass: LintPass,
 ) -> Result<ScriptDialect> {
-    let (findings, summary, baseline) = apply_options(findings, options)?;
+    let (findings, mut summary, baseline) = apply_options(findings, options)?;
+    summary.excluded += pass.excluded_count;
     let mut rules_not_run = Vec::new();
     if roots.plugin.is_none() {
         let reason = roots.plugin_reason.clone().unwrap_or_else(|| {
@@ -4925,6 +5038,56 @@ End Sub\r\n";
             "{:?}",
             report.findings
         );
+
+        let timers_only = BTreeSet::from(["Timer1".to_string()]);
+        let timer_script = concat!(
+            "Option Explicit\r\n",
+            "Sub Init()\r\n",
+            "  Timer1.Interval = 100\r\n",
+            "  Timer1.Enabled = True\r\n",
+            "End Sub\r\n",
+        );
+        let report = audit_script_text_with_known_and_timers(
+            timer_script,
+            &BTreeSet::new(),
+            &timers_only,
+            &LintOptions::default(),
+        )?;
+        assert!(
+            !report
+                .findings
+                .iter()
+                .any(|finding| finding.rule == "script.option-explicit-undeclared"),
+            "{:?}",
+            report.findings
+        );
+        assert!(
+            !report
+                .findings
+                .iter()
+                .any(|finding| finding.rule == "script.timer-missing"),
+            "{:?}",
+            report.findings
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn excluded_findings_do_not_consume_the_finding_cap() -> Result<()> {
+        let mut script = String::from("Const Shared = 1\r\n");
+        for _ in 0..250 {
+            script.push_str("Const Shared = 2\r\n");
+        }
+        script.push_str("Flasher1.filter = \"additive\"\r\n");
+        let options = LintOptions {
+            excluded: BTreeSet::from(["script.const-redefinition".to_string()]),
+            ..Default::default()
+        };
+        let report = audit_script_text_with_known(&script, &BTreeSet::new(), &options)?;
+        assert_eq!(report.findings.len(), 1, "{:?}", report.findings);
+        assert_eq!(report.findings[0].rule, "script.flasher-filter-case");
+        assert!(!report.findings_truncated);
+        assert_eq!(report.summary.excluded, 250);
         Ok(())
     }
 
