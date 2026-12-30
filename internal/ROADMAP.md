@@ -1,5 +1,7 @@
 # Community Pipeline Release Candidate
 
+[VPX Studio multi-agent roadmap](MULTI_AGENT_ROADMAP.md) · [Autonomous Codex prompts](MULTI_AGENT_PROMPTS.md)
+
 [Next-update roadmap](NEXT_UPDATE_ROADMAP.md) — 2026-12-29 field-report fixes (NU-01–NU-14).
 
 **23 December 2026 · Review through MCP PR #36**  
