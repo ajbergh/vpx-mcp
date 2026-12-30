@@ -2,12 +2,8 @@
 
 The public tool schemas exposed by MCP and the Rust implementation are
 authoritative when details change. The working tree is the `0.3.0-beta.1`
-public beta candidate; `0.2.0-beta.1` is the previously published prerelease (see
-[Releasing](RELEASING.md) and the [beta release notes](BETA_RELEASE_NOTES.md)).
-The [roadmap](ROADMAP.md) records the post-PR #36 assessment and remaining
-release evidence; the
-[from-scratch progress record](VPX-FROM-SCRATCH-PROGRESS-2026-12-25.md) tracks
-the latest builder work.
+public beta candidate; see the [beta release notes](BETA_RELEASE_NOTES.md) and
+the [changelog](../CHANGELOG.md) for what changed.
 
 ## Start here
 
@@ -39,34 +35,17 @@ the latest builder work.
 | Add PhotoCraft, Blender or an editor MCP beside VPX MCP | [Companion MCPs and tools](COMPANION_MCPS.md) |
 | Look up how Visual Pinball 10.9 works | [Visual Pinball 10.9 reference](vpinball/README.md) · [CinemaGI baked light](CINEMAGI.md) |
 | Scan compatibility or compare player evidence | [Compatibility engineering](COMPATIBILITY.md) · [Compatibility matrix](COMPATIBILITY_MATRIX.md) |
-| Plan table repository automation | [GitHub pipeline](GITHUB_PIPELINE.md) |
 
-## Build, release and contribute
+## Releases and project
 
 | I want to… | Read |
 | --- | --- |
-| Develop, test or contribute | [Development](DEVELOPMENT.md) · [Contributing](../CONTRIBUTING.md) |
-| Cut or publish a beta release | [Releasing](RELEASING.md) · [Beta release notes](BETA_RELEASE_NOTES.md) · [Changelog](../CHANGELOG.md) |
 | Install the beta binary | [Beta install](BETA_INSTALL.md) |
-| Review project and authoring architecture | [Table engineering](TABLE_ENGINEERING.md) |
-| Build from VPW Basic or a blank table | [From-scratch roadmap](VPX-FROM-SCRATCH-2026-12-24.md) · [Progress record](VPX-FROM-SCRATCH-PROGRESS-2026-12-25.md) · [Codex prompts](VPX-FROM-SCRATCH-2026-12-24-CODEX.md) |
-| Build a table autonomously from a manual | [Autonomous build review](AUTONOMOUS_BUILD_REVIEW.md) · [Autonomous build roadmap](AUTONOMOUS_BUILD_ROADMAP.md) · [Roadmap status](ROADMAP-STATUS.md) |
-| Start a release candidate phase | [Codex prompts](ROADMAP_PROMPTS.md) |
-| See what is next | [Roadmap](ROADMAP.md) |
+| See what changed in this beta | [Beta release notes](BETA_RELEASE_NOTES.md) |
+| Review the full version history | [Changelog](../CHANGELOG.md) |
+| Read the trust boundaries and security policy | [Security policy](../SECURITY.md) |
+| Return to the project overview | [Project README](../README.md) |
+| Browse client configuration examples | [Client examples](../examples/) |
 
-## History and archives
-
-| I want to… | Read |
-| --- | --- |
-| Review the prior RC cycle | [Archived roadmap](ROADMAP-PR24-36.md) · [Archived prompts](ROADMAP_PROMPTS-PR24-36.md) |
-| Look up earlier engineering evidence | [Roadmap archive through PR #23](ROADMAP-PR1-23.md) |
-| Review the post-PR 18 gaps and preview sequence | [Community pipeline](COMMUNITY_PIPELINE.md) |
-| Look up earlier public preview prompts | [Per-PR prompts](COMMUNITY_PIPELINE_PROMPTS.md) |
-| Review the VPXCompat adaptation and rule design | [Compatibility engineering](COMPATIBILITY.md) |
-| Pick the next detector, fixture or integration task | [VPXCompat refactor tracker](VPXCOMPAT_REFACTOR.md) |
-
-Read the [security policy](../SECURITY.md) before enabling writes. All examples
-assume local trusted VPX copies, not production tables. The server never runs
-the game or embedded script.
-
-[Project README](../README.md) · [Client examples](../examples/) · [Contributing](../CONTRIBUTING.md)
+All examples assume local trusted VPX copies, not production tables. The server
+never runs the game or embedded script.

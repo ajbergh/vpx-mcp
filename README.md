@@ -35,7 +35,7 @@
 | **Author & tune safely** | Preview and apply reviewed edits across properties, geometry, control points, group transforms, media, materials, collections, and 3D meshes. | [Capabilities](docs/CAPABILITIES.md) · [Writes & recovery](docs/WRITES_AND_RECOVERY.md) |
 | **Check player compatibility** | Run static compatibility checks across player profiles, resolve active scripts, and compare saved finding snapshots in MCP or headless CI. | [Compatibility](docs/COMPATIBILITY.md) · [Matrix](docs/COMPATIBILITY_MATRIX.md) |
 | **Organize table projects** | Validate versioned table manifests, run static CI gates, stage extract/assemble round trips, and review editor saves in isolated workspaces. | [How-to guide](docs/HOW_TO.md#check-build-and-deployment-evidence) · [Template](examples/table-project-template/) |
-| **Build from scratch (CLI)** | Compile typed machine designs, check layout clearance and shot graphs, place VPW parts, and drive Blender, PhotoCraft, and CinemaGI pipelines. | [Table engineering](docs/TABLE_ENGINEERING.md) · [CinemaGI](docs/CINEMAGI.md) · [Companions](docs/COMPANION_MCPS.md) |
+| **Build from scratch (CLI)** | Compile typed machine designs, check layout clearance and shot graphs, place VPW parts, and drive Blender, PhotoCraft, and CinemaGI pipelines. | [CLI reference](docs/CLI_REFERENCE.md) · [CinemaGI](docs/CINEMAGI.md) · [Companions](docs/COMPANION_MCPS.md) |
 | **Learn Visual Pinball 10.9** | Query the built-in engine, physics, rendering, and script API reference directly from your assistant. | [VP 10.9 reference](docs/vpinball/README.md) |
 
 ## Quick start
@@ -72,7 +72,7 @@ Ready to go deeper? Take the guided [Tutorial](docs/TUTORIAL.md) or browse recip
 
 ## Documentation
 
-All technical specifications, limits, schemas, CLI flags, and release gates live in [`docs/`](docs/README.md):
+All user documentation, limits, schemas, CLI flags, and compatibility details live in [`docs/`](docs/README.md):
 
 | Guide | What's inside |
 | --- | --- |
@@ -86,17 +86,16 @@ All technical specifications, limits, schemas, CLI flags, and release gates live
 | [CLI & environment reference](docs/CLI_REFERENCE.md) | Command-line tools, headless modes, exit codes, and environment variables |
 | [Compatibility](docs/COMPATIBILITY.md) & [Matrix](docs/COMPATIBILITY_MATRIX.md) | Rule catalog, player profiles, tested coverage, and evidence |
 | [Visual Pinball 10.9 reference](docs/vpinball/README.md) | Built-in engine, physics, rendering, and script API documentation |
-| [Table engineering](docs/TABLE_ENGINEERING.md) & [CinemaGI](docs/CINEMAGI.md) | From-scratch construction pipeline and baked-light bind generation |
+| [CinemaGI](docs/CINEMAGI.md) | Baked-light bind generation for supported tables |
 | [Companion MCPs](docs/COMPANION_MCPS.md) | Integrating PhotoCraft, Blender, and editor MCP servers |
 | [Requirements](docs/REQUIREMENTS.md) & [Beta install](docs/BETA_INSTALL.md) | Supported platforms, toolchains, and verified release installation |
 | [Troubleshooting](docs/TROUBLESHOOTING.md), [FAQ](docs/FAQ.md) & [Glossary](docs/GLOSSARY.md) | Common issues, answers, and terminology |
-| [Roadmap](docs/ROADMAP.md), [Releasing](docs/RELEASING.md) & [Development](docs/DEVELOPMENT.md) | Current beta status, release gates, architecture, and test suites |
 | [Security policy](SECURITY.md) | Trust boundaries, threat model, and vulnerability reporting |
 
 See also the full [documentation index](docs/README.md) and checked-in [client examples](examples/).
 
 ## Status & license
 
-VPX MCP is currently in **public beta** (`v0.3.0-beta.1` on [GitHub Releases](https://github.com/ajbergh/vpx-mcp/releases)). Static checks do not certify runtime gameplay, and source writes remain experimental—always work on trusted disposable copies. See the [Roadmap](docs/ROADMAP.md), [Compatibility matrix](docs/COMPATIBILITY_MATRIX.md), and [Release checklist](docs/RELEASING.md) for current scope and open gates.
+VPX MCP is currently in **public beta** (`v0.3.0-beta.1` on [GitHub Releases](https://github.com/ajbergh/vpx-mcp/releases)). Static checks do not certify runtime gameplay, and source writes remain experimental—always work on trusted disposable copies. See the [Beta release notes](docs/BETA_RELEASE_NOTES.md), [Capabilities](docs/CAPABILITIES.md), and [Compatibility matrix](docs/COMPATIBILITY_MATRIX.md) for current scope and known limitations.
 
-VPX MCP is independent of [Visual Pinball](https://github.com/vpinball/vpinball), [VPin](https://github.com/francisdb/vpin), and [VPXTool](https://github.com/francisdb/vpxtool), and builds on the [Rust MCP SDK](https://github.com/modelcontextprotocol/rust-sdk). Released under the [MIT License](LICENSE). Contributions are welcome—see [CONTRIBUTING.md](CONTRIBUTING.md).
+VPX MCP is independent of [Visual Pinball](https://github.com/vpinball/vpinball), [VPin](https://github.com/francisdb/vpin), and [VPXTool](https://github.com/francisdb/vpxtool), and builds on the [Rust MCP SDK](https://github.com/modelcontextprotocol/rust-sdk). Released under the [MIT License](LICENSE). Contributions are welcome—see [CONTRIBUTING.md](https://github.com/ajbergh/vpx-mcp/blob/main/CONTRIBUTING.md).

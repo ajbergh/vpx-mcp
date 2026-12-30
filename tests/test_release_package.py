@@ -130,6 +130,8 @@ class ReleaseTests(unittest.TestCase):
             for doc in ("CLI_REFERENCE.md", "CAPABILITIES.md", "TROUBLESHOOTING.md"):
                 self.assertTrue((extracted / "docs" / doc).is_file(), doc)
             self.assertFalse((extracted / "docs" / "history").exists())
+            self.assertFalse((extracted / "docs" / "RELEASING.md").exists())
+            self.assertFalse((extracted / "internal").exists())
 
     def test_help_pointer_names_a_packaged_document(self):
         rust = (release.ROOT / "src" / "capabilities.rs").read_text(encoding="utf-8")
@@ -157,7 +159,7 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertIn('name = "vpx-mcp"\nversion = "%s"' % version, lock)
         workflow = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
         self.assertIn("VERSION: %s\n" % version, workflow.replace("\r\n", "\n"))
-        checklist = (root / "docs/RELEASING.md").read_text(encoding="utf-8")
+        checklist = (root / "internal/RELEASING.md").read_text(encoding="utf-8")
         self.assertIn("# Release checklist \u2014 v%s" % version, checklist)
         install = (root / "docs/BETA_INSTALL.md").read_text(encoding="utf-8")
         self.assertIn("vpx-mcp-%s-windows-x64.zip" % version, install)

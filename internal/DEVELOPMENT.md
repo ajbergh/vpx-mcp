@@ -1,6 +1,6 @@
 # Development, architecture and testing
 
-Use this guide when building, testing or extending VPX MCP. For user setup see [Getting started](GETTING_STARTED.md); for current feature support see [Capabilities](CAPABILITIES.md).
+Use this guide when building, testing or extending VPX MCP. For user setup see [Getting started](../docs/GETTING_STARTED.md); for current feature support see [Capabilities](../docs/CAPABILITIES.md).
 
 ## Architecture
 
@@ -530,8 +530,8 @@ catalog digest covers the concatenation of the v2 rules followed by the v1
 detector descriptions. Keep the executable and both files together when
 rehearsing a build.
 
-The tested [compatibility matrix](COMPATIBILITY_MATRIX.md) and
-[evidence report](COMPATIBILITY_EVIDENCE.json) keep explicit player build and
+The tested [compatibility matrix](../docs/COMPATIBILITY_MATRIX.md) and
+[evidence report](../docs/COMPATIBILITY_EVIDENCE.json) keep explicit player build and
 platform separate from saved layout. The report binds test results and the
 actual MCP inventory to the tested source revision and MCP/VPXTool executable
 digests. It contains no local paths, private fixture names, scripts or table
@@ -790,7 +790,7 @@ and `examples/cinemagi/` a lighting plan for the lightmap slice below.
 `src/cinemagi.rs` implements `--cinemagi-plan --request <plan.json>
 [--host-script <table.vbs>] [--out <bind-all.vbs>]`. A plan is one table of facts
 for a baked-light table lit by the table-independent `CinemaGI.vbs` runtime (see
-[CINEMAGI.md](CINEMAGI.md) for the method): lamp binds (`key`, `name`, `kind` =
+[CINEMAGI.md](../docs/CINEMAGI.md) for the method): lamp binds (`key`, `name`, `kind` =
 `insert`/`rgb`/`gi`/`rgb_fixed`, `lamp_type` =
 `led_insert`/`led_flasher`/`led_gi`/`bulb`, `lamps`, optional `projector`,
 linear `color`, `trim`, `bake` = `white`/`tinted`, `flasher`, optional
@@ -871,7 +871,7 @@ unit tests in `src/cinemagi.rs` cover every issue code and the generator, with
 **Not claimed:** no render, no Cycles or LuxCore job, no layer image and no lit
 player session. The guide folder (`VLM-CinemaGI-Guide-r2z2.zip`) ships no table,
 ROM, manual, video or licence for its scripts, so nothing from it is copied
-here; [CINEMAGI.md](CINEMAGI.md) records the method and the values this slice
+here; [CINEMAGI.md](../docs/CINEMAGI.md) records the method and the values this slice
 encodes.
 
 
@@ -966,6 +966,6 @@ that is never overwritten, the budget cap and an invalid design.
 2. Keep table and asset paths rooted, validate inside the worker, and never accept arbitrary shell/BIFF paths.
 3. For mutations, first define the exact supported layout, expected values, dependencies, original/proposed hash evidence and deterministic validation. Refuse absent/ambiguous/unsupported records.
 4. Reuse the reviewed plan, copy and opt-in source-write pipeline rather than introducing a bypass. Test stale source/assets, tampering, lock/format refusal, no-clobber, cancellation and unchanged unrelated streams.
-5. Extend generated Rust tests and release MCP smoke expectations; update [tool reference](TOOL_REFERENCE.md), [capabilities](CAPABILITIES.md), [how-to](HOW_TO.md) and [roadmap](ROADMAP.md). Keep historical implementation logs separate from operational guidance.
+5. Extend generated Rust tests and release MCP smoke expectations; update [tool reference](../docs/TOOL_REFERENCE.md), [capabilities](../docs/CAPABILITIES.md), [how-to](../docs/HOW_TO.md) and [roadmap](ROADMAP.md). Keep historical implementation logs separate from operational guidance.
 
 Submit a narrow branch and PR with the exact test results, limitations, and any upstream dependency changes. See [CONTRIBUTING.md](../CONTRIBUTING.md) and [security policy](../SECURITY.md).

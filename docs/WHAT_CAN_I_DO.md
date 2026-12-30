@@ -55,8 +55,8 @@ Visual Pinball. Each prints one JSON report and uses exit codes `0` success,
 | Compile a typed machine design into a new 1072/1080 table | `--design-compile --design <machine.json> --run-root <fresh dir>` | `examples/design/machine.json` |
 | Check layout clearance and the shot graph | `--layout-check --design <machine.json> [--svg <file>]` | same design |
 | Repair allowlisted layout fields | `--repair-plan --design <machine.json> --out <fresh.json> [--budget 1..3]` | design with layout findings |
-| Validate a hardware manifest and replay a mock trace | `--controller-adapter --request <hardware.json>` | see [Development](DEVELOPMENT.md#controller-adapter-phase-08-static-slice) |
-| Place parts from a pinned part catalog | `--vpw-parts --request <parts.json> [--assets-root <dir>]` | see [Development](DEVELOPMENT.md#vpw-component-reuse-phase-09-non-blender-slice) |
+| Validate a hardware manifest and replay a mock trace | `--controller-adapter --request <hardware.json>` | see [Development](https://github.com/ajbergh/vpx-mcp/blob/main/internal/DEVELOPMENT.md#controller-adapter-phase-08-static-slice) |
+| Place parts from a pinned part catalog | `--vpw-parts --request <parts.json> [--assets-root <dir>]` | see [Development](https://github.com/ajbergh/vpx-mcp/blob/main/internal/DEVELOPMENT.md#vpw-component-reuse-phase-09-non-blender-slice) |
 | Inventory local VPW resources | `--vpw-resources-doctor` | `VPX_VPW_RESOURCES_ROOT` |
 | Generate Blender assets (plastic, wire, neutral proxy) | `--blender-jobs --request <job.json> --out-root <fresh dir>` | `examples/blender/*.json` |
 | Edit a photo master headlessly | `--photocraft-recipe --request <recipe.json> --read-root <dir> --out-root <fresh dir>` | `examples/photocraft/playfield-preview.json` |
@@ -65,7 +65,7 @@ Visual Pinball. Each prints one JSON report and uses exit codes `0` success,
 | Record or verify a real player session | `--runtime-control`, `--runtime-receipt`, `--evidence-check` | `examples/runtime/strip-boot-and-input/` |
 
 See the [CLI reference](CLI_REFERENCE.md) for every argument and environment
-variable, and [the from-scratch roadmap progress](VPX-FROM-SCRATCH-PROGRESS-2026-12-25.md)
+variable, and [the from-scratch roadmap progress](https://github.com/ajbergh/vpx-mcp/blob/main/internal/VPX-FROM-SCRATCH-PROGRESS-2026-12-25.md)
 for what is implemented and what is still open.
 
 ## Learning about Visual Pinball itself

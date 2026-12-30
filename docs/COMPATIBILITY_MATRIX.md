@@ -1,6 +1,6 @@
 # Tested compatibility evidence matrix
 
-See the [VPXCompat refactor tracker](VPXCOMPAT_REFACTOR.md) for the implementation status and missing detector fixtures.
+See the [VPXCompat refactor tracker](https://github.com/ajbergh/vpx-mcp/blob/main/internal/VPXCOMPAT_REFACTOR.md) for the implementation status and missing detector fixtures.
 
 This matrix separates the configured Visual Pinball player from the saved VPX
 layout. The player is selected from explicit build and platform configuration;
@@ -38,7 +38,7 @@ policy is not a host integration or gameplay result.
 
 ## Native scanner evidence
 
-The Windows rehearsal uses generated 1072 base and candidate builds, 1080 script overrides and a separate 1080 audio and geometry fixture. All 19 delta IDs matched the [reference](VPXCOMPAT_REFACTOR.md#native-scan-evidence) across the fixtures. The exact build catalog covers two checks. A detector hit alone carries no player support claim. Binary layouts outside 1072 and 1080 have incomplete binary coverage. The full local report can contain private names. The pipeline publishes a restricted subset.
+The Windows rehearsal uses generated 1072 base and candidate builds, 1080 script overrides and a separate 1080 audio and geometry fixture. All 19 delta IDs matched the [reference](https://github.com/ajbergh/vpx-mcp/blob/main/internal/VPXCOMPAT_REFACTOR.md#native-scan-evidence) across the fixtures. The exact build catalog covers two checks. A detector hit alone carries no player support claim. Binary layouts outside 1072 and 1080 have incomplete binary coverage. The full local report can contain private names. The pipeline publishes a restricted subset.
 
 ## Cross-axis interpretation
 

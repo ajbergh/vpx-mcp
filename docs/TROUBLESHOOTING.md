@@ -101,7 +101,7 @@ All builders print one JSON report on stdout and a coded diagnostic on stderr.
 | --- | --- |
 | Package step says the version is not a beta | `scripts/release_package.py` accepts only explicit `0.x.y-beta.n` versions matching `Cargo.toml`; update `VERSION` in `.github/workflows/release.yml` together with `Cargo.toml`. |
 | The tag already exists | Beta tags are immutable; use the next `0.x.y-beta.n+1`. |
-| The publish job refuses | `publish=true` requires `acceptance_reviewed=true`; complete the gates in [Releasing](RELEASING.md) first. Run validation-only with `publish=false`. |
+| The publish job refuses | `publish=true` requires `acceptance_reviewed=true`; complete the gates in [Releasing](https://github.com/ajbergh/vpx-mcp/blob/main/internal/RELEASING.md) first. Run validation-only with `publish=false`. |
 
 ## Reporting a problem
 

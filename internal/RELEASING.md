@@ -23,7 +23,7 @@ The version lives in `Cargo.toml`; the MCP server reports it from `CARGO_PKG_VER
 (no second copy in the source). A bump updates `Cargo.toml` and `Cargo.lock`, the
 `VERSION` environment value in `.github/workflows/release.yml`, the heading of
 this checklist, the archive names and tool count in
-[BETA_INSTALL.md](BETA_INSTALL.md), [BETA_RELEASE_NOTES.md](BETA_RELEASE_NOTES.md),
+[BETA_INSTALL.md](../docs/BETA_INSTALL.md), [BETA_RELEASE_NOTES.md](../docs/BETA_RELEASE_NOTES.md),
 the public-beta paragraph of the README and adds the `CHANGELOG.md` section.
 `tests/test_release_package.py` fails when any of those disagree, and
 `tests/smoke.py` checks the handshake's `serverInfo.version` against
@@ -34,7 +34,7 @@ Keep the changelog honest about skipped versions: a version that merged but was
 never tagged or published stays recorded as superseded inside the section that
 actually shipped (for example `0.1.0-beta.2`, superseded by `0.2.0-beta.1`), and
 a published beta's heading records its release date. The currently published
-prerelease stays named in [BETA_INSTALL.md](BETA_INSTALL.md) and the README
+prerelease stays named in [BETA_INSTALL.md](../docs/BETA_INSTALL.md) and the README
 until the new tag exists.
 
 ## CI workflow

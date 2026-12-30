@@ -1,6 +1,6 @@
 # Historical engineering log — PRs #1–#5
 
-This is the pre-refresh engineering roadmap, preserved as a historical record. Status notes, CI-pending entries and old priorities describe the revisions at the time of writing; they are not current operational guidance. See the [current roadmap](../ROADMAP.md) and [capability matrix](../CAPABILITIES.md).
+This is the pre-refresh engineering roadmap, preserved as a historical record. Status notes, CI-pending entries and old priorities describe the revisions at the time of writing; they are not current operational guidance. See the [current roadmap](../ROADMAP.md) and [capability matrix](../../docs/CAPABILITIES.md).
 
 ---
 
