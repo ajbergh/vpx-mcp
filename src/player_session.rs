@@ -3908,7 +3908,7 @@ fn hide_background_startup(
     background: &PreparedBackground,
     child: &mut Child,
     overall_deadline: Instant,
-) -> Result<()> {
+) -> Result<bool> {
     let mode = background.evidence.mode.as_str();
     let hide_start = Instant::now();
     let mut saw_any_window = false;
@@ -3943,16 +3943,15 @@ fn hide_background_startup(
         let remaining = overall_deadline.saturating_duration_since(Instant::now());
         std::thread::sleep(remaining.min(Duration::from_millis(50)));
     }
-    if !saw_any_window
-        && !child_exited
-        && background.evidence.window_hidden
-        && Instant::now() < overall_deadline
-    {
+    if Instant::now() >= overall_deadline && !child_exited {
+        return Ok(true);
+    }
+    if !saw_any_window && !child_exited && background.evidence.window_hidden {
         bail!(
             "background hidden mode could not locate the player window for pid {pid} within 2s; refusing to continue with a potentially visible window (use mode offscreen or a separate desktop/session)"
         );
     }
-    Ok(())
+    Ok(false)
 }
 
 /// Runs one session. `out_root` receives the capture folders.
@@ -4124,15 +4123,25 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         Err(error) => return Err(restore_after_failure(&mut nvram_restore, error)),
     };
     let pid = child.id();
+    let mut startup_timed_out = false;
     if let Some(background) = &prepared_background {
         #[cfg(windows)]
         if background.evidence.window_hidden || background.evidence.sdl_offscreen {
-            if let Err(error) =
-                hide_background_startup(pid, background, &mut child, overall_deadline)
-            {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(restore_after_failure(&mut nvram_restore, error));
+            match hide_background_startup(pid, background, &mut child, overall_deadline) {
+                Ok(true) => {
+                    startup_timed_out = true;
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    if let Err(restore_error) = restore_nvram_target(&mut nvram_restore) {
+                        return Err(restore_error);
+                    }
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(restore_after_failure(&mut nvram_restore, error));
+                }
             }
         }
     }
@@ -4142,7 +4151,13 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     let mut events: Vec<Event> = Vec::new();
     let mut captures: Vec<Capture> = Vec::new();
     let mut includes: Vec<String> = vec![log_path.display().to_string()];
-    let mut timed_out = false;
+    let mut timed_out = startup_timed_out;
+    if startup_timed_out {
+        notes.push(
+            "background startup reached stop.max_seconds before the player window could be hidden; the player was terminated"
+                .into(),
+        );
+    }
     let mut player_gone = false;
     let mut hard_failure: Option<(String, String)> = None;
     let mut findings: Vec<AssertionFinding> = Vec::new();

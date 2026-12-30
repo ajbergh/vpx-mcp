@@ -1322,3 +1322,55 @@ fn hidden_background_startup_respects_overall_stop_max_seconds() -> anyhow::Resu
     );
     Ok(())
 }
+
+
+#[test]
+#[cfg(windows)]
+fn hidden_background_startup_timeout_with_empty_steps_leave_is_terminated() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-hidden-expire-leave.cmd",
+        "ping -n 12 127.0.0.1 >nul",
+    )?;
+    let mut request = session_request(&stub, &log, serde_json::json!([]));
+    request["stop"] = serde_json::json!({
+        "max_seconds": 1,
+        "mode": "leave"
+    });
+    request["background"] = serde_json::json!({ "mode": "hidden" });
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 3, "{stderr} {report}");
+    assert_eq!(report["result"], "timeout", "{report}");
+    let notes = report["notes"].as_array().cloned().unwrap_or_default();
+    assert!(
+        notes.iter().any(|note| note
+            .as_str()
+            .unwrap_or_default()
+            .contains("background startup reached stop.max_seconds")),
+        "{notes:?}"
+    );
+    let pid = report["player"]["pid"].as_u64().expect("player pid");
+    let output = Command::new("tasklist")
+        .args([
+            "/FI",
+            &format!("PID eq {pid}"),
+            "/NH",
+            "/FO",
+            "CSV",
+        ])
+        .output()?;
+    let listing = text(&output.stdout);
+    assert!(
+        !listing.contains(&format!("\"{pid}\"")),
+        "timed-out hidden startup child {pid} is still running: {listing}"
+    );
+    let duration = report["duration_ms"].as_u64().unwrap_or(u64::MAX);
+    assert!(
+        (700..=2500).contains(&duration),
+        "hidden startup timeout exceeded cap: {duration} ms"
+    );
+    Ok(())
+}
