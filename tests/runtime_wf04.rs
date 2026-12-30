@@ -613,7 +613,7 @@ fn runtime_receipt_validates_new_fixture_observation_and_background_fields() -> 
     );
     request["nvram"] = serde_json::json!(target.display().to_string());
     request["nvram_fixture"] = serde_json::json!({ "path": snapshot.display().to_string() });
-    request["background"] = serde_json::json!(true);
+    request["background"] = serde_json::json!({ "mode": "offscreen" });
     let (code, report, stderr) = run_session(&request, dir.path(), true)?;
     assert_eq!(code, 0, "{stderr} {report}");
     let runtime: serde_json::Value =
@@ -665,5 +665,36 @@ fn runtime_receipt_validates_new_fixture_observation_and_background_fields() -> 
     let mut bad_env = runtime.clone();
     bad_env["receipt"]["background"]["env"] = serde_json::json!({ "A=B": "x" });
     run_bad(bad_env, "background.env")?;
+    Ok(())
+}
+
+/// Reviewer regression: hidden background mode fails closed when the player
+/// process has no locatable window instead of continuing visibly.
+#[test]
+#[cfg(windows)]
+fn background_hidden_mode_fails_closed_when_no_window_is_found() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = dir.path().join("hidden-no-window.cmd");
+    std::fs::write(
+        &stub,
+        "@echo off\r\necho started>>\"".to_string()
+            + &log.display().to_string()
+            + "\"\r\nping -n 6 127.0.0.1 >nul\r\n",
+    )?;
+    let mut request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "boot", "kind": "wait_log", "pattern": "started", "timeout_ms": 15000 }
+        ]),
+    );
+    request["background"] = serde_json::json!({ "mode": "hidden" });
+    let (code, _report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 2, "{stderr}");
+    assert!(
+        stderr.contains("could not locate the player window"),
+        "stderr={stderr}"
+    );
     Ok(())
 }

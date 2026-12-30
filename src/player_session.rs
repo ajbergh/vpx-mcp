@@ -1626,7 +1626,12 @@ fn wait_delay(ms: u64, child: &mut Child) -> Outcome {
 fn wait_window(pid: u32, timeout: Duration, child: &mut Child, focus: bool) -> Outcome {
     let step_start = Instant::now();
     loop {
-        if let Some(window) = crate::win32::find_window(pid) {
+        let window = if focus {
+            crate::win32::find_window(pid)
+        } else {
+            crate::win32::find_window_any(pid)
+        };
+        if let Some(window) = window {
             let focused = focus && crate::win32::focus_window(window.handle);
             let focus_state = if !focus {
                 "not focused (background)"
@@ -2334,8 +2339,10 @@ Sub VpxMcpBallInject(x, y, vx, vy, vz)
   VpxMcpBallKicker.Enabled = False
   VpxMcpBallKicker.X = x
   VpxMcpBallKicker.Y = y
-  ' Prefer a sized ball (CreateSizedBallWithMass); CreateBall remains the unsized fallback.
   Set ball = VpxMcpBallKicker.CreateSizedBallWithMass(25, 1)
+  If ball Is Nothing Then
+    Set ball = VpxMcpBallKicker.CreateBall()
+  End If
   If Not ball Is Nothing Then
     ball.X = x
     ball.Y = y
@@ -2347,12 +2354,14 @@ End Sub
 
 Sub VpxMcpSwitchPulse(n, ms)
   On Error Resume Next
-  Controller.Switch(n) = True
   If ms < 1 Then ms = 1
   If VpxMcpPulseCount < VpxMcpMaxPulses Then
+    Controller.Switch(n) = True
     VpxMcpPulseSwitch(VpxMcpPulseCount) = n
     VpxMcpPulseUntil(VpxMcpPulseCount) = Timer + (ms / 1000.0)
     VpxMcpPulseCount = VpxMcpPulseCount + 1
+  Else
+    Controller.Switch(n) = False
   End If
 End Sub
 "#
@@ -3623,14 +3632,18 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         if background.evidence.window_hidden || background.evidence.sdl_offscreen {
             let hide_start = Instant::now();
             let mut hide_failed = false;
+            let mut window_found = false;
+            let mut child_exited = false;
             while hide_start.elapsed() < Duration::from_millis(2000) {
                 if let Some(window) = crate::win32::find_window(pid) {
+                    window_found = true;
                     if !crate::win32::hide_window(window.handle) {
                         hide_failed = true;
                     }
                     break;
                 }
                 if child.try_wait().ok().flatten().is_some() {
+                    child_exited = true;
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(50));
@@ -3641,6 +3654,13 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                 bail!(
                     "background {} mode could not hide the player window for pid {pid}; use a separate desktop or session, or run a player build that supports hidden/offscreen play",
                     background.evidence.mode
+                );
+            }
+            if !window_found && !child_exited && background.evidence.window_hidden {
+                let _ = child.kill();
+                let _ = child.wait();
+                bail!(
+                    "background hidden mode could not locate the player window for pid {pid} within 2s; refusing to continue with a potentially visible window (use mode offscreen or a separate desktop/session)"
                 );
             }
         }
@@ -4124,7 +4144,7 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                 }
             }
             StopMode::Close => {
-                match crate::win32::find_window(pid) {
+                match crate::win32::find_window_any(pid) {
                     Some(window) => match crate::win32::close_window(window.handle) {
                         Ok(()) => stop.close_sent = true,
                         Err(error) => {
@@ -4132,8 +4152,7 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                         }
                     },
                     None => notes.push(
-                        "no visible player window was found for the pid; WM_CLOSE could not be sent"
-                            .into(),
+                        "no player window was found for the pid; WM_CLOSE could not be sent".into(),
                     ),
                 }
                 if stop.close_sent {

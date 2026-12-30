@@ -445,12 +445,12 @@ fn pool_fails_closed_when_explicit_nvram_fixture_is_missing() -> anyhow::Result<
         "{:?}",
         report.notes
     );
+    let work_dir = report
+        .work_dir
+        .as_deref()
+        .expect("job work directory allocated before fixture preparation");
     assert!(
-        report
-            .work_dir
-            .as_deref()
-            .map(|dir| !Path::new(dir).join("launched.txt").exists())
-            .unwrap_or(true),
+        !Path::new(work_dir).join("launched.txt").exists(),
         "stub must not launch when fixture preparation fails"
     );
     Ok(())

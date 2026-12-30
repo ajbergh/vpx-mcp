@@ -143,12 +143,11 @@ fn resolve_rect(options: &Options) -> ([i64; 4], &'static str, Vec<String>) {
     }
     match options.window {
         Window::Desktop => (desktop, "desktop", notes),
-        Window::Playfield => match options.pid.and_then(crate::win32::find_window) {
+        Window::Playfield => match options.pid.and_then(crate::win32::find_window_any) {
             Some(window) => (window.rect, "window", notes),
             None => {
                 notes.push(
-                    "no visible player window was found for the pid; captured the desktop region"
-                        .into(),
+                    "no player window was found for the pid; captured the desktop region".into(),
                 );
                 (desktop, "desktop-fallback", notes)
             }

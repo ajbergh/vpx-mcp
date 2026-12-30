@@ -214,8 +214,26 @@ fn declarative_steps_execute_without_editing_source_and_build_timeline_and_findi
     assert!(sidecar.contains("VpxMcpSwitchPulse"), "{sidecar}");
     assert!(sidecar.contains("BALL_INJECT"), "{sidecar}");
     assert!(sidecar.contains("SWITCH_PULSE"), "{sidecar}");
-    assert!(sidecar.contains("CreateBall"), "{sidecar}");
+    assert!(
+        sidecar.contains("Set ball = VpxMcpBallKicker.CreateBall()"),
+        "{sidecar}"
+    );
     assert!(sidecar.contains("Controller.Switch"), "{sidecar}");
+    let capacity_check = sidecar
+        .find("If VpxMcpPulseCount < VpxMcpMaxPulses Then")
+        .expect("pulse capacity check");
+    let assert_switch = sidecar
+        .find("Controller.Switch(n) = True")
+        .expect("pulse assert");
+    assert!(
+        capacity_check < assert_switch,
+        "pulse capacity must be checked before asserting the switch: {sidecar}"
+    );
+    assert!(
+        sidecar.contains("Else\r\n    Controller.Switch(n) = False")
+            || sidecar.contains("Else\n    Controller.Switch(n) = False"),
+        "full pulse queue must release the switch: {sidecar}"
+    );
     let control_path = sidecar_path.parent().unwrap().join("vpx_mcp_control.txt");
     let control = std::fs::read_to_string(&control_path)?;
     assert!(control.contains("BALL_INJECT|100|200|1|2|0"), "{control}");

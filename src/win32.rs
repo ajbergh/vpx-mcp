@@ -35,6 +35,14 @@ pub fn find_window(pid: u32) -> Option<WindowInfo> {
     imp::find_window(pid)
 }
 
+/// Finds the player's largest top-level window, preferring a visible window
+/// and falling back to a hidden one. Used by post-hide background steps
+/// (`wait_window`, window capture, WM_CLOSE) where the window was intentionally
+/// hidden by this process.
+pub fn find_window_any(pid: u32) -> Option<WindowInfo> {
+    find_window(pid).or_else(|| imp::find_window_including_hidden(pid))
+}
+
 /// Brings a window to the foreground.
 pub fn focus_window(handle: isize) -> bool {
     imp::focus_window(handle)
@@ -248,6 +256,7 @@ mod imp {
 
     struct EnumState {
         pid: u32,
+        include_hidden: bool,
         windows: Vec<super::WindowInfo>,
     }
 
@@ -257,7 +266,7 @@ mod imp {
         // the window handle `EnumWindows` supplied.
         unsafe {
             let state = &mut *(lparam as *mut EnumState);
-            if IsWindowVisible(window) == 0 {
+            if !state.include_hidden && IsWindowVisible(window) == 0 {
                 return 1;
             }
             let mut owner = 0u32;
@@ -289,12 +298,13 @@ mod imp {
         1
     }
 
-    pub fn find_window(pid: u32) -> Option<super::WindowInfo> {
+    fn find_window_filtered(pid: u32, include_hidden: bool) -> Option<super::WindowInfo> {
         if pid == 0 {
             return None;
         }
         let mut state = EnumState {
             pid,
+            include_hidden,
             windows: Vec::new(),
         };
         // SAFETY: the state pointer stays valid until `EnumWindows` returns and
@@ -303,6 +313,14 @@ mod imp {
         state.windows.into_iter().max_by_key(|window| {
             (window.rect[2] - window.rect[0]) * (window.rect[3] - window.rect[1])
         })
+    }
+
+    pub fn find_window(pid: u32) -> Option<super::WindowInfo> {
+        find_window_filtered(pid, false)
+    }
+
+    pub fn find_window_including_hidden(pid: u32) -> Option<super::WindowInfo> {
+        find_window_filtered(pid, true)
     }
 
     pub fn focus_window(handle: isize) -> bool {
@@ -515,6 +533,10 @@ mod imp {
     }
 
     pub fn find_window(_pid: u32) -> Option<super::WindowInfo> {
+        None
+    }
+
+    pub fn find_window_including_hidden(_pid: u32) -> Option<super::WindowInfo> {
         None
     }
 
