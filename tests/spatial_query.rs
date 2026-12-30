@@ -897,3 +897,383 @@ fn mcp_tools_have_inspect_profile_parity_and_validate_requests() -> anyhow::Resu
     );
     Ok(())
 }
+
+fn wire_width_fixture_in(directory: &Path, name: &str) -> anyhow::Result<PathBuf> {
+    use vpin::vpx::gameitem::ramp::RampType;
+    let path = directory.join(name);
+    vpin::vpx::new_minimal_vpx(&path)?;
+    let mut table = vpin::vpx::read(&path)?;
+    let add_ramp =
+        |table: &mut vpin::vpx::VPX, name: &str, y: f32, ramp_type: RampType, width: f32| {
+            let mut ramp = vpin::vpx::gameitem::ramp::Ramp::default();
+            ramp.name = name.into();
+            ramp.ramp_type = ramp_type;
+            ramp.height_bottom = 0.0;
+            ramp.height_top = 0.0;
+            ramp.width_bottom = 100.0;
+            ramp.width_top = 100.0;
+            ramp.wire_diameter = width;
+            ramp.wire_distance_x = width;
+            ramp.is_collidable = true;
+            ramp.drag_points = vec![point(100.0, y), point(200.0, y)];
+            table.add_game_item(GameItemEnum::Ramp(ramp));
+        };
+    let add_wall = |table: &mut vpin::vpx::VPX, name: &str, top: f32, bottom: f32| {
+        let mut wall = vpin::vpx::gameitem::wall::Wall::default();
+        wall.name = name.into();
+        wall.is_collidable = true;
+        wall.height_bottom = 0.0;
+        wall.height_top = 50.0;
+        wall.drag_points = vec![
+            point(100.0, top),
+            point(200.0, top),
+            point(200.0, bottom),
+            point(100.0, bottom),
+        ];
+        table.add_game_item(GameItemEnum::Wall(wall));
+    };
+    add_ramp(&mut table, "OneWireClean", 100.0, RampType::OneWire, 10.0);
+    add_wall(&mut table, "OneWireCleanWall", 160.0, 200.0);
+    add_ramp(&mut table, "OneWireDefect", 300.0, RampType::OneWire, 10.0);
+    add_wall(&mut table, "OneWireDefectWall", 332.0, 372.0);
+    add_ramp(&mut table, "FourWireClean", 500.0, RampType::FourWire, 80.0);
+    add_wall(&mut table, "FourWireCleanWall", 590.0, 630.0);
+    add_ramp(
+        &mut table,
+        "FourWireDefect",
+        700.0,
+        RampType::FourWire,
+        80.0,
+    );
+    add_wall(&mut table, "FourWireDefectWall", 750.0, 790.0);
+    vpin::vpx::write(&path, &table)?;
+    Ok(path)
+}
+
+#[test]
+fn wire_ramp_widths_are_used_by_spatial_queries_and_collisions() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let table = wire_width_fixture_in(dir.path(), "WireWidths.vpx")?;
+    let table_arg = table.to_str().unwrap();
+
+    let query = |x: &str, y: &str| -> anyhow::Result<Value> {
+        let output = run(&[
+            "--query-nearby-objects",
+            table_arg,
+            "--x",
+            x,
+            "--y",
+            y,
+            "--radius",
+            "200",
+        ]);
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        Ok(serde_json::from_slice(&output.stdout)?)
+    };
+    let one = query("150", "140")?;
+    let object = |report: &Value, name: &str| -> Value {
+        report["objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == name)
+            .unwrap_or_else(|| panic!("missing {name} in {report}"))
+            .clone()
+    };
+    let one_wire = object(&one, "OneWireClean");
+    approx(one_wire["distance"].as_f64().unwrap(), 35.0);
+    approx(one_wire["closest_segment"]["radius"].as_f64().unwrap(), 5.0);
+
+    let four = query("150", "600")?;
+    let four_wire = object(&four, "FourWireClean");
+    approx(four_wire["distance"].as_f64().unwrap(), 60.0);
+    approx(
+        four_wire["closest_segment"]["radius"].as_f64().unwrap(),
+        40.0,
+    );
+
+    let output = run(&["--report-collisions", table_arg, "--ball-size", "40"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    let collisions = report["collisions"].as_array().unwrap();
+    let pair = |first: &str, second: &str| -> bool {
+        collisions.iter().any(|row| {
+            (row["a"]["name"] == first && row["b"]["name"] == second)
+                || (row["a"]["name"] == second && row["b"]["name"] == first)
+        })
+    };
+    assert!(
+        pair("OneWireDefect", "OneWireDefectWall"),
+        "one-wire narrow gap: {report}"
+    );
+    assert!(
+        pair("FourWireDefect", "FourWireDefectWall"),
+        "four-wire narrow gap: {report}"
+    );
+    assert!(
+        !pair("OneWireClean", "OneWireCleanWall"),
+        "one-wire clean gap: {report}"
+    );
+    assert!(
+        !pair("FourWireClean", "FourWireCleanWall"),
+        "four-wire clean gap: {report}"
+    );
+    Ok(())
+}
+
+#[test]
+fn dropped_hit_targets_are_excluded_from_spatial_reports() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("Dropped.vpx");
+    vpin::vpx::new_minimal_vpx(&path)?;
+    let mut table = vpin::vpx::read(&path)?;
+    let mut wall = vpin::vpx::gameitem::wall::Wall::default();
+    wall.name = "DroppedWall".into();
+    wall.is_collidable = true;
+    wall.height_bottom = 0.0;
+    wall.height_top = 50.0;
+    wall.drag_points = vec![
+        point(0.0, 0.0),
+        point(100.0, 0.0),
+        point(100.0, 100.0),
+        point(0.0, 100.0),
+    ];
+    table.add_game_item(GameItemEnum::Wall(wall));
+
+    let mut dropped = vpin::vpx::gameitem::hittarget::HitTarget::default();
+    dropped.name = "DroppedTarget".into();
+    dropped.position.x = 50.0;
+    dropped.position.y = 50.0;
+    dropped.size.x = 20.0;
+    dropped.size.y = 20.0;
+    dropped.size.z = 20.0;
+    dropped.is_collidable = true;
+    dropped.is_dropped = true;
+    table.add_game_item(GameItemEnum::HitTarget(dropped));
+
+    let mut active = vpin::vpx::gameitem::hittarget::HitTarget::default();
+    active.name = "ActiveTarget".into();
+    active.position.x = 200.0;
+    active.position.y = 50.0;
+    active.size.x = 20.0;
+    active.size.y = 20.0;
+    active.size.z = 20.0;
+    active.is_collidable = true;
+    table.add_game_item(GameItemEnum::HitTarget(active));
+    vpin::vpx::write(&path, &table)?;
+    let table_arg = path.to_str().unwrap();
+
+    let output = run(&[
+        "--query-nearby-objects",
+        table_arg,
+        "--x",
+        "50",
+        "--y",
+        "50",
+        "--radius",
+        "20",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(
+        !report["objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["name"] == "DroppedTarget"),
+        "dropped target must not be reported: {report}"
+    );
+
+    let output = run(&[
+        "--query-nearby-objects",
+        table_arg,
+        "--x",
+        "50",
+        "--y",
+        "50",
+        "--radius",
+        "300",
+        "--collidable-only",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(
+        !report["objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["name"] == "DroppedTarget"),
+        "dropped target must be filtered by --collidable-only: {report}"
+    );
+    assert!(
+        report["objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["name"] == "ActiveTarget"),
+        "active target control must remain visible: {report}"
+    );
+
+    let output = run(&["--report-collisions", table_arg, "--ball-size", "50"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(
+        !report["collisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["a"]["name"] == "DroppedTarget" || row["b"]["name"] == "DroppedTarget"),
+        "dropped target must be absent from collision findings: {report}"
+    );
+    Ok(())
+}
+
+#[test]
+fn containment_carries_inside_flags_and_closest_features() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("Containment.vpx");
+    vpin::vpx::new_minimal_vpx(&path)?;
+    let mut table = vpin::vpx::read(&path)?;
+
+    let add_square_wall = |table: &mut vpin::vpx::VPX, name: &str, x0: f32| {
+        let mut wall = vpin::vpx::gameitem::wall::Wall::default();
+        wall.name = name.into();
+        wall.is_collidable = true;
+        wall.height_bottom = 0.0;
+        wall.height_top = 50.0;
+        wall.drag_points = vec![
+            point(x0, 0.0),
+            point(x0 + 100.0, 0.0),
+            point(x0 + 100.0, 100.0),
+            point(x0, 100.0),
+        ];
+        table.add_game_item(GameItemEnum::Wall(wall));
+    };
+    add_square_wall(&mut table, "WallContainBumper", 0.0);
+    let mut bumper = vpin::vpx::gameitem::bumper::Bumper::default();
+    bumper.name = "BumperInside".into();
+    bumper.center.x = 50.0;
+    bumper.center.y = 50.0;
+    bumper.radius = 10.0;
+    bumper.height_scale = 50.0;
+    table.add_game_item(GameItemEnum::Bumper(bumper));
+
+    add_square_wall(&mut table, "WallContainCapsule", 200.0);
+    let mut flipper = vpin::vpx::gameitem::flipper::Flipper::default();
+    flipper.name = "CapsuleInside".into();
+    flipper.center.x = 250.0;
+    flipper.center.y = 50.0;
+    flipper.flipper_radius_max = 20.0;
+    flipper.base_radius = 5.0;
+    flipper.end_radius = 5.0;
+    flipper.start_angle = 0.0;
+    flipper.height = 50.0;
+    flipper.is_enabled = true;
+    table.add_game_item(GameItemEnum::Flipper(flipper));
+    vpin::vpx::write(&path, &table)?;
+
+    let output = run(&[
+        "--report-collisions",
+        path.to_str().unwrap(),
+        "--ball-size",
+        "50",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    let collisions = report["collisions"].as_array().unwrap();
+    let find_pair = |first: &str, second: &str| -> Value {
+        collisions
+            .iter()
+            .find(|row| {
+                (row["a"]["name"] == first && row["b"]["name"] == second)
+                    || (row["a"]["name"] == second && row["b"]["name"] == first)
+            })
+            .unwrap_or_else(|| panic!("missing pair {first}/{second}: {report}"))
+            .clone()
+    };
+    for (wall_name, inner_name) in [
+        ("WallContainBumper", "BumperInside"),
+        ("WallContainCapsule", "CapsuleInside"),
+    ] {
+        let finding = find_pair(wall_name, inner_name);
+        assert_eq!(finding["code"], "overlap", "{finding}");
+        approx(finding["gap"].as_f64().unwrap(), 0.0);
+        let wall = if finding["a"]["name"] == wall_name {
+            &finding["a"]
+        } else {
+            &finding["b"]
+        };
+        let inner = if finding["a"]["name"] == inner_name {
+            &finding["a"]
+        } else {
+            &finding["b"]
+        };
+        assert_eq!(
+            wall["inside"], true,
+            "containing wall inside flag: {finding}"
+        );
+        assert_eq!(
+            inner["inside"], false,
+            "contained shape inside flag: {finding}"
+        );
+        assert!(wall["closest_point"].is_array(), "{finding}");
+        assert!(inner["closest_point"].is_array(), "{finding}");
+    }
+    Ok(())
+}
+
+#[test]
+fn spatial_mcp_classifies_validation_and_execution_errors() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let table = fixture_in(dir.path(), "Spatial.vpx")?;
+    std::fs::write(dir.path().join("Corrupt.vpx"), b"not a real vpx table")?;
+    let root = dir.path().to_str().unwrap();
+    let mut client = McpClient::spawn(&[("VPX_TABLES_ROOT", root)]);
+    let _ = table;
+
+    for (tool, valid_args) in [
+        (
+            "vpx_query_nearby_objects",
+            json!({"path": "Corrupt.vpx", "x": 10.0, "y": 20.0, "radius": 30.0}),
+        ),
+        (
+            "vpx_report_collisions",
+            json!({"path": "Corrupt.vpx", "ball_size": 50.0}),
+        ),
+    ] {
+        let reply = client.request("tools/call", json!({"name": tool, "arguments": valid_args}));
+        let code = reply["error"]["code"]
+            .as_i64()
+            .or_else(|| reply["result"]["error"]["code"].as_i64());
+        assert_eq!(
+            code,
+            Some(-32603),
+            "corrupt table must be an internal error for {tool}: {reply}"
+        );
+    }
+
+    for (tool, invalid_args) in [
+        (
+            "vpx_query_nearby_objects",
+            json!({"path": "Spatial.vpx", "x": 10.0, "y": 20.0, "radius": 0.0}),
+        ),
+        (
+            "vpx_report_collisions",
+            json!({"path": "Spatial.vpx", "ball_size": 0.0}),
+        ),
+    ] {
+        let reply = client.request(
+            "tools/call",
+            json!({"name": tool, "arguments": invalid_args}),
+        );
+        let code = reply["error"]["code"]
+            .as_i64()
+            .or_else(|| reply["result"]["error"]["code"].as_i64());
+        assert_eq!(
+            code,
+            Some(-32602),
+            "invalid input must be invalid_params for {tool}: {reply}"
+        );
+    }
+    Ok(())
+}

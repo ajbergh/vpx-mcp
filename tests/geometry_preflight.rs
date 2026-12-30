@@ -859,6 +859,21 @@ fn degenerate_collinear_and_duplicate_walls_are_reported() -> anyhow::Result<()>
         }),
         "{report:#?}"
     );
+    let dup_findings: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.object.as_deref() == Some("DupPoints"))
+        .collect();
+    assert_eq!(dup_findings.len(), 1, "{report:#?}");
+    assert_eq!(dup_findings[0].code, codes::WALL_DUPLICATE_POINTS);
+    assert_eq!(dup_findings[0].severity, "warning");
+    assert!(
+        !report.findings.iter().any(|finding| {
+            finding.code == codes::WALL_SELF_INTERSECTION
+                && finding.object.as_deref() == Some("DupPoints")
+        }),
+        "adjacent duplicate points must not report a false self-intersection: {report:#?}"
+    );
     assert!(has_pair(
         &report,
         codes::WALL_DUPLICATE_GEOMETRY,
@@ -1137,6 +1152,474 @@ fn validate_vpx_reads_table_and_reports_geometry_defect() -> anyhow::Result<()> 
             .iter()
             .any(|finding| finding.code == codes::WALL_DUPLICATE_POINTS),
         "report={report:#?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn broad_trigger_footprints_cover_high_end_of_rising_ramp() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, Some("Const BallSize = 50\r\n"))?;
+    write_item(
+        dir,
+        "ramp.RisingRamp.json",
+        "Ramp",
+        ramp_payload(
+            "RisingRamp",
+            &[(100.0, 100.0), (500.0, 100.0)],
+            40.0,
+            0.0,
+            200.0,
+        ),
+    )?;
+    write_item(
+        dir,
+        "trigger.BroadPolygon.json",
+        "Trigger",
+        json!({
+            "name": "BroadPolygon",
+            "is_enabled": true,
+            "shape": "wire_a",
+            "radius": 25.0,
+            "hit_height": 130.0,
+            "surface": "",
+            "drag_points": points(&[
+                (100.0, 50.0),
+                (500.0, 50.0),
+                (500.0, 150.0),
+                (100.0, 150.0),
+            ]),
+        }),
+    )?;
+    write_item(
+        dir,
+        "trigger.BroadCircle.json",
+        "Trigger",
+        json!({
+            "name": "BroadCircle",
+            "is_enabled": true,
+            "shape": "star",
+            "center": {"x": 100.0, "y": 100.0},
+            "radius": 450.0,
+            "hit_height": 130.0,
+            "surface": "",
+        }),
+    )?;
+    write_index(
+        dir,
+        &[
+            "ramp.RisingRamp.json",
+            "trigger.BroadPolygon.json",
+            "trigger.BroadCircle.json",
+        ],
+    )?;
+
+    let report = validate_directory(dir)?;
+    for trigger in ["BroadPolygon", "BroadCircle"] {
+        assert!(
+            report.findings.iter().any(|finding| {
+                finding.code == codes::TRIGGER_HIT_HEIGHT_BELOW_RAMP
+                    && finding.object.as_deref() == Some(trigger)
+                    && finding
+                        .related_objects
+                        .iter()
+                        .any(|name| name == "RisingRamp")
+            }),
+            "{trigger} must report the high ramp section: {report:#?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn sloped_ramp_z_overlap_is_local_to_the_contact_point() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, Some("Const BallSize = 50\r\n"))?;
+    let slope = |name: &str, x0: f64, x1: f64| {
+        ramp_payload(name, &[(x0, 100.0), (x1, 100.0)], 40.0, 0.0, 200.0)
+    };
+    write_item(
+        dir,
+        "ramp.HighCross.json",
+        "Ramp",
+        slope("HighCross", 100.0, 500.0),
+    )?;
+    write_item(
+        dir,
+        "wall.HighCrossWall.json",
+        "Wall",
+        rectangular_wall("HighCrossWall", 440.0, 460.0, 120.0, 80.0),
+    )?;
+    write_item(
+        dir,
+        "ramp.LowHit.json",
+        "Ramp",
+        slope("LowHit", 700.0, 1100.0),
+    )?;
+    write_item(
+        dir,
+        "wall.LowHitWall.json",
+        "Wall",
+        rectangular_wall("LowHitWall", 720.0, 740.0, 120.0, 80.0),
+    )?;
+    write_item(
+        dir,
+        "ramp.SideHigh.json",
+        "Ramp",
+        slope("SideHigh", 1300.0, 1700.0),
+    )?;
+    write_item(
+        dir,
+        "wall.SideHighWall.json",
+        "Wall",
+        rectangular_wall("SideHighWall", 1650.0, 1690.0, 200.0, 150.0),
+    )?;
+    write_item(
+        dir,
+        "ramp.SideLow.json",
+        "Ramp",
+        slope("SideLow", 1900.0, 2300.0),
+    )?;
+    write_item(
+        dir,
+        "wall.SideLowWall.json",
+        "Wall",
+        rectangular_wall("SideLowWall", 1900.0, 1940.0, 200.0, 150.0),
+    )?;
+    write_index(
+        dir,
+        &[
+            "ramp.HighCross.json",
+            "wall.HighCrossWall.json",
+            "ramp.LowHit.json",
+            "wall.LowHitWall.json",
+            "ramp.SideHigh.json",
+            "wall.SideHighWall.json",
+            "ramp.SideLow.json",
+            "wall.SideLowWall.json",
+        ],
+    )?;
+
+    let report = validate_directory(dir)?;
+    assert!(
+        has_pair(
+            &report,
+            codes::RAMP_COLLIDER_INTERFERENCE,
+            "LowHit",
+            "LowHitWall"
+        ),
+        "low-end crossing must still report interference: {report:#?}"
+    );
+    assert!(
+        has_pair(
+            &report,
+            codes::COLLIDER_NARROW_GAP,
+            "SideLow",
+            "SideLowWall"
+        ),
+        "low-end side gap must still report a narrow gap: {report:#?}"
+    );
+    assert!(
+        !has_pair(
+            &report,
+            codes::RAMP_COLLIDER_INTERFERENCE,
+            "HighCross",
+            "HighCrossWall"
+        ),
+        "high-end wall below the local ramp floor must not interfere: {report:#?}"
+    );
+    assert!(
+        !has_pair(
+            &report,
+            codes::COLLIDER_NARROW_GAP,
+            "SideHigh",
+            "SideHighWall"
+        ),
+        "high-end side wall below the local ramp floor must not be a narrow gap: {report:#?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn elevated_bumper_and_flipper_use_surface_base_height() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, Some("Const BallSize = 50\r\n"))?;
+    write_item(
+        dir,
+        "wall.ElevatedSurface.json",
+        "Wall",
+        json!({
+            "name": "ElevatedSurface",
+            "is_collidable": true,
+            "height_bottom": 100.0,
+            "height_top": 100.0,
+            "drag_points": points(&[
+                (100.0, 100.0),
+                (200.0, 100.0),
+                (200.0, 200.0),
+                (100.0, 200.0),
+            ]),
+        }),
+    )?;
+    // Elevated bumper: base 100 + height 80 clears a low wall at z 0..50.
+    write_item(
+        dir,
+        "wall.LowBumperWall.json",
+        "Wall",
+        rectangular_wall("LowBumperWall", 500.0, 540.0, 300.0, 100.0),
+    )?;
+    write_item(
+        dir,
+        "bumper.ElevatedBumper.json",
+        "Bumper",
+        json!({
+            "name": "ElevatedBumper",
+            "is_collidable": true,
+            "center": {"x": 580.0, "y": 200.0},
+            "radius": 30.0,
+            "height_scale": 80.0,
+            "surface": "ElevatedSurface",
+        }),
+    )?;
+    write_item(
+        dir,
+        "wall.PlayfieldBumperWall.json",
+        "Wall",
+        rectangular_wall("PlayfieldBumperWall", 700.0, 740.0, 300.0, 100.0),
+    )?;
+    write_item(
+        dir,
+        "bumper.PlayfieldBumper.json",
+        "Bumper",
+        json!({
+            "name": "PlayfieldBumper",
+            "is_collidable": true,
+            "center": {"x": 780.0, "y": 200.0},
+            "radius": 30.0,
+            "height_scale": 80.0,
+            "surface": "",
+        }),
+    )?;
+    // Elevated flipper: base 100 + height 50 clears a low wall at z 0..50.
+    write_item(
+        dir,
+        "wall.LowFlipperWall.json",
+        "Wall",
+        rectangular_wall("LowFlipperWall", 1000.0, 1040.0, 250.0, 150.0),
+    )?;
+    write_item(
+        dir,
+        "flipper.ElevatedFlipper.json",
+        "Flipper",
+        json!({
+            "name": "ElevatedFlipper",
+            "is_enabled": true,
+            "center": {"x": 1080.0, "y": 200.0},
+            "base_radius": 21.5,
+            "end_radius": 13.0,
+            "flipper_radius_max": 100.0,
+            "start_angle": 180.0,
+            "height": 50.0,
+            "surface": "ElevatedSurface",
+        }),
+    )?;
+    write_item(
+        dir,
+        "wall.PlayfieldFlipperWall.json",
+        "Wall",
+        rectangular_wall("PlayfieldFlipperWall", 1300.0, 1340.0, 250.0, 150.0),
+    )?;
+    write_item(
+        dir,
+        "flipper.PlayfieldFlipper.json",
+        "Flipper",
+        json!({
+            "name": "PlayfieldFlipper",
+            "is_enabled": true,
+            "center": {"x": 1380.0, "y": 200.0},
+            "base_radius": 21.5,
+            "end_radius": 13.0,
+            "flipper_radius_max": 100.0,
+            "start_angle": 180.0,
+            "height": 50.0,
+            "surface": "",
+        }),
+    )?;
+    write_index(
+        dir,
+        &[
+            "wall.ElevatedSurface.json",
+            "wall.LowBumperWall.json",
+            "bumper.ElevatedBumper.json",
+            "wall.PlayfieldBumperWall.json",
+            "bumper.PlayfieldBumper.json",
+            "wall.LowFlipperWall.json",
+            "flipper.ElevatedFlipper.json",
+            "wall.PlayfieldFlipperWall.json",
+            "flipper.PlayfieldFlipper.json",
+        ],
+    )?;
+
+    let report = validate_directory(dir)?;
+    assert!(
+        has_pair(
+            &report,
+            codes::COLLIDER_NARROW_GAP,
+            "PlayfieldBumperWall",
+            "PlayfieldBumper"
+        ),
+        "playfield bumper must overlap the low wall in Z: {report:#?}"
+    );
+    assert!(
+        has_pair(
+            &report,
+            codes::COLLIDER_NARROW_GAP,
+            "PlayfieldFlipperWall",
+            "PlayfieldFlipper"
+        ),
+        "playfield flipper must overlap the low wall in Z: {report:#?}"
+    );
+    assert!(
+        !has_pair(
+            &report,
+            codes::COLLIDER_NARROW_GAP,
+            "LowBumperWall",
+            "ElevatedBumper"
+        ),
+        "elevated bumper must use surface base height: {report:#?}"
+    );
+    assert!(
+        !has_pair(
+            &report,
+            codes::COLLIDER_NARROW_GAP,
+            "LowFlipperWall",
+            "ElevatedFlipper"
+        ),
+        "elevated flipper must use surface base height: {report:#?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn wire_ramp_widths_respect_ramp_type() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, Some("Const BallSize = 50\r\n"))?;
+    let wire_ramp = |name: &str, y: f64, ramp_type: &str, diameter: f64, spacing: f64| {
+        json!({
+            "name": name,
+            "is_collidable": true,
+            "ramp_type": ramp_type,
+            "width_bottom": 40.0,
+            "width_top": 40.0,
+            "wire_diameter": diameter,
+            "wire_distance_x": spacing,
+            "height_bottom": 0.0,
+            "height_top": 0.0,
+            "drag_points": points(&[(100.0, y), (300.0, y)]),
+        })
+    };
+    write_item(
+        dir,
+        "ramp.OneWireClean.json",
+        "Ramp",
+        wire_ramp("OneWireClean", 100.0, "one_wire", 10.0, 38.0),
+    )?;
+    write_item(
+        dir,
+        "wall.OneWireCleanWall.json",
+        "Wall",
+        rectangular_wall("OneWireCleanWall", 100.0, 300.0, 200.0, 160.0),
+    )?;
+    write_item(
+        dir,
+        "ramp.OneWireDefect.json",
+        "Ramp",
+        wire_ramp("OneWireDefect", 400.0, "one_wire", 10.0, 38.0),
+    )?;
+    write_item(
+        dir,
+        "wall.OneWireDefectWall.json",
+        "Wall",
+        rectangular_wall("OneWireDefectWall", 100.0, 300.0, 472.0, 432.0),
+    )?;
+    write_item(
+        dir,
+        "ramp.FourWireClean.json",
+        "Ramp",
+        wire_ramp("FourWireClean", 700.0, "four_wire", 8.0, 80.0),
+    )?;
+    write_item(
+        dir,
+        "wall.FourWireCleanWall.json",
+        "Wall",
+        rectangular_wall("FourWireCleanWall", 100.0, 300.0, 835.0, 795.0),
+    )?;
+    write_item(
+        dir,
+        "ramp.FourWireDefect.json",
+        "Ramp",
+        wire_ramp("FourWireDefect", 1000.0, "four_wire", 8.0, 80.0),
+    )?;
+    write_item(
+        dir,
+        "wall.FourWireDefectWall.json",
+        "Wall",
+        rectangular_wall("FourWireDefectWall", 100.0, 300.0, 1112.0, 1072.0),
+    )?;
+    write_index(
+        dir,
+        &[
+            "ramp.OneWireClean.json",
+            "wall.OneWireCleanWall.json",
+            "ramp.OneWireDefect.json",
+            "wall.OneWireDefectWall.json",
+            "ramp.FourWireClean.json",
+            "wall.FourWireCleanWall.json",
+            "ramp.FourWireDefect.json",
+            "wall.FourWireDefectWall.json",
+        ],
+    )?;
+
+    let report = validate_directory(dir)?;
+    assert!(
+        !has_pair(
+            &report,
+            codes::COLLIDER_NARROW_GAP,
+            "OneWireClean",
+            "OneWireCleanWall"
+        ),
+        "one-wire ramp uses wire_diameter, so this gap is clean: {report:#?}"
+    );
+    assert!(
+        has_pair(
+            &report,
+            codes::COLLIDER_NARROW_GAP,
+            "OneWireDefect",
+            "OneWireDefectWall"
+        ),
+        "one-wire narrow gap must be reported: {report:#?}"
+    );
+    assert!(
+        !has_pair(
+            &report,
+            codes::COLLIDER_NARROW_GAP,
+            "FourWireClean",
+            "FourWireCleanWall"
+        ),
+        "four-wire ramp uses wire_distance_x, so this gap is clean: {report:#?}"
+    );
+    assert!(
+        has_pair(
+            &report,
+            codes::COLLIDER_NARROW_GAP,
+            "FourWireDefect",
+            "FourWireDefectWall"
+        ),
+        "four-wire narrow gap must be reported: {report:#?}"
     );
     Ok(())
 }

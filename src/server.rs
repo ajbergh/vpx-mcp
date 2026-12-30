@@ -4875,13 +4875,14 @@ impl VpxServer {
             collidable_only: req.collidable_only.unwrap_or(false),
             limit: req.limit.unwrap_or(crate::spatial_query::DEFAULT_LIMIT),
         };
+        crate::spatial_query::validate_nearby_query(&query).map_err(invalid)?;
         tokio::task::spawn_blocking(move || {
             crate::spatial_query::query_nearby(&path, &display_path, &query)
         })
         .await
         .map_err(|error| internal(error.into()))?
         .map(Json)
-        .map_err(invalid)
+        .map_err(internal)
     }
 
     #[tool(
@@ -4902,13 +4903,14 @@ impl VpxServer {
             collidable_only: req.collidable_only.unwrap_or(false),
             limit: req.limit.unwrap_or(crate::spatial_query::DEFAULT_LIMIT),
         };
+        crate::spatial_query::validate_collision_query(&query).map_err(invalid)?;
         tokio::task::spawn_blocking(move || {
             crate::spatial_query::report_collisions(&path, &display_path, &query)
         })
         .await
         .map_err(|error| internal(error.into()))?
         .map(Json)
-        .map_err(invalid)
+        .map_err(internal)
     }
 
     #[tool(

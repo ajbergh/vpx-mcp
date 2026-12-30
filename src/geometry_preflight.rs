@@ -163,6 +163,22 @@ struct Segment {
     radius: f64,
     z_bottom: f64,
     z_top: f64,
+    /// For sloped ramp segments, the ramp floor Z at `a` and `b`; the
+    /// segment's collision volume at a local point spans
+    /// `floor..floor + ramp_clearance`.
+    ramp_z: Option<(f64, f64)>,
+    ramp_clearance: f64,
+}
+
+impl Segment {
+    fn local_z_range(&self, t: f64) -> (f64, f64) {
+        if let Some((z_start, z_end)) = self.ramp_z {
+            let floor = z_start + (z_end - z_start) * t.clamp(0.0, 1.0);
+            (floor, floor + self.ramp_clearance)
+        } else {
+            (self.z_bottom, self.z_top)
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -856,14 +872,42 @@ fn segments_intersect(a1: Point, a2: Point, b1: Point, b2: Point) -> bool {
         || (d4.abs() <= eps && point_on_segment(a2, b1, b2, 1e-6))
 }
 
-fn segment_distance(a: Point, b: Point, c: Point, d: Point) -> f64 {
-    if segments_intersect(a, b, c, d) {
-        return 0.0;
+/// Closest points between two 2D segments, returning (distance, t on first,
+/// t on second).
+fn segment_closest_params(a1: Point, a2: Point, b1: Point, b2: Point) -> (f64, f64, f64) {
+    if segments_intersect(a1, a2, b1, b2) {
+        let rx = a2.x - a1.x;
+        let ry = a2.y - a1.y;
+        let sx = b2.x - b1.x;
+        let sy = b2.y - b1.y;
+        let denominator = rx * sy - ry * sx;
+        if denominator.abs() > 1e-12 {
+            let qpx = b1.x - a1.x;
+            let qpy = b1.y - a1.y;
+            let t = ((qpx * sy - qpy * sx) / denominator).clamp(0.0, 1.0);
+            let u = ((qpx * ry - qpy * rx) / denominator).clamp(0.0, 1.0);
+            return (0.0, t, u);
+        }
     }
-    point_distance_to_segment(a, c, d)
-        .min(point_distance_to_segment(b, c, d))
-        .min(point_distance_to_segment(c, a, b))
-        .min(point_distance_to_segment(d, a, b))
+    let (d0, t0) = point_segment_projection(a1, b1, b2);
+    let (d1, t1) = point_segment_projection(a2, b1, b2);
+    let (d2, u2) = point_segment_projection(b1, a1, a2);
+    let (d3, u3) = point_segment_projection(b2, a1, a2);
+    let candidates = [(d0, 0.0, t0), (d1, 1.0, t1), (d2, u2, 0.0), (d3, u3, 1.0)];
+    let mut best = candidates[0];
+    for candidate in candidates.into_iter().skip(1) {
+        if candidate.0 < best.0 {
+            best = candidate;
+        }
+    }
+    best
+}
+
+fn point_on_segment_fraction(segment: &Segment, fraction: f64) -> Point {
+    Point::new(
+        segment.a.x + (segment.b.x - segment.a.x) * fraction,
+        segment.a.y + (segment.b.y - segment.a.y) * fraction,
+    )
 }
 
 fn point_in_polygon(point: Point, polygon: &[Point]) -> bool {
@@ -926,6 +970,26 @@ fn has_consecutive_duplicate(points: &[ControlPoint], closed: bool) -> bool {
         }
     }
     closed && points[0].point.distance(points[points.len() - 1].point) <= POINT_EPSILON
+}
+
+fn collapse_consecutive_duplicates(points: &[Point], closed: bool) -> Vec<Point> {
+    let mut out: Vec<Point> = Vec::with_capacity(points.len());
+    for point in points {
+        if out
+            .last()
+            .is_none_or(|last| last.distance(*point) > POINT_EPSILON)
+        {
+            out.push(*point);
+        }
+    }
+    if closed && out.len() > 1 {
+        if let (Some(first), Some(last)) = (out.first(), out.last())
+            && first.distance(*last) <= POINT_EPSILON
+        {
+            out.pop();
+        }
+    }
+    out
 }
 
 fn polyline_self_intersects(points: &[Point], closed: bool) -> bool {
@@ -1126,6 +1190,8 @@ fn polygon_boundary_segments(
             radius,
             z_bottom,
             z_top,
+            ramp_z: None,
+            ramp_clearance: 0.0,
         });
     }
     segments
@@ -1142,22 +1208,36 @@ fn wall_height_range(payload: &serde_json::Value) -> (f64, f64) {
 }
 
 fn ramp_widths(payload: &serde_json::Value) -> (f64, f64) {
-    let mut bottom = read_f64(payload, "width_bottom", 75.0);
-    let mut top = read_f64(payload, "width_top", 60.0);
-    if bottom <= 0.0 && top <= 0.0 {
-        let wire_distance = read_f64(payload, "wire_distance_x", 0.0);
-        let wire_diameter = read_f64(payload, "wire_diameter", 0.0);
-        let fallback = if wire_distance > 0.0 {
-            wire_distance
-        } else if wire_diameter > 0.0 {
-            wire_diameter
-        } else {
-            0.0
-        };
-        bottom = fallback;
-        top = fallback;
+    let ramp_type = match payload.get("ramp_type") {
+        Some(serde_json::Value::String(value)) => value.to_ascii_lowercase(),
+        Some(serde_json::Value::Number(value)) => match value.as_u64() {
+            Some(0) => "flat".to_string(),
+            Some(1) => "four_wire".to_string(),
+            Some(2) => "two_wire".to_string(),
+            Some(3) => "three_wire_left".to_string(),
+            Some(4) => "three_wire_right".to_string(),
+            Some(5) => "one_wire".to_string(),
+            _ => "flat".to_string(),
+        },
+        _ => "flat".to_string(),
+    };
+    match ramp_type.as_str() {
+        "one_wire" => {
+            // A one-wire ramp's full width is the wire diameter.
+            let width = read_f64(payload, "wire_diameter", 8.0).max(0.0);
+            (width, width)
+        }
+        "four_wire" | "two_wire" | "three_wire_left" | "three_wire_right" => {
+            // Multi-wire ramps use the horizontal wire spacing.
+            let width = read_f64(payload, "wire_distance_x", 38.0).max(0.0);
+            (width, width)
+        }
+        _ => {
+            let bottom = read_f64(payload, "width_bottom", 75.0);
+            let top = read_f64(payload, "width_top", 60.0);
+            (bottom.max(0.0), top.max(0.0))
+        }
     }
-    (bottom.max(0.0), top.max(0.0))
 }
 
 fn build_ramp_info(
@@ -1216,6 +1296,8 @@ fn build_ramp_collider(
             radius: half_width.max(0.0),
             z_bottom: za.min(zb),
             z_top: za.max(zb) + ball_size,
+            ramp_z: Some((za, zb)),
+            ramp_clearance: ball_size,
         });
     }
     let z_bottom = segments
@@ -1262,21 +1344,35 @@ fn build_wall_collider(
     })
 }
 
-fn build_bumper_collider(payload: &serde_json::Value, name: &str, file: &str) -> Option<Collider> {
+fn build_bumper_collider(
+    payload: &serde_json::Value,
+    name: &str,
+    file: &str,
+    surfaces: &[SurfaceInfo],
+) -> Option<Collider> {
     if !read_bool(payload, "is_collidable", true) {
         return None;
     }
     let center = parse_xy(payload.get("center"))?;
     let radius = read_f64(payload, "radius", 45.0).max(0.0);
     let height = read_f64(payload, "height_scale", 90.0).max(1.0);
+    let surface = payload
+        .get("surface")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    let base = surface_height_at(surface, center, surfaces);
+    let z_bottom = base;
+    let z_top = base + height;
     let segment = Segment {
         a: center,
         b: center,
         radius,
-        z_bottom: 0.0,
-        z_top: height,
+        z_bottom,
+        z_top,
+        ramp_z: None,
+        ramp_clearance: 0.0,
     };
-    let shape = build_shape(vec![segment], None, 0.0, height, &[center])?;
+    let shape = build_shape(vec![segment], None, z_bottom, z_top, &[center])?;
     Some(Collider {
         name: name.to_string(),
         file: file.to_string(),
@@ -1287,7 +1383,12 @@ fn build_bumper_collider(payload: &serde_json::Value, name: &str, file: &str) ->
     })
 }
 
-fn build_flipper_collider(payload: &serde_json::Value, name: &str, file: &str) -> Option<Collider> {
+fn build_flipper_collider(
+    payload: &serde_json::Value,
+    name: &str,
+    file: &str,
+    surfaces: &[SurfaceInfo],
+) -> Option<Collider> {
     if !read_bool(payload, "is_enabled", true) {
         return None;
     }
@@ -1305,14 +1406,23 @@ fn build_flipper_collider(payload: &serde_json::Value, name: &str, file: &str) -
     );
     let radius = (base_radius.max(end_radius)).max(0.0);
     let height = read_f64(payload, "height", 50.0).max(1.0);
+    let surface = payload
+        .get("surface")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    let base = surface_height_at(surface, center, surfaces);
+    let z_bottom = base;
+    let z_top = base + height;
     let segment = Segment {
         a: center,
         b: tip,
         radius,
-        z_bottom: 0.0,
-        z_top: height,
+        z_bottom,
+        z_top,
+        ramp_z: None,
+        ramp_clearance: 0.0,
     };
-    let shape = build_shape(vec![segment], None, 0.0, height, &[center, tip])?;
+    let shape = build_shape(vec![segment], None, z_bottom, z_top, &[center, tip])?;
     Some(Collider {
         name: name.to_string(),
         file: file.to_string(),
@@ -1420,10 +1530,6 @@ fn z_overlap(a_bottom: f64, a_top: f64, b_bottom: f64, b_top: f64) -> bool {
     a_bottom < b_top && b_bottom < a_top
 }
 
-fn segment_surface_distance(a: &Segment, b: &Segment) -> f64 {
-    segment_distance(a.a, a.b, b.a, b.b) - a.radius - b.radius
-}
-
 fn pair_surface_gap(a: &Collider, b: &Collider, max_gap: f64, budget: &mut usize) -> Option<f64> {
     let bbox_gap_x = (a.shape.x_min - b.shape.x_max)
         .max(b.shape.x_min - a.shape.x_max)
@@ -1442,57 +1548,49 @@ fn pair_surface_gap(a: &Collider, b: &Collider, max_gap: f64, budget: &mut usize
                 return found.then_some(best);
             }
             *budget -= 1;
-            if !z_overlap(first.z_bottom, first.z_top, second.z_bottom, second.z_top) {
+            let (distance, first_t, second_t) =
+                segment_closest_params(first.a, first.b, second.a, second.b);
+            let (first_bottom, first_top) = first.local_z_range(first_t);
+            let (second_bottom, second_top) = second.local_z_range(second_t);
+            if !z_overlap(first_bottom, first_top, second_bottom, second_top) {
                 continue;
             }
-            let distance = segment_surface_distance(first, second);
+            let distance = distance - first.radius - second.radius;
             if distance < best {
                 best = distance;
                 found = true;
             }
         }
     }
-    if let Some(polygon) = &a.shape.polygon
-        && z_overlap(
-            a.shape.z_bottom,
-            a.shape.z_top,
-            b.shape.z_bottom,
-            b.shape.z_top,
-        )
-    {
+    if let Some(polygon) = &a.shape.polygon {
         for segment in &b.shape.segments {
-            let midpoint = Point::new(
-                (segment.a.x + segment.b.x) * 0.5,
-                (segment.a.y + segment.b.y) * 0.5,
-            );
-            if [segment.a, segment.b, midpoint]
-                .into_iter()
-                .any(|point| point_in_polygon(point, polygon))
-            {
-                best = best.min(-segment.radius);
-                found = true;
+            for fraction in [0.0, 0.5, 1.0] {
+                let point = point_on_segment_fraction(segment, fraction);
+                if !point_in_polygon(point, polygon) {
+                    continue;
+                }
+                let (segment_bottom, segment_top) = segment.local_z_range(fraction);
+                if z_overlap(a.shape.z_bottom, a.shape.z_top, segment_bottom, segment_top) {
+                    best = best.min(-segment.radius);
+                    found = true;
+                    break;
+                }
             }
         }
     }
-    if let Some(polygon) = &b.shape.polygon
-        && z_overlap(
-            a.shape.z_bottom,
-            a.shape.z_top,
-            b.shape.z_bottom,
-            b.shape.z_top,
-        )
-    {
+    if let Some(polygon) = &b.shape.polygon {
         for segment in &a.shape.segments {
-            let midpoint = Point::new(
-                (segment.a.x + segment.b.x) * 0.5,
-                (segment.a.y + segment.b.y) * 0.5,
-            );
-            if [segment.a, segment.b, midpoint]
-                .into_iter()
-                .any(|point| point_in_polygon(point, polygon))
-            {
-                best = best.min(-segment.radius);
-                found = true;
+            for fraction in [0.0, 0.5, 1.0] {
+                let point = point_on_segment_fraction(segment, fraction);
+                if !point_in_polygon(point, polygon) {
+                    continue;
+                }
+                let (segment_bottom, segment_top) = segment.local_z_range(fraction);
+                if z_overlap(segment_bottom, segment_top, b.shape.z_bottom, b.shape.z_top) {
+                    best = best.min(-segment.radius);
+                    found = true;
+                    break;
+                }
             }
         }
     }
@@ -1522,38 +1620,40 @@ fn ramp_interference_gap(
                 return found.then_some(best);
             }
             *budget -= 1;
-            if !z_overlap(
-                ramp_segment.z_bottom,
-                ramp_segment.z_top,
-                other_segment.z_bottom,
-                other_segment.z_top,
-            ) {
+            let (distance, ramp_t, other_t) = segment_closest_params(
+                ramp_segment.a,
+                ramp_segment.b,
+                other_segment.a,
+                other_segment.b,
+            );
+            let (ramp_bottom, ramp_top) = ramp_segment.local_z_range(ramp_t);
+            let (other_bottom, other_top) = other_segment.local_z_range(other_t);
+            if !z_overlap(ramp_bottom, ramp_top, other_bottom, other_top) {
                 continue;
             }
-            let distance = segment_surface_distance(ramp_segment, other_segment);
+            let distance = distance - ramp_segment.radius - other_segment.radius;
             if distance < best {
                 best = distance;
                 found = true;
             }
         }
-        if let Some(polygon) = &other.shape.polygon
-            && z_overlap(
-                ramp_segment.z_bottom,
-                ramp_segment.z_top,
-                other.shape.z_bottom,
-                other.shape.z_top,
-            )
-        {
-            let midpoint = Point::new(
-                (ramp_segment.a.x + ramp_segment.b.x) * 0.5,
-                (ramp_segment.a.y + ramp_segment.b.y) * 0.5,
-            );
-            if [ramp_segment.a, ramp_segment.b, midpoint]
-                .into_iter()
-                .any(|point| point_in_polygon(point, polygon))
-            {
-                best = best.min(-ramp_segment.radius);
-                found = true;
+        if let Some(polygon) = &other.shape.polygon {
+            for fraction in [0.0, 0.5, 1.0] {
+                let point = point_on_segment_fraction(ramp_segment, fraction);
+                if !point_in_polygon(point, polygon) {
+                    continue;
+                }
+                let (ramp_bottom, ramp_top) = ramp_segment.local_z_range(fraction);
+                if z_overlap(
+                    ramp_bottom,
+                    ramp_top,
+                    other.shape.z_bottom,
+                    other.shape.z_top,
+                ) {
+                    best = best.min(-ramp_segment.radius);
+                    found = true;
+                    break;
+                }
             }
         }
     }
@@ -1619,19 +1719,41 @@ fn trigger_ramp_proximity(
     }
     let mut best: Option<(f64, f64, f64)> = None;
     let mut consider = |distance: f64, ramp_z: f64, half_width: f64| {
-        if distance <= half_width + ball_radius + TOUCH_EPSILON {
-            if best
-                .as_ref()
-                .is_none_or(|(best_distance, _, _)| distance < *best_distance)
-            {
-                best = Some((distance, ramp_z, half_width));
-            }
+        if distance <= half_width + ball_radius + TOUCH_EPSILON
+            && best.as_ref().is_none_or(|(best_distance, best_z, _)| {
+                ramp_z > *best_z + HEIGHT_EPSILON
+                    || ((ramp_z - *best_z).abs() <= HEIGHT_EPSILON && distance < *best_distance)
+            })
+        {
+            best = Some((distance, ramp_z, half_width));
         }
+    };
+    let ramp_sample = |index: usize, fraction: f64| -> (Point, f64, f64) {
+        let segment_start = ramp.points[index];
+        let segment_end = ramp.points[index + 1];
+        let point = Point::new(
+            segment_start.x + (segment_end.x - segment_start.x) * fraction,
+            segment_start.y + (segment_end.y - segment_start.y) * fraction,
+        );
+        let z = ramp.point_z_at_segment_fraction(index, fraction);
+        let half_width = ramp.half_width_at(
+            ramp.cumulative[index]
+                + (ramp.cumulative[index + 1] - ramp.cumulative[index]) * fraction,
+        );
+        (point, z, half_width)
     };
     match footprint {
         TriggerFootprint::Circle { center, radius } => {
-            let (distance, z, half_width) = ramp.nearest_to_point(*center);
-            consider((distance - radius).max(0.0), z, half_width);
+            // Sample the whole ramp length even for a circle footprint so a
+            // rising section that overlaps the circle contributes its height.
+            for index in 0..ramp.points.len().saturating_sub(1) {
+                for step in 0..=8 {
+                    let fraction = step as f64 / 8.0;
+                    let (point, z, half_width) = ramp_sample(index, fraction);
+                    let distance = point.distance(*center);
+                    consider((distance - radius).max(0.0), z, half_width);
+                }
+            }
         }
         TriggerFootprint::Polygon(points) => {
             let samples = footprint.representative_points();
@@ -1642,18 +1764,9 @@ fn trigger_ramp_proximity(
             for index in 0..ramp.points.len().saturating_sub(1) {
                 let a = ramp.points[index];
                 let b = ramp.points[index + 1];
-                let ramp_samples = [a, Point::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5), b];
-                for (sample_index, ramp_point) in ramp_samples.into_iter().enumerate() {
-                    let fraction = match sample_index {
-                        0 => 0.0,
-                        1 => 0.5,
-                        _ => 1.0,
-                    };
-                    let z = ramp.point_z_at_segment_fraction(index, fraction);
-                    let half_width = ramp.half_width_at(
-                        ramp.cumulative[index]
-                            + (ramp.cumulative[index + 1] - ramp.cumulative[index]) * fraction,
-                    );
+                for step in 0..=4 {
+                    let fraction = step as f64 / 4.0;
+                    let (ramp_point, z, half_width) = ramp_sample(index, fraction);
                     let distance = if points.len() >= 3 && point_in_polygon(ramp_point, points) {
                         0.0
                     } else if points.len() >= 2 {
@@ -1684,10 +1797,7 @@ fn trigger_ramp_proximity(
                         let p1 = points[edge];
                         let p2 = points[(edge + 1) % points.len()];
                         if segments_intersect(a, b, p1, p2) {
-                            let z = ramp.point_z_at_segment_fraction(index, 0.5);
-                            let half_width = ramp.half_width_at(
-                                (ramp.cumulative[index] + ramp.cumulative[index + 1]) * 0.5,
-                            );
+                            let (_, z, half_width) = ramp_sample(index, 0.5);
                             consider(0.0, z, half_width);
                         }
                     }
@@ -1711,6 +1821,41 @@ pub fn validate_vpx(table_path: &Path) -> Result<Report> {
     vpin::vpx::expanded::write(&table, &staging.path().to_path_buf(), &options)
         .map_err(|error| anyhow::anyhow!("Cannot expand table geometry: {error}"))?;
     validate_directory(staging.path())
+}
+
+fn collect_surfaces(items: &[LoadedItem]) -> Vec<SurfaceInfo> {
+    let mut surfaces = Vec::new();
+    for item in items {
+        match item.kind.as_str() {
+            "Wall" => {
+                let (_, height_top) = wall_height_range(&item.payload);
+                surfaces.push(SurfaceInfo::Wall {
+                    name: item.name.clone(),
+                    height_top,
+                });
+            }
+            "Ramp" => {
+                let points = parse_points_value(&item.payload);
+                let control_points: Vec<Point> = points.iter().map(|point| point.point).collect();
+                let (width_bottom, width_top) = ramp_widths(&item.payload);
+                let height_bottom = read_f64(&item.payload, "height_bottom", 0.0);
+                let height_top = read_f64(&item.payload, "height_top", 50.0);
+                let info = build_ramp_info(
+                    &control_points,
+                    width_bottom,
+                    width_top,
+                    height_bottom,
+                    height_top,
+                );
+                surfaces.push(SurfaceInfo::Ramp {
+                    name: item.name.clone(),
+                    ramp: info,
+                });
+            }
+            _ => {}
+        }
+    }
+    surfaces
 }
 
 /// Validates an extracted table directory and returns a bounded static
@@ -1759,7 +1904,7 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
     let mut colliders: Vec<Collider> = Vec::new();
     let mut triggers: Vec<TriggerInfo> = Vec::new();
     let mut walls_for_duplicates: Vec<WallRecord> = Vec::new();
-    let mut surfaces: Vec<SurfaceInfo> = Vec::new();
+    let surfaces = collect_surfaces(&items);
 
     for item in &items {
         let payload = &item.payload;
@@ -1778,10 +1923,6 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
                     points.pop();
                 }
                 let (height_bottom, height_top) = wall_height_range(payload);
-                surfaces.push(SurfaceInfo::Wall {
-                    name: item.name.clone(),
-                    height_top,
-                });
                 if control_points.len() >= 2 {
                     walls_for_duplicates.push(WallRecord {
                         name: item.name.clone(),
@@ -1873,8 +2014,12 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
                         );
                     }
                     let closed = control_points.len() >= 3;
-                    let control_self = polyline_self_intersects(&control_points, closed);
-                    let sampled = sampled_smooth_polyline(&points, closed);
+                    let cleaned = collapse_consecutive_duplicates(&control_points, closed);
+                    let control_self = polyline_self_intersects(&cleaned, closed);
+                    let sampled = collapse_consecutive_duplicates(
+                        &sampled_smooth_polyline(&points, closed),
+                        closed,
+                    );
                     let sampled_self = polyline_self_intersects(&sampled, closed);
                     if control_self || sampled_self {
                         collector.push(
@@ -1932,10 +2077,6 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
                     height_bottom,
                     height_top,
                 );
-                surfaces.push(SurfaceInfo::Ramp {
-                    name: item.name.clone(),
-                    ramp: info.clone(),
-                });
 
                 if control_points.len() >= 2 {
                     if points.first().is_some_and(|point| point.smooth)
@@ -1962,8 +2103,12 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
                             "Set smooth=false on the first and last ramp drag points so the entry and exit stay on the stored line.",
                         );
                     }
-                    let control_self = polyline_self_intersects(&control_points, false);
-                    let sampled = sampled_smooth_polyline(&points, false);
+                    let cleaned = collapse_consecutive_duplicates(&control_points, false);
+                    let control_self = polyline_self_intersects(&cleaned, false);
+                    let sampled = collapse_consecutive_duplicates(
+                        &sampled_smooth_polyline(&points, false),
+                        false,
+                    );
                     let sampled_self = polyline_self_intersects(&sampled, false);
                     if control_self || sampled_self {
                         collector.push(
@@ -2009,13 +2154,17 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
             }
             "Bumper" => {
                 counts.bumpers += 1;
-                if let Some(collider) = build_bumper_collider(payload, &item.name, &item.file) {
+                if let Some(collider) =
+                    build_bumper_collider(payload, &item.name, &item.file, &surfaces)
+                {
                     colliders.push(collider);
                 }
             }
             "Flipper" => {
                 counts.flippers += 1;
-                if let Some(collider) = build_flipper_collider(payload, &item.name, &item.file) {
+                if let Some(collider) =
+                    build_flipper_collider(payload, &item.name, &item.file, &surfaces)
+                {
                     colliders.push(collider);
                 }
             }

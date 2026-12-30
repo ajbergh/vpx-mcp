@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use vpin::vpx::gameitem::{GameItemEnum, dragpoint::DragPoint, trigger::TriggerShape};
+use vpin::vpx::gameitem::{
+    GameItemEnum, dragpoint::DragPoint, ramp::RampType, trigger::TriggerShape,
+};
 use vpin::vpx::{self};
 
 pub const SCHEMA_VERSION: u32 = 1;
@@ -315,6 +317,69 @@ struct PairHit {
     b_point: [f64; 2],
     a_side: SideFeature,
     b_side: SideFeature,
+    /// True when the opposite footprint (b) is inside a's closed footprint.
+    a_contains_b: bool,
+    /// True when the opposite footprint (a) is inside b's closed footprint.
+    b_contains_a: bool,
+}
+
+impl SideFeature {
+    fn point(&self) -> [f64; 2] {
+        match self {
+            SideFeature::Circle { point } | SideFeature::Capsule { point, .. } => *point,
+        }
+    }
+}
+
+fn shape_representative_point(shape: &Shape) -> [f64; 2] {
+    if !shape.vertices.is_empty() {
+        let mut sum = [0.0, 0.0];
+        for vertex in &shape.vertices {
+            sum[0] += vertex[0];
+            sum[1] += vertex[1];
+        }
+        let count = shape.vertices.len() as f64;
+        return [sum[0] / count, sum[1] / count];
+    }
+    match shape.primitives.first() {
+        Some(Primitive::Circle { center, .. }) => *center,
+        Some(Primitive::Capsule { from, to, .. }) => {
+            [(from[0] + to[0]) * 0.5, (from[1] + to[1]) * 0.5]
+        }
+        None => [0.0, 0.0],
+    }
+}
+
+/// Closest boundary side on `shape` toward `point`.
+fn side_nearest_to(shape: &Shape, point: [f64; 2]) -> Option<SideFeature> {
+    let (_, _, hit, _) = shape.nearest_to_point(point);
+    match shape.primitives.get(hit.primitive_index)? {
+        Primitive::Circle { .. } => Some(SideFeature::Circle {
+            point: hit.surface_point,
+        }),
+        Primitive::Capsule {
+            from,
+            to,
+            radius_from,
+            radius_to,
+            start_index,
+            end_index,
+        } => {
+            let (distance, t, projection) = segment_projection(point, *from, *to);
+            let radius = lerp(*radius_from, *radius_to, t);
+            Some(SideFeature::Capsule {
+                from: *from,
+                to: *to,
+                radius,
+                start_index: *start_index,
+                end_index: *end_index,
+                projection,
+                centerline_distance: distance,
+                t,
+                point: hit.surface_point,
+            })
+        }
+    }
 }
 
 fn ensure_finite(value: f64) -> Result<f64> {
@@ -639,26 +704,52 @@ impl Shape {
             }
         }
         let mut best = best?;
-        let mut a_inside = false;
-        let mut b_inside = false;
-        if let Some(polygon) = &self.filled_polygon
-            && other
+        let a_contains_b = self.filled_polygon.as_ref().is_some_and(|polygon| {
+            other
                 .vertices
                 .iter()
                 .any(|point| point_in_polygon(*point, polygon))
-        {
-            a_inside = true;
-        }
-        if let Some(polygon) = &other.filled_polygon
-            && self
-                .vertices
+        });
+        let b_contains_a = other.filled_polygon.as_ref().is_some_and(|polygon| {
+            self.vertices
                 .iter()
                 .any(|point| point_in_polygon(*point, polygon))
-        {
-            b_inside = true;
-        }
-        if (a_inside || b_inside) && best.gap > 0.0 {
+        });
+        if a_contains_b || b_contains_a {
             best.gap = 0.0;
+            if a_contains_b {
+                let rep = shape_representative_point(other);
+                if let Some(a_side) = side_nearest_to(self, rep) {
+                    let a_point = a_side.point();
+                    if let Some(b_side) = side_nearest_to(other, a_point) {
+                        let b_point = b_side.point();
+                        let final_a_side = side_nearest_to(self, b_point).unwrap_or(a_side);
+                        best.a_point = final_a_side.point();
+                        best.b_point = b_point;
+                        best.a_side = final_a_side;
+                        best.b_side = b_side;
+                    } else {
+                        best.a_point = a_point;
+                        best.a_side = a_side;
+                    }
+                }
+            } else {
+                let rep = shape_representative_point(self);
+                if let Some(b_side) = side_nearest_to(other, rep) {
+                    let b_point = b_side.point();
+                    if let Some(a_side) = side_nearest_to(self, b_point) {
+                        let a_point = a_side.point();
+                        let final_b_side = side_nearest_to(other, a_point).unwrap_or(b_side);
+                        best.a_point = a_point;
+                        best.b_point = final_b_side.point();
+                        best.a_side = a_side;
+                        best.b_side = final_b_side;
+                    } else {
+                        best.b_point = b_point;
+                        best.b_side = b_side;
+                    }
+                }
+            }
         }
         Some(PairHit {
             gap: best.gap,
@@ -666,6 +757,8 @@ impl Shape {
             b_point: best.b_point,
             a_side: best.a_side,
             b_side: best.b_side,
+            a_contains_b,
+            b_contains_a,
         })
     }
 }
@@ -1001,8 +1094,24 @@ fn build_collider(index: usize, item: &GameItemEnum) -> Result<Option<Collider>>
             let Some((points, _)) = finite_points(&v.drag_points, false, 0)? else {
                 return Ok(None);
             };
-            let width_bottom = ensure_finite(f64::from(v.width_bottom))?.max(0.0);
-            let width_top = ensure_finite(f64::from(v.width_top))?.max(0.0);
+            let (width_bottom, width_top) = match v.ramp_type {
+                RampType::Flat => (
+                    ensure_finite(f64::from(v.width_bottom))?.max(0.0),
+                    ensure_finite(f64::from(v.width_top))?.max(0.0),
+                ),
+                RampType::OneWire => {
+                    let width = ensure_finite(f64::from(v.wire_diameter))?.max(0.0);
+                    (width, width)
+                }
+                RampType::FourWire
+                | RampType::TwoWire
+                | RampType::ThreeWireLeft
+                | RampType::ThreeWireRight
+                | RampType::Other(_) => {
+                    let width = ensure_finite(f64::from(v.wire_distance_x))?.max(0.0);
+                    (width, width)
+                }
+            };
             let mut cumulative = Vec::with_capacity(points.len());
             let mut total = 0.0;
             for (index, point) in points.iter().enumerate() {
@@ -1145,6 +1254,9 @@ fn build_collider(index: usize, item: &GameItemEnum) -> Result<Option<Collider>>
             }
         }
         GameItemEnum::HitTarget(v) => {
+            if v.is_dropped {
+                return Ok(None);
+            }
             let cx = ensure_finite(f64::from(v.position.x))?;
             let cy = ensure_finite(f64::from(v.position.y))?;
             let cz = ensure_finite(f64::from(v.position.z))?;
@@ -1550,6 +1662,7 @@ fn nearby_object_from_pair(
     side: &SideFeature,
     other_point: [f64; 2],
     gap: f64,
+    inside: bool,
 ) -> NearbyObject {
     let (segment, kind, point) = closest_segment_from_side(side);
     let vertex = collider.shape.nearest_vertex(other_point);
@@ -1558,7 +1671,7 @@ fn nearby_object_from_pair(
         item_type: collider.item_type.clone(),
         name: collider.name.clone(),
         distance: out_f32(gap),
-        inside: false,
+        inside,
         closest_kind: kind,
         closest_point: out_point(point),
         closest_segment: segment,
@@ -1728,8 +1841,8 @@ pub fn report_collisions(
                 gap,
                 ball_size: query.ball_size,
                 both_collidable: collider_active_flag(a) && collider_active_flag(b),
-                a: nearby_object_from_pair(a, &hit.a_side, hit.b_point, hit.gap),
-                b: nearby_object_from_pair(b, &hit.b_side, hit.a_point, hit.gap),
+                a: nearby_object_from_pair(a, &hit.a_side, hit.b_point, hit.gap, hit.a_contains_b),
+                b: nearby_object_from_pair(b, &hit.b_side, hit.a_point, hit.gap, hit.b_contains_a),
             };
             best.insert(key, finding);
             while best.len() > query.limit {
