@@ -299,14 +299,19 @@ impl LintOptions {
 
 /// Pre-cap filter from lint options: excluded rules and severity `off` rules
 /// do not consume the bounded finding budget.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 struct FindingFilter {
     excluded: BTreeSet<String>,
     off: BTreeSet<String>,
+    finding_cap: usize,
 }
 
 impl FindingFilter {
     fn from_options(options: &LintOptions) -> Self {
+        let baseline_extra = options
+            .baseline
+            .as_ref()
+            .map_or(0, |baseline| baseline.len().min(20_000));
         Self {
             excluded: options.excluded.clone(),
             off: options
@@ -314,11 +319,22 @@ impl FindingFilter {
                 .iter()
                 .filter_map(|(rule, level)| (level == "off").then_some(rule.clone()))
                 .collect(),
+            finding_cap: MAX_COMPILE_FINDINGS + baseline_extra,
         }
     }
 
     fn allows(&self, rule_id: &str) -> bool {
         !self.excluded.contains(rule_id) && !self.off.contains(rule_id)
+    }
+}
+
+impl Default for FindingFilter {
+    fn default() -> Self {
+        Self {
+            excluded: BTreeSet::new(),
+            off: BTreeSet::new(),
+            finding_cap: MAX_COMPILE_FINDINGS,
+        }
     }
 }
 
@@ -380,10 +396,12 @@ fn push(
     line: Option<usize>,
     object: Option<&str>,
     message: String,
+    cap: usize,
 ) -> bool {
-    push_at(findings, id, line, None, object, message)
+    push_at(findings, id, line, None, object, message, cap)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_at(
     findings: &mut Vec<Finding>,
     id: &str,
@@ -391,11 +409,12 @@ fn push_at(
     column: Option<usize>,
     object: Option<&str>,
     message: String,
+    cap: usize,
 ) -> bool {
     let Some(spec) = rule(id) else {
         return true;
     };
-    if findings.len() >= MAX_COMPILE_FINDINGS {
+    if findings.len() >= cap {
         return false;
     }
     findings.push(Finding {
@@ -1244,11 +1263,19 @@ impl<'a> CompileState<'a> {
             self.excluded_count += 1;
             return;
         }
-        if self.findings.len() >= MAX_COMPILE_FINDINGS {
+        if self.findings.len() >= self.filter.finding_cap {
             self.findings_truncated = true;
             return;
         }
-        push_at(&mut self.findings, id, Some(line), column, object, message);
+        push_at(
+            &mut self.findings,
+            id,
+            Some(line),
+            column,
+            object,
+            message,
+            self.filter.finding_cap,
+        );
     }
 
     fn current_scope(&self) -> usize {
@@ -2519,7 +2546,10 @@ fn file_io_context_skips(tokens: &[Token<'_>]) -> BTreeSet<usize> {
             continue;
         };
         let lower = head.to_ascii_lowercase();
-        if matches!(tokens.get(start + 1), Some(Token::Symbol(b'(' | b'='))) {
+        if matches!(
+            tokens.get(start + 1),
+            Some(Token::Symbol(b'(' | b'=' | b'.'))
+        ) {
             // `open(1)=2` / `line=1` are variable/array references, not file I/O.
             continue;
         }
@@ -2582,11 +2612,9 @@ fn file_io_context_skips(tokens: &[Token<'_>]) -> BTreeSet<usize> {
                     }
                     if seen_for && word_is(tokens.get(index), "as") {
                         skip.insert(index);
-                        index += 1;
-                        if matches!(tokens.get(index), Some(Token::Symbol(b'#'))) {
-                            index += 1;
-                        }
-                        continue;
+                        // Only an optional `Len = expression` follows; stop
+                        // clause skipping so handle/Len variables are checked.
+                        break;
                     }
                     index += 1;
                 }
@@ -3303,7 +3331,8 @@ fn lint_script_with(
     macro_rules! push_statement {
         ($findings:expr, $id:expr, $line:expr, $object:expr, $message:expr $(,)?) => {{
             if filter.allows($id) {
-                statement_truncated |= !push($findings, $id, $line, $object, $message);
+                statement_truncated |=
+                    !push($findings, $id, $line, $object, $message, filter.finding_cap);
             } else {
                 excluded_count += 1;
             }
@@ -3697,7 +3726,7 @@ fn lint_script_with(
         compile_preflight_detailed(script, &compile_known, filter)?;
     excluded_count += compile_excluded;
     let token_limit_skipped = compile_token_limit_skipped || statement_oversized;
-    let remaining = MAX_COMPILE_FINDINGS.saturating_sub(findings.len());
+    let remaining = filter.finding_cap.saturating_sub(findings.len());
     let compile_truncated = compile.findings_truncated || compile.findings.len() > remaining;
     let findings_truncated = statement_truncated || compile_truncated || token_limit_skipped;
     findings.extend(compile.findings.into_iter().take(remaining));
@@ -3749,6 +3778,7 @@ fn check_object_names_filtered(
                     None,
                     Some(name),
                     message,
+                    filter.finding_cap,
                 );
             } else {
                 *excluded_count += 1;
@@ -4210,9 +4240,48 @@ fn finish_dialect(
     findings: Vec<Finding>,
     options: &LintOptions,
     roots: &RootDeclarations,
-    pass: LintPass,
+    mut pass: LintPass,
 ) -> Result<ScriptDialect> {
-    let (findings, mut summary, baseline) = apply_options(findings, options)?;
+    let (mut findings, mut summary, baseline) = apply_options(findings, options)?;
+    if findings.len() > MAX_COMPILE_FINDINGS {
+        pass.findings_truncated = true;
+        if baseline.is_some() {
+            let mut new_findings = Vec::new();
+            let mut old_findings = Vec::new();
+            for finding in findings {
+                if finding.baseline_state.as_deref() == Some("new") {
+                    new_findings.push(finding);
+                } else {
+                    old_findings.push(finding);
+                }
+            }
+            let mut limited = Vec::with_capacity(MAX_COMPILE_FINDINGS);
+            limited.extend(new_findings.into_iter().take(MAX_COMPILE_FINDINGS));
+            if limited.len() < MAX_COMPILE_FINDINGS {
+                limited.extend(
+                    old_findings
+                        .into_iter()
+                        .take(MAX_COMPILE_FINDINGS - limited.len()),
+                );
+            }
+            findings = limited;
+        } else {
+            findings.truncate(MAX_COMPILE_FINDINGS);
+        }
+        let excluded = summary.excluded;
+        summary = SeveritySummary {
+            excluded,
+            ..SeveritySummary::default()
+        };
+        for finding in &findings {
+            summary.total += 1;
+            match finding.severity.as_str() {
+                "warning" => summary.warning += 1,
+                "info" => summary.info += 1,
+                _ => summary.other += 1,
+            }
+        }
+    }
     summary.excluded += pass.excluded_count;
     let mut rules_not_run = Vec::new();
     if roots.plugin.is_none() {
@@ -5088,6 +5157,35 @@ End Sub\r\n";
         assert_eq!(report.findings[0].rule, "script.flasher-filter-case");
         assert!(!report.findings_truncated);
         assert_eq!(report.summary.excluded, 250);
+        Ok(())
+    }
+
+    #[test]
+    fn baseline_new_only_keeps_new_findings_past_cap() -> Result<()> {
+        let mut script = String::from("Const Shared = 1\r\n");
+        for _ in 0..200 {
+            script.push_str("Const Shared = 2\r\n");
+        }
+        script.push_str("Flasher1.filter = \"additive\"\r\n");
+        let first =
+            audit_script_text_with_known(&script, &BTreeSet::new(), &LintOptions::default())?;
+        let baseline: Vec<Finding> = first
+            .findings
+            .into_iter()
+            .filter(|finding| finding.rule == "script.const-redefinition")
+            .collect();
+        assert_eq!(baseline.len(), 200);
+        let options = LintOptions {
+            baseline: Some(baseline),
+            new_only: true,
+            ..Default::default()
+        };
+        let report = audit_script_text_with_known(&script, &BTreeSet::new(), &options)?;
+        assert_eq!(report.findings.len(), 1, "{:?}", report.findings);
+        assert_eq!(report.findings[0].rule, "script.flasher-filter-case");
+        let baseline_summary = report.baseline.expect("baseline summary");
+        assert_eq!(baseline_summary.existing_findings, 200);
+        assert_eq!(baseline_summary.new_findings, 1);
         Ok(())
     }
 

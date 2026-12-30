@@ -653,6 +653,53 @@ fn contextual_keywords_and_vb_constants_keep_option_explicit_accurate() -> anyho
         "{undeclared:?}"
     );
 
+    let dotted_heads = concat!(
+        "Option Explicit\r\n",
+        "Sub Main()\r\n",
+        "  print.Prop = 1\r\n",
+        "  open.Prop = 1\r\n",
+        "  write.Prop = 1\r\n",
+        "End Sub\r\n",
+    );
+    let (code, report) = lint_json(dir.path(), "DottedHeads.vpx", dotted_heads)?;
+    assert_eq!(code, 3, "{report}");
+    let undeclared = findings(&report, "script.option-explicit-undeclared");
+    assert_eq!(undeclared.len(), 3, "{report}");
+    for expected in ["print", "open", "write"] {
+        assert!(
+            undeclared.iter().any(|finding| finding["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(&format!("'{expected}' is used"))),
+            "{expected} missing from {undeclared:?}"
+        );
+    }
+
+    for (name, script, expected) in [
+        (
+            "OpenHandle.vpx",
+            "Option Explicit\r\nSub Main()\r\n  Dim f\r\n  Open f For Input As #access\r\nEnd Sub\r\n",
+            "access",
+        ),
+        (
+            "OpenLen.vpx",
+            "Option Explicit\r\nSub Main()\r\n  Dim f\r\n  Open f For Input As #1 Len = shared\r\nEnd Sub\r\n",
+            "shared",
+        ),
+    ] {
+        let (code, report) = lint_json(dir.path(), name, script)?;
+        assert_eq!(code, 3, "{name}: {report}");
+        let undeclared = findings(&report, "script.option-explicit-undeclared");
+        assert_eq!(undeclared.len(), 1, "{name}: {report}");
+        assert!(
+            undeclared[0]["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(&format!("'{expected}' is used")),
+            "{name}: {undeclared:?}"
+        );
+    }
+
     let words = [
         "text", "line", "shared", "print", "open", "close", "random", "base", "compare", "read",
         "write", "input", "output", "append", "binary", "lock", "unlock", "seek", "database",
