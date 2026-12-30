@@ -815,6 +815,15 @@ fn validate(request: &Request) -> Result<()> {
                 "nvram_fixture.state 'unavailable' requires credit_state and start_state to be 'unavailable'"
             );
         }
+        if matches!(fixture.state.as_str(), "applied" | "skipped")
+            && (fixture.credit_state == "unavailable"
+                || fixture.start_state == "unavailable")
+        {
+            bail!(
+                "nvram_fixture.state '{}' cannot report credit_state or start_state as 'unavailable'",
+                fixture.state
+            );
+        }
         if fixture.credit_state == "observed"
             && request
                 .receipt

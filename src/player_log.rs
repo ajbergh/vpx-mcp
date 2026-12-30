@@ -472,7 +472,8 @@ pub fn summarize_state_observations(
         if let Some(millis) = marker_time {
             now_ms = millis;
         }
-        if let Some(value) = marker_ball_count(fields) {
+        let explicit_count = marker_ball_count(fields);
+        if let Some(value) = explicit_count {
             ball_count = Some(value);
         }
         for (key, value) in fields {
@@ -503,8 +504,34 @@ pub fn summarize_state_observations(
                 start = Some(value.clone());
             }
         }
-        let count = ball_count.unwrap_or(0);
+        let marker_state = fields
+            .iter()
+            .find_map(|(key, value)| {
+                (key.eq_ignore_ascii_case("ball") || key.eq_ignore_ascii_case("ball_state"))
+                    .then(|| value.as_str().map(|text| text.to_ascii_lowercase()))
+                    .flatten()
+            });
+        let state_drained = marker_state.as_deref().is_some_and(|state| {
+            matches!(state, "drained" | "trough" | "ejected" | "none")
+        });
+        let state_in_play = marker_state.as_deref().is_some_and(|state| {
+            matches!(state, "in_play" | "playing" | "kick" | "live")
+        });
+        if state_drained || (explicit_count == Some(0) && !state_in_play) {
+            ball_count = Some(0);
+            last_pos = None;
+            last_move_ms = None;
+            detected = false;
+            continue;
+        }
+        if state_in_play && ball_count.is_none_or(|count| count <= 0) {
+            ball_count = Some(1);
+        }
         if let Some(position) = marker_position(fields) {
+            if ball_count.is_none_or(|count| count <= 0) && (state_in_play || explicit_count.is_none()) {
+                ball_count = Some(1);
+            }
+            let count = ball_count.unwrap_or(0);
             if count > 0 {
                 if marker_time.is_some() {
                     samples = samples.saturating_add(1);
@@ -538,7 +565,7 @@ pub fn summarize_state_observations(
                 last_move_ms = None;
                 detected = false;
             }
-        } else if count <= 0 {
+        } else if ball_count.unwrap_or(0) <= 0 {
             last_pos = None;
             last_move_ms = None;
             detected = false;
@@ -1574,6 +1601,41 @@ mod tests {
         let summary = summarize_state_observations(&timestamp_less, 0, &calibration);
         assert!(!summary.stuck_ball.detected);
         assert_eq!(summary.stuck_ball.stationary_ms, None);
+    }
+
+    #[test]
+    fn state_observation_summary_normalizes_drained_without_count_and_reinplay() {
+        let calibration = ObservationCalibration {
+            stuck_ball_ms: 500,
+            movement_epsilon: 0.5,
+        };
+        let drained_without_count = vec![
+            state_observation("VPX_MCP_STATE ball_count=1 t_ms=0 ball_x=10 ball_y=10", 0).unwrap(),
+            state_observation("VPX_MCP_STATE ball_count=1 t_ms=600 ball_x=10 ball_y=10", 1).unwrap(),
+            state_observation("VPX_MCP_STATE ball=drained t_ms=700", 2).unwrap(),
+        ];
+        let summary = summarize_state_observations(&drained_without_count, 0, &calibration);
+        assert_eq!(summary.ball_count, Some(0));
+        assert_eq!(summary.ball, Some(serde_json::json!("drained")));
+        assert!(!summary.stuck_ball.detected, "{summary:?}");
+
+        let reinplay = vec![
+            state_observation("VPX_MCP_STATE ball_count=0 t_ms=0", 0).unwrap(),
+            state_observation(
+                "VPX_MCP_STATE ball=in_play t_ms=100 ball_x=20 ball_y=30",
+                1,
+            )
+            .unwrap(),
+            state_observation(
+                "VPX_MCP_STATE ball=in_play t_ms=700 ball_x=20 ball_y=30",
+                2,
+            )
+            .unwrap(),
+        ];
+        let summary = summarize_state_observations(&reinplay, 0, &calibration);
+        assert_eq!(summary.ball_count, Some(1));
+        assert_eq!(summary.stuck_ball.samples, 2);
+        assert!(summary.stuck_ball.detected, "{summary:?}");
     }
 
     #[test]

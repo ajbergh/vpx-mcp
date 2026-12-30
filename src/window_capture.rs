@@ -199,8 +199,11 @@ fn clamp(rect: [i64; 4], screen: [i64; 4]) -> Result<[i64; 4]> {
 
 /// Captures one region, encodes it as PNG and writes it to a fresh path.
 pub fn capture(options: &Options) -> Result<Report> {
-    if options.out.exists() {
-        bail!("{} already exists", options.out.display());
+    if std::fs::symlink_metadata(&options.out).is_ok() {
+        bail!(
+            "{} already exists or is a symlink/reparse point",
+            options.out.display()
+        );
     }
     let (rect, basis, mut notes) = resolve_rect(options);
     // An explicit rectangle is taken as given; anything else is clamped to the
@@ -254,8 +257,16 @@ pub fn capture(options: &Options) -> Result<Report> {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("Cannot create {}", parent.display()))?;
     }
-    std::fs::write(&options.out, &encoded)
-        .with_context(|| format!("Cannot write {}", options.out.display()))?;
+    {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&options.out)
+            .with_context(|| format!("Cannot write {}", options.out.display()))?;
+        file.write_all(&encoded)
+            .with_context(|| format!("Cannot write {}", options.out.display()))?;
+    }
     Ok(Report {
         schema_version: SCHEMA_VERSION,
         file: options.out.display().to_string(),

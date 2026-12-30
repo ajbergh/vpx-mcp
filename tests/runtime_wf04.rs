@@ -730,6 +730,13 @@ fn runtime_receipt_validates_new_fixture_observation_and_background_fields() -> 
         unavailable_observed,
         "nvram_fixture.state 'unavailable' requires credit_state and start_state to be 'unavailable'",
     )?;
+    let mut applied_unavailable = runtime.clone();
+    applied_unavailable["receipt"]["nvram_fixture"]["credit_state"] =
+        serde_json::json!("unavailable");
+    run_bad(
+        applied_unavailable,
+        "nvram_fixture.state 'applied' cannot report credit_state or start_state as 'unavailable'",
+    )?;
 
     // OI-18: offscreen env and self-driver-required evidence must agree.
     let mut missing_videodriver = runtime.clone();

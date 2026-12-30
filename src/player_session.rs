@@ -1460,6 +1460,16 @@ fn capture_step(
                 notes,
             );
         }
+        if std::fs::symlink_metadata(&output_path).is_ok() {
+            return (
+                Outcome::failed(format!(
+                    "capture output {} already exists or is a symlink/reparse point",
+                    output_path.display()
+                )),
+                captures,
+                notes,
+            );
+        }
         let options = crate::window_capture::Options {
             window,
             table: Some(table.to_path_buf()),
@@ -2428,12 +2438,16 @@ VpxMcpReleasedCount = 0
 
 Sub VpxMcpDeclarativeTimer_Timer()
   On Error Resume Next
-  Dim fso, ts, line, parts, idx, i
+  Dim fso, ts, line, parts, idx, i, r, alreadyReleased
   i = VpxMcpPulseCount - 1
   Do While i >= 0
     If Timer >= VpxMcpPulseUntil(i) Then
       Controller.Switch(VpxMcpPulseSwitch(i)) = False
-      If VpxMcpReleasedCount < VpxMcpMaxPulses Then
+      alreadyReleased = False
+      For r = 0 To VpxMcpReleasedCount - 1
+        If VpxMcpReleasedSwitch(r) = VpxMcpPulseSwitch(i) Then alreadyReleased = True
+      Next
+      If Not alreadyReleased And VpxMcpReleasedCount < VpxMcpMaxPulses Then
         VpxMcpReleasedSwitch(VpxMcpReleasedCount) = VpxMcpPulseSwitch(i)
         VpxMcpReleasedCount = VpxMcpReleasedCount + 1
       End If
@@ -2474,7 +2488,8 @@ End Sub
 Sub VpxMcpEmitState()
   If VpxMcpStateWrites >= VpxMcpMaxStateWrites Then Exit Sub
   On Error Resume Next
-  Dim balls, ball, count, bx, by, bz, ms, line, i
+  Dim balls, ball, count, bx, by, bz, ms, line, i, j, k
+  Dim emitted(VpxMcpMaxPulses), emittedCount, releasedEmitted, duplicate
   Dim fso, ts
   count = 0
   bx = 0
@@ -2500,13 +2515,46 @@ Sub VpxMcpEmitState()
   Else
     line = line & " ball=drained"
   End If
-  For i = 0 To VpxMcpPulseCount - 1
-    If i < 4 Then line = line & " switch." & VpxMcpPulseSwitch(i) & "=true"
-  Next
+  emittedCount = 0
+  releasedEmitted = 0
   For i = 0 To VpxMcpReleasedCount - 1
-    If i < 4 Then line = line & " switch." & VpxMcpReleasedSwitch(i) & "=false"
+    If releasedEmitted < 4 And emittedCount < 8 Then
+      duplicate = False
+      For j = 0 To emittedCount - 1
+        If emitted(j) = VpxMcpReleasedSwitch(i) Then duplicate = True
+      Next
+      If Not duplicate Then
+        line = line & " switch." & VpxMcpReleasedSwitch(i) & "=false"
+        emitted(emittedCount) = VpxMcpReleasedSwitch(i)
+        emittedCount = emittedCount + 1
+      End If
+      releasedEmitted = releasedEmitted + 1
+    End If
   Next
-  VpxMcpReleasedCount = 0
+  If releasedEmitted > 0 Then
+    k = 0
+    For i = releasedEmitted To VpxMcpReleasedCount - 1
+      VpxMcpReleasedSwitch(k) = VpxMcpReleasedSwitch(i)
+      k = k + 1
+    Next
+    VpxMcpReleasedCount = k
+  End If
+  For i = 0 To VpxMcpPulseCount - 1
+    If emittedCount < 8 Then
+      duplicate = False
+      For j = 0 To emittedCount - 1
+        If emitted(j) = VpxMcpPulseSwitch(i) Then duplicate = True
+      Next
+      For j = 0 To VpxMcpReleasedCount - 1
+        If VpxMcpReleasedSwitch(j) = VpxMcpPulseSwitch(i) Then duplicate = True
+      Next
+      If Not duplicate Then
+        line = line & " switch." & VpxMcpPulseSwitch(i) & "=true"
+        emitted(emittedCount) = VpxMcpPulseSwitch(i)
+        emittedCount = emittedCount + 1
+      End If
+    End If
+  Next
   Set fso = CreateObject("Scripting.FileSystemObject")
   Set ts = fso.OpenTextFile(VpxMcpStateLog, 8, True)
   ts.WriteLine line
@@ -5390,5 +5438,34 @@ mod tests {
         assert!(apply_nvram_fixture(&mut plan).is_err());
         assert_eq!(std::fs::read(&blocker).unwrap(), b"blocker-bytes");
         assert!(!target.exists());
+    }
+
+    #[test]
+    fn generated_driver_marker_contract_deduplicates_switches_and_parses() {
+        let snippet = declarative_driver_snippet(
+            Path::new("control.txt"),
+            Path::new("vpinball.log"),
+        );
+        assert!(snippet.contains("alreadyReleased"), "{snippet}");
+        assert!(snippet.contains("releasedEmitted < 4 And emittedCount < 8"), "{snippet}");
+        assert!(snippet.contains("VpxMcpReleasedSwitch(k) = VpxMcpReleasedSwitch(i)"), "{snippet}");
+        assert!(snippet.contains("If Not duplicate Then"), "{snippet}");
+        // A full marker with 8 unique switches (including released false
+        // overriding an active true for the same switch) stays within parser
+        // limits and has no duplicate keys.
+        let marker = "VPX_MCP_STATE ball_count=1 t_ms=100 ball=in_play ball_x=1.5 ball_y=2.5 ball_z=0 switch.1=false switch.2=false switch.3=false switch.4=false switch.5=false switch.6=false switch.7=false switch.8=true";
+        let parsed = crate::player_log::state_observation(marker, 0).expect("valid marker");
+        assert_eq!(parsed.fields.len(), 14);
+        assert_eq!(parsed.fields["switch.1"], serde_json::json!(false));
+        assert_eq!(parsed.fields["switch.8"], serde_json::json!(true));
+        // A same-switch duplicate would be rejected by the parser, which is
+        // why the driver deduplicates active and released entries.
+        assert!(
+            crate::player_log::state_observation(
+                "VPX_MCP_STATE switch.9=true switch.9=false",
+                0
+            )
+            .is_none()
+        );
     }
 }

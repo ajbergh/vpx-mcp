@@ -1185,3 +1185,99 @@ fn self_driver_output_root_io_failure_is_an_execution_error() -> anyhow::Result<
     assert!(!log.exists(), "player must not launch: {stderr}");
     Ok(())
 }
+
+
+#[test]
+fn capture_rejects_dangling_file_symlink_or_reparse_at_output_path() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let outside = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-capture-dangling.cmd",
+        "echo ready >>\"{{LOG}}\"",
+    )?;
+    let folder = dir.path().join("shots");
+    std::fs::create_dir_all(&folder)?;
+    let output = folder.join("shot-00.png");
+    #[cfg(windows)]
+    {
+        let status = Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &output.display().to_string(),
+                &outside.path().display().to_string(),
+            ])
+            .status()?;
+        assert!(status.success(), "could not create test junction");
+    }
+    #[cfg(not(windows))]
+    {
+        std::os::unix::fs::symlink(outside.path().join("escaped.png"), &output)?;
+    }
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "ready", "kind": "wait_log", "pattern": "ready", "timeout_ms": 5000 },
+            {
+                "id": "shot",
+                "kind": "capture",
+                "window": "desktop",
+                "out": "shots",
+                "frames": 1
+            }
+        ]),
+    );
+    let (code, _, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 4, "{stderr}");
+    assert!(
+        stderr.contains("already exists or is a symlink/reparse point"),
+        "{stderr}"
+    );
+    assert_eq!(
+        std::fs::read_dir(outside.path())?.count(),
+        0,
+        "capture must not write through a symlink/reparse output path"
+    );
+    Ok(())
+}
+
+#[test]
+fn stop_max_seconds_enforces_overall_session_cap() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-stop-cap.cmd",
+        "ping -n 8 127.0.0.1 >nul",
+    )?;
+    let mut request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "long", "kind": "wait", "ms": 5000 }
+        ]),
+    );
+    request["stop"]["max_seconds"] = serde_json::json!(1);
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 3, "{stderr} {report}");
+    assert_eq!(report["result"], "timeout", "{report}");
+    let steps = report["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 1, "{steps:?}");
+    assert_eq!(steps[0]["ok"], false, "{steps:?}");
+    assert!(
+        steps[0]["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("stop.max_seconds reached"),
+        "{steps:?}"
+    );
+    let duration = report["duration_ms"].as_u64().unwrap_or(u64::MAX);
+    assert!(duration < 4000, "session exceeded bounded cap: {duration} ms");
+    Ok(())
+}
