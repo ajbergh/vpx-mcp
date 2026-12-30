@@ -1806,6 +1806,7 @@ struct ObservationAnalysis {
     ball_count: Option<i64>,
     ball_state: Option<serde_json::Value>,
     latest_position: Option<(f64, f64, f64)>,
+    last_observed_position: Option<(f64, f64, f64)>,
 }
 
 impl ObservationAnalysis {
@@ -1830,6 +1831,7 @@ fn analyze_observations(observations: &[StateObservation]) -> ObservationAnalysi
         ball_count: None,
         ball_state: None,
         latest_position: None,
+        last_observed_position: None,
     };
     let mut switch_truth: BTreeMap<String, bool> = BTreeMap::new();
     let mut coil_truth: BTreeMap<String, bool> = BTreeMap::new();
@@ -1954,6 +1956,7 @@ fn analyze_observations(observations: &[StateObservation]) -> ObservationAnalysi
             && analysis.ball_count != Some(0)
         {
             analysis.latest_position = Some((x, y, z));
+            analysis.last_observed_position = Some((x, y, z));
             analysis.push(TraceEvent {
                 t_ms: now_ms,
                 kind: "ball".into(),
@@ -1964,6 +1967,20 @@ fn analyze_observations(observations: &[StateObservation]) -> ObservationAnalysi
                 z: Some(z),
                 detail: None,
             });
+        }
+        let drained_state = analysis.ball_count == Some(0)
+            || analysis
+                .ball_state
+                .as_ref()
+                .and_then(|value| value.as_str())
+                .is_some_and(|state| {
+                    matches!(
+                        state.to_ascii_lowercase().as_str(),
+                        "drained" | "trough" | "ejected" | "none"
+                    )
+                });
+        if drained_state {
+            analysis.latest_position = None;
         }
     }
     analysis
@@ -2023,7 +2040,7 @@ fn evaluate_assertion(
         }
         "expect_ball" => {
             if let Some(region) = &step.region {
-                let position = analysis.latest_position;
+                let position = analysis.last_observed_position;
                 let inside = position.is_some_and(|(x, y, z)| {
                     x >= region.min_x
                         && x <= region.max_x
@@ -2094,7 +2111,7 @@ fn evaluate_assertion(
             if let Some(not_stuck) = step.not_stuck {
                 let summary = summarize_state_observations(observations, 0, calibration);
                 let ball_evidence = summary.stuck_ball.samples > 0
-                    || analysis.latest_position.is_some()
+                    || analysis.last_observed_position.is_some()
                     || analysis.ball_count.is_some_and(|count| count > 0)
                     || ball_state_text.as_deref().is_some_and(|state| {
                         matches!(state, "in_play" | "playing" | "kick" | "live")
@@ -2260,50 +2277,85 @@ fn has_declarative_driver_steps(request: &Request) -> bool {
 fn declarative_driver_snippet(control_path: &Path) -> String {
     let escaped = control_path.display().to_string().replace('"', "\"\"");
     format!(
-        "' vpx-mcp generated declarative step driver (WF-10)\r\n\
-' Bounded control file: {escaped}\r\n\
-' Commands are appended by the session as BALL_INJECT|x|y|vx|vy|vz or SWITCH_PULSE|n|ms.\r\n\
-Const VpxMcpControlFile = \"{escaped}\"\r\n\
-Dim VpxMcpLastControlLine\r\n\
-Sub VpxMcpDeclarativeTimer_Timer()\r\n\
-  On Error Resume Next\r\n\
-  Dim fso, ts, line, parts\r\n\
-  Set fso = CreateObject(\"Scripting.FileSystemObject\")\r\n\
-  If Not fso.FileExists(VpxMcpControlFile) Then Exit Sub\r\n\
-  Set ts = fso.OpenTextFile(VpxMcpControlFile, 1, False)\r\n\
-  Do While Not ts.AtEndOfStream\r\n\
-    line = ts.ReadLine\r\n\
-    If line <> VpxMcpLastControlLine Then\r\n\
-      VpxMcpLastControlLine = line\r\n\
-      parts = Split(line, \"|\")\r\n\
-      If UBound(parts) >= 1 Then\r\n\
-        If parts(0) = \"BALL_INJECT\" And UBound(parts) >= 5 Then\r\n\
-          VpxMcpBallInject CDbl(parts(1)), CDbl(parts(2)), CDbl(parts(3)), CDbl(parts(4)), CDbl(parts(5))\r\n\
-        ElseIf parts(0) = \"SWITCH_PULSE\" And UBound(parts) >= 2 Then\r\n\
-          VpxMcpSwitchPulse CInt(parts(1)), CLng(parts(2))\r\n\
-        End If\r\n\
-      End If\r\n\
-    End If\r\n\
-  Loop\r\n\
-  ts.Close\r\n\
-End Sub\r\n\
-Sub VpxMcpBallInject(x, y, vx, vy, vz)\r\n\
-  On Error Resume Next\r\n\
-  Dim ball\r\n\
-  Set ball = CreateBall(x, y)\r\n\
-  If Not ball Is Nothing Then\r\n\
-    ball.x = x\r\n\
-    ball.y = y\r\n\
-    ball.vx = vx\r\n\
-    ball.vy = vy\r\n\
-    ball.vz = vz\r\n\
-  End If\r\n\
-End Sub\r\n\
-Sub VpxMcpSwitchPulse(n, ms)\r\n\
-  On Error Resume Next\r\n\
-  Controller.Switch(n) = True\r\n\
-  ' The table timer releases Controller.Switch(n) after ms milliseconds.\r\n\
-End Sub\r\n"
+        r#"' vpx-mcp generated declarative step driver (WF-10)
+' Bounded control file: {escaped}
+' Commands appended by the session: BALL_INJECT|x|y|vx|vy|vz or SWITCH_PULSE|n|ms.
+' The self-driver working copy also contains the Timer VpxMcpDeclarativeTimer
+' (50 ms) and invisible Kicker VpxMcpBallKicker added by vpx-mcp.
+Const VpxMcpControlFile = "{escaped}"
+Const VpxMcpMaxPulses = 64
+Dim VpxMcpProcessedLines, VpxMcpPulseCount
+Dim VpxMcpPulseSwitch(VpxMcpMaxPulses), VpxMcpPulseUntil(VpxMcpMaxPulses)
+VpxMcpProcessedLines = 0
+VpxMcpPulseCount = 0
+
+Sub VpxMcpDeclarativeTimer_Timer()
+  On Error Resume Next
+  Dim fso, ts, line, parts, idx, i
+  i = VpxMcpPulseCount - 1
+  Do While i >= 0
+    If Timer >= VpxMcpPulseUntil(i) Then
+      Controller.Switch(VpxMcpPulseSwitch(i)) = False
+      idx = i
+      Do While idx < VpxMcpPulseCount - 1
+        VpxMcpPulseSwitch(idx) = VpxMcpPulseSwitch(idx + 1)
+        VpxMcpPulseUntil(idx) = VpxMcpPulseUntil(idx + 1)
+        idx = idx + 1
+      Loop
+      VpxMcpPulseCount = VpxMcpPulseCount - 1
+    End If
+    i = i - 1
+  Loop
+  Set fso = CreateObject("Scripting.FileSystemObject")
+  If Not fso.FileExists(VpxMcpControlFile) Then Exit Sub
+  Set ts = fso.OpenTextFile(VpxMcpControlFile, 1, False)
+  idx = 0
+  Do While Not ts.AtEndOfStream
+    line = ts.ReadLine
+    idx = idx + 1
+    If idx > VpxMcpProcessedLines Then
+      VpxMcpProcessedLines = idx
+      parts = Split(line, "|")
+      If UBound(parts) >= 1 Then
+        If parts(0) = "BALL_INJECT" And UBound(parts) >= 5 Then
+          VpxMcpBallInject CDbl(parts(1)), CDbl(parts(2)), CDbl(parts(3)), CDbl(parts(4)), CDbl(parts(5))
+        ElseIf parts(0) = "SWITCH_PULSE" And UBound(parts) >= 2 Then
+          VpxMcpSwitchPulse CInt(parts(1)), CLng(parts(2))
+        End If
+      End If
+    End If
+  Loop
+  ts.Close
+End Sub
+
+Sub VpxMcpBallInject(x, y, vx, vy, vz)
+  On Error Resume Next
+  Dim ball
+  VpxMcpBallKicker.Enabled = False
+  VpxMcpBallKicker.X = x
+  VpxMcpBallKicker.Y = y
+  ' Prefer a sized ball (CreateSizedBallWithMass); CreateBall remains the unsized fallback.
+  Set ball = VpxMcpBallKicker.CreateSizedBallWithMass(25, 1)
+  If Not ball Is Nothing Then
+    ball.X = x
+    ball.Y = y
+    ball.VelX = vx
+    ball.VelY = vy
+    ball.VelZ = vz
+  End If
+End Sub
+
+Sub VpxMcpSwitchPulse(n, ms)
+  On Error Resume Next
+  Controller.Switch(n) = True
+  If ms < 1 Then ms = 1
+  If VpxMcpPulseCount < VpxMcpMaxPulses Then
+    VpxMcpPulseSwitch(VpxMcpPulseCount) = n
+    VpxMcpPulseUntil(VpxMcpPulseCount) = Timer + (ms / 1000.0)
+    VpxMcpPulseCount = VpxMcpPulseCount + 1
+  End If
+End Sub
+"#
     )
 }
 
@@ -3232,6 +3284,60 @@ fn prepare_self_driver(
             working_copy.display()
         )
     })?;
+    if declarative_steps {
+        let mut working_table = vpin::vpx::read(&working_copy).with_context(|| {
+            format!(
+                "Cannot read self-driver working copy {} to add declarative timer/kicker",
+                working_copy.display()
+            )
+        })?;
+        let has_timer = working_table.gameitems.iter().any(|item| {
+            matches!(
+                item,
+                vpin::vpx::gameitem::GameItemEnum::Timer(timer)
+                    if timer.name.eq_ignore_ascii_case("VpxMcpDeclarativeTimer")
+            )
+        });
+        if !has_timer {
+            let mut timer = vpin::vpx::gameitem::timer::Timer::default();
+            timer.name = "VpxMcpDeclarativeTimer".to_string();
+            timer.timer = vpin::vpx::gameitem::select::TimerData {
+                is_enabled: true,
+                interval: 50,
+            };
+            working_table
+                .gameitems
+                .push(vpin::vpx::gameitem::GameItemEnum::Timer(timer));
+        }
+        let has_kicker = working_table.gameitems.iter().any(|item| {
+            matches!(
+                item,
+                vpin::vpx::gameitem::GameItemEnum::Kicker(kicker)
+                    if kicker.name.eq_ignore_ascii_case("VpxMcpBallKicker")
+            )
+        });
+        if !has_kicker {
+            let mut kicker = vpin::vpx::gameitem::kicker::Kicker::default();
+            kicker.name = "VpxMcpBallKicker".to_string();
+            kicker.radius = 10.0;
+            kicker.is_enabled = false;
+            kicker.kicker_type = vpin::vpx::gameitem::kicker::KickerType::Invisible;
+            working_table
+                .gameitems
+                .push(vpin::vpx::gameitem::GameItemEnum::Kicker(kicker));
+        }
+        working_table.gamedata.gameitems_size = working_table.gameitems.len() as u32;
+        vpin::vpx::write(&working_copy, &working_table).with_context(|| {
+            format!(
+                "Cannot write declarative timer/kicker into self-driver working copy {}",
+                working_copy.display()
+            )
+        })?;
+        notes.push(
+            "added Timer VpxMcpDeclarativeTimer (50 ms) and invisible Kicker VpxMcpBallKicker to the disposable self-driver working copy; the source table was not modified"
+                .into(),
+        );
+    }
     for extension in ["ini", "nix", "directb2s"] {
         let source = table.with_extension(extension);
         if !source.is_file() {
@@ -3512,6 +3618,33 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         .spawn()
         .with_context(|| format!("Cannot launch {}", exe.display()))?;
     let pid = child.id();
+    if let Some(background) = &prepared_background {
+        #[cfg(windows)]
+        if background.evidence.window_hidden || background.evidence.sdl_offscreen {
+            let hide_start = Instant::now();
+            let mut hide_failed = false;
+            while hide_start.elapsed() < Duration::from_millis(2000) {
+                if let Some(window) = crate::win32::find_window(pid) {
+                    if !crate::win32::hide_window(window.handle) {
+                        hide_failed = true;
+                    }
+                    break;
+                }
+                if child.try_wait().ok().flatten().is_some() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if hide_failed {
+                let _ = child.kill();
+                let _ = child.wait();
+                bail!(
+                    "background {} mode could not hide the player window for pid {pid}; use a separate desktop or session, or run a player build that supports hidden/offscreen play",
+                    background.evidence.mode
+                );
+            }
+        }
+    }
     let mut step_results: Vec<StepResult> = Vec::new();
     let mut events: Vec<Event> = Vec::new();
     let mut captures: Vec<Capture> = Vec::new();

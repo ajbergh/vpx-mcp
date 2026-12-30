@@ -179,8 +179,37 @@ fn declarative_steps_execute_without_editing_source_and_build_timeline_and_findi
 
     let driver = &report["self_driver"];
     assert_eq!(driver["mode"], "generated", "{driver}");
+    let working_copy = PathBuf::from(driver["working_copy"].as_str().unwrap());
+    let working_table = vpin::vpx::read(&working_copy)?;
+    assert!(
+        working_table.gameitems.iter().any(|item| matches!(
+            item,
+            vpin::vpx::gameitem::GameItemEnum::Timer(timer)
+                if timer.name == "VpxMcpDeclarativeTimer" && timer.timer.is_enabled
+        )),
+        "declarative timer missing from disposable working copy"
+    );
+    assert!(
+        working_table.gameitems.iter().any(|item| matches!(
+            item,
+            vpin::vpx::gameitem::GameItemEnum::Kicker(kicker)
+                if kicker.name == "VpxMcpBallKicker"
+                    && !kicker.is_enabled
+                    && kicker.kicker_type == vpin::vpx::gameitem::kicker::KickerType::Invisible
+        )),
+        "declarative kicker missing from disposable working copy"
+    );
     let sidecar_path = PathBuf::from(driver["sidecar"].as_str().unwrap());
     let sidecar = std::fs::read_to_string(&sidecar_path)?;
+    assert!(
+        sidecar.contains("Sub VpxMcpDeclarativeTimer_Timer()"),
+        "{sidecar}"
+    );
+    assert!(
+        sidecar.contains("Controller.Switch(VpxMcpPulseSwitch(i)) = False"),
+        "{sidecar}"
+    );
+    assert!(sidecar.contains("VpxMcpProcessedLines"), "{sidecar}");
     assert!(sidecar.contains("VpxMcpBallInject"), "{sidecar}");
     assert!(sidecar.contains("VpxMcpSwitchPulse"), "{sidecar}");
     assert!(sidecar.contains("BALL_INJECT"), "{sidecar}");

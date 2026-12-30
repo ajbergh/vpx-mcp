@@ -411,3 +411,47 @@ fn pool_cli_parser_validates_bounds_and_writes_fresh_report() -> anyhow::Result<
     assert_eq!(code, 4);
     Ok(())
 }
+
+/// Reviewer regression: an explicit NVRAM fixture that cannot be prepared
+/// fails the job closed instead of launching a non-deterministic run.
+#[test]
+fn pool_fails_closed_when_explicit_nvram_fixture_is_missing() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let out_root = dir.path().join("out");
+    let table = dir.path().join("Stub.vpx");
+    std::fs::write(&table, b"table")?;
+    let stub = write_stub(
+        dir.path(),
+        "marker.cmd",
+        "echo launched>\"%VPX_MCP_WORK_DIR%\\launched.txt\"\r\nexit /b 0",
+    )?;
+    let mut job = job("missing-fixture", &table, &stub);
+    job.nvram_fixture = Some(NvramFixture {
+        snapshot: dir.path().join("does-not-exist.nv").display().to_string(),
+        mode: Some("restore".into()),
+        rom: Some("tfmt_100h".into()),
+        filename: Some("tfmt_100h.nv".into()),
+    });
+    let pool = runtime_pool::run(&request(vec![job]), &out_root, 1)?;
+    assert_eq!(pool.jobs_failed, 1, "{pool:?}");
+    let report = &pool.jobs[0];
+    assert_eq!(report.status, "invalid", "{report:?}");
+    assert_eq!(report.exit_code, None);
+    assert!(
+        report
+            .notes
+            .iter()
+            .any(|note| note.contains("refusing to launch a non-deterministic run")),
+        "{:?}",
+        report.notes
+    );
+    assert!(
+        report
+            .work_dir
+            .as_deref()
+            .map(|dir| !Path::new(dir).join("launched.txt").exists())
+            .unwrap_or(true),
+        "stub must not launch when fixture preparation fails"
+    );
+    Ok(())
+}

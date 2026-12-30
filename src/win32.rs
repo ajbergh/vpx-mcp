@@ -40,6 +40,11 @@ pub fn focus_window(handle: isize) -> bool {
     imp::focus_window(handle)
 }
 
+/// Hides a top-level window without activating or focusing it.
+pub fn hide_window(handle: isize) -> bool {
+    imp::hide_window(handle)
+}
+
 /// Sends one keyboard scancode press or release through `SendInput`.
 pub fn send_scancode(scancode: u16, key_up: bool) -> anyhow::Result<()> {
     imp::send_scancode(scancode, key_up)
@@ -305,6 +310,14 @@ mod imp {
         unsafe { ShowWindow(handle, 5) != 0 && SetForegroundWindow(handle) != 0 }
     }
 
+    pub fn hide_window(handle: isize) -> bool {
+        // SAFETY: the handle comes from `find_window`; it is not owned here.
+        unsafe {
+            ShowWindow(handle, 0);
+            IsWindowVisible(handle) == 0
+        }
+    }
+
     pub fn send_scancode(scancode: u16, key_up: bool) -> Result<()> {
         let mut flags = KEYEVENTF_SCANCODE;
         if key_up {
@@ -506,6 +519,10 @@ mod imp {
     }
 
     pub fn focus_window(_handle: isize) -> bool {
+        false
+    }
+
+    pub fn hide_window(_handle: isize) -> bool {
         false
     }
 

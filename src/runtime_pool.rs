@@ -625,22 +625,12 @@ fn prepare_nvram(
     })();
     match result {
         Ok(report) => Ok((pinmame, nvram, Some(report), notes)),
-        Err(error) => {
-            notes.push(format!("nvram_fixture unavailable: {error:#}"));
-            Ok((
-                pinmame,
-                nvram,
-                Some(NvramFixtureReport {
-                    snapshot: snapshot_path.display().to_string(),
-                    mode: fixture.mode.clone().unwrap_or_else(|| "restore".into()),
-                    state: "unavailable".into(),
-                    target: None,
-                    sha256: None,
-                    bytes: None,
-                }),
-                notes,
-            ))
-        }
+        Err(error) => Err(error).with_context(|| {
+            format!(
+                "explicit nvram_fixture '{}' could not be prepared for the isolated pool job; refusing to launch a non-deterministic run",
+                snapshot_path.display()
+            )
+        }),
     }
 }
 
