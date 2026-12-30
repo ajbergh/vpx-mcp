@@ -368,12 +368,207 @@ fn point_inside_or_on_polygon(point: [f64; 2], polygon: &[[f64; 2]]) -> bool {
     point_in_polygon(point, polygon) || point_to_polygon_boundary_distance(point, polygon) <= EPS
 }
 
-fn segment_to_polygon_boundary_distance(from: [f64; 2], to: [f64; 2], polygon: &[[f64; 2]]) -> f64 {
-    let mut best = f64::INFINITY;
+fn segment_polygon_intersection_fractions(
+    from: [f64; 2],
+    to: [f64; 2],
+    polygon: &[[f64; 2]],
+) -> Vec<f64> {
+    let mut fractions = vec![0.0, 1.0];
+    let rx = to[0] - from[0];
+    let ry = to[1] - from[1];
+    let segment_len2 = rx * rx + ry * ry;
     for index in 0..polygon.len() {
         let edge_from = polygon[index];
         let edge_to = polygon[(index + 1) % polygon.len()];
-        best = best.min(segment_closest(from, to, edge_from, edge_to).0);
+        if !segments_intersect(from, to, edge_from, edge_to) {
+            continue;
+        }
+        let sx = edge_to[0] - edge_from[0];
+        let sy = edge_to[1] - edge_from[1];
+        let denominator = rx * sy - ry * sx;
+        if denominator.abs() > 1e-12 {
+            let qpx = edge_from[0] - from[0];
+            let qpy = edge_from[1] - from[1];
+            let t = ((qpx * sy - qpy * sx) / denominator).clamp(0.0, 1.0);
+            fractions.push(t);
+        } else if segment_len2 > 1e-18 {
+            for corner in [edge_from, edge_to] {
+                let t = ((corner[0] - from[0]) * rx + (corner[1] - from[1]) * ry) / segment_len2;
+                if (-1e-9..=1.0 + 1e-9).contains(&t) {
+                    fractions.push(t.clamp(0.0, 1.0));
+                }
+            }
+        }
+    }
+    fractions.sort_by(f64::total_cmp);
+    fractions.dedup_by(|a, b| (*a - *b).abs() <= 1e-9);
+    fractions
+}
+
+fn segment_inside_or_on_polygon(from: [f64; 2], to: [f64; 2], polygon: &[[f64; 2]]) -> bool {
+    let fractions = segment_polygon_intersection_fractions(from, to, polygon);
+    for fraction in &fractions {
+        let point = [
+            from[0] + (to[0] - from[0]) * fraction,
+            from[1] + (to[1] - from[1]) * fraction,
+        ];
+        if !point_inside_or_on_polygon(point, polygon) {
+            return false;
+        }
+    }
+    for pair in fractions.windows(2) {
+        let mid = (pair[0] + pair[1]) * 0.5;
+        let point = [
+            from[0] + (to[0] - from[0]) * mid,
+            from[1] + (to[1] - from[1]) * mid,
+        ];
+        if !point_inside_or_on_polygon(point, polygon) {
+            return false;
+        }
+    }
+    true
+}
+
+fn quadratic_roots(a: f64, b: f64, c: f64) -> Vec<f64> {
+    if a.abs() <= 1e-12 {
+        if b.abs() <= 1e-12 {
+            return Vec::new();
+        }
+        return vec![-c / b];
+    }
+    let discriminant = b * b - 4.0 * a * c;
+    if discriminant < -1e-12 {
+        return Vec::new();
+    }
+    let root = discriminant.max(0.0).sqrt();
+    let r1 = (-b - root) / (2.0 * a);
+    let r2 = (-b + root) / (2.0 * a);
+    if (r1 - r2).abs() <= 1e-12 {
+        vec![r1]
+    } else {
+        vec![r1, r2]
+    }
+}
+
+fn min_capsule_to_point_clearance(
+    from: [f64; 2],
+    to: [f64; 2],
+    radius_from: f64,
+    radius_to: f64,
+    point: [f64; 2],
+    lo: f64,
+    hi: f64,
+) -> f64 {
+    let dx = to[0] - from[0];
+    let dy = to[1] - from[1];
+    let vx = from[0] - point[0];
+    let vy = from[1] - point[1];
+    let qa = dx * dx + dy * dy;
+    let qb = 2.0 * (vx * dx + vy * dy);
+    let qc = vx * vx + vy * vy;
+    let k = radius_to - radius_from;
+    let eval = |t: f64| {
+        let ddx = vx + t * dx;
+        let ddy = vy + t * dy;
+        let distance = (ddx * ddx + ddy * ddy).sqrt();
+        distance - (radius_from + k * t)
+    };
+    let mut candidates = vec![lo, hi];
+    if qa > 1e-12 {
+        let factor = qa - k * k;
+        let roots = quadratic_roots(
+            4.0 * qa * factor,
+            4.0 * qb * factor,
+            qb * qb - 4.0 * k * k * qc,
+        );
+        for root in roots {
+            if root > lo - 1e-9 && root < hi + 1e-9 {
+                candidates.push(root.clamp(lo, hi));
+            }
+        }
+    }
+    candidates
+        .into_iter()
+        .map(eval)
+        .reduce(f64::min)
+        .unwrap_or(f64::INFINITY)
+}
+
+fn min_capsule_edge_clearance(
+    from: [f64; 2],
+    to: [f64; 2],
+    radius_from: f64,
+    radius_to: f64,
+    edge_from: [f64; 2],
+    edge_to: [f64; 2],
+) -> f64 {
+    let edge_dx = edge_to[0] - edge_from[0];
+    let edge_dy = edge_to[1] - edge_from[1];
+    let edge_len2 = edge_dx * edge_dx + edge_dy * edge_dy;
+    if edge_len2 <= 1e-12 {
+        return min_capsule_to_point_clearance(
+            from,
+            to,
+            radius_from,
+            radius_to,
+            edge_from,
+            0.0,
+            1.0,
+        );
+    }
+    let edge_len = edge_len2.sqrt();
+    let dx = to[0] - from[0];
+    let dy = to[1] - from[1];
+    let u_at = |t: f64| {
+        let px = from[0] + dx * t - edge_from[0];
+        let py = from[1] + dy * t - edge_from[1];
+        (px * edge_dx + py * edge_dy) / edge_len2
+    };
+    let u0 = u_at(0.0);
+    let u1 = u_at(1.0);
+    let mut breakpoints = vec![0.0, 1.0];
+    if (u1 - u0).abs() > 1e-12 {
+        for target in [0.0, 1.0] {
+            let t = (target - u0) / (u1 - u0);
+            if t > 0.0 && t < 1.0 {
+                breakpoints.push(t);
+            }
+        }
+    }
+    breakpoints.sort_by(f64::total_cmp);
+    breakpoints.dedup_by(|a, b| (*a - *b).abs() <= 1e-12);
+    let k = radius_to - radius_from;
+    let eval_line = |t: f64| {
+        let px = from[0] + dx * t - edge_from[0];
+        let py = from[1] + dy * t - edge_from[1];
+        let cross = px * edge_dy - py * edge_dx;
+        cross.abs() / edge_len - (radius_from + k * t)
+    };
+    let mut best = f64::INFINITY;
+    for interval in breakpoints.windows(2) {
+        let lo = interval[0];
+        let hi = interval[1];
+        let mid = (lo + hi) * 0.5;
+        let u_mid = u_at(mid);
+        let candidate = if u_mid <= 0.0 {
+            min_capsule_to_point_clearance(from, to, radius_from, radius_to, edge_from, lo, hi)
+        } else if u_mid >= 1.0 {
+            min_capsule_to_point_clearance(from, to, radius_from, radius_to, edge_to, lo, hi)
+        } else {
+            let vx = from[0] - edge_from[0];
+            let vy = from[1] - edge_from[1];
+            let c0 = vx * edge_dy - vy * edge_dx;
+            let c1 = dx * edge_dy - dy * edge_dx;
+            let mut values = vec![eval_line(lo), eval_line(hi)];
+            if c1.abs() > 1e-12 {
+                let root = -c0 / c1;
+                if root > lo && root < hi {
+                    values.push(eval_line(root));
+                }
+            }
+            values.into_iter().reduce(f64::min).unwrap_or(f64::INFINITY)
+        };
+        best = best.min(candidate);
     }
     best
 }
@@ -402,14 +597,23 @@ fn shape_contains_in_polygon(polygon: &[[f64; 2]], contained: &Shape) -> bool {
                 radius_to,
                 ..
             } => {
-                if !point_inside_or_on_polygon(*from, polygon)
-                    || !point_inside_or_on_polygon(*to, polygon)
-                {
+                if !segment_inside_or_on_polygon(*from, *to, polygon) {
                     return false;
                 }
-                let margin = radius_from.max(*radius_to);
-                if segment_to_polygon_boundary_distance(*from, *to, polygon) < margin - EPS {
-                    return false;
+                for index in 0..polygon.len() {
+                    let edge_from = polygon[index];
+                    let edge_to = polygon[(index + 1) % polygon.len()];
+                    if min_capsule_edge_clearance(
+                        *from,
+                        *to,
+                        *radius_from,
+                        *radius_to,
+                        edge_from,
+                        edge_to,
+                    ) < -EPS
+                    {
+                        return false;
+                    }
                 }
             }
         }

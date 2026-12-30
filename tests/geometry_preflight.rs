@@ -2004,3 +2004,52 @@ fn circle_trigger_includes_touch_epsilon_on_borderline_overlap() -> anyhow::Resu
     );
     Ok(())
 }
+
+#[test]
+fn parallel_wall_touching_ramp_volume_top_at_one_endpoint_is_not_overlap() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, Some("Const BallSize = 50\r\n"))?;
+    write_item(
+        dir,
+        "ramp.TouchRamp.json",
+        "Ramp",
+        ramp_payload(
+            "TouchRamp",
+            &[(100.0, 100.0), (500.0, 100.0)],
+            40.0,
+            0.0,
+            200.0,
+        ),
+    )?;
+    write_item(
+        dir,
+        "wall.TouchWall.json",
+        "Wall",
+        json!({
+            "name": "TouchWall",
+            "is_collidable": true,
+            "height_bottom": 250.0,
+            "height_top": 300.0,
+            "drag_points": points(&[
+                (450.0, 140.0),
+                (500.0, 140.0),
+                (500.0, 180.0),
+                (450.0, 180.0),
+            ]),
+        }),
+    )?;
+    write_index(dir, &["ramp.TouchRamp.json", "wall.TouchWall.json"])?;
+
+    let report = validate_directory(dir)?;
+    assert!(
+        !has_pair(
+            &report,
+            codes::RAMP_COLLIDER_INTERFERENCE,
+            "TouchRamp",
+            "TouchWall"
+        ),
+        "touching Z boundary at one endpoint must not count as overlap: {report:#?}"
+    );
+    Ok(())
+}

@@ -974,10 +974,10 @@ fn affine_less_zero_interval(value_at_zero: f64, value_at_one: f64) -> Option<(f
     let root = -value_at_zero / slope;
     if slope > 0.0 {
         let hi = root.min(1.0);
-        if hi < 0.0 { None } else { Some((0.0, hi)) }
+        if hi <= 0.0 { None } else { Some((0.0, hi)) }
     } else {
         let lo = root.max(0.0);
-        if lo > 1.0 { None } else { Some((lo, 1.0)) }
+        if lo >= 1.0 { None } else { Some((lo, 1.0)) }
     }
 }
 
@@ -1002,7 +1002,7 @@ fn segment_candidate_z_overlaps(
     };
     let lo = first_interval.0.max(second_interval.0);
     let hi = first_interval.1.min(second_interval.1);
-    hi >= lo - 1e-12
+    hi > lo + 1e-12
 }
 
 fn closest_candidates_z_overlap(

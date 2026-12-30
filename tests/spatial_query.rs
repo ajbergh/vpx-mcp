@@ -1473,3 +1473,109 @@ fn containment_rejects_protruding_circle_and_capsule_caps() -> anyhow::Result<()
     }
     Ok(())
 }
+
+#[test]
+fn polygon_containment_handles_concavities_and_tapered_capsules() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("PolygonContainment.vpx");
+    vpin::vpx::new_minimal_vpx(&path)?;
+    let mut table = vpin::vpx::read(&path)?;
+
+    // U-shaped concave wall with an open notch in the middle of the top.
+    let mut u_wall = vpin::vpx::gameitem::wall::Wall::default();
+    u_wall.name = "UShapeWall".into();
+    u_wall.is_collidable = true;
+    u_wall.height_bottom = 0.0;
+    u_wall.height_top = 50.0;
+    u_wall.drag_points = vec![
+        point(0.0, 0.0),
+        point(300.0, 0.0),
+        point(300.0, 300.0),
+        point(240.0, 300.0),
+        point(240.0, 100.0),
+        point(60.0, 100.0),
+        point(60.0, 300.0),
+        point(0.0, 300.0),
+    ];
+    table.add_game_item(GameItemEnum::Wall(u_wall));
+    // All four corners are in the U arms, but its horizontal edges span the
+    // outside notch.
+    let mut spanning = vpin::vpx::gameitem::wall::Wall::default();
+    spanning.name = "SpanningRectangle".into();
+    spanning.is_collidable = true;
+    spanning.height_bottom = 0.0;
+    spanning.height_top = 50.0;
+    spanning.drag_points = vec![
+        point(40.0, 150.0),
+        point(260.0, 150.0),
+        point(260.0, 200.0),
+        point(40.0, 200.0),
+    ];
+    table.add_game_item(GameItemEnum::Wall(spanning));
+
+    let mut container = vpin::vpx::gameitem::wall::Wall::default();
+    container.name = "TaperContainer".into();
+    container.is_collidable = true;
+    container.height_bottom = 0.0;
+    container.height_top = 50.0;
+    container.drag_points = vec![
+        point(500.0, 0.0),
+        point(700.0, 0.0),
+        point(700.0, 200.0),
+        point(500.0, 200.0),
+    ];
+    table.add_game_item(GameItemEnum::Wall(container));
+    // Base radius 20 sits 50 VPU from the left edge; tip radius 5 sits 10 VPU
+    // from the right edge, so a max-radius check would falsely reject it.
+    let mut tapered = vpin::vpx::gameitem::flipper::Flipper::default();
+    tapered.name = "TaperedCapsule".into();
+    tapered.center.x = 550.0;
+    tapered.center.y = 100.0;
+    tapered.flipper_radius_max = 140.0;
+    tapered.base_radius = 20.0;
+    tapered.end_radius = 5.0;
+    tapered.start_angle = 180.0;
+    tapered.height = 50.0;
+    tapered.is_enabled = true;
+    table.add_game_item(GameItemEnum::Flipper(tapered));
+    vpin::vpx::write(&path, &table)?;
+
+    let output = run(&[
+        "--report-collisions",
+        path.to_str().unwrap(),
+        "--ball-size",
+        "30",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    let collisions = report["collisions"].as_array().unwrap();
+    let find_pair = |first: &str, second: &str| -> Value {
+        collisions
+            .iter()
+            .find(|row| {
+                (row["a"]["name"] == first && row["b"]["name"] == second)
+                    || (row["a"]["name"] == second && row["b"]["name"] == first)
+            })
+            .unwrap_or_else(|| panic!("missing pair {first}/{second}: {report}"))
+            .clone()
+    };
+
+    let spanning_pair = find_pair("UShapeWall", "SpanningRectangle");
+    assert_eq!(spanning_pair["a"]["inside"], false, "{spanning_pair}");
+    assert_eq!(spanning_pair["b"]["inside"], false, "{spanning_pair}");
+
+    let tapered_pair = find_pair("TaperContainer", "TaperedCapsule");
+    let container = if tapered_pair["a"]["name"] == "TaperContainer" {
+        &tapered_pair["a"]
+    } else {
+        &tapered_pair["b"]
+    };
+    let capsule = if tapered_pair["a"]["name"] == "TaperedCapsule" {
+        &tapered_pair["a"]
+    } else {
+        &tapered_pair["b"]
+    };
+    assert_eq!(container["inside"], true, "{tapered_pair}");
+    assert_eq!(capsule["inside"], false, "{tapered_pair}");
+    Ok(())
+}
