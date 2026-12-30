@@ -203,7 +203,7 @@ fn declarative_steps_execute_without_editing_source_and_build_timeline_and_findi
         "{sidecar}"
     );
     assert!(
-        sidecar.contains("Controller.Switch(VpxMcpPulseSwitch(i)) = False"),
+        sidecar.contains("Controller.Switch(releasedSwitch) = False"),
         "{sidecar}"
     );
     assert!(sidecar.contains("VpxMcpProcessedLines"), "{sidecar}");
@@ -1279,5 +1279,46 @@ fn stop_max_seconds_enforces_overall_session_cap() -> anyhow::Result<()> {
     );
     let duration = report["duration_ms"].as_u64().unwrap_or(u64::MAX);
     assert!(duration < 4000, "session exceeded bounded cap: {duration} ms");
+    Ok(())
+}
+
+
+#[test]
+#[cfg(windows)]
+fn hidden_background_startup_respects_overall_stop_max_seconds() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-hidden-delay.cmd",
+        "ping -n 8 127.0.0.1 >nul",
+    )?;
+    let mut request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "never", "kind": "wait_log", "pattern": "never-observed", "timeout_ms": 5000 }
+        ]),
+    );
+    request["stop"]["max_seconds"] = serde_json::json!(1);
+    request["background"] = serde_json::json!({ "mode": "hidden" });
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 3, "{stderr} {report}");
+    assert_eq!(report["result"], "timeout", "{report}");
+    let steps = report["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 1, "{steps:?}");
+    assert!(
+        steps[0]["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("stop.max_seconds reached"),
+        "{steps:?}"
+    );
+    let duration = report["duration_ms"].as_u64().unwrap_or(u64::MAX);
+    assert!(
+        (700..=2500).contains(&duration),
+        "hidden startup exceeded bounded max_seconds cap: {duration} ms"
+    );
     Ok(())
 }

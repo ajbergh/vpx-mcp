@@ -2439,18 +2439,11 @@ VpxMcpReleasedCount = 0
 Sub VpxMcpDeclarativeTimer_Timer()
   On Error Resume Next
   Dim fso, ts, line, parts, idx, i, r, alreadyReleased
+  Dim releasedSwitch, stillActive
   i = VpxMcpPulseCount - 1
   Do While i >= 0
     If Timer >= VpxMcpPulseUntil(i) Then
-      Controller.Switch(VpxMcpPulseSwitch(i)) = False
-      alreadyReleased = False
-      For r = 0 To VpxMcpReleasedCount - 1
-        If VpxMcpReleasedSwitch(r) = VpxMcpPulseSwitch(i) Then alreadyReleased = True
-      Next
-      If Not alreadyReleased And VpxMcpReleasedCount < VpxMcpMaxPulses Then
-        VpxMcpReleasedSwitch(VpxMcpReleasedCount) = VpxMcpPulseSwitch(i)
-        VpxMcpReleasedCount = VpxMcpReleasedCount + 1
-      End If
+      releasedSwitch = VpxMcpPulseSwitch(i)
       idx = i
       Do While idx < VpxMcpPulseCount - 1
         VpxMcpPulseSwitch(idx) = VpxMcpPulseSwitch(idx + 1)
@@ -2458,6 +2451,21 @@ Sub VpxMcpDeclarativeTimer_Timer()
         idx = idx + 1
       Loop
       VpxMcpPulseCount = VpxMcpPulseCount - 1
+      stillActive = False
+      For r = 0 To VpxMcpPulseCount - 1
+        If VpxMcpPulseSwitch(r) = releasedSwitch Then stillActive = True
+      Next
+      If Not stillActive Then
+        Controller.Switch(releasedSwitch) = False
+        alreadyReleased = False
+        For r = 0 To VpxMcpReleasedCount - 1
+          If VpxMcpReleasedSwitch(r) = releasedSwitch Then alreadyReleased = True
+        Next
+        If Not alreadyReleased And VpxMcpReleasedCount < VpxMcpMaxPulses Then
+          VpxMcpReleasedSwitch(VpxMcpReleasedCount) = releasedSwitch
+          VpxMcpReleasedCount = VpxMcpReleasedCount + 1
+        End If
+      End If
     End If
     i = i - 1
   Loop
@@ -2517,6 +2525,20 @@ Sub VpxMcpEmitState()
   End If
   emittedCount = 0
   releasedEmitted = 0
+  ' Active pulses take precedence over pending release markers for the same switch.
+  For i = 0 To VpxMcpPulseCount - 1
+    If emittedCount < 8 Then
+      duplicate = False
+      For j = 0 To emittedCount - 1
+        If emitted(j) = VpxMcpPulseSwitch(i) Then duplicate = True
+      Next
+      If Not duplicate Then
+        line = line & " switch." & VpxMcpPulseSwitch(i) & "=true"
+        emitted(emittedCount) = VpxMcpPulseSwitch(i)
+        emittedCount = emittedCount + 1
+      End If
+    End If
+  Next
   For i = 0 To VpxMcpReleasedCount - 1
     If releasedEmitted < 4 And emittedCount < 8 Then
       duplicate = False
@@ -2539,22 +2561,6 @@ Sub VpxMcpEmitState()
     Next
     VpxMcpReleasedCount = k
   End If
-  For i = 0 To VpxMcpPulseCount - 1
-    If emittedCount < 8 Then
-      duplicate = False
-      For j = 0 To emittedCount - 1
-        If emitted(j) = VpxMcpPulseSwitch(i) Then duplicate = True
-      Next
-      For j = 0 To VpxMcpReleasedCount - 1
-        If VpxMcpReleasedSwitch(j) = VpxMcpPulseSwitch(i) Then duplicate = True
-      Next
-      If Not duplicate Then
-        line = line & " switch." & VpxMcpPulseSwitch(i) & "=true"
-        emitted(emittedCount) = VpxMcpPulseSwitch(i)
-        emittedCount = emittedCount + 1
-      End If
-    End If
-  Next
   Set fso = CreateObject("Scripting.FileSystemObject")
   Set ts = fso.OpenTextFile(VpxMcpStateLog, 8, True)
   ts.WriteLine line
@@ -2587,9 +2593,18 @@ End Sub
 
 Sub VpxMcpSwitchPulse(n, ms)
   On Error Resume Next
+  Dim r, k
   If ms < 1 Then ms = 1
   If VpxMcpPulseCount < VpxMcpMaxPulses Then
     Controller.Switch(n) = True
+    k = 0
+    For r = 0 To VpxMcpReleasedCount - 1
+      If VpxMcpReleasedSwitch(r) <> n Then
+        VpxMcpReleasedSwitch(k) = VpxMcpReleasedSwitch(r)
+        k = k + 1
+      End If
+    Next
+    VpxMcpReleasedCount = k
     VpxMcpPulseSwitch(VpxMcpPulseCount) = n
     VpxMcpPulseUntil(VpxMcpPulseCount) = Timer + (ms / 1000.0)
     VpxMcpPulseCount = VpxMcpPulseCount + 1
@@ -3892,12 +3907,16 @@ fn hide_background_startup(
     pid: u32,
     background: &PreparedBackground,
     child: &mut Child,
+    overall_deadline: Instant,
 ) -> Result<()> {
     let mode = background.evidence.mode.as_str();
     let hide_start = Instant::now();
     let mut saw_any_window = false;
     let mut child_exited = false;
     loop {
+        if Instant::now() >= overall_deadline {
+            break;
+        }
         // Hidden-aware lookup finds an already-hidden player window too.
         let all_windows = crate::win32::find_windows(pid, true);
         if !all_windows.is_empty() {
@@ -3915,12 +3934,20 @@ fn hide_background_startup(
             child_exited = true;
             break;
         }
-        if saw_any_window || hide_start.elapsed() >= Duration::from_millis(2000) {
+        if saw_any_window
+            || hide_start.elapsed() >= Duration::from_millis(2000)
+            || Instant::now() >= overall_deadline
+        {
             break;
         }
-        std::thread::sleep(Duration::from_millis(50));
+        let remaining = overall_deadline.saturating_duration_since(Instant::now());
+        std::thread::sleep(remaining.min(Duration::from_millis(50)));
     }
-    if !saw_any_window && !child_exited && background.evidence.window_hidden {
+    if !saw_any_window
+        && !child_exited
+        && background.evidence.window_hidden
+        && Instant::now() < overall_deadline
+    {
         bail!(
             "background hidden mode could not locate the player window for pid {pid} within 2s; refusing to continue with a potentially visible window (use mode offscreen or a separate desktop/session)"
         );
@@ -3981,6 +4008,7 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         ))));
     }
     let start = Instant::now();
+    let overall_deadline = start + Duration::from_secs(request.stop.max_seconds);
     let mut notes: Vec<String> = Vec::new();
     if let Some(background) = &prepared_background {
         notes.push(format!(
@@ -4099,7 +4127,9 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     if let Some(background) = &prepared_background {
         #[cfg(windows)]
         if background.evidence.window_hidden || background.evidence.sdl_offscreen {
-            if let Err(error) = hide_background_startup(pid, background, &mut child) {
+            if let Err(error) =
+                hide_background_startup(pid, background, &mut child, overall_deadline)
+            {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(restore_after_failure(&mut nvram_restore, error));
@@ -4108,7 +4138,6 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     }
     let step_start = Instant::now();
     let step_deadline = step_start + Duration::from_secs(request.stop.max_seconds);
-    let overall_deadline = start + Duration::from_secs(request.stop.max_seconds);
     let mut step_results: Vec<StepResult> = Vec::new();
     let mut events: Vec<Event> = Vec::new();
     let mut captures: Vec<Capture> = Vec::new();
@@ -5450,6 +5479,13 @@ mod tests {
         assert!(snippet.contains("releasedEmitted < 4 And emittedCount < 8"), "{snippet}");
         assert!(snippet.contains("VpxMcpReleasedSwitch(k) = VpxMcpReleasedSwitch(i)"), "{snippet}");
         assert!(snippet.contains("If Not duplicate Then"), "{snippet}");
+        assert!(snippet.contains("stillActive"), "{snippet}");
+        assert!(snippet.contains("If VpxMcpReleasedSwitch(r) <> n Then"), "{snippet}");
+        // Active markers are emitted before released markers, so active true
+        // wins over released false for the same switch.
+        let active_pos = snippet.find("& \"=true\"").expect("active marker");
+        let release_pos = snippet.find("& \"=false\"").expect("release marker");
+        assert!(active_pos < release_pos, "{snippet}");
         // A full marker with 8 unique switches (including released false
         // overriding an active true for the same switch) stays within parser
         // limits and has no duplicate keys.
