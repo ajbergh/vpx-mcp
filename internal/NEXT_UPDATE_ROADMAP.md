@@ -1,10 +1,13 @@
 # Next-update roadmap
 
-Source report: `vpx-mcp-next-update-report.md` (2026-12-29). This roadmap records
-every valid issue from that report, its acceptance criteria and the planned
-diagnostics. All items are implemented and tested before the roadmap is marked
-complete; no item is closed by documentation alone when a code change is
-required.
+Source reports:
+- `vpx-mcp-next-update-report.md` (2026-12-29) — NU-01–NU-14, implemented below.
+- `Transformers LE/vpx-mcp_usage_report_whitewood.md` (2026-12-30) — white-wood build follow-ups WW-01–WW-14, added below; already-covered observations are recorded so they are not re-added.
+
+This roadmap records every valid issue from those reports, its acceptance
+criteria and the planned diagnostics. All items are implemented and tested
+before the roadmap is marked complete; no item is closed by documentation alone
+when a code change is required.
 
 Sizes: **S** focused change with tests, **M** a module or CLI/API surface,
 **L** a new contract.
@@ -54,3 +57,53 @@ Sizes: **S** focused change with tests, **M** a module or CLI/API surface,
   - NU-12: `docs/CLI_REFERENCE.md`, `docs/TOOL_REFERENCE.md`, `docs/SCRIPT_LINT.md`, `docs/VPMU_CONVERSION_WORKFLOW.md`, `docs/HOW_TO.md`, `docs/WHAT_CAN_I_DO.md`, `docs/CAPABILITIES.md`, `CHANGELOG.md`, count updates in README/install/FAQ/troubleshooting/getting-started.
   - NU-13: `src/object_index.rs`; test `object_index::tests::rows_include_z_and_selected_startup_properties`.
 - Validation: `cargo fmt --all`; `cargo test --locked` (all binaries and integration suites green, 443 unit + 160+ integration tests with 6 ignored); `python -m pytest tests -q` (88 passed, 54 subtests); `cargo build --locked`; `python scripts/tool_inventory.py --server target/debug/vpx-mcp.exe` (160 tools, 150 read-only, ten write-capable; docs reconciled); `python scripts/check_markdown_links.py` (62 files, 561 links, 94 anchors); `python tests/smoke.py --server target/debug/vpx-mcp.exe` (all sections passed, 160-tool handshake).
+
+
+## White-wood build follow-ups — 2026-12-30
+
+Source: `Transformers LE/vpx-mcp_usage_report_whitewood.md` (built with
+`vpx-mcp 0.3.0-beta.1`). The report confirms the embedded `extract`/`assemble`/
+`verify` loop works well and surfaces gaps around bulk authoring, capture,
+environment-aware tool availability, runtime observation and script/assemble
+validation. Items already closed by NU-01–NU-14 or earlier FR work are not
+re-added; see the coverage notes after the table.
+
+| ID | Report | Size | Issue | Acceptance | Status |
+| --- | --- | --- | --- | --- | --- |
+| WW-01 | §3.1, §5.3 | M | Embedded `capture` fails in a plain/headless shell with `Failed find a config file. not a terminal` | Non-interactive `capture` resolves player/config inputs without prompting (explicit flags or `--doctor`-discovered player/config), can generate the `-CaptureAttract` spec itself, writes the requested PNG/JPEG, and reports the missing config/player path with a remedy when it cannot run. Tests cover config discovery and a generated stub/headless invocation. | Planned |
+| WW-02 | §3.2, §5.4, §5.9 | M | Project tools advertise capabilities that fail late when `VPX_PROJECTS_ROOT` is unset; agents lack one environment-aware "what can I call" report | `vpx_get_write_capabilities` (or a companion capability tool) reports configured/unset roots, effective write gates and available/blocked surfaces; unavailable project tools are hidden/annotated by profile or return an actionable preflight; docs contain one environment matrix including the ungated embedded CLI. Test covers a server started with no `VPX_*` roots. | Planned |
+| WW-03 | §3.3 | S | Parallel MCP reads fail immediately with `Server busy; retry after an active operation completes` | Independent read calls wait for a bounded slot instead of failing on the first `try_acquire`, or return a documented retryable busy result with bounded queueing; tool descriptions note concurrency limits. A parallel-read test on the generated fixture completes without a spurious busy failure. | Planned |
+| WW-04 | §3.5, §5.8 | S | Sidecar `.vbs` shadowing is still easy to miss on some embedded commands | Extend the shared `script_sidecar` warning/report to the remaining table commands that can be affected (`assemble`, `romname`, `script show` and any other table-open path), while keeping existing `verify`, `importvbs`, `--script-replace apply`, `--doctor` and `vpx_table_summary` coverage. Test asserts the warning and/or `sidecar_script` field on the newly covered commands. | Planned |
+| WW-05 | §3.6, §5.10 | S | Extracted `images.json`/`sounds.json` retain stale absolute Windows paths; users cannot tell whether `path` matters on `assemble` | Document explicitly that extracted `path` fields are metadata and `assemble` matches files by name, or normalize/validate them on extract/assemble; stale absolute paths either round-trip unchanged or produce a stated warning. Test covers an extracted tree with an absolute `path` metadata value. | Planned |
+| WW-06 | §3.7, §5.10 | S | `assemble` warnings do not consistently name the source file, offending key and fix/allowed-key hint | All gamedata/schema/unknown-key warnings include the source filename, key/value and a short fix hint (for example the allowed key list); tests assert file path and hint on an unknown `gamedata.json` key. | Planned |
+| WW-07 | §5.1 | L | No practical bulk authoring/assemble path through reviewed MCP surfaces; building ~250 objects required ungated tree editing + `assemble` | Add a first-class bulk extracted-tree assemble/build path (`assemble --dry-run --json` in the embedded CLI plus a reviewed MCP assemble/project-build tool or validated tree input) that returns structured diffs, audits and MAC verification and respects explicit write gates/backup policy; a generated multi-object tree assembles through it without per-object plans. | Planned |
+| WW-08 | §5.6 | M | `assemble`/import accepts structurally invalid or semantically dubious generated objects without a preflight report | Add JSON-schema-plus-semantics validation for extracted trees: object point minima (walls/slingshots/lights/triggers), valid edge/flag/polygon shapes, kicker/timer fields, unique names, unreferenced objects and handlers without objects. Expose it in `assemble --dry-run --json`/MCP validation and test malformed fixtures without launching VPX. | Planned |
+| WW-09 | §3.8, §5.10 | S | `vpx_verify_table` and `vpx_get_table_info` return raw command wrappers while neighboring tools return structured objects | Return structured `verify`/table-info fields (path, valid, MAC/basis, warnings, sidecar, table identity/metadata) or add typed result fields while keeping the raw command report available for compatibility. Tests cover both shapes and error statuses. | Planned |
+| WW-10 | §5.10 | S | `gameitems list` output is wide and hard to query programmatically for objects without handlers | Add a structured/filterable CLI form (for example `gameitems list --json` with `--type`/name filters, or a documentable structured command) and expose a scripted "objects with no event handlers" query; tests cover filtering and stable JSON. | Planned |
+| WW-11 | §5.5 | S | Script dialect lint is not surfaced automatically in normal verify/assemble/replacement paths | Run the bounded lexical script lint as part of `verify --json`/`assemble`/`--script-replace` reports (or surface a prominent summary with rule IDs and `--script-lint` pointer) without executing scripts. Test asserts a known `dialect.then-bare-else` fixture is reported through the normal path. | Planned |
+| WW-12 | §5.5 | M | Missing static checks for common VPMU/VPX runtime failures | Add lint/audit rules for: timer objects referenced by the script or `vpmTimer`/core.vbs with no matching timer (`PulseTimer` case), `SolCallback` handler names colliding with `core.vbs` built-ins, `Sub X_Hit`/`_UnHit`/`_Slingshot`/`_Spin` handlers with no matching object (and geometry events with no handler), `UseLamps`/`UseSolenoids`/`UseVPMModSol` after `Controller.GameName`, and `Const` redefinitions after VPMU injection. Fixtures cover each rule and clean false-positive controls; `--rules` lists them. | Planned |
+| WW-13 | §5.7 | M | Unchanged extract → assemble changes the `.vpx` byte size with no explanation or deterministic-write option | Characterize the size difference (metadata normalization/ordering/compression), report it in round-trip diagnostics, and offer `--verify-identical`/normalized-write behavior or an explicit deterministic-equivalence report; tests assert either exact identity in the normalized mode or documented stream-level differences. | Planned |
+| WW-14 | §5.2 | L | No runtime observation surface for switch injection, ball/trough/lamp state and script runtime errors during play (extends AB-21 and NU player-session work) | Extend the opt-in CLI/player-session and the pending AB-21 runner with a generated/attached self-driver or documented injection hooks for switch numbers, timed runs, ball/trough/lamp state and log/runtime-error summaries, plus CLI workflow examples. Stub/static tests cover planned/observed events; real gameplay acceptance remains blocked on the external VPX host. | Planned |
+
+### Already covered — not re-added
+
+- **Write-gate and embedded-CLI wording (§3.4, §5.9):** FR-09 already lists all
+  four write variables, their enforcing surface and that the embedded VPXTool
+  passthrough is ungated in `--help`, `--capabilities --json` (including
+  `embedded_vpxtool_ungated`) and `docs/CLI_REFERENCE.md`; the report binary
+  predates that wording.
+- **Sidecar shadowing on verify/import/replace/doctor/table summary (§3.5,
+  §5.8):** FR-07 and NU-11 cover those paths plus `extractvbs` non-interactive
+  refusal. Only the remaining embedded-command coverage is WW-04.
+- **`extractvbs` sidecar default safety (§3.1/§5.8):** NU-11 refuses a
+  non-interactive default sidecar write unless an explicit output path or
+  `--allow-sidecar` is given.
+- **Player-session docs, paths, wait steps, capture geometry, key map and early
+  exit diagnostics (§5.2):** NU-02–NU-06, NU-12 and NU-14 implemented these;
+  the still-missing runtime self-driver/state observation is WW-14 / AB-21.
+- **`vpx_audit_script_dialect` availability and `then-bare-else` detection
+  (§5.5):** the tool already caught the reported warning; automatic surfacing
+  and new rules are WW-11/WW-12.
+- **External runtime runner (AB-21):** already listed as blocked on a disposable
+  Windows host in `ROADMAP-STATUS.md`; WW-14 adds the state-injection and
+  self-driver contract details without duplicating the host requirement.
