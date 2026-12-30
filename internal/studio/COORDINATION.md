@@ -9,7 +9,7 @@ $engine = 'target/debug/vpx-mcp.exe'
 $lease = & $engine --studio tasks claim $project ramp worker-ramp 1800 | ConvertFrom-Json
 ```
 
-The worker writes one schema-v1 proposal beneath the project. Set `task_id` and `owner` to `ramp`, `attempt` and `base_revision` to the lease values, and `read_dependencies` to `$lease.input_digests`. Copy the exact `owns` set from its component and replace that complete device set. Use the lease token to submit and validate the proposal. Use a distinct submission ID per attempt. Replaying the same ID and exact data returns the recorded result.
+The worker writes one schema-v1 proposal beneath the project. Set `task_id` to `ramp`, take `owner`, `attempt` and `base_revision` from the lease, and use `$lease.input_digests` as `read_dependencies`. Here `owner` identifies the component and `worker` identifies the specialist. Copy the exact `owns` set from its component and replace that complete device set. Use the lease token to submit and validate the proposal. Use a distinct submission ID per attempt. Replaying the same ID and exact data returns the recorded result.
 
 ```powershell
 & $engine --studio tasks submit $project ramp $lease.token ramp-attempt-1 proposals/ramp.json

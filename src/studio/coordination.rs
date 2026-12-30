@@ -65,7 +65,9 @@ pub(crate) fn run(args: Vec<OsString>) -> Result<String> {
                 "lease duration must be 1..=3600 seconds"
             );
             journal.refresh(&input, now)?;
-            serde_json::to_value(journal.claim(task, worker, now, seconds)?)?
+            let mut lease = serde_json::to_value(journal.claim(task, worker, now, seconds)?)?;
+            lease["owner"] = json!(task);
+            lease
         }
         ("submit", [task, token, submission, file]) => {
             let proposal: Proposal =
