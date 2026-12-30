@@ -374,11 +374,33 @@ fn script_replace_and_edit_surface_compile_findings_with_columns() -> anyhow::Re
         .envs(env)
         .output()?;
     assert_eq!(planned.status.code(), Some(0), "{}", text(&planned.stderr));
+    let planned_json: Value = serde_json::from_slice(&planned.stdout)?;
+    let plan_lint = &planned_json["script_lint"];
+    assert_eq!(plan_lint["available"], true, "{planned_json}");
+    let plan_findings = plan_lint["findings"]
+        .as_array()
+        .expect("plan lint findings");
+    let plan_undeclared = plan_findings
+        .iter()
+        .find(|finding| finding["rule"] == "script.option-explicit-undeclared")
+        .unwrap_or_else(|| panic!("plan undeclared finding missing: {planned_json}"));
+    assert_eq!(plan_undeclared["line"], 3, "{plan_undeclared}");
+    assert_eq!(plan_undeclared["column"], 3, "{plan_undeclared}");
+    assert_eq!(plan_undeclared["severity"], "warning", "{plan_undeclared}");
+    assert!(
+        !plan_undeclared["message"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty(),
+        "{plan_undeclared}"
+    );
     let stderr = text(&planned.stderr);
     assert!(
         stderr.contains("script.option-explicit-undeclared"),
         "{stderr}"
     );
+    assert!(stderr.contains("line 3"), "{stderr}");
+    assert!(stderr.contains("column 3"), "{stderr}");
 
     let applied = Command::new(binary())
         .args([
@@ -422,8 +444,20 @@ fn script_replace_and_edit_surface_compile_findings_with_columns() -> anyhow::Re
         .envs(env)
         .output()?;
     assert_eq!(edited.status.code(), Some(0), "{}", text(&edited.stderr));
+    let edited_json: Value = serde_json::from_slice(&edited.stdout)?;
+    let edited_findings = edited_json["script_lint"]["findings"]
+        .as_array()
+        .expect("edited plan lint findings");
+    let malformed = edited_findings
+        .iter()
+        .find(|finding| finding["rule"] == "script.malformed-statement")
+        .unwrap_or_else(|| panic!("edited plan malformed finding missing: {edited_json}"));
+    assert!(malformed["line"].as_u64().is_some(), "{malformed}");
+    assert!(malformed["column"].as_u64().is_some(), "{malformed}");
     let stderr = text(&edited.stderr);
     assert!(stderr.contains("script.malformed-statement"), "{stderr}");
+    assert!(stderr.contains("line "), "{stderr}");
+    assert!(stderr.contains("column "), "{stderr}");
     Ok(())
 }
 

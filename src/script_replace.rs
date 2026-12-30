@@ -132,6 +132,36 @@ pub(crate) fn emit_lint_warning(
     }
 }
 
+/// Adds the bounded proposed-script lint summary to the plan JSON emitted by
+/// `plan`. The plan's own fields and `plan_id` are unchanged.
+pub(crate) fn plan_json_with_lint(
+    plan: &Plan,
+    script_lint: &crate::structured_table::ScriptLintSummary,
+) -> Result<String> {
+    let mut value = serde_json::to_value(plan)?;
+    let object = value
+        .as_object_mut()
+        .context("Plan did not serialize as a JSON object")?;
+    object.insert(
+        "script_lint".to_string(),
+        serde_json::to_value(script_lint)?,
+    );
+    Ok(serde_json::to_string_pretty(&value)?)
+}
+
+/// Reads a reviewed plan file, ignoring the CLI-only `script_lint` report
+/// field when a plan was emitted by `--script-replace plan` or
+/// `--script-edit plan`.
+pub(crate) fn read_reviewed_plan(path: &Path) -> Result<Plan> {
+    let bytes = std::fs::read(path)?;
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&bytes).context("Plan file is not a reviewed script plan")?;
+    if let Some(object) = value.as_object_mut() {
+        object.remove("script_lint");
+    }
+    serde_json::from_value(value).context("Plan file is not a reviewed script plan")
+}
+
 struct PlanOptions {
     table: PathBuf,
     script_file: String,
@@ -164,7 +194,7 @@ fn plan_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
         }
     };
     let script_lint = lint_plan_summary(&table, &plan);
-    let text = match serde_json::to_string_pretty(&plan) {
+    let text = match plan_json_with_lint(&plan, &script_lint) {
         Ok(text) => text,
         Err(error) => {
             eprintln!("VPX_SCRIPT_REPLACE_OUTPUT_ERROR: {error}");
@@ -205,8 +235,7 @@ fn apply_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
     }
     let table = crate::cli_path::resolve_table_file(&options.table)?;
     let (root, relative) = root_and_relative(&table)?;
-    let plan: Plan = serde_json::from_slice(&std::fs::read(&options.plan)?)
-        .context("Plan file is not a reviewed script plan")?;
+    let plan = read_reviewed_plan(&options.plan)?;
     if plan.source_path != relative {
         eprintln!(
             "VPX_SCRIPT_REPLACE_INVALID_INPUT: plan is for {} but --table is {}",

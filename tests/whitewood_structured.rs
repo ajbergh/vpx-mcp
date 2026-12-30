@@ -334,9 +334,20 @@ fn script_replace_plan_and_apply_surface_lint_warning_and_summary() -> anyhow::R
     assert_eq!(planned.status.code(), Some(0), "{}", text(&planned.stderr));
     let plan = cli_json(&planned);
     assert_eq!(plan["source_path"], "Replace.vpx", "{plan}");
+    let plan_lint = &plan["script_lint"];
+    assert_eq!(plan_lint["available"], true, "{plan}");
+    let plan_findings = plan_lint["findings"]
+        .as_array()
+        .expect("plan lint findings");
+    let then_else = plan_findings
+        .iter()
+        .find(|finding| finding["rule"] == "dialect.then-bare-else")
+        .unwrap_or_else(|| panic!("plan lint finding missing: {plan}"));
+    assert_eq!(then_else["line"], 3, "{then_else}");
+    assert_eq!(then_else["severity"], "warning", "{then_else}");
     assert!(
-        plan.get("script_lint").is_none(),
-        "plan shape unchanged: {plan}"
+        !then_else["message"].as_str().unwrap_or_default().is_empty(),
+        "{then_else}"
     );
     let plan_stderr = text(&planned.stderr);
     assert!(
@@ -347,6 +358,7 @@ fn script_replace_plan_and_apply_surface_lint_warning_and_summary() -> anyhow::R
         plan_stderr.contains("dialect.then-bare-else"),
         "{plan_stderr}"
     );
+    assert!(plan_stderr.contains("line 3"), "{plan_stderr}");
     assert!(plan_stderr.contains("--script-lint"), "{plan_stderr}");
 
     let applied = cli(
@@ -422,9 +434,20 @@ fn script_edit_plan_and_apply_surface_lint_warning_and_summary() -> anyhow::Resu
     assert_eq!(planned.status.code(), Some(0), "{}", text(&planned.stderr));
     let plan = cli_json(&planned);
     assert_eq!(plan["source_path"], "Edit.vpx", "{plan}");
+    let plan_lint = &plan["script_lint"];
+    assert_eq!(plan_lint["available"], true, "{plan}");
+    let plan_findings = plan_lint["findings"]
+        .as_array()
+        .expect("plan lint findings");
+    let then_else = plan_findings
+        .iter()
+        .find(|finding| finding["rule"] == "dialect.then-bare-else")
+        .unwrap_or_else(|| panic!("plan lint finding missing: {plan}"));
+    assert_eq!(then_else["line"], 3, "{then_else}");
+    assert_eq!(then_else["severity"], "warning", "{then_else}");
     assert!(
-        plan.get("script_lint").is_none(),
-        "plan shape unchanged: {plan}"
+        !then_else["message"].as_str().unwrap_or_default().is_empty(),
+        "{then_else}"
     );
     let plan_stderr = text(&planned.stderr);
     assert!(
@@ -435,6 +458,7 @@ fn script_edit_plan_and_apply_surface_lint_warning_and_summary() -> anyhow::Resu
         plan_stderr.contains("dialect.then-bare-else"),
         "{plan_stderr}"
     );
+    assert!(plan_stderr.contains("line 3"), "{plan_stderr}");
     assert!(plan_stderr.contains("--script-lint"), "{plan_stderr}");
 
     let applied = cli(

@@ -7,12 +7,15 @@
 //! shared source-write gate), explicit `--approve`, a retained backup and the
 //! plan's SHA-256 bindings.
 use crate::{
-    change_plan::{self, Edit, Plan},
-    script_replace::{Applied, emit_lint_warning, lint_plan_summary, root_and_relative},
+    change_plan::{self, Edit},
+    script_replace::{
+        Applied, emit_lint_warning, lint_plan_summary, plan_json_with_lint, read_reviewed_plan,
+        root_and_relative,
+    },
     source_write,
     transaction::ReviewedPlan,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use std::path::PathBuf;
 
 /// Entry point for `--script-edit plan|apply …`.
@@ -72,7 +75,7 @@ fn plan_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
         }
     };
     let script_lint = lint_plan_summary(&table, &plan);
-    let text = match serde_json::to_string_pretty(&plan) {
+    let text = match plan_json_with_lint(&plan, &script_lint) {
         Ok(text) => text,
         Err(error) => {
             eprintln!("VPX_SCRIPT_EDIT_OUTPUT_ERROR: {error}");
@@ -113,8 +116,7 @@ fn apply_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
     }
     let table = crate::cli_path::resolve_table_file(&options.table)?;
     let (root, relative) = root_and_relative(&table)?;
-    let plan: Plan = serde_json::from_slice(&std::fs::read(&options.plan)?)
-        .context("Plan file is not a reviewed script plan")?;
+    let plan = read_reviewed_plan(&options.plan)?;
     if plan.source_path != relative {
         eprintln!(
             "VPX_SCRIPT_EDIT_INVALID_INPUT: plan is for {} but --table is {}",

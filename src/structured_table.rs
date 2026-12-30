@@ -341,14 +341,26 @@ pub fn lint_warning_line(display_path: &str, summary: &ScriptLintSummary) -> Opt
         listed.push_str("details unavailable");
     }
     let path = bounded_chars(display_path, MAX_LINT_PATH_CHARS);
+    let location =
+        summary
+            .findings
+            .iter()
+            .find_map(|finding| match (finding.line, finding.column) {
+                (Some(line), Some(column)) => {
+                    Some(format!(" (first at line {line}, column {column})"))
+                }
+                (Some(line), None) => Some(format!(" (first at line {line})")),
+                _ => None,
+            });
     Some(format!(
-        "VPX_SCRIPT_LINT_WARNING: {} script lint finding(s) in {} ({} warning, {} info, {} other): {}; run `vpx-mcp --script-lint <table>` for findings and fixes.",
+        "VPX_SCRIPT_LINT_WARNING: {} script lint finding(s) in {} ({} warning, {} info, {} other): {}{}; run `vpx-mcp --script-lint <table>` for findings and fixes.",
         summary.findings_count,
         path,
         summary.summary.warning,
         summary.summary.info,
         summary.summary.other,
-        listed
+        listed,
+        location.unwrap_or_default()
     ))
 }
 

@@ -167,9 +167,23 @@ fn run() -> Result<std::process::ExitCode> {
             return Ok(std::process::ExitCode::SUCCESS);
         }
         if arg == "--verify-table" {
-            // Runs before the async runtime: the embedded VPXTool command tree
-            // is built on this thread, which has the full main stack.
             return verify_table_cli(args.collect::<Vec<_>>());
+        }
+        if arg == "verify" {
+            let rest = args.collect::<Vec<_>>();
+            if rest
+                .iter()
+                .any(|value| matches!(value.to_str(), Some("--help" | "-h")))
+            {
+                return Ok(run_embedded_vpxtool(|| {
+                    vpxtool::cli::run_from(
+                        std::iter::once(OsString::from("vpxtool"))
+                            .chain(std::iter::once(OsString::from("verify")))
+                            .chain(rest),
+                    )
+                }));
+            }
+            return verify_command_cli(rest);
         }
         if arg == "--assemble-validate" {
             let code = assemble_validation::cli(args.collect());
@@ -242,53 +256,236 @@ fn is_top_level_help(command: &OsString, has_following: bool) -> bool {
     }
 }
 
-/// `vpx-mcp --verify-table <table.vpx> [--json]`: the same check as the embedded
-/// `verify`, with structure and MAC semantics only.
+/// `vpx-mcp --verify-table <table.vpx> [--json]`.
 fn verify_table_cli(args: Vec<OsString>) -> Result<std::process::ExitCode> {
+    verify_cli(args, "--verify-table")
+}
+
+/// Root implementation of the embedded `verify <table.vpx> [--json]` command.
+/// Runs before the embedded VPXTool fallback so structure/MAC checks are
+/// combined with script lint and geometry preflight.
+fn verify_command_cli(args: Vec<OsString>) -> Result<std::process::ExitCode> {
+    verify_cli(args, "verify")
+}
+
+fn verify_cli(args: Vec<OsString>, command: &str) -> Result<std::process::ExitCode> {
     let mut json = false;
     let mut paths: Vec<OsString> = Vec::new();
     for arg in args {
         match arg.to_str() {
             Some("--json") => json = true,
             Some(flag) if flag.starts_with("--") => {
-                anyhow::bail!("--verify-table accepts table paths and --json, not {flag}")
+                anyhow::bail!("{command} accepts table paths and --json, not {flag}")
             }
             _ => paths.push(arg),
         }
     }
-    anyhow::ensure!(
-        !paths.is_empty(),
-        "--verify-table needs at least one table path"
-    );
-    let code = vpxtool::fixprint::safe_main(|| {
-        let mut argv = vec![OsString::from("vpxtool"), OsString::from("verify")];
-        if json {
-            argv.push(OsString::from("--json"));
+    anyhow::ensure!(!paths.is_empty(), "{command} needs at least one table path");
+
+    let mut reports: Vec<(
+        crate::structured_table::VerifyReport,
+        Option<std::path::PathBuf>,
+    )> = Vec::new();
+    for raw in paths {
+        let display = raw.to_string_lossy().into_owned();
+        let input = std::path::PathBuf::from(&raw);
+        match resolve_verify_path(&input) {
+            Ok(resolved) => {
+                let report = crate::structured_table::verify(&resolved, &display)?;
+                reports.push((report, Some(resolved)));
+            }
+            Err(error) => reports.push((unreadable_verify_report(&display, error), None)),
         }
-        argv.extend(paths);
-        vpxtool::cli::run_from(argv)
-    });
-    if code != std::process::ExitCode::SUCCESS {
-        std::process::exit(exit_code_number(code));
     }
-    Ok(std::process::ExitCode::SUCCESS)
+
+    if json {
+        let values = reports
+            .iter()
+            .map(|(report, _)| verify_report_json(report))
+            .collect::<serde_json::Result<Vec<_>>>()?;
+        println!("{}", serde_json::to_string_pretty(&values)?);
+    } else {
+        for (report, resolved) in &reports {
+            print_verify_human(report, resolved.as_deref());
+        }
+    }
+
+    let unreadable = reports
+        .iter()
+        .any(|(report, _)| report.error.is_some() || report.mac_state == "unreadable");
+    let with_findings = reports.iter().any(|(report, _)| {
+        !report.valid
+            || (report.script_lint.available && report.script_lint.findings_count > 0)
+            || (report.geometry_preflight.available && report.geometry_preflight.findings_count > 0)
+    });
+    let code = if unreadable {
+        4
+    } else if with_findings {
+        3
+    } else {
+        0
+    };
+    Ok(std::process::ExitCode::from(code))
 }
 
-/// The numeric value of an `ExitCode`, which the standard library keeps
-/// private. Only the codes this executable produces are mapped; anything else
-/// is a failure.
-fn exit_code_number(code: std::process::ExitCode) -> i32 {
-    if code == std::process::ExitCode::SUCCESS {
-        return 0;
+fn resolve_verify_path(input: &std::path::Path) -> std::result::Result<std::path::PathBuf, String> {
+    let resolved;
+    let candidate = if input.is_relative()
+        && let Some(root) = std::env::var_os("VPX_TABLES_ROOT").filter(|value| !value.is_empty())
+    {
+        resolved = std::path::PathBuf::from(root).join(input);
+        resolved.as_path()
+    } else {
+        input
+    };
+    match std::fs::metadata(candidate) {
+        Ok(_) => Ok(candidate.to_path_buf()),
+        Err(error) => {
+            let message = if candidate != input {
+                format!(
+                    "Failed to read metadata for {} (relative table path resolved against VPX_TABLES_ROOT to {}): {error}",
+                    input.display(),
+                    candidate.display()
+                )
+            } else {
+                format!("Failed to read metadata for {}: {error}", input.display())
+            };
+            Err(message)
+        }
     }
-    // `ExitCode` has no accessor; its `Debug` form carries the value.
-    let rendered = format!("{code:?}");
-    rendered
-        .split(|ch: char| !ch.is_ascii_digit())
-        .filter(|part| !part.is_empty())
-        .next_back()
-        .and_then(|part| part.parse::<i32>().ok())
-        .unwrap_or(1)
+}
+
+fn unreadable_verify_report(
+    display_path: &str,
+    error: String,
+) -> crate::structured_table::VerifyReport {
+    crate::structured_table::VerifyReport {
+        schema_version: 1,
+        path: display_path.to_string(),
+        file_sha256: None,
+        file_bytes: None,
+        valid: false,
+        mac_state: "unreadable".to_string(),
+        mac: None,
+        computed_mac: None,
+        mac_basis: "unavailable".to_string(),
+        error: Some(error.clone()),
+        warnings: Vec::new(),
+        sidecar_script: None,
+        script_lint: crate::structured_table::lint_unavailable(&error),
+        geometry_preflight: crate::structured_table::GeometryPreflightSummary {
+            available: false,
+            status: "unavailable".to_string(),
+            ball_size: None,
+            findings_count: 0,
+            findings_truncated: false,
+            findings: Vec::new(),
+            note: Some(format!("geometry preflight could not run: {error}")),
+        },
+        runtime_tested: false,
+    }
+}
+
+fn verify_report_json(
+    report: &crate::structured_table::VerifyReport,
+) -> serde_json::Result<serde_json::Value> {
+    let mut value = serde_json::to_value(report)?;
+    if let Some(object) = value.as_object_mut() {
+        // Preserve the embedded `verify --json` field name alongside the
+        // structured `file_sha256` field.
+        object.insert(
+            "sha256".to_string(),
+            serde_json::to_value(&report.file_sha256)?,
+        );
+    }
+    Ok(value)
+}
+
+fn print_verify_human(
+    report: &crate::structured_table::VerifyReport,
+    resolved: Option<&std::path::Path>,
+) {
+    for warning in &report.warnings {
+        let shared = vpxtool::gamedata_resilience::GamedataWarning {
+            code: warning.code.clone(),
+            offset: warning.offset,
+            residual: warning.residual,
+        };
+        eprintln!("{}", vpxtool::gamedata_resilience::warning_line(&shared));
+    }
+    if let (Some(table), Some(sidecar)) = (resolved, &report.sidecar_script) {
+        eprintln!("{}", crate::sidecar_script::warning_line(table, sidecar));
+    }
+    if report.valid {
+        let basis = match report.mac_basis.as_str() {
+            "as-stored" | "unavailable" | "" => String::new(),
+            basis => format!(" basis={basis}"),
+        };
+        println!(
+            "[verify] {} ok mac={}{}",
+            report.path, report.mac_state, basis
+        );
+    } else {
+        let reason = match (&report.error, &report.mac, &report.computed_mac) {
+            (Some(error), _, _) => error.clone(),
+            (None, Some(mac), Some(computed_mac)) => {
+                format!("MAC mismatch: {mac} != {computed_mac}")
+            }
+            _ => "MAC stream not found".to_string(),
+        };
+        eprintln!(
+            "[verify] {} invalid mac={} {}",
+            report.path, report.mac_state, reason
+        );
+    }
+    if let Some(line) =
+        crate::structured_table::lint_warning_line(&report.path, &report.script_lint)
+    {
+        eprintln!("{line}");
+    }
+    if let Some(line) = geometry_warning_line(report) {
+        eprintln!("{line}");
+    }
+}
+
+fn geometry_warning_line(report: &crate::structured_table::VerifyReport) -> Option<String> {
+    let geometry = &report.geometry_preflight;
+    if !geometry.available || geometry.findings_count == 0 {
+        return None;
+    }
+    let mut codes: Vec<(String, usize)> = Vec::new();
+    for finding in &geometry.findings {
+        if let Some((_, count)) = codes.iter_mut().find(|(code, _)| *code == finding.code) {
+            *count += 1;
+        } else if codes.len() < 8 {
+            codes.push((finding.code.clone(), 1));
+        }
+    }
+    let listed_count: usize = codes.iter().map(|(_, count)| *count).sum();
+    let mut listed = codes
+        .iter()
+        .map(|(code, count)| {
+            if *count > 1 {
+                format!("{code} x{count}")
+            } else {
+                code.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    if geometry.findings_truncated
+        || geometry.findings_count > geometry.findings.len()
+        || listed_count < geometry.findings_count
+    {
+        listed.push_str(", ...");
+    }
+    if listed.is_empty() {
+        listed.push_str("details unavailable");
+    }
+    Some(format!(
+        "VPX_GEOMETRY_PREFLIGHT_WARNING: {} geometry preflight finding(s) in {}: {}; static geometry analysis only, not a physics simulation.",
+        geometry.findings_count, report.path, listed
+    ))
 }
 
 fn is_vpxtool_invocation(command: &OsString) -> bool {

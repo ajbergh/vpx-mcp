@@ -1686,17 +1686,35 @@ impl Validator {
                 );
             }
         }
-        // WF-03: bounded non-executing VBScript syntax/compile preflight.
+        // WF-03 / WF-11: bounded non-executing VBScript dialect lint and
+        // compile preflight. Compile-preflight findings are promoted to error
+        // severity so an allow_warnings assemble policy cannot bypass them.
         let mut known: BTreeSet<String> = object_names.iter().cloned().collect();
         for collection in collections {
             known.insert(collection.to_ascii_lowercase());
         }
         self.rules_run.insert("script.compile".to_string());
-        match crate::script_dialect::compile_preflight_with_known(script, &known) {
-            Ok(preflight) => {
-                for finding in preflight.findings {
+        match crate::script_dialect::audit_script_text_with_known(
+            script,
+            &known,
+            &crate::script_dialect::LintOptions::default(),
+        ) {
+            Ok(dialect) => {
+                for rule in &dialect.rules_run {
+                    self.run_rule(rule);
+                }
+                if dialect.findings_truncated {
+                    self.findings_truncated = self.findings_truncated.saturating_add(1);
+                    self.note("script lint findings were truncated by analysis limits");
+                }
+                for finding in dialect.findings {
+                    let severity = if is_compile_preflight_rule(&finding.rule) {
+                        "error".to_string()
+                    } else {
+                        finding.severity
+                    };
                     self.finding_at(
-                        &finding.severity,
+                        &severity,
                         &finding.rule,
                         Some("script.vbs"),
                         finding.object.as_deref(),
@@ -1716,6 +1734,22 @@ impl Validator {
             }
         }
     }
+}
+
+/// Script compile/preflight rules. Findings from these rules are promoted to
+/// error severity in assemble validation so `allow_warnings=true` cannot
+/// bypass a script compile failure.
+fn is_compile_preflight_rule(rule: &str) -> bool {
+    matches!(
+        rule,
+        "script.option-explicit-undeclared"
+            | "script.missing-end"
+            | "script.block-nesting"
+            | "script.duplicate-declaration"
+            | "script.duplicate-procedure"
+            | "script.malformed-statement"
+            | "script.const-redefinition"
+    )
 }
 
 fn entries_missing_after_shape_error(
@@ -1870,15 +1904,22 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
     }
 
     // WF-02: bounded static geometry/spatial preflight.
-    validator.rules_run.insert("geometry.preflight".to_string());
+    validator.run_rule("geometry.preflight");
     match crate::geometry_preflight::validate_directory(&root) {
         Ok(geometry) => {
             for rule in &geometry.rules_run {
-                validator.rules_run.insert(rule.clone());
+                validator.run_rule(rule);
+            }
+            for not_run in geometry.rules_not_run {
+                validator.rules_run.remove(&not_run.rule);
+                validator.rules_not_run.insert(not_run.rule, not_run.reason);
             }
             for finding in geometry.findings {
                 validator.push_geometry_finding(finding);
             }
+            validator.findings_truncated = validator
+                .findings_truncated
+                .saturating_add(geometry.counts.findings_truncated);
             if geometry.counts.findings_truncated > 0 {
                 validator.note(&format!(
                     "geometry preflight truncated {} additional finding(s)",
@@ -1886,12 +1927,11 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
                 ));
             }
             for note in geometry.notes {
-                if note.contains("static geometry") || note.contains("approximated") {
-                    validator.note(&note);
-                }
+                validator.note(&note);
             }
         }
         Err(error) => {
+            validator.rules_run.remove("geometry.preflight");
             validator
                 .rules_not_run
                 .insert("geometry.preflight".to_string(), format!("{error:#}"));
