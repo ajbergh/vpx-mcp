@@ -105,7 +105,7 @@ MCP in your client. VPX MCP itself drives only PhotoCraft and Blender, and only
 through `--photocraft-recipe` and `--blender-jobs`. See
 [Companion MCPs and tools](COMPANION_MCPS.md).
 
-## Why do I not see all 161 tools?
+## Why do I not see all 163 tools?
 
 Either the client started an older executable, or `VPX_TOOL_PROFILES` limits
 the list (`inspect`, `audit`, `author`, `optimize`, `project`, `cabinet`).

@@ -8,9 +8,13 @@ embedded VBScript for two kinds of trap:
   they pass every non-Windows run; and
 * script shapes that fail **silently in every host**.
 
-It is lexical and read-only: nothing evaluates the script, opens a player or
-writes a file. Every finding carries the physical `line`, a `message`, the
-`fix` and the `source` the rule was learned from.
+It is bounded, static and read-only: nothing evaluates or executes the script,
+opens a player or writes a file. Every finding carries the physical `line`
+(and `column` where a token position is known, including compile-preflight
+findings), a `message`, the `fix` and the `source` the rule was learned from.
+The WF-03 compile preflight adds duplicate local declarations plus missing block
+terminators, malformed statements/block nesting and detectable `Option Explicit`
+undeclared names.
 
 ```powershell
 vpx-mcp --script-lint Development.vpx --json lint.json   # exit 0 clean, 3 findings
@@ -65,15 +69,21 @@ themselves there when no configured folder has `core.vbs`, `spike2.vbs` or
 | `object.unreferenced-event-geometry` | info | A stored `Bumper`, `Kicker`, `HitTarget` or `Spinner` whose identifier-safe name appears nowhere as a word in the script and has no `_Hit`/`_UnHit`/`_Spin` handler, so its event is unwired. Scope is deliberately limited to these event-bearing types and whole-word script references; triggers (commonly wired by number or collections) are excluded, and objects used only through collections or dynamic lookup may still be reported as info. | `Transformers LE/vpx-mcp_usage_report_whitewood.md` §5.5 (2026-12-30) and VPX 10.9 scripting part events |
 | `script.vpm-option-order` | warning | An assignment (or `Const`) to `UseLamps`, `UseSolenoids` or `UseVPMModSol` after `Controller.GameName` initialization or `vpmInit` in the script; the VPM core scripts read those options during initialization, so a late assignment takes no effect. | VPX 10.9 `docs/scripting.md` (VPM core scripts header) and `Transformers LE/vpx-mcp_usage_report_whitewood.md` §5.5 (2026-12-30) |
 | `script.const-redefinition` | warning | A second `Const` of the same name (case-insensitive) in the same scope, typically after script injection or conversion appends duplicate header constants. Class and procedure scopes are checked separately, and duplicate `Dim`s remain under `script.duplicate-declaration`. | `Transformers LE/vpx-mcp_usage_report_whitewood.md` §5.5 (2026-12-30) |
+| `script.missing-end` | warning | An open `Sub`, `Function`, `Property`, `If`, `Select Case`, `With`, `Do`, `For`, `While` or `Class` block has no matching `End ...` terminator before the end of the script. | White-wood 0.2 field report WF-03 (2026-12-30) and VBScript block syntax |
+| `script.block-nesting` | warning | Mismatched or stray `Else`, `Case` or `End ...` terminators, or blocks closed in the wrong order. | White-wood 0.2 field report WF-03 (2026-12-30) and VBScript control-flow syntax |
+| `script.malformed-statement` | warning | Unbalanced parentheses, unterminated strings, missing `Then`, incomplete declarations or dangling assignments that stop VBScript compilation. | White-wood 0.2 field report WF-03 (2026-12-30) and VBScript statement grammar |
+| `script.option-explicit-undeclared` | warning | With `Option Explicit`, a name used without `Dim`/`Const`/`ReDim`/parameter or a visible class/module declaration (case-insensitive; table objects, collections and VBScript/VPX built-ins are treated as declared). | White-wood 0.2 field report WF-03 (2026-12-30) and VBScript Option Explicit rules |
 | `object.name-identifier` | warning | A table object whose name is longer than 31 characters (VPX truncates silently), starts with a digit (not a VBScript identifier), or contains a character outside letters, digits, underscore and space (quotes and slashes break the VBScript arrays VPX generates). Spaces are deliberately not flagged. | `vpw-wiki` `docs/guides/best-practices.md`, `docs/guides/vbscript-patterns.md` |
 
 ## What it does not do
 
-* **No compile check.** It is a lexical lint. The Windows parse behaviour of the
-  two `dialect.*` rules comes from the incidents recorded in their sources; the
-  lint does not run `cscript`, Wine or Visual Pinball. For structural script
-  diagnostics use `vpx_audit_structured`; for structure and MAC use
-  `vpx_verify_table`.
+* **No execution or host compile check.** The syntax/compile preflight is a
+  bounded static VBScript check (duplicate declarations, block balancing,
+  malformed statements and detectable `Option Explicit` names); it does not run
+  `cscript`, Wine or Visual Pinball and cannot prove arbitrary VBScript compiles
+  on every host. The Windows parse behaviour of the two `dialect.*` rules comes
+  from the incidents recorded in their sources. For structural script diagnostics
+  use `vpx_audit_structured`; for structure/MAC/geometry use `vpx_verify_table`.
 * **No DOF checks.** `DOFOn` versus `DOFPulse` safety depends on the DOF
   configuration, which is not part of the table.
 * **No semantic analysis.** Expressions are not evaluated and includes are not

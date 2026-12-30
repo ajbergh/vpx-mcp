@@ -69,6 +69,8 @@ snapshots only and does not establish their provenance.
 
 On Windows use `target/release/vpx-mcp.exe`. If running formatting on changed Rust files, avoid unrelated repository-wide churn. The repository pins VPin 0.42.0 (script-audit enabled) and rmcp 3.15.0; keep compatible dependencies and the lockfile.
 
+The vendored VPXTool crate can also be tested on its own with `cargo test --manifest-path vendor/vpxtool/Cargo.toml`. Its standalone `vendor/vpxtool/target/` directory and `vendor/vpxtool/Cargo.lock` are intentionally untracked and ignored by `.gitignore`; the root `target/` and root `Cargo.lock` remain the canonical workspace build outputs. Running the vendored crate tests therefore leaves `git status --short` clean.
+
 ### Headless project build and table review
 
 The `--table-review` CLI and MCP project build/check routes use the same Rust
@@ -220,7 +222,7 @@ VPW acceptance stays pending until a licensed local package is available.
 live `tools/list` inventory, checks that every registered tool belongs to a
 discovery profile and reconciles the published counts in README, CAPABILITIES and
 TOOL_REFERENCE. CI runs it against the release binary and uploads the inventory.
-The current inventory is 161 tools: 150 read-only and eleven write-capable.
+The current inventory is 163 tools: 152 read-only and eleven write-capable.
 `vpx_table_summary` additionally reports `format_version_number` and
 `format_version_supported` so an unsupported format is visible instead of being
 claimed as supported.

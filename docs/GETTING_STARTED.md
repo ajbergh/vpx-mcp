@@ -154,7 +154,7 @@ Ask the client to call these tools in order. The JSON below shows tool arguments
 
 For versioned project workflows, call `vpx_project_discover` then `vpx_project_open` with a project path relative to `VPX_PROJECTS_ROOT`. The manifest's source and build directories must be safe, separate relative paths. Its toolchain version fields are descriptive only and never select an executable. To extract/assemble, explicitly set `VPX_ENABLE_PROJECT_WRITES=1` and call `vpx_project_extract` or `vpx_project_assemble`; both refuse existing outputs. `vpx_project_roundtrip` performs a private, non-publishing preservation check. `vpx_project_review_editor_save` requires the exact base SHA-256 and caller-provided expected scope; it reports differences but does not apply them.
 
-If tools are missing, inspect the client connection status and confirm it launched the new executable, not an old copy. The PR #7 baseline exposed 103 tool names; the current tree registers 161 (150 read-only and eleven write-capable). Check the executable with `vpx-mcp --version`, then see [Troubleshooting](TROUBLESHOOTING.md).
+If tools are missing, inspect the client connection status and confirm it launched the new executable, not an old copy. The PR #7 baseline exposed 103 tool names; the current tree registers 163 (152 read-only and eleven write-capable). Check the executable with `vpx-mcp --version`, then see [Troubleshooting](TROUBLESHOOTING.md).
 
 ## 6. Troubleshooting
 
