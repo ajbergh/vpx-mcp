@@ -1,0 +1,17 @@
+# MA-01 baseline capability inventory
+
+The upstream baseline is `f6e19473b5f6bae01a3cb919ac848b0c946f69f7`. Its parent `5d1d4d7` includes the white-wood fixes through PR #148. The [field-report ledger](../NEXT_UPDATE_ROADMAP.md) records the NU, WW and WF regressions and their tests.
+
+| Surface | Existing evidence | Roadmap work |
+| --- | --- | --- |
+| `--design-compile`, `--design-check`, `--design-plan`, `--layout-check` | Versioned machine, typed devices and static reports. The compiler records ownership, a reopened candidate and a semantic digest. `whitewood_structured` exercises representative devices, lighting and geometry. | MA-02 snapshots, MA-04 proposal assembly, MA-05 conflict and targeted revision |
+| Embedded `assemble --dry-run --json`, `vpx_apply_assemble_tree` | Static tree and script preflight, followed by staged assembly subject to reviewed MCP writes. `whitewood_assemble` and `assemble_validation` exercise valid and rejected trees. | MA-04 normalized proposal ordering, stage evidence and preservation of the previous good candidate |
+| `--table-review`, `--build-receipt` | Canonical project provenance is schema v2. The independent build receipt schema v1 normalizes digests and stages for autonomous builds. The `baseline` and `build_receipt` suites cover generated controls. | MA-04 receipts for specialist-produced candidates, MA-08 promotion and rollback |
+| `--player-session`, `--runtime-receipt`, `--runtime-control` | Local player launch requires explicit opt-in. Replay evaluation checks digests and observations, and classifies injected diagnostics separately. `runtime_receipt` and `runtime_control` exercise evidence contracts without a player. | MA-07 practice scenarios and independent live observations |
+| `--repair-plan` | Static bounded edits to supported fields, with rollback on regression. | MA-08 durable finding ownership, dependency-scoped reruns and recovery |
+| MCP project and write controls | Local stdio, configured roots, bounded workers, staged no-clobber copies and reviewed operations. See the [security policy](../../SECURITY.md) for remaining filesystem and process limits. | MA-09 Studio status and proposal validation, with mutations admitted only through supported controls |
+| Host coordination and visual gates | No shared specialist journal or candidate-bound visual checks for this fixture at baseline. | MA-03 durable claims, MA-06 registration and bake invalidation, MA-10 measured trials |
+
+At the baseline SHA, RepoTracer ran `cargo test --locked --test whitewood_assemble --test whitewood_structured --test runtime_receipt --test runtime_control --test build_receipt --test assemble_validation --test baseline`. All 41 tests passed. Existing tests establish static and receipt behavior. For the practice table itself, use the [baseline procedure](BASELINE.md) and the [experiment contract](EXPERIMENT.md).
+
+The baseline host was Windows 10 build 19045 on a Ryzen 5 3600 with 12 logical processors, PowerShell 7.6.11, Rust/Cargo 1.100.1, Python 3.14.6, VPX MCP 0.3.0-beta.1 and embedded VPXTool 0.40.6. Existing Cargo artifacts were available. Fixture output uses a fresh run directory. Installed RAM and the actual Director model and speed settings were unavailable to this run. Specialist assignments recorded their requested model explicitly. No measured benchmark runs or live player evidence were collected during this baseline inventory.
