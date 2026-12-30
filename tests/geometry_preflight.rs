@@ -1071,13 +1071,22 @@ fn qualified_ball_size_const_is_parsed_and_first_value_wins() -> anyhow::Result<
     let temp = tempfile::tempdir()?;
     let dir = temp.path();
     init_tree(dir, None)?;
-    for prefix in ["Private", "Public", "Global"] {
+    for declaration in [
+        "Private Const BallSize = 40",
+        "Public Const BallSize = 40",
+        "Global Const BallSize = 40",
+        "Public  Const BallSize = 40",
+        "Private\tConst BallSize = 40",
+    ] {
         fs::write(
             dir.join("script.vbs"),
-            format!("{prefix} Const BallSize = 40\r\nConst BallSize = 80\r\n"),
+            format!("{declaration}\r\nConst BallSize = 80\r\n"),
         )?;
         let report = validate_directory(dir)?;
-        assert_eq!(report.ball_size, 40.0, "prefix={prefix} report={report:#?}");
+        assert_eq!(
+            report.ball_size, 40.0,
+            "declaration={declaration:?} report={report:#?}"
+        );
     }
     Ok(())
 }

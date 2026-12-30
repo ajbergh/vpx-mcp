@@ -511,5 +511,25 @@ fn external_script_loader_suppresses_undeclared_global_flood() -> anyhow::Result
             .is_some_and(|message| message.contains("genuinelyMissing"))),
         "undeclared={undeclared:?} report={report}"
     );
+
+    // A comment or string mentioning a loader must not suppress genuine findings.
+    let comment_only = concat!(
+        "Option Explicit\r\n",
+        "' ExecuteGlobal GetTextFile(\"controller.vbs\") LoadVPM\r\n",
+        "Sub Main()\r\n",
+        "  Dim note\r\n",
+        "  note = \"ExecuteGlobal GetTextFile LoadVPM\"\r\n",
+        "  stillMissing = 1\r\n",
+        "End Sub\r\n",
+    );
+    let (code, report) = lint_json(dir.path(), "CommentLoader.vpx", comment_only)?;
+    let undeclared = findings(&report, "script.option-explicit-undeclared");
+    assert_eq!(code, 3, "{report}");
+    assert!(
+        undeclared.iter().any(|finding| finding["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("stillMissing"))),
+        "undeclared={undeclared:?} report={report}"
+    );
     Ok(())
 }

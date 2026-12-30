@@ -671,13 +671,19 @@ pub fn ball_size_from_script(script: &str) -> Option<f64> {
     for line in script.lines() {
         for statement in strip_vbscript_comments_and_split(line) {
             let lower = statement.to_ascii_lowercase();
-            let trimmed = lower.trim_start();
-            let rest = ["public ", "private ", "global "]
-                .iter()
-                .find_map(|prefix| trimmed.strip_prefix(prefix))
-                .unwrap_or(trimmed);
+            let mut rest = lower.trim_start();
+            for modifier in ["public", "private", "global"] {
+                if let Some(tail) = rest.strip_prefix(modifier)
+                    && tail.chars().next().is_some_and(|ch| ch.is_whitespace())
+                {
+                    rest = tail.trim_start();
+                    break;
+                }
+            }
             let rest = match rest.strip_prefix("const") {
-                Some(rest) if rest.chars().next().is_some_and(|ch| ch.is_whitespace()) => rest,
+                Some(rest) if rest.chars().next().is_some_and(|ch| ch.is_whitespace()) => {
+                    rest.trim_start()
+                }
                 _ => continue,
             };
             let Some((lhs, rhs)) = rest.split_once('=') else {

@@ -1075,6 +1075,14 @@ impl CompileState {
             token_position(&spans, starts, spans.len().saturating_sub(1)).unwrap_or(first_pos),
         );
 
+        if tokens.iter().any(|token| {
+            word_is(Some(token), "executeglobal")
+                || word_is(Some(token), "gettextfile")
+                || word_is(Some(token), "loadvpm")
+        }) {
+            self.external_declarations = true;
+        }
+
         if word_is(tokens.first(), "option") && word_is(tokens.get(1), "explicit") {
             self.option_explicit = true;
             return;
@@ -1928,10 +1936,6 @@ fn compile_preflight_impl(
 ) -> Result<CompilePreflight> {
     let starts = line_starts(script);
     let mut state = CompileState::new(known_names);
-    let lower_script = script.to_ascii_lowercase();
-    state.external_declarations = lower_script.contains("gettextfile")
-        || lower_script.contains("executeglobal")
-        || lower_script.contains("loadvpm");
     let complete = scan_statements_offsets(script, |line, raw| {
         state.visit(line, raw, &starts);
     })?;
