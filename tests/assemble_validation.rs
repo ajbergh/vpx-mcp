@@ -132,7 +132,7 @@ fn valid_tree(dir: &Path) -> anyhow::Result<()> {
             "name": "Ramp1",
             "image": "",
             "material": "",
-            "drag_points": points(&[(10.0, 10.0), (200.0, 20.0)]),
+            "drag_points": points(&[(300.0, 300.0), (400.0, 300.0)]),
         }),
     )?;
     write_item(
@@ -236,6 +236,11 @@ fn valid_minimal_tree_is_clean() -> anyhow::Result<()> {
             .expect("rules_run")
             .iter()
             .any(|rule| rule == "geometry.points")
+            && report["rules_run"]
+                .as_array()
+                .expect("rules_run")
+                .iter()
+                .any(|rule| rule == "geometry.preflight")
     );
 
     let report_path = temp.path().join("report.json");

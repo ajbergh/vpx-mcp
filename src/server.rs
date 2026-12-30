@@ -207,6 +207,40 @@ struct ObjectIndexQuery {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct NearbyObjectsRequest {
+    /// Relative .vpx path from vpx_list_tables, including the file extension.
+    path: String,
+    /// Query x coordinate in VP units.
+    x: f32,
+    /// Query y coordinate in VP units.
+    y: f32,
+    /// Search radius in VP units (finite, greater than 0, at most 10000).
+    radius: f32,
+    /// Optional item type filter, for example `["Wall", "Ramp"]`.
+    types: Option<Vec<String>>,
+    /// Keep only objects whose stored collidability/enabled flag is not false.
+    collidable_only: Option<bool>,
+    /// Maximum objects returned (1–1000; default 200).
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CollisionReportRequest {
+    /// Relative .vpx path from vpx_list_tables, including the file extension.
+    path: String,
+    /// Ball diameter in VP units (finite, greater than 0, at most 10000; default 50).
+    ball_size: Option<f32>,
+    /// Optional item type filter.
+    types: Option<Vec<String>>,
+    /// Keep only objects whose stored collidability/enabled flag is not false.
+    collidable_only: Option<bool>,
+    /// Maximum collision findings returned (1–1000; default 200).
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ScriptSymbolQuery {
     /// Relative .vpx path from vpx_list_tables, including the file extension.
     path: String,
@@ -1184,6 +1218,17 @@ pub struct VpxServer {
 const MISSING_TABLES_ROOT: &str = "VPX_TABLES_ROOT is not set; rooted table tools are unavailable. Set VPX_TABLES_ROOT to an existing readable table directory and restart the server, or call vpx_get_write_capabilities / run `vpx-mcp --doctor` for available and blocked surfaces. The embedded VPXTool passthrough and vpx_version work without roots.";
 const MISSING_PROJECTS_ROOT: &str = "VPX_PROJECTS_ROOT is not set; Project tools are unavailable until it points at an existing directory separate from VPX_TABLES_ROOT. Set VPX_PROJECTS_ROOT and restart the server, or call vpx_get_write_capabilities / run `vpx-mcp --doctor` for available and blocked surfaces. Table reads and the embedded VPXTool passthrough are available without it.";
 
+fn profile_tool_alias(name: &str) -> &str {
+    // Keep the spatial inspection surface in the `inspect` profile without
+    // changing the published tool names. The profile matcher uses name-prefix
+    // categories; these read-only tools are semantically `vpx_get_*`.
+    match name {
+        "vpx_query_nearby_objects" => "vpx_get_nearby_objects",
+        "vpx_report_collisions" => "vpx_get_collision_report",
+        _ => name,
+    }
+}
+
 impl VpxServer {
     pub fn from_env() -> Result<Self> {
         let root = env::var_os("VPX_TABLES_ROOT")
@@ -1194,7 +1239,7 @@ impl VpxServer {
         let hidden: Vec<_> = tool_router
             .map
             .keys()
-            .filter(|name| !profiles.allows(name))
+            .filter(|name| !profiles.allows(profile_tool_alias(name)))
             .cloned()
             .collect();
         for name in hidden {
@@ -4731,7 +4776,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Lexical lint of the embedded script (sixteen rules; `--script-lint --rules` lists them with citations) for Windows VBScript-host traps and silent failures: one-line `If … Then <bare call> Else`, GetMaterial colour expressions, reserved parameter `on`, duplicate procedures/declarations (class-scoped members separate), vpmTimer.Add, Flasher.filter case, globalplugin/core.vbs/spike2.vbs/VPMKeys.vbs declaration and SolCallback collisions, missing Timer objects (e.g. PulseTimer), event handlers without matching objects, unreferenced event geometry (info), VPM option ordering after controller init, duplicate Const and object-name identifiers. Optional exclude/severity_overrides/baseline (relative to VPX_ASSETS_ROOT) and new_only support CI no-new-findings checks; summary counts by severity. Each finding carries its fix and source citation; test structure and MAC with vpx_verify_table.",
+        description = "Lexical and compile preflight lint of the embedded script (twenty rules; `--script-lint --rules` lists them with citations) for Windows VBScript-host traps and silent failures: one-line `If … Then <bare call> Else`, GetMaterial colour expressions, reserved parameter `on`, duplicate procedures/declarations (class-scoped members separate), vpmTimer.Add, Flasher.filter case, globalplugin/core.vbs/spike2.vbs/VPMKeys.vbs declaration and SolCallback collisions, missing Timer objects (e.g. PulseTimer), event handlers without matching objects, unreferenced event geometry (info), VPM option ordering after controller init, duplicate Const, object-name identifiers, missing block terminators, malformed statements/block nesting and detectable Option Explicit undeclared names (duplicate local Dim declarations are surfaced through the same compile preflight with line and column). Optional exclude/severity_overrides/baseline (relative to VPX_ASSETS_ROOT) and new_only support CI no-new-findings checks; summary counts by severity. Each finding carries its fix and source citation; test structure and MAC with vpx_verify_table.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_audit_script_dialect(
@@ -4810,6 +4855,60 @@ impl VpxServer {
             },
         )
         .await
+    }
+
+    #[tool(
+        description = "Read-only 2D spatial/collider query: list walls, ramps, flippers, hit targets, bumpers, triggers, kickers, spinners and rubbers within a radius of (x,y), sorted by distance with closest segment/vertex, stored collidability and stored height. Validates coordinates/radius and bounds output; static stored geometry only, not physics simulation.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn vpx_query_nearby_objects(
+        &self,
+        Parameters(req): Parameters<NearbyObjectsRequest>,
+    ) -> Result<Json<crate::spatial_query::NearbyReport>, ErrorData> {
+        let display_path = req.path.clone();
+        let path = self.workspace()?.resolve(&req.path).map_err(invalid)?;
+        let query = crate::spatial_query::NearbyQuery {
+            x: req.x,
+            y: req.y,
+            radius: req.radius,
+            types: req.types.unwrap_or_default(),
+            collidable_only: req.collidable_only.unwrap_or(false),
+            limit: req.limit.unwrap_or(crate::spatial_query::DEFAULT_LIMIT),
+        };
+        tokio::task::spawn_blocking(move || {
+            crate::spatial_query::query_nearby(&path, &display_path, &query)
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map(Json)
+        .map_err(invalid)
+    }
+
+    #[tool(
+        description = "Read-only static collision/clearance report for a ball diameter: report pairs of walls, ramps, flippers, hit targets, bumpers, triggers, kickers, spinners and rubbers whose stored 2D collider gap is below ball_size, with gap, both objects' type/name/closest segment or vertex, stored collidability, height and bounded sorted findings. Validates ball_size and bounds output; does not simulate physics or elevation blocking.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn vpx_report_collisions(
+        &self,
+        Parameters(req): Parameters<CollisionReportRequest>,
+    ) -> Result<Json<crate::spatial_query::CollisionReport>, ErrorData> {
+        let display_path = req.path.clone();
+        let path = self.workspace()?.resolve(&req.path).map_err(invalid)?;
+        let query = crate::spatial_query::CollisionQuery {
+            ball_size: req
+                .ball_size
+                .unwrap_or(crate::spatial_query::DEFAULT_BALL_SIZE),
+            types: req.types.unwrap_or_default(),
+            collidable_only: req.collidable_only.unwrap_or(false),
+            limit: req.limit.unwrap_or(crate::spatial_query::DEFAULT_LIMIT),
+        };
+        tokio::task::spawn_blocking(move || {
+            crate::spatial_query::report_collisions(&path, &display_path, &query)
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map(Json)
+        .map_err(invalid)
     }
 
     #[tool(
@@ -4897,7 +4996,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Check VPX structure and MAC integrity and return structured fields: relative path, file SHA-256/bytes, valid, mac_state, mac, computed_mac, mac_basis, error, GameData warnings, sidecar_script and runtime_tested=false. `script_lint` adds a bounded lexical script-lint summary (available, findings_count, warning/info/other/total counts and at most 50 rule/severity/line/message findings) that never changes valid/MAC semantics and reports available=false with a note if lint fails. A `<table>.vbs` sidecar is reported but not linted here. Does not prove runtime compatibility; use --script-lint for full findings and fixes. Concurrent reads queue for a bounded worker slot instead of failing immediately.",
+        description = "Check VPX structure and MAC integrity and return structured fields: relative path, file SHA-256/bytes, valid, mac_state, mac, computed_mac, mac_basis, error, GameData warnings, sidecar_script and runtime_tested=false. `script_lint` adds a bounded lexical/compile script-lint summary (available, findings_count, warning/info/other/total counts and at most 50 rule/severity/line/column/message findings) that never changes valid/MAC semantics and reports available=false with a note if lint fails. `geometry_preflight` adds a bounded static geometry summary (available, status, ball_size, findings_count, up to 50 collider/ramp/wall/trigger-height findings, findings_truncated, note); it is static geometry analysis, not physics simulation. A `<table>.vbs` sidecar is reported but not linted here. Does not prove runtime compatibility; use --script-lint and --assemble-validate for full findings. Concurrent reads queue for a bounded worker slot instead of failing immediately.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_verify_table(

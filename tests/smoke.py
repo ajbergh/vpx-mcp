@@ -45,6 +45,7 @@ EXPECTED = {
     'vpx_compare_compatibility_findings', 'vpx_analyze_compatibility', 'vpx_compare_table_compatibility', 'vpx_list_compatibility_rules',
     'vpx_audit_cabinet_dependencies',
     'vpx_describe_controller', 'vpx_extract_script_symbols', 'vpx_export_object_index', 'vpx_export_image',
+    'vpx_query_nearby_objects', 'vpx_report_collisions',
     'vpx_audit_conversion', 'vpx_audit_script_dialect', 'vpx_audit_table_conventions', 'vpx_create_backup',
     'vpx_plan_script_replace', 'vpx_diff_script_structure',
     'vpx_plan_script_renumber',
@@ -210,7 +211,7 @@ def check_tool_profiles(server, vpxtool):
         base_env.pop('VPX_TOOL_PROFILES', None)
         cases = {
             'inspect': {'vpx_get_script', 'vpx_extract_script', 'vpx_resolve_active_script', 'vpx_read_vpinball_reference',
-                        'vpx_list_streams'},
+                        'vpx_list_streams', 'vpx_query_nearby_objects', 'vpx_report_collisions'},
             'audit': {'vpx_audit_table', 'vpx_get_dependency_graph', 'vpx_compare_screenshots',
                       'vpx_audit_assets', 'vpx_analyze_lighting', 'vpx_analyze_physics', 'vpx_audit_timers',
                       'vpx_compare_player_versions', 'vpx_compare_compatibility_findings', 'vpx_analyze_compatibility', 'vpx_compare_table_compatibility', 'vpx_list_compatibility_rules'},
@@ -2008,6 +2009,7 @@ def main():
                 'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary',
                 'vpx_export_image', 'vpx_describe_controller', 'vpx_extract_script_symbols', 'vpx_get_script', 'vpx_extract_script',
                 'vpx_export_object_index', 'vpx_audit_conversion', 'vpx_audit_script_dialect', 'vpx_audit_table_conventions', 'vpx_create_backup',
+                'vpx_query_nearby_objects', 'vpx_report_collisions',
                 'vpx_plan_script_replace', 'vpx_diff_script_structure',
                 'vpx_plan_script_renumber',
                 'vpx_plan_device_map', 'vpx_validate_device_map',
@@ -2111,6 +2113,13 @@ def main():
             assert symbols['schema_version'] == 1 and symbols['total_sites'] == 0, symbols
             index = client.call('vpx_export_object_index', {'path': original.name})
             assert index['counts']['total'] == summary['stored_game_items'], index['counts']
+            nearby = client.call('vpx_query_nearby_objects', {'path': original.name, 'x': 100.0, 'y': 100.0, 'radius': 50.0})
+            assert nearby['schema_version'] == 1 and nearby['runtime_tested'] is False, nearby
+            collisions = client.call('vpx_report_collisions', {'path': original.name, 'ball_size': 50.0})
+            assert collisions['schema_version'] == 1 and collisions['runtime_tested'] is False, collisions
+            client.call('vpx_query_nearby_objects', {'path': original.name, 'x': 100.0, 'y': 100.0, 'radius': 0}, expect_error=True)
+            client.call('vpx_report_collisions', {'path': original.name, 'ball_size': 0}, expect_error=True)
+            client.call('vpx_query_nearby_objects', {'path': '../outside.vpx', 'x': 0.0, 'y': 0.0, 'radius': 10.0}, expect_error=True)
             audit = client.call('vpx_audit_conversion', {'path': original.name})
             assert audit['schema_version'] == 1 and audit['findings'] == [], audit
             assert {item['rule'] for item in audit['rules_not_run']} == {

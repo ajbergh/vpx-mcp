@@ -75,6 +75,10 @@ pub struct Finding {
     pub file: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub object: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<usize>,
     pub message: String,
     pub fix: String,
 }
@@ -344,6 +348,21 @@ impl Validator {
         message: String,
         fix: &str,
     ) {
+        self.finding_at(severity, code, file, object, None, None, message, fix);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finding_at(
+        &mut self,
+        severity: &str,
+        code: &str,
+        file: Option<&str>,
+        object: Option<&str>,
+        line: Option<usize>,
+        column: Option<usize>,
+        message: String,
+        fix: &str,
+    ) {
         if self.findings.len() >= MAX_FINDINGS {
             self.findings_truncated += 1;
             return;
@@ -353,9 +372,31 @@ impl Validator {
             code: code.to_string(),
             file: file.map(|value| bound_text(value, 240)),
             object: object.map(|value| bound_text(value, 120)),
+            line,
+            column,
             message: bound_text(&message, MAX_TEXT_CHARS),
             fix: bound_text(fix, MAX_TEXT_CHARS),
         });
+    }
+
+    fn push_geometry_finding(&mut self, finding: crate::geometry_preflight::Finding) {
+        let message = if finding.related_objects.is_empty() {
+            finding.message
+        } else {
+            format!(
+                "{} (related: {})",
+                finding.message,
+                finding.related_objects.join(", ")
+            )
+        };
+        self.finding(
+            &finding.severity,
+            &finding.code,
+            finding.file.as_deref(),
+            finding.object.as_deref(),
+            message,
+            &finding.fix,
+        );
     }
 
     fn run_rule(&mut self, rule: &str) {
@@ -1645,6 +1686,34 @@ impl Validator {
                 );
             }
         }
+        // WF-03: bounded non-executing VBScript syntax/compile preflight.
+        let mut known: BTreeSet<String> = object_names.iter().cloned().collect();
+        for collection in collections {
+            known.insert(collection.to_ascii_lowercase());
+        }
+        self.rules_run.insert("script.compile".to_string());
+        match crate::script_dialect::compile_preflight_with_known(script, &known) {
+            Ok(preflight) => {
+                for finding in preflight.findings {
+                    self.finding_at(
+                        &finding.severity,
+                        &finding.rule,
+                        Some("script.vbs"),
+                        finding.object.as_deref(),
+                        finding.line,
+                        finding.column,
+                        finding.message,
+                        &finding.fix,
+                    );
+                }
+            }
+            Err(error) => {
+                self.rules_not_run.insert(
+                    "script.compile".to_string(),
+                    format!("script compile preflight could not run: {error}"),
+                );
+            }
+        }
     }
 }
 
@@ -1680,7 +1749,7 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
     if !metadata.is_dir() {
         bail!("{} is not a directory", directory.display());
     }
-    let mut validator = Validator::new(root);
+    let mut validator = Validator::new(root.clone());
     validator.run_rule(RULE_SCHEMA);
     validator.run_rule(RULE_NAMES);
     validator.run_rule(RULE_GEOMETRY_POINTS);
@@ -1792,6 +1861,35 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
     if let Some(script) = script {
         validator.validate_script(&script, &items, &object_names, &catalog.collections);
         validator.run_rule(RULE_SCRIPT_HANDLERS);
+    }
+
+    // WF-02: bounded static geometry/spatial preflight.
+    validator.rules_run.insert("geometry.preflight".to_string());
+    match crate::geometry_preflight::validate_directory(&root) {
+        Ok(geometry) => {
+            for rule in &geometry.rules_run {
+                validator.rules_run.insert(rule.clone());
+            }
+            for finding in geometry.findings {
+                validator.push_geometry_finding(finding);
+            }
+            if geometry.counts.findings_truncated > 0 {
+                validator.note(&format!(
+                    "geometry preflight truncated {} additional finding(s)",
+                    geometry.counts.findings_truncated
+                ));
+            }
+            for note in geometry.notes {
+                if note.contains("static geometry") || note.contains("approximated") {
+                    validator.note(&note);
+                }
+            }
+        }
+        Err(error) => {
+            validator
+                .rules_not_run
+                .insert("geometry.preflight".to_string(), format!("{error:#}"));
+        }
     }
 
     validator.counts.findings = validator.findings.len() + validator.findings_truncated;

@@ -1,0 +1,1065 @@
+//! Deterministic generated fixtures for the bounded static geometry preflight
+//! (`src/geometry_preflight.rs`). No VPX host is launched and no fixture calls
+//! the module through the binary, so the test compiles the self-contained
+//! module directly until the lead wires it into `main.rs`.
+#[path = "../src/geometry_preflight.rs"]
+mod geometry_preflight;
+
+use geometry_preflight::{DEFAULT_BALL_SIZE, MAX_FINDINGS, Report, codes, validate_directory};
+use serde_json::{Value, json};
+use std::{fs, path::Path};
+
+fn write_json(path: &Path, value: &Value) -> anyhow::Result<()> {
+    fs::write(path, serde_json::to_vec_pretty(value)?)?;
+    Ok(())
+}
+
+fn init_tree(dir: &Path, script: Option<&str>) -> anyhow::Result<()> {
+    fs::create_dir_all(dir.join("gameitems"))?;
+    if let Some(script) = script {
+        fs::write(dir.join("script.vbs"), script)?;
+    }
+    Ok(())
+}
+
+fn write_item(dir: &Path, file: &str, kind: &str, payload: Value) -> anyhow::Result<()> {
+    let mut map = serde_json::Map::new();
+    map.insert(kind.to_string(), payload);
+    write_json(&dir.join("gameitems").join(file), &Value::Object(map))
+}
+
+fn write_index(dir: &Path, file_names: &[&str]) -> anyhow::Result<()> {
+    let entries: Vec<Value> = file_names
+        .iter()
+        .map(|file_name| json!({"file_name": file_name}))
+        .collect();
+    write_json(&dir.join("gameitems.json"), &Value::Array(entries))
+}
+
+fn points(coords: &[(f64, f64)]) -> Value {
+    Value::Array(
+        coords
+            .iter()
+            .map(|(x, y)| json!({"x": x, "y": y, "z": 0.0, "smooth": false}))
+            .collect(),
+    )
+}
+
+fn points_smooth(coords: &[(f64, f64, bool)]) -> Value {
+    Value::Array(
+        coords
+            .iter()
+            .map(|(x, y, smooth)| json!({"x": x, "y": y, "z": 0.0, "smooth": smooth}))
+            .collect(),
+    )
+}
+
+fn wall_payload(name: &str, coords: &[(f64, f64)]) -> Value {
+    json!({
+        "name": name,
+        "is_collidable": true,
+        "height_bottom": 0.0,
+        "height_top": 50.0,
+        "drag_points": points(coords),
+    })
+}
+
+fn ramp_payload(
+    name: &str,
+    coords: &[(f64, f64)],
+    width: f64,
+    height_bottom: f64,
+    height_top: f64,
+) -> Value {
+    json!({
+        "name": name,
+        "is_collidable": true,
+        "width_bottom": width,
+        "width_top": width,
+        "height_bottom": height_bottom,
+        "height_top": height_top,
+        "drag_points": points(coords),
+    })
+}
+
+fn rectangular_wall(name: &str, left: f64, right: f64, top: f64, bottom: f64) -> Value {
+    wall_payload(
+        name,
+        &[(left, top), (right, top), (right, bottom), (left, bottom)],
+    )
+}
+
+fn codes_of(report: &Report) -> Vec<&str> {
+    report
+        .findings
+        .iter()
+        .map(|finding| finding.code.as_str())
+        .collect()
+}
+
+fn has_pair(report: &Report, code: &str, first: &str, second: &str) -> bool {
+    report.findings.iter().any(|finding| {
+        finding.code == code
+            && ((finding.object.as_deref() == Some(first)
+                && finding.related_objects.iter().any(|name| name == second))
+                || (finding.object.as_deref() == Some(second)
+                    && finding.related_objects.iter().any(|name| name == first)))
+    })
+}
+
+#[test]
+fn clean_control_tree_has_no_findings() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, Some("Const BallSize = 50\r\n"))?;
+    write_item(
+        dir,
+        "wall.CleanWall.json",
+        "Wall",
+        wall_payload(
+            "CleanWall",
+            &[
+                (100.0, 100.0),
+                (200.0, 100.0),
+                (200.0, 300.0),
+                (100.0, 300.0),
+            ],
+        ),
+    )?;
+    write_item(
+        dir,
+        "ramp.CleanRamp.json",
+        "Ramp",
+        ramp_payload(
+            "CleanRamp",
+            &[(500.0, 500.0), (500.0, 700.0)],
+            50.0,
+            0.0,
+            0.0,
+        ),
+    )?;
+    write_item(
+        dir,
+        "bumper.CleanBumper.json",
+        "Bumper",
+        json!({
+            "name": "CleanBumper",
+            "is_collidable": true,
+            "center": {"x": 800.0, "y": 300.0},
+            "radius": 40.0,
+            "height_scale": 80.0,
+        }),
+    )?;
+    write_item(
+        dir,
+        "flipper.CleanFlipper.json",
+        "Flipper",
+        json!({
+            "name": "CleanFlipper",
+            "center": {"x": 800.0, "y": 1200.0},
+            "base_radius": 21.5,
+            "end_radius": 13.0,
+            "flipper_radius_max": 100.0,
+            "start_angle": 121.0,
+            "height": 50.0,
+        }),
+    )?;
+    write_item(
+        dir,
+        "target.CleanTarget.json",
+        "HitTarget",
+        json!({
+            "name": "CleanTarget",
+            "is_collidable": true,
+            "position": {"x": 1000.0, "y": 800.0, "z": 0.0},
+            "size": {"x": 32.0, "y": 32.0, "z": 32.0},
+            "rot_z": 0.0,
+        }),
+    )?;
+    write_item(
+        dir,
+        "trigger.CleanTrigger.json",
+        "Trigger",
+        json!({
+            "name": "CleanTrigger",
+            "is_enabled": true,
+            "shape": "star",
+            "center": {"x": 1000.0, "y": 300.0},
+            "radius": 25.0,
+            "hit_height": 50.0,
+            "surface": "",
+        }),
+    )?;
+    write_index(
+        dir,
+        &[
+            "wall.CleanWall.json",
+            "ramp.CleanRamp.json",
+            "bumper.CleanBumper.json",
+            "flipper.CleanFlipper.json",
+            "target.CleanTarget.json",
+            "trigger.CleanTrigger.json",
+        ],
+    )?;
+
+    let report = validate_directory(dir)?;
+    assert_eq!(report.schema_version, 1);
+    assert_eq!(report.status, "clean", "{report:#?}");
+    assert!(report.findings.is_empty(), "{report:#?}");
+    assert_eq!(report.ball_size, DEFAULT_BALL_SIZE);
+    assert_eq!(report.ball_radius, 25.0);
+    assert_eq!(report.runtime_tested, false);
+    assert_eq!(report.counts.items, 6);
+    assert_eq!(report.counts.walls, 1);
+    assert_eq!(report.counts.ramps, 1);
+    assert_eq!(report.counts.bumpers, 1);
+    assert_eq!(report.counts.flippers, 1);
+    assert_eq!(report.counts.targets, 1);
+    assert_eq!(report.counts.triggers, 1);
+    assert_eq!(report.counts.findings, 0);
+    assert_eq!(report.counts.findings_truncated, 0);
+    assert!(report.notes.iter().any(
+        |note| note.contains("static geometry analysis only") && note.contains("not a physics")
+    ));
+    let json = serde_json::to_value(&report)?;
+    assert_eq!(json["status"], "clean");
+    assert_eq!(json["runtime_tested"], false);
+    Ok(())
+}
+
+#[test]
+fn elevated_ramp_over_low_wall_is_not_interference() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, Some("Const BallSize = 50\r\n"))?;
+    write_item(
+        dir,
+        "wall.LowWall.json",
+        "Wall",
+        rectangular_wall("LowWall", 180.0, 220.0, 400.0, 600.0),
+    )?;
+    write_item(
+        dir,
+        "ramp.HighRamp.json",
+        "Ramp",
+        ramp_payload(
+            "HighRamp",
+            &[(50.0, 500.0), (350.0, 500.0)],
+            40.0,
+            150.0,
+            150.0,
+        ),
+    )?;
+    write_index(dir, &["wall.LowWall.json", "ramp.HighRamp.json"])?;
+
+    let report = validate_directory(dir)?;
+    assert!(report.findings.is_empty(), "{report:#?}");
+    Ok(())
+}
+
+#[test]
+fn ramp_interference_is_reported_for_each_collider_kind() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, Some("Const BallSize = 50\r\n"))?;
+    write_item(
+        dir,
+        "wall.CrossWall.json",
+        "Wall",
+        rectangular_wall("CrossWall", 180.0, 220.0, 400.0, 600.0),
+    )?;
+    write_item(
+        dir,
+        "ramp.RampCrossWall.json",
+        "Ramp",
+        ramp_payload(
+            "RampCrossWall",
+            &[(50.0, 500.0), (350.0, 500.0)],
+            40.0,
+            0.0,
+            0.0,
+        ),
+    )?;
+    write_item(
+        dir,
+        "bumper.CrossBumper.json",
+        "Bumper",
+        json!({
+            "name": "CrossBumper",
+            "is_collidable": true,
+            "center": {"x": 950.0, "y": 500.0},
+            "radius": 45.0,
+            "height_scale": 80.0,
+        }),
+    )?;
+    write_item(
+        dir,
+        "ramp.RampCrossBumper.json",
+        "Ramp",
+        ramp_payload(
+            "RampCrossBumper",
+            &[(850.0, 500.0), (1050.0, 500.0)],
+            40.0,
+            0.0,
+            0.0,
+        ),
+    )?;
+    write_item(
+        dir,
+        "flipper.CrossFlipper.json",
+        "Flipper",
+        json!({
+            "name": "CrossFlipper",
+            "center": {"x": 1250.0, "y": 500.0},
+            "base_radius": 21.5,
+            "end_radius": 13.0,
+            "flipper_radius_max": 100.0,
+            "start_angle": 121.0,
+            "height": 50.0,
+        }),
+    )?;
+    write_item(
+        dir,
+        "ramp.RampCrossFlipper.json",
+        "Ramp",
+        ramp_payload(
+            "RampCrossFlipper",
+            &[(1150.0, 500.0), (1350.0, 500.0)],
+            40.0,
+            0.0,
+            0.0,
+        ),
+    )?;
+    write_item(
+        dir,
+        "target.CrossTarget.json",
+        "HitTarget",
+        json!({
+            "name": "CrossTarget",
+            "is_collidable": true,
+            "position": {"x": 1550.0, "y": 500.0, "z": 0.0},
+            "size": {"x": 32.0, "y": 32.0, "z": 32.0},
+            "rot_z": 0.0,
+        }),
+    )?;
+    write_item(
+        dir,
+        "ramp.RampCrossTarget.json",
+        "Ramp",
+        ramp_payload(
+            "RampCrossTarget",
+            &[(1450.0, 500.0), (1650.0, 500.0)],
+            40.0,
+            0.0,
+            0.0,
+        ),
+    )?;
+    write_item(
+        dir,
+        "ramp.RampCrossRampA.json",
+        "Ramp",
+        ramp_payload(
+            "RampCrossRampA",
+            &[(500.0, 800.0), (700.0, 800.0)],
+            40.0,
+            0.0,
+            0.0,
+        ),
+    )?;
+    write_item(
+        dir,
+        "ramp.RampCrossRampB.json",
+        "Ramp",
+        ramp_payload(
+            "RampCrossRampB",
+            &[(600.0, 700.0), (600.0, 900.0)],
+            40.0,
+            0.0,
+            0.0,
+        ),
+    )?;
+    write_index(
+        dir,
+        &[
+            "wall.CrossWall.json",
+            "ramp.RampCrossWall.json",
+            "bumper.CrossBumper.json",
+            "ramp.RampCrossBumper.json",
+            "flipper.CrossFlipper.json",
+            "ramp.RampCrossFlipper.json",
+            "target.CrossTarget.json",
+            "ramp.RampCrossTarget.json",
+            "ramp.RampCrossRampA.json",
+            "ramp.RampCrossRampB.json",
+        ],
+    )?;
+
+    let report = validate_directory(dir)?;
+    let code = codes::RAMP_COLLIDER_INTERFERENCE;
+    assert!(
+        has_pair(&report, code, "RampCrossWall", "CrossWall"),
+        "{report:#?}"
+    );
+    assert!(
+        has_pair(&report, code, "RampCrossBumper", "CrossBumper"),
+        "{report:#?}"
+    );
+    assert!(
+        has_pair(&report, code, "RampCrossFlipper", "CrossFlipper"),
+        "{report:#?}"
+    );
+    assert!(
+        has_pair(&report, code, "RampCrossTarget", "CrossTarget"),
+        "{report:#?}"
+    );
+    assert!(
+        has_pair(&report, code, "RampCrossRampA", "RampCrossRampB"),
+        "{report:#?}"
+    );
+    let interference: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.code == code)
+        .collect();
+    assert_eq!(interference.len(), 5, "{report:#?}");
+    Ok(())
+}
+
+#[test]
+fn smooth_endpoints_self_intersections_and_spline_deviation_are_reported() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, Some("Const BallSize = 50\r\n"))?;
+    write_item(
+        dir,
+        "ramp.RampSmoothEnd.json",
+        "Ramp",
+        json!({
+            "name": "RampSmoothEnd",
+            "width_bottom": 30.0,
+            "width_top": 30.0,
+            "height_bottom": 0.0,
+            "height_top": 0.0,
+            "drag_points": points_smooth(&[(100.0, 100.0, true), (300.0, 100.0, false)]),
+        }),
+    )?;
+    write_item(
+        dir,
+        "wall.WallSmoothEnd.json",
+        "Wall",
+        json!({
+            "name": "WallSmoothEnd",
+            "drag_points": points_smooth(&[
+                (500.0, 100.0, false),
+                (600.0, 100.0, false),
+                (600.0, 300.0, false),
+                (500.0, 300.0, true),
+            ]),
+        }),
+    )?;
+    write_item(
+        dir,
+        "ramp.RampBow.json",
+        "Ramp",
+        ramp_payload(
+            "RampBow",
+            &[
+                (900.0, 100.0),
+                (1100.0, 200.0),
+                (1100.0, 100.0),
+                (900.0, 200.0),
+            ],
+            30.0,
+            0.0,
+            0.0,
+        ),
+    )?;
+    write_item(
+        dir,
+        "wall.WallBow.json",
+        "Wall",
+        wall_payload(
+            "WallBow",
+            &[
+                (1300.0, 100.0),
+                (1500.0, 200.0),
+                (1500.0, 100.0),
+                (1300.0, 200.0),
+            ],
+        ),
+    )?;
+    write_item(
+        dir,
+        "ramp.RampSplineOvershoot.json",
+        "Ramp",
+        json!({
+            "name": "RampSplineOvershoot",
+            "width_bottom": 30.0,
+            "width_top": 30.0,
+            "height_bottom": 0.0,
+            "height_top": 0.0,
+            "drag_points": points_smooth(&[
+                (100.0, 500.0, false),
+                (300.0, 500.0, true),
+                (300.0, 520.0, true),
+                (100.0, 520.0, false),
+            ]),
+        }),
+    )?;
+    write_item(
+        dir,
+        "ramp.CleanSmoothRamp.json",
+        "Ramp",
+        json!({
+            "name": "CleanSmoothRamp",
+            "width_bottom": 30.0,
+            "width_top": 30.0,
+            "height_bottom": 0.0,
+            "height_top": 0.0,
+            "drag_points": points_smooth(&[
+                (100.0, 900.0, false),
+                (300.0, 900.0, true),
+                (500.0, 920.0, true),
+                (700.0, 900.0, false),
+            ]),
+        }),
+    )?;
+    write_index(
+        dir,
+        &[
+            "ramp.RampSmoothEnd.json",
+            "wall.WallSmoothEnd.json",
+            "ramp.RampBow.json",
+            "wall.WallBow.json",
+            "ramp.RampSplineOvershoot.json",
+            "ramp.CleanSmoothRamp.json",
+        ],
+    )?;
+
+    let report = validate_directory(dir)?;
+    let found = codes_of(&report);
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.code == codes::RAMP_ENDPOINT_SMOOTH
+                && finding.object.as_deref() == Some("RampSmoothEnd")
+        }),
+        "{report:#?}"
+    );
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.code == codes::WALL_ENDPOINT_SMOOTH
+                && finding.object.as_deref() == Some("WallSmoothEnd")
+        }),
+        "{report:#?}"
+    );
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.code == codes::RAMP_SELF_INTERSECTION
+                && finding.object.as_deref() == Some("RampBow")
+        }),
+        "{report:#?}"
+    );
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.code == codes::WALL_SELF_INTERSECTION
+                && finding.object.as_deref() == Some("WallBow")
+        }),
+        "{report:#?}"
+    );
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.code == codes::RAMP_SPLINE_DEVIATION
+                && finding.object.as_deref() == Some("RampSplineOvershoot")
+        }),
+        "{report:#?}"
+    );
+    assert!(
+        !report
+            .findings
+            .iter()
+            .any(|finding| finding.object.as_deref() == Some("CleanSmoothRamp")),
+        "gentle smooth control must stay clean: {report:#?} {found:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn narrow_gaps_below_ball_size_are_reported_without_flagging_passable_lanes() -> anyhow::Result<()>
+{
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, Some("Const BallSize = 50\r\n"))?;
+    // Defect lane: 30 VPU between wall faces.
+    write_item(
+        dir,
+        "wall.GapLeft.json",
+        "Wall",
+        rectangular_wall("GapLeft", 100.0, 140.0, 100.0, 300.0),
+    )?;
+    write_item(
+        dir,
+        "wall.GapRight.json",
+        "Wall",
+        rectangular_wall("GapRight", 170.0, 210.0, 100.0, 300.0),
+    )?;
+    // Clean control lane: 70 VPU between wall faces.
+    write_item(
+        dir,
+        "wall.CleanLaneLeft.json",
+        "Wall",
+        rectangular_wall("CleanLaneLeft", 400.0, 440.0, 100.0, 300.0),
+    )?;
+    write_item(
+        dir,
+        "wall.CleanLaneRight.json",
+        "Wall",
+        rectangular_wall("CleanLaneRight", 510.0, 550.0, 100.0, 300.0),
+    )?;
+    // Bumper-to-wall gap: wall face at x=700, bumper radius 30 at x=740 => 10.
+    write_item(
+        dir,
+        "wall.NearBumperWall.json",
+        "Wall",
+        rectangular_wall("NearBumperWall", 650.0, 700.0, 100.0, 300.0),
+    )?;
+    write_item(
+        dir,
+        "bumper.NearBumper.json",
+        "Bumper",
+        json!({
+            "name": "NearBumper",
+            "center": {"x": 740.0, "y": 200.0},
+            "radius": 30.0,
+            "height_scale": 80.0,
+        }),
+    )?;
+    // Target-to-wall gap: wall face at x=950, target left face at 954 => 4.
+    write_item(
+        dir,
+        "wall.NearTargetWall.json",
+        "Wall",
+        rectangular_wall("NearTargetWall", 900.0, 950.0, 100.0, 300.0),
+    )?;
+    write_item(
+        dir,
+        "target.NearTarget.json",
+        "HitTarget",
+        json!({
+            "name": "NearTarget",
+            "position": {"x": 970.0, "y": 200.0, "z": 0.0},
+            "size": {"x": 32.0, "y": 32.0, "z": 32.0},
+            "rot_z": 0.0,
+        }),
+    )?;
+    // Flipper-to-wall gap: wall face at x=1150, flipper center x=1220 radius 21.5 => 48.5.
+    write_item(
+        dir,
+        "wall.NearFlipperWall.json",
+        "Wall",
+        rectangular_wall("NearFlipperWall", 1100.0, 1150.0, 100.0, 300.0),
+    )?;
+    write_item(
+        dir,
+        "flipper.NearFlipper.json",
+        "Flipper",
+        json!({
+            "name": "NearFlipper",
+            "center": {"x": 1220.0, "y": 200.0},
+            "base_radius": 21.5,
+            "end_radius": 13.0,
+            "flipper_radius_max": 100.0,
+            "start_angle": 121.0,
+            "height": 50.0,
+        }),
+    )?;
+    // Ramp side gap: ramp left side at 1480 (half width 20 at x=1500), wall face at 1450 => 30.
+    write_item(
+        dir,
+        "wall.RampNearWallSide.json",
+        "Wall",
+        rectangular_wall("RampNearWallSide", 1380.0, 1450.0, 100.0, 400.0),
+    )?;
+    write_item(
+        dir,
+        "ramp.RampNearWall.json",
+        "Ramp",
+        ramp_payload(
+            "RampNearWall",
+            &[(1500.0, 100.0), (1500.0, 400.0)],
+            40.0,
+            0.0,
+            0.0,
+        ),
+    )?;
+    write_index(
+        dir,
+        &[
+            "wall.GapLeft.json",
+            "wall.GapRight.json",
+            "wall.CleanLaneLeft.json",
+            "wall.CleanLaneRight.json",
+            "wall.NearBumperWall.json",
+            "bumper.NearBumper.json",
+            "wall.NearTargetWall.json",
+            "target.NearTarget.json",
+            "wall.NearFlipperWall.json",
+            "flipper.NearFlipper.json",
+            "wall.RampNearWallSide.json",
+            "ramp.RampNearWall.json",
+        ],
+    )?;
+
+    let report = validate_directory(dir)?;
+    let code = codes::COLLIDER_NARROW_GAP;
+    assert!(
+        has_pair(&report, code, "GapLeft", "GapRight"),
+        "{report:#?}"
+    );
+    assert!(
+        has_pair(&report, code, "NearBumperWall", "NearBumper"),
+        "{report:#?}"
+    );
+    assert!(
+        has_pair(&report, code, "NearTargetWall", "NearTarget"),
+        "{report:#?}"
+    );
+    assert!(
+        has_pair(&report, code, "NearFlipperWall", "NearFlipper"),
+        "{report:#?}"
+    );
+    assert!(
+        has_pair(&report, code, "RampNearWallSide", "RampNearWall"),
+        "{report:#?}"
+    );
+    assert!(
+        !has_pair(&report, code, "CleanLaneLeft", "CleanLaneRight"),
+        "70 VPU passable lane must not be a narrow gap: {report:#?}"
+    );
+    assert!(
+        !report
+            .findings
+            .iter()
+            .any(|finding| finding.code == codes::RAMP_COLLIDER_INTERFERENCE),
+        "30 VPU ramp side clearance is a narrow gap, not ball-radius interference: {report:#?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn degenerate_collinear_and_duplicate_walls_are_reported() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, Some("Const BallSize = 50\r\n"))?;
+    write_item(
+        dir,
+        "wall.TwoPoint.json",
+        "Wall",
+        wall_payload("TwoPoint", &[(100.0, 100.0), (300.0, 100.0)]),
+    )?;
+    write_item(
+        dir,
+        "wall.Collinear.json",
+        "Wall",
+        wall_payload(
+            "Collinear",
+            &[
+                (500.0, 100.0),
+                (600.0, 100.0),
+                (700.0, 100.0),
+                (800.0, 100.0),
+            ],
+        ),
+    )?;
+    write_item(
+        dir,
+        "wall.DupA.json",
+        "Wall",
+        rectangular_wall("DupA", 1000.0, 1100.0, 100.0, 200.0),
+    )?;
+    write_item(
+        dir,
+        "wall.DupB.json",
+        "Wall",
+        wall_payload(
+            "DupB",
+            &[
+                (1100.0, 100.0),
+                (1100.0, 200.0),
+                (1000.0, 200.0),
+                (1000.0, 100.0),
+            ],
+        ),
+    )?;
+    write_item(
+        dir,
+        "wall.DupPoints.json",
+        "Wall",
+        wall_payload(
+            "DupPoints",
+            &[
+                (2000.0, 100.0),
+                (2100.0, 100.0),
+                (2100.0, 100.0),
+                (2100.0, 200.0),
+                (2000.0, 200.0),
+            ],
+        ),
+    )?;
+    write_item(
+        dir,
+        "wall.DupTwoA.json",
+        "Wall",
+        wall_payload("DupTwoA", &[(1200.0, 500.0), (1400.0, 500.0)]),
+    )?;
+    write_item(
+        dir,
+        "wall.DupTwoB.json",
+        "Wall",
+        wall_payload("DupTwoB", &[(1200.0, 500.0), (1400.0, 500.0)]),
+    )?;
+    write_index(
+        dir,
+        &[
+            "wall.TwoPoint.json",
+            "wall.Collinear.json",
+            "wall.DupA.json",
+            "wall.DupB.json",
+            "wall.DupPoints.json",
+            "wall.DupTwoA.json",
+            "wall.DupTwoB.json",
+        ],
+    )?;
+
+    let report = validate_directory(dir)?;
+    let found = codes_of(&report);
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.code == codes::WALL_DEGENERATE_TWO_POINT
+                && finding.object.as_deref() == Some("TwoPoint")
+        }),
+        "{report:#?}"
+    );
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.code == codes::WALL_COLLINEAR_ZERO_THICKNESS
+                && finding.object.as_deref() == Some("Collinear")
+        }),
+        "{report:#?}"
+    );
+    assert!(has_pair(
+        &report,
+        codes::WALL_DUPLICATE_GEOMETRY,
+        "DupA",
+        "DupB"
+    ));
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.code == codes::WALL_DUPLICATE_POINTS
+                && finding.object.as_deref() == Some("DupPoints")
+        }),
+        "{report:#?}"
+    );
+    assert!(has_pair(
+        &report,
+        codes::WALL_DUPLICATE_GEOMETRY,
+        "DupTwoA",
+        "DupTwoB"
+    ));
+    assert!(found.contains(&codes::WALL_DEGENERATE_TWO_POINT));
+    Ok(())
+}
+
+#[test]
+fn trigger_hit_height_below_nearby_elevated_ramp_is_reported() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, Some("Const BallSize = 50\r\n"))?;
+    write_item(
+        dir,
+        "ramp.ElevatedRamp.json",
+        "Ramp",
+        ramp_payload(
+            "ElevatedRamp",
+            &[(100.0, 100.0), (500.0, 100.0)],
+            60.0,
+            120.0,
+            120.0,
+        ),
+    )?;
+    write_item(
+        dir,
+        "trigger.LowTrigger.json",
+        "Trigger",
+        json!({
+            "name": "LowTrigger",
+            "is_enabled": true,
+            "shape": "wire_a",
+            "radius": 25.0,
+            "hit_height": 50.0,
+            "surface": "",
+            "drag_points": points(&[(250.0, 80.0), (290.0, 80.0), (270.0, 120.0)]),
+        }),
+    )?;
+    write_item(
+        dir,
+        "trigger.TallTrigger.json",
+        "Trigger",
+        json!({
+            "name": "TallTrigger",
+            "is_enabled": true,
+            "shape": "wire_a",
+            "radius": 25.0,
+            "hit_height": 160.0,
+            "surface": "",
+            "drag_points": points(&[(320.0, 80.0), (360.0, 80.0), (340.0, 120.0)]),
+        }),
+    )?;
+    write_item(
+        dir,
+        "trigger.OnSurfaceTrigger.json",
+        "Trigger",
+        json!({
+            "name": "OnSurfaceTrigger",
+            "is_enabled": true,
+            "shape": "star",
+            "center": {"x": 420.0, "y": 100.0},
+            "radius": 25.0,
+            "hit_height": 50.0,
+            "surface": "ElevatedRamp",
+        }),
+    )?;
+    write_item(
+        dir,
+        "trigger.FarTrigger.json",
+        "Trigger",
+        json!({
+            "name": "FarTrigger",
+            "is_enabled": true,
+            "shape": "star",
+            "center": {"x": 800.0, "y": 800.0},
+            "radius": 25.0,
+            "hit_height": 50.0,
+            "surface": "",
+        }),
+    )?;
+    write_index(
+        dir,
+        &[
+            "ramp.ElevatedRamp.json",
+            "trigger.LowTrigger.json",
+            "trigger.TallTrigger.json",
+            "trigger.OnSurfaceTrigger.json",
+            "trigger.FarTrigger.json",
+        ],
+    )?;
+
+    let report = validate_directory(dir)?;
+    let trigger_findings: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.code == codes::TRIGGER_HIT_HEIGHT_BELOW_RAMP)
+        .collect();
+    assert_eq!(trigger_findings.len(), 1, "{report:#?}");
+    assert_eq!(trigger_findings[0].object.as_deref(), Some("LowTrigger"));
+    assert!(
+        trigger_findings[0]
+            .related_objects
+            .iter()
+            .any(|name| name == "ElevatedRamp")
+    );
+    Ok(())
+}
+
+#[test]
+fn ball_size_script_override_and_default_control_gap_clearance() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, None)?;
+    // 45 VPU gap between wall faces.
+    write_item(
+        dir,
+        "wall.Left.json",
+        "Wall",
+        rectangular_wall("Left", 100.0, 140.0, 100.0, 300.0),
+    )?;
+    write_item(
+        dir,
+        "wall.Right.json",
+        "Wall",
+        rectangular_wall("Right", 185.0, 225.0, 100.0, 300.0),
+    )?;
+    write_index(dir, &["wall.Left.json", "wall.Right.json"])?;
+
+    let default_report = validate_directory(dir)?;
+    assert_eq!(default_report.ball_size, 50.0);
+    assert!(
+        default_report
+            .findings
+            .iter()
+            .any(|finding| finding.code == codes::COLLIDER_NARROW_GAP)
+    );
+
+    fs::write(
+        dir.join("script.vbs"),
+        "Const BallSize = 40\r\n' Const BallSize = 200\r\n",
+    )?;
+    let small_report = validate_directory(dir)?;
+    assert_eq!(small_report.ball_size, 40.0);
+    assert!(
+        !small_report
+            .findings
+            .iter()
+            .any(|finding| finding.code == codes::COLLIDER_NARROW_GAP)
+    );
+
+    fs::write(dir.join("script.vbs"), "const ballsize=80\r\n")?;
+    let large_report = validate_directory(dir)?;
+    assert_eq!(large_report.ball_size, 80.0);
+    assert!(
+        large_report
+            .findings
+            .iter()
+            .any(|finding| finding.code == codes::COLLIDER_NARROW_GAP)
+    );
+    Ok(())
+}
+
+#[test]
+fn report_is_deterministic_and_findings_are_bounded() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, Some("Const BallSize = 50\r\n"))?;
+    let total = MAX_FINDINGS + 10;
+    let mut files = Vec::new();
+    for index in 0..total {
+        let name = format!("Short{index:03}");
+        let file = format!("wall.Short{index:03}.json");
+        write_item(
+            dir,
+            &file,
+            "Wall",
+            wall_payload(
+                &name,
+                &[
+                    (100.0 + index as f64 * 10.0, 100.0),
+                    (150.0 + index as f64 * 10.0, 100.0),
+                ],
+            ),
+        )?;
+        files.push(file);
+    }
+    let file_refs: Vec<&str> = files.iter().map(String::as_str).collect();
+    write_index(dir, &file_refs)?;
+
+    let first = validate_directory(dir)?;
+    let second = validate_directory(dir)?;
+    assert_eq!(first.findings.len(), MAX_FINDINGS);
+    assert_eq!(first.counts.findings, total);
+    assert_eq!(first.counts.findings_truncated, total - MAX_FINDINGS);
+    assert_eq!(first.status, "findings");
+    assert_eq!(
+        serde_json::to_string(&first)?,
+        serde_json::to_string(&second)?
+    );
+    Ok(())
+}

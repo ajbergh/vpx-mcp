@@ -24,6 +24,7 @@ Sub Bad(on)\r\n\
 End Sub\r\n";
 
 const CLEAN_SCRIPT: &str = "Option Explicit\r\n\
+Dim ShooterSensed\r\n\
 Sub Shooter()\r\n\
   If ShooterSensed Then\r\n\
     SoundPlungerReleaseBall\r\n\
@@ -209,7 +210,7 @@ fn the_rule_table_can_be_listed() -> anyhow::Result<()> {
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     let table = json(&output);
     let rules = table["rules"].as_array().expect("rules");
-    assert_eq!(rules.len(), 16, "{rules:?}");
+    assert_eq!(rules.len(), 20, "{rules:?}");
     assert!(
         rules
             .iter()

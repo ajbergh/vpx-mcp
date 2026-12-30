@@ -83,21 +83,36 @@ fn build_source_table(path: &Path) -> anyhow::Result<()> {
         let mut wall = Wall::default();
         wall.name = format!("Wall{index}");
         wall.timer.interval = 100;
-        wall.drag_points = points((index % 10) as f32 * 40.0, 50.0, 30.0, 30.0);
+        wall.drag_points = points(
+            (index % 10) as f32 * 90.0,
+            50.0 + (index / 10) as f32 * 100.0,
+            30.0,
+            30.0,
+        );
         table.add_game_item(GameItemEnum::Wall(wall));
     }
     for index in 0..LIGHTS {
         let mut light = Light::default();
         light.name = format!("Light{index}");
         light.timer.interval = 100;
-        light.drag_points = points((index % 10) as f32 * 40.0, 150.0, 10.0, 10.0);
+        light.drag_points = points(
+            (index % 10) as f32 * 90.0,
+            600.0 + (index / 10) as f32 * 100.0,
+            10.0,
+            10.0,
+        );
         table.add_game_item(GameItemEnum::Light(light));
     }
     for index in 0..TRIGGERS {
         let mut trigger = Trigger::default();
         trigger.name = format!("Trig{index}");
         trigger.timer.interval = 100;
-        trigger.drag_points = points((index % 10) as f32 * 40.0, 250.0, 20.0, 20.0);
+        trigger.drag_points = points(
+            (index % 10) as f32 * 90.0,
+            1200.0 + (index / 10) as f32 * 100.0,
+            20.0,
+            20.0,
+        );
         table.add_game_item(GameItemEnum::Trigger(trigger));
     }
     vpin::vpx::write(path, &table)?;

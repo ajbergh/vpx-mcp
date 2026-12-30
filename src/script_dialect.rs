@@ -5,7 +5,7 @@
 //! script shapes that fail silently in every host. Each rule is one row in
 //! [`RULES`] with the source it was learned from; the source text itself is not
 //! copied. Lexical only: nothing here evaluates the script or launches a player.
-use crate::script_analysis::{Token, declaration, scan_statements};
+use crate::script_analysis::{Token, declaration, scan_statements, scan_statements_offsets};
 use anyhow::{Context, Result, bail};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -86,6 +86,38 @@ pub const RULES: &[RuleSpec] = &[
         why: "The last `Dim` wins silently; VPX 10.8.1 reports duplicate variable declarations as a table validation warning.",
         fix: "Declare each variable once per scope.",
         source: "vpw-wiki docs/guides/vbscript-patterns.md and docs/guides/troubleshooting.md (VPX 10.8.1 validation warnings)",
+    },
+    RuleSpec {
+        id: "script.missing-end",
+        severity: "warning",
+        title: "missing `End Sub`, `End Function`, `End If`, `End Select` or `End With`",
+        why: "VBScript rejects an unclosed block at compile time; Visual Pinball only reports the failure in vpinball.log after launch.",
+        fix: "Add the matching `End Sub`, `End Function`, `End Property`, `End If`, `End Select`, `End With`, `End Class`, `Next`, `Loop` or `Wend` for the block opened on the reported line.",
+        source: "White-wood 0.2 field report WF-03 (2026-12-30) and VBScript block syntax",
+    },
+    RuleSpec {
+        id: "script.block-nesting",
+        severity: "warning",
+        title: "malformed or unexpected block terminator",
+        why: "VBScript refuses mismatched or stray `Else`, `Case` and `End ...` statements at compile time; the table otherwise loads and fails only when launched.",
+        fix: "Close the innermost open block with its matching terminator and keep `If`/`Select`/`With`/procedure blocks properly nested.",
+        source: "White-wood 0.2 field report WF-03 (2026-12-30) and VBScript control-flow syntax",
+    },
+    RuleSpec {
+        id: "script.malformed-statement",
+        severity: "warning",
+        title: "malformed VBScript statement",
+        why: "Unbalanced parentheses, unterminated strings, missing `Then`, incomplete declarations or dangling assignments stop VBScript compilation before the table can run.",
+        fix: "Repair the statement syntax named in the finding; this is a static lexical check and does not execute the script.",
+        source: "White-wood 0.2 field report WF-03 (2026-12-30) and VBScript statement grammar",
+    },
+    RuleSpec {
+        id: "script.option-explicit-undeclared",
+        severity: "warning",
+        title: "`Option Explicit` name used without a declaration",
+        why: "With `Option Explicit`, VBScript rejects an undeclared variable at compile time. The check is case-insensitive, scopes class members to their class and treats table objects and VBScript built-ins as declared.",
+        fix: "Declare the name with `Dim`, `Const`, `ReDim` or a procedure parameter in the same scope (or the class/global scope visible to it).",
+        source: "White-wood 0.2 field report WF-03 (2026-12-30) and VBScript Option Explicit rules",
     },
     RuleSpec {
         id: "script.vpmtimer-add",
@@ -192,6 +224,9 @@ pub struct Finding {
     /// Physical line of the statement, when the finding points at one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<usize>,
+    /// One-based character column when the rule points at a token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<usize>,
     /// Table object the finding is about, for object-name rules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object: Option<String>,
@@ -316,11 +351,23 @@ fn push(
     object: Option<&str>,
     message: String,
 ) {
+    push_at(findings, id, line, None, object, message);
+}
+
+fn push_at(
+    findings: &mut Vec<Finding>,
+    id: &str,
+    line: Option<usize>,
+    column: Option<usize>,
+    object: Option<&str>,
+    message: String,
+) {
     let Some(spec) = rule(id) else { return };
     findings.push(Finding {
         rule: spec.id.to_string(),
         severity: spec.severity.to_string(),
         line,
+        column,
         object: object.map(str::to_string),
         message,
         fix: spec.fix.to_string(),
@@ -578,21 +625,6 @@ fn declaration_with_params<'a>(
     Some((name, kind, declaration_params(tokens)))
 }
 
-/// Names declared by a `Dim` statement (`Dim a, b(10)` → `a`, `b`).
-fn dim_names<'a>(tokens: &[Token<'a>]) -> Vec<&'a str> {
-    let mut names = Vec::new();
-    let mut depth = 0usize;
-    for token in tokens.iter().skip(1) {
-        match token {
-            Token::Symbol(b'(') => depth += 1,
-            Token::Symbol(b')') => depth = depth.saturating_sub(1),
-            Token::Word(word) if depth == 0 => names.push(*word),
-            _ => {}
-        }
-    }
-    names
-}
-
 /// `vpmTimer.Add` in a statement.
 fn vpmtimer_add(tokens: &[Token<'_>]) -> bool {
     tokens.windows(3).any(|window| {
@@ -702,6 +734,1539 @@ fn colour_use<'a>(tokens: &[Token<'a>], colours: &BTreeSet<String>) -> Option<&'
         Token::Word(word) if colours.contains(&word.to_ascii_lowercase()) => Some(*word),
         _ => None,
     })
+}
+
+/// Maximum compile-preflight findings produced for one script.
+const MAX_COMPILE_FINDINGS: usize = 200;
+
+/// Bounded, non-executing VBScript syntax/compile preflight report.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CompilePreflight {
+    pub schema_version: u32,
+    /// True when the script contains `Option Explicit`.
+    pub option_explicit: bool,
+    pub findings: Vec<Finding>,
+    pub summary: SeveritySummary,
+}
+
+/// Runs the bounded static compile preflight without table context.
+/// Nothing is evaluated or executed; only the decoded text is tokenized.
+#[allow(dead_code)]
+pub fn compile_preflight(script: &str) -> Result<CompilePreflight> {
+    compile_preflight_with_known(script, &BTreeSet::new())
+}
+
+/// Runs the compile preflight while treating `known_names` (for example table
+/// object, collection and system-script names) as already available.
+pub fn compile_preflight_with_known(
+    script: &str,
+    known_names: &BTreeSet<String>,
+) -> Result<CompilePreflight> {
+    compile_preflight_impl(script, known_names)
+}
+
+/// Convenience wrapper returning only the compile-preflight findings.
+#[allow(dead_code)]
+pub fn compile_findings(script: &str) -> Result<Vec<Finding>> {
+    Ok(compile_preflight(script)?.findings)
+}
+
+/// Convenience wrapper returning findings with contextual known names.
+#[allow(dead_code)]
+pub fn compile_findings_with_known(
+    script: &str,
+    known_names: &BTreeSet<String>,
+) -> Result<Vec<Finding>> {
+    Ok(compile_preflight_with_known(script, known_names)?.findings)
+}
+
+fn line_starts(source: &str) -> Vec<usize> {
+    let mut starts = vec![0usize];
+    for (index, byte) in source.bytes().enumerate() {
+        if byte == b'\n' {
+            starts.push(index + 1);
+        }
+    }
+    starts
+}
+
+fn offset_position(starts: &[usize], offset: usize) -> (usize, usize) {
+    let line_index = match starts.binary_search(&offset) {
+        Ok(index) => index,
+        Err(index) => index.saturating_sub(1),
+    };
+    let line_start = starts.get(line_index).copied().unwrap_or(0);
+    (line_index + 1, offset.saturating_sub(line_start) + 1)
+}
+
+fn token_position(
+    spans: &[(usize, usize)],
+    starts: &[usize],
+    index: usize,
+) -> Option<(usize, usize)> {
+    spans
+        .get(index)
+        .map(|(start, _)| offset_position(starts, *start))
+}
+
+#[derive(Debug)]
+struct DeclScope {
+    parent: Option<usize>,
+    names: BTreeSet<String>,
+    dims: BTreeMap<String, (usize, usize)>,
+}
+
+#[derive(Debug)]
+struct NameRef {
+    scope: usize,
+    name: String,
+    display: String,
+    line: usize,
+    column: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BlockKind {
+    Sub,
+    Function,
+    Property,
+    If,
+    Select,
+    With,
+    Do,
+    ForLoop,
+    WhileLoop,
+    Class,
+}
+
+impl BlockKind {
+    fn open_label(self) -> &'static str {
+        match self {
+            Self::Sub => "Sub",
+            Self::Function => "Function",
+            Self::Property => "Property",
+            Self::If => "If",
+            Self::Select => "Select Case",
+            Self::With => "With",
+            Self::Do => "Do",
+            Self::ForLoop => "For",
+            Self::WhileLoop => "While",
+            Self::Class => "Class",
+        }
+    }
+
+    fn end_label(self) -> &'static str {
+        match self {
+            Self::Sub => "End Sub",
+            Self::Function => "End Function",
+            Self::Property => "End Property",
+            Self::If => "End If",
+            Self::Select => "End Select",
+            Self::With => "End With",
+            Self::Do => "Loop",
+            Self::ForLoop => "Next",
+            Self::WhileLoop => "Wend",
+            Self::Class => "End Class",
+        }
+    }
+
+    fn is_procedure(self) -> bool {
+        matches!(self, Self::Sub | Self::Function | Self::Property)
+    }
+}
+
+#[derive(Debug)]
+struct Block {
+    kind: BlockKind,
+    line: usize,
+    column: usize,
+    scope: Option<usize>,
+}
+
+struct CompileState {
+    findings: Vec<Finding>,
+    option_explicit: bool,
+    known: BTreeSet<String>,
+    scopes: Vec<DeclScope>,
+    current_class: Option<usize>,
+    current_proc: Option<usize>,
+    blocks: Vec<Block>,
+    pending_inline_if: bool,
+    refs: Vec<NameRef>,
+    last_position: Option<(usize, usize)>,
+}
+
+impl CompileState {
+    fn new(known_names: &BTreeSet<String>) -> Self {
+        Self {
+            findings: Vec::new(),
+            option_explicit: false,
+            known: known_names
+                .iter()
+                .map(|name| name.to_ascii_lowercase())
+                .collect(),
+            scopes: vec![DeclScope {
+                parent: None,
+                names: BTreeSet::new(),
+                dims: BTreeMap::new(),
+            }],
+            current_class: None,
+            current_proc: None,
+            blocks: Vec::new(),
+            pending_inline_if: false,
+            refs: Vec::new(),
+            last_position: None,
+        }
+    }
+
+    fn push(
+        &mut self,
+        id: &str,
+        line: usize,
+        column: Option<usize>,
+        object: Option<&str>,
+        message: String,
+    ) {
+        if self.findings.len() >= MAX_COMPILE_FINDINGS {
+            return;
+        }
+        push_at(&mut self.findings, id, Some(line), column, object, message);
+    }
+
+    fn current_scope(&self) -> usize {
+        self.current_proc.or(self.current_class).unwrap_or(0)
+    }
+
+    fn sync_scopes(&mut self) {
+        self.current_proc = self
+            .blocks
+            .iter()
+            .rev()
+            .find_map(|block| block.kind.is_procedure().then_some(block.scope).flatten());
+        self.current_class = self.blocks.iter().rev().find_map(|block| {
+            (block.kind == BlockKind::Class)
+                .then_some(block.scope)
+                .flatten()
+        });
+    }
+
+    fn close_block(&mut self, kind: BlockKind, line: usize, column: usize) {
+        if self.blocks.last().is_some_and(|block| block.kind == kind) {
+            self.blocks.pop();
+            self.sync_scopes();
+            return;
+        }
+        if let Some(index) = self.blocks.iter().rposition(|block| block.kind == kind) {
+            let unclosed: Vec<Block> = self.blocks.drain(index + 1..).collect();
+            for block in unclosed {
+                self.push(
+                    "script.missing-end",
+                    block.line,
+                    Some(block.column),
+                    None,
+                    format!(
+                        "{} block opened on line {} is missing {} before {} on line {}",
+                        block.kind.open_label(),
+                        block.line,
+                        block.kind.end_label(),
+                        kind.end_label(),
+                        line
+                    ),
+                );
+            }
+            self.blocks.pop();
+            self.sync_scopes();
+            return;
+        }
+        let inner = self
+            .blocks
+            .last()
+            .map(|block| {
+                format!(
+                    "{} opened on line {} is still open",
+                    block.kind.open_label(),
+                    block.line
+                )
+            })
+            .unwrap_or_else(|| "no block is open".to_string());
+        self.push(
+            "script.block-nesting",
+            line,
+            Some(column),
+            None,
+            format!(
+                "unexpected {} on line {}; {}",
+                kind.end_label(),
+                line,
+                inner
+            ),
+        );
+    }
+
+    fn declare(&mut self, scope: usize, name: &str) {
+        self.scopes[scope].names.insert(name.to_ascii_lowercase());
+    }
+
+    fn add_ref(
+        &mut self,
+        scope: usize,
+        display: &str,
+        spans: &[(usize, usize)],
+        starts: &[usize],
+        index: usize,
+    ) {
+        let Some((line, column)) = token_position(spans, starts, index) else {
+            return;
+        };
+        self.refs.push(NameRef {
+            scope,
+            name: display.to_ascii_lowercase(),
+            display: display.to_string(),
+            line,
+            column,
+        });
+    }
+
+    fn visit<'a>(
+        &mut self,
+        statement_line: usize,
+        raw: &[(Token<'a>, usize, usize)],
+        starts: &[usize],
+    ) {
+        if raw.is_empty() {
+            return;
+        }
+        let tokens: Vec<Token<'a>> = raw.iter().map(|(token, _, _)| token.clone()).collect();
+        let spans: Vec<(usize, usize)> = raw.iter().map(|(_, start, end)| (*start, *end)).collect();
+        let first_pos = token_position(&spans, starts, 0).unwrap_or((statement_line, 1));
+        self.last_position = Some(
+            token_position(&spans, starts, spans.len().saturating_sub(1)).unwrap_or(first_pos),
+        );
+
+        if word_is(tokens.first(), "option") && word_is(tokens.get(1), "explicit") {
+            self.option_explicit = true;
+            return;
+        }
+
+        self.check_malformed_tokens(&tokens, &spans, starts);
+
+        let was_pending_inline_if = self.pending_inline_if;
+        self.pending_inline_if = false;
+
+        if word_is(tokens.first(), "end") {
+            let second = word(tokens.get(1)).map(str::to_ascii_lowercase);
+            match second.as_deref() {
+                Some("sub") => {
+                    let (line, column) = first_pos;
+                    self.close_block(BlockKind::Sub, line, column);
+                    return;
+                }
+                Some("function") => {
+                    let (line, column) = first_pos;
+                    self.close_block(BlockKind::Function, line, column);
+                    return;
+                }
+                Some("property") => {
+                    let (line, column) = first_pos;
+                    self.close_block(BlockKind::Property, line, column);
+                    return;
+                }
+                Some("if") => {
+                    let (line, column) = first_pos;
+                    self.close_block(BlockKind::If, line, column);
+                    return;
+                }
+                Some("select") => {
+                    let (line, column) = first_pos;
+                    self.close_block(BlockKind::Select, line, column);
+                    return;
+                }
+                Some("with") => {
+                    let (line, column) = first_pos;
+                    self.close_block(BlockKind::With, line, column);
+                    return;
+                }
+                Some("class") => {
+                    let (line, column) = first_pos;
+                    self.close_block(BlockKind::Class, line, column);
+                    self.sync_scopes();
+                    return;
+                }
+                None => return,
+                Some(other) => {
+                    let (line, column) = token_position(&spans, starts, 1).unwrap_or(first_pos);
+                    self.push(
+                        "script.malformed-statement",
+                        line,
+                        Some(column),
+                        None,
+                        format!("unsupported `End {other}` statement"),
+                    );
+                    return;
+                }
+            }
+        }
+
+        if word_is(tokens.first(), "class") {
+            let (line, column) = first_pos;
+            if let Some(name) = word(tokens.get(1)) {
+                if self.current_proc.is_some() {
+                    self.push(
+                        "script.block-nesting",
+                        line,
+                        Some(column),
+                        None,
+                        format!("Class '{name}' is declared inside a procedure"),
+                    );
+                }
+                let owner = self.current_scope();
+                self.declare(owner, name);
+            } else {
+                self.push(
+                    "script.malformed-statement",
+                    line,
+                    Some(column),
+                    None,
+                    "Class declaration is missing a class name".to_string(),
+                );
+            }
+            let class_scope = self.scopes.len();
+            self.scopes.push(DeclScope {
+                parent: None,
+                names: BTreeSet::new(),
+                dims: BTreeMap::new(),
+            });
+            self.current_class = Some(class_scope);
+            self.blocks.push(Block {
+                kind: BlockKind::Class,
+                line,
+                column,
+                scope: Some(class_scope),
+            });
+            return;
+        }
+
+        if let Some((name, kind)) = declaration(&tokens) {
+            self.handle_procedure(name, kind, &tokens, &spans, starts, statement_line);
+            return;
+        }
+        if let Some(keyword_index) = procedure_keyword_index(&tokens) {
+            let (line, column) = token_position(&spans, starts, keyword_index).unwrap_or(first_pos);
+            self.push(
+                "script.malformed-statement",
+                line,
+                Some(column),
+                None,
+                "malformed procedure declaration; expected Sub/Function/Property with a name"
+                    .to_string(),
+            );
+            return;
+        }
+
+        if let Some(keyword_index) = keyword_after_visibility(&tokens, "const") {
+            let names = const_names(&tokens);
+            if names.is_empty() {
+                let (line, column) =
+                    token_position(&spans, starts, keyword_index).unwrap_or(first_pos);
+                self.push(
+                    "script.malformed-statement",
+                    line,
+                    Some(column),
+                    None,
+                    "Const requires at least one name".to_string(),
+                );
+            } else {
+                let scope = self.current_scope();
+                for name in names {
+                    self.declare(scope, name);
+                }
+            }
+            return;
+        }
+        if let Some(keyword_index) = keyword_after_visibility(&tokens, "dim") {
+            self.handle_dim(&tokens, keyword_index, &spans, starts, first_pos);
+            return;
+        }
+        if let Some(keyword_index) = keyword_after_visibility(&tokens, "redim") {
+            self.handle_redim(&tokens, keyword_index, &spans, starts, first_pos);
+            return;
+        }
+        if self.current_proc.is_none()
+            && ["public", "private"]
+                .iter()
+                .any(|keyword| word_is(tokens.first(), keyword))
+        {
+            let names = declaration_names_after(&tokens, 1, false);
+            if names.is_empty() {
+                let (line, column) = first_pos;
+                self.push(
+                    "script.malformed-statement",
+                    line,
+                    Some(column),
+                    None,
+                    "Public/Private declaration requires a name".to_string(),
+                );
+            } else {
+                let scope = self.current_scope();
+                for (name, _) in names {
+                    self.declare(scope, name);
+                }
+            }
+            return;
+        }
+
+        let first_word = word(tokens.first()).map(str::to_ascii_lowercase);
+        match first_word.as_deref() {
+            Some("if") => self.handle_if(&tokens, &spans, starts, first_pos),
+            Some("elseif") => self.handle_elseif(&tokens, &spans, starts, first_pos),
+            Some("else") => self.handle_else(was_pending_inline_if, first_pos),
+            Some("select") => self.handle_select(&tokens, &spans, starts, first_pos),
+            Some("case") => self.handle_case(&tokens, first_pos),
+            Some("with") => self.handle_with(&tokens, first_pos),
+            Some("for") => self.handle_for(&tokens, first_pos),
+            Some("while") => self.handle_while(&tokens, first_pos),
+            Some("do") => {
+                let (line, column) = first_pos;
+                self.blocks.push(Block {
+                    kind: BlockKind::Do,
+                    line,
+                    column,
+                    scope: None,
+                });
+            }
+            Some("loop") => self.close_block(BlockKind::Do, first_pos.0, first_pos.1),
+            Some("next") => self.close_block(BlockKind::ForLoop, first_pos.0, first_pos.1),
+            Some("wend") => self.close_block(BlockKind::WhileLoop, first_pos.0, first_pos.1),
+            _ => {}
+        }
+
+        let scope = self.current_scope();
+        self.collect_refs(&tokens, &spans, starts, scope);
+    }
+
+    fn handle_procedure<'a>(
+        &mut self,
+        name: &'a str,
+        kind: &'static str,
+        tokens: &[Token<'a>],
+        spans: &[(usize, usize)],
+        starts: &[usize],
+        statement_line: usize,
+    ) {
+        let first_pos = token_position(spans, starts, 0).unwrap_or((statement_line, 1));
+        let name_index = procedure_name_index(tokens).unwrap_or(0);
+        let (line, column) = token_position(spans, starts, name_index).unwrap_or(first_pos);
+        if self.current_proc.is_some() {
+            self.push(
+                "script.block-nesting",
+                line,
+                Some(column),
+                None,
+                format!("procedure '{name}' is declared inside another procedure"),
+            );
+        }
+        if let Some(next) = tokens.get(name_index + 1)
+            && !matches!(next, Token::Symbol(b'('))
+        {
+            let (next_line, next_column) =
+                token_position(spans, starts, name_index + 1).unwrap_or(first_pos);
+            self.push(
+                "script.malformed-statement",
+                next_line,
+                Some(next_column),
+                None,
+                format!(
+                    "unexpected token after procedure name '{name}'; expected '(' or end of line"
+                ),
+            );
+        }
+
+        let block_kind = match kind {
+            "function" => BlockKind::Function,
+            "property_get" | "property_let" | "property_set" => BlockKind::Property,
+            _ => BlockKind::Sub,
+        };
+        let owner = self
+            .current_class
+            .filter(|_| self.current_proc.is_none())
+            .unwrap_or(0);
+        self.declare(owner, name);
+
+        let proc_scope = self.scopes.len();
+        self.scopes.push(DeclScope {
+            parent: self.current_class,
+            names: BTreeSet::new(),
+            dims: BTreeMap::new(),
+        });
+        self.current_proc = Some(proc_scope);
+        for parameter in parameter_names(tokens, name_index) {
+            self.declare(proc_scope, &parameter);
+        }
+        if kind == "function" || kind == "property_get" {
+            self.declare(proc_scope, name);
+        }
+        let (line, column) = first_pos;
+        self.blocks.push(Block {
+            kind: block_kind,
+            line,
+            column,
+            scope: Some(proc_scope),
+        });
+    }
+
+    fn handle_dim(
+        &mut self,
+        tokens: &[Token<'_>],
+        keyword_index: usize,
+        spans: &[(usize, usize)],
+        starts: &[usize],
+        first_pos: (usize, usize),
+    ) {
+        let names = declaration_names_after(tokens, keyword_index + 1, false);
+        if names.is_empty() {
+            self.push(
+                "script.malformed-statement",
+                first_pos.0,
+                Some(first_pos.1),
+                None,
+                "Dim requires at least one variable name".to_string(),
+            );
+            return;
+        }
+        let scope = self.current_scope();
+        for (name, index) in names {
+            let lower = name.to_ascii_lowercase();
+            let (line, column) = token_position(spans, starts, index).unwrap_or(first_pos);
+            if self.scopes[scope].dims.contains_key(&lower) {
+                self.push(
+                    "script.duplicate-declaration",
+                    line,
+                    Some(column),
+                    None,
+                    format!(
+                        "'{name}' is Dimmed more than once in this scope; the last definition wins silently"
+                    ),
+                );
+            } else {
+                self.scopes[scope]
+                    .dims
+                    .insert(lower.clone(), (line, column));
+            }
+            self.scopes[scope].names.insert(lower);
+        }
+    }
+
+    fn handle_redim(
+        &mut self,
+        tokens: &[Token<'_>],
+        keyword_index: usize,
+        spans: &[(usize, usize)],
+        starts: &[usize],
+        first_pos: (usize, usize),
+    ) {
+        let names = declaration_names_after(tokens, keyword_index + 1, true);
+        if names.is_empty() {
+            self.push(
+                "script.malformed-statement",
+                first_pos.0,
+                Some(first_pos.1),
+                None,
+                "ReDim requires at least one array name".to_string(),
+            );
+            return;
+        }
+        let scope = self.current_scope();
+        for (name, _) in names {
+            self.declare(scope, name);
+        }
+        let _ = (spans, starts);
+    }
+
+    fn handle_if(
+        &mut self,
+        tokens: &[Token<'_>],
+        spans: &[(usize, usize)],
+        starts: &[usize],
+        first_pos: (usize, usize),
+    ) {
+        let Some(then_index) = tokens.iter().position(|token| word_is(Some(token), "then")) else {
+            self.push(
+                "script.malformed-statement",
+                first_pos.0,
+                Some(first_pos.1),
+                None,
+                "`If` statement is missing `Then'".to_string(),
+            );
+            return;
+        };
+        if then_index == 1 {
+            let (line, column) = token_position(spans, starts, then_index).unwrap_or(first_pos);
+            self.push(
+                "script.malformed-statement",
+                line,
+                Some(column),
+                None,
+                "`If` statement has no condition before `Then'".to_string(),
+            );
+        }
+        if then_index + 1 == tokens.len() {
+            self.blocks.push(Block {
+                kind: BlockKind::If,
+                line: first_pos.0,
+                column: first_pos.1,
+                scope: None,
+            });
+        } else {
+            let has_else = tokens[then_index + 1..]
+                .iter()
+                .any(|token| word_is(Some(token), "else"));
+            if !has_else {
+                self.pending_inline_if = true;
+            }
+        }
+    }
+
+    fn handle_elseif(
+        &mut self,
+        tokens: &[Token<'_>],
+        spans: &[(usize, usize)],
+        starts: &[usize],
+        first_pos: (usize, usize),
+    ) {
+        if !self
+            .blocks
+            .last()
+            .is_some_and(|block| block.kind == BlockKind::If)
+        {
+            self.push(
+                "script.block-nesting",
+                first_pos.0,
+                Some(first_pos.1),
+                None,
+                "unexpected `ElseIf` without a matching block `If`".to_string(),
+            );
+        }
+        let Some(then_index) = tokens.iter().position(|token| word_is(Some(token), "then")) else {
+            self.push(
+                "script.malformed-statement",
+                first_pos.0,
+                Some(first_pos.1),
+                None,
+                "`ElseIf` is missing `Then'".to_string(),
+            );
+            return;
+        };
+        if then_index == 1 {
+            let (line, column) = token_position(spans, starts, then_index).unwrap_or(first_pos);
+            self.push(
+                "script.malformed-statement",
+                line,
+                Some(column),
+                None,
+                "`ElseIf` has no condition before `Then'".to_string(),
+            );
+        }
+    }
+
+    fn handle_else(&mut self, was_pending_inline_if: bool, first_pos: (usize, usize)) {
+        if was_pending_inline_if
+            || self
+                .blocks
+                .last()
+                .is_some_and(|block| block.kind == BlockKind::If)
+        {
+            return;
+        }
+        self.push(
+            "script.block-nesting",
+            first_pos.0,
+            Some(first_pos.1),
+            None,
+            "unexpected `Else` without a matching block `If`".to_string(),
+        );
+    }
+
+    fn handle_select(
+        &mut self,
+        tokens: &[Token<'_>],
+        spans: &[(usize, usize)],
+        starts: &[usize],
+        first_pos: (usize, usize),
+    ) {
+        if !word_is(tokens.get(1), "case") {
+            self.push(
+                "script.malformed-statement",
+                first_pos.0,
+                Some(first_pos.1),
+                None,
+                "`Select` must be followed by `Case'".to_string(),
+            );
+        } else if tokens.len() < 3 {
+            let (line, column) = token_position(spans, starts, 1).unwrap_or(first_pos);
+            self.push(
+                "script.malformed-statement",
+                line,
+                Some(column),
+                None,
+                "`Select Case` requires an expression".to_string(),
+            );
+        }
+        self.blocks.push(Block {
+            kind: BlockKind::Select,
+            line: first_pos.0,
+            column: first_pos.1,
+            scope: None,
+        });
+    }
+
+    fn handle_case(&mut self, tokens: &[Token<'_>], first_pos: (usize, usize)) {
+        if !self
+            .blocks
+            .last()
+            .is_some_and(|block| block.kind == BlockKind::Select)
+        {
+            self.push(
+                "script.block-nesting",
+                first_pos.0,
+                Some(first_pos.1),
+                None,
+                "unexpected `Case` outside a `Select Case` block".to_string(),
+            );
+        }
+        if tokens.len() == 1 {
+            self.push(
+                "script.malformed-statement",
+                first_pos.0,
+                Some(first_pos.1),
+                None,
+                "`Case` requires a value or `Else`".to_string(),
+            );
+        }
+    }
+
+    fn handle_with(&mut self, tokens: &[Token<'_>], first_pos: (usize, usize)) {
+        if tokens.len() < 2 {
+            self.push(
+                "script.malformed-statement",
+                first_pos.0,
+                Some(first_pos.1),
+                None,
+                "`With` requires an object expression".to_string(),
+            );
+        }
+        self.blocks.push(Block {
+            kind: BlockKind::With,
+            line: first_pos.0,
+            column: first_pos.1,
+            scope: None,
+        });
+    }
+
+    fn handle_for(&mut self, tokens: &[Token<'_>], first_pos: (usize, usize)) {
+        let each = word_is(tokens.get(1), "each");
+        let malformed = if each {
+            let in_index = tokens
+                .iter()
+                .enumerate()
+                .skip(2)
+                .find(|(_, token)| word_is(Some(token), "in"))
+                .map(|(index, _)| index);
+            in_index.is_none_or(|index| index <= 2 || index + 1 >= tokens.len())
+        } else {
+            let equals = tokens
+                .iter()
+                .position(|token| matches!(token, Token::Symbol(b'=')));
+            let to_index = tokens
+                .iter()
+                .enumerate()
+                .skip(1)
+                .find(|(_, token)| word_is(Some(token), "to"))
+                .map(|(index, _)| index);
+            match (equals, to_index) {
+                (Some(equals), Some(to)) => {
+                    !(equals > 1 && to > equals + 1 && to + 1 < tokens.len())
+                }
+                _ => true,
+            }
+        };
+        if malformed {
+            self.push(
+                "script.malformed-statement",
+                first_pos.0,
+                Some(first_pos.1),
+                None,
+                if each {
+                    "malformed `For Each` loop; expected `For Each name In collection'".to_string()
+                } else {
+                    "malformed `For` loop; expected `For name = start To end'".to_string()
+                },
+            );
+        }
+        self.blocks.push(Block {
+            kind: BlockKind::ForLoop,
+            line: first_pos.0,
+            column: first_pos.1,
+            scope: None,
+        });
+    }
+
+    fn handle_while(&mut self, tokens: &[Token<'_>], first_pos: (usize, usize)) {
+        if tokens.len() < 2 {
+            self.push(
+                "script.malformed-statement",
+                first_pos.0,
+                Some(first_pos.1),
+                None,
+                "`While` requires a condition".to_string(),
+            );
+        }
+        self.blocks.push(Block {
+            kind: BlockKind::WhileLoop,
+            line: first_pos.0,
+            column: first_pos.1,
+            scope: None,
+        });
+    }
+
+    fn check_malformed_tokens(
+        &mut self,
+        tokens: &[Token<'_>],
+        spans: &[(usize, usize)],
+        starts: &[usize],
+    ) {
+        for (index, token) in tokens.iter().enumerate() {
+            if matches!(token, Token::Unterminated) {
+                let (line, column) = token_position(spans, starts, index).unwrap_or((1, 1));
+                self.push(
+                    "script.malformed-statement",
+                    line,
+                    Some(column),
+                    None,
+                    "unterminated string literal".to_string(),
+                );
+            }
+        }
+
+        let mut open_parens: Vec<usize> = Vec::new();
+        for (index, token) in tokens.iter().enumerate() {
+            match token {
+                Token::Symbol(b'(') => open_parens.push(index),
+                Token::Symbol(b')') => {
+                    if open_parens.pop().is_none() {
+                        let (line, column) = token_position(spans, starts, index).unwrap_or((1, 1));
+                        self.push(
+                            "script.malformed-statement",
+                            line,
+                            Some(column),
+                            None,
+                            "unexpected ')' with no matching '('".to_string(),
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(index) = open_parens.pop() {
+            let (line, column) = token_position(spans, starts, index).unwrap_or((1, 1));
+            self.push(
+                "script.malformed-statement",
+                line,
+                Some(column),
+                None,
+                "unclosed '(' is missing a matching ')'".to_string(),
+            );
+        }
+
+        if let Some(Token::Symbol(symbol)) = tokens.first()
+            && *symbol != b'.'
+        {
+            let (line, column) = token_position(spans, starts, 0).unwrap_or((1, 1));
+            self.push(
+                "script.malformed-statement",
+                line,
+                Some(column),
+                None,
+                format!(
+                    "statement begins with unexpected symbol '{}'",
+                    char::from(*symbol)
+                ),
+            );
+        }
+
+        let mut index = 0usize;
+        while index < tokens.len() {
+            if matches!(tokens[index], Token::Symbol(b'=')) {
+                if matches!(tokens.get(index + 1), Some(Token::Symbol(b'='))) {
+                    let (line, column) = token_position(spans, starts, index + 1).unwrap_or((1, 1));
+                    self.push(
+                        "script.malformed-statement",
+                        line,
+                        Some(column),
+                        None,
+                        "unexpected '=' after '='".to_string(),
+                    );
+                    index += 2;
+                    continue;
+                }
+                if index + 1 == tokens.len() {
+                    let (line, column) = token_position(spans, starts, index).unwrap_or((1, 1));
+                    self.push(
+                        "script.malformed-statement",
+                        line,
+                        Some(column),
+                        None,
+                        "assignment '=' is missing a value".to_string(),
+                    );
+                }
+            }
+            index += 1;
+        }
+
+        if let Some(last_index) = tokens.len().checked_sub(1) {
+            let trailing = match &tokens[last_index] {
+                Token::Symbol(symbol) => matches!(
+                    symbol,
+                    b'+' | b'-' | b'*' | b'/' | b'\\' | b'^' | b'&' | b'<' | b'>' | b','
+                ),
+                Token::Word(word) => ["and", "or", "xor", "mod", "not"]
+                    .iter()
+                    .any(|keyword| word.eq_ignore_ascii_case(keyword)),
+                _ => false,
+            };
+            if trailing {
+                let (line, column) = token_position(spans, starts, last_index).unwrap_or((1, 1));
+                self.push(
+                    "script.malformed-statement",
+                    line,
+                    Some(column),
+                    None,
+                    "statement ends with an operator or comma".to_string(),
+                );
+            }
+        }
+
+        for (index, token) in tokens.iter().enumerate() {
+            if matches!(token, Token::Symbol(b','))
+                && (index == 0
+                    || index + 1 == tokens.len()
+                    || matches!(tokens.get(index + 1), Some(Token::Symbol(b','))))
+            {
+                let (line, column) = token_position(spans, starts, index).unwrap_or((1, 1));
+                self.push(
+                    "script.malformed-statement",
+                    line,
+                    Some(column),
+                    None,
+                    "misplaced comma in statement".to_string(),
+                );
+            }
+        }
+    }
+
+    fn collect_refs(
+        &mut self,
+        tokens: &[Token<'_>],
+        spans: &[(usize, usize)],
+        starts: &[usize],
+        scope: usize,
+    ) {
+        let starts_indices = branch_start_indices(tokens);
+        let mut skip = BTreeSet::new();
+        for (position, start) in starts_indices.iter().copied().enumerate() {
+            let end = starts_indices
+                .get(position + 1)
+                .copied()
+                .unwrap_or(tokens.len());
+            let Some(Token::Word(raw)) = tokens.get(start) else {
+                continue;
+            };
+            let lower = raw.to_ascii_lowercase();
+            if is_vb_reserved_word(&lower) {
+                continue;
+            }
+            if matches!(tokens.get(start + 1), Some(Token::Symbol(b'.'))) {
+                skip.insert(start);
+                continue;
+            }
+            if let Some(_assignment) = find_assignment_index(tokens, start, end) {
+                if matches!(tokens.get(start + 1), Some(Token::Symbol(b'('))) {
+                    skip.insert(start);
+                } else {
+                    self.add_ref(scope, raw, spans, starts, start);
+                    skip.insert(start);
+                }
+            } else {
+                skip.insert(start);
+            }
+        }
+
+        for (index, token) in tokens.iter().enumerate() {
+            if skip.contains(&index) {
+                continue;
+            }
+            let Token::Word(raw) = token else {
+                continue;
+            };
+            let lower = raw.to_ascii_lowercase();
+            if is_vb_reserved_word(&lower) {
+                continue;
+            }
+            if index > 0 && matches!(tokens.get(index - 1), Some(Token::Symbol(b'.'))) {
+                continue;
+            }
+            if matches!(tokens.get(index + 1), Some(Token::Symbol(b'.'))) {
+                continue;
+            }
+            if matches!(tokens.get(index + 1), Some(Token::Symbol(b'('))) {
+                continue;
+            }
+            if index > 0 && word_is(tokens.get(index - 1), "new") {
+                continue;
+            }
+            self.add_ref(scope, raw, spans, starts, index);
+        }
+    }
+
+    fn finish(&mut self) {
+        let blocks = std::mem::take(&mut self.blocks);
+        for block in blocks {
+            self.push(
+                "script.missing-end",
+                block.line,
+                Some(block.column),
+                None,
+                format!(
+                    "{} block opened on line {} is missing {}",
+                    block.kind.open_label(),
+                    block.line,
+                    block.kind.end_label()
+                ),
+            );
+        }
+        let refs = std::mem::take(&mut self.refs);
+        if !self.option_explicit {
+            return;
+        }
+        let mut reported: BTreeSet<(usize, String)> = BTreeSet::new();
+        for reference in refs {
+            if self.is_resolved(reference.scope, &reference.name) {
+                continue;
+            }
+            if self.known.contains(&reference.name) || is_vb_reserved_word(&reference.name) {
+                continue;
+            }
+            if !reported.insert((reference.scope, reference.name.clone())) {
+                continue;
+            }
+            self.push(
+                "script.option-explicit-undeclared",
+                reference.line,
+                Some(reference.column),
+                None,
+                format!(
+                    "'{}' is used on line {} but is not declared while Option Explicit is in effect; declare it with Dim, Const, ReDim or a procedure parameter",
+                    bounded_label(&reference.display),
+                    reference.line
+                ),
+            );
+        }
+    }
+
+    fn is_resolved(&self, scope: usize, name: &str) -> bool {
+        if self.scopes[0].names.contains(name) {
+            return true;
+        }
+        if let Some(decl) = self.scopes.get(scope) {
+            if decl.names.contains(name) {
+                return true;
+            }
+            if let Some(parent) = decl.parent
+                && self
+                    .scopes
+                    .get(parent)
+                    .is_some_and(|scope| scope.names.contains(name))
+            {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+fn compile_preflight_impl(
+    script: &str,
+    known_names: &BTreeSet<String>,
+) -> Result<CompilePreflight> {
+    let starts = line_starts(script);
+    let mut state = CompileState::new(known_names);
+    let complete = scan_statements_offsets(script, |line, raw| {
+        state.visit(line, raw, &starts);
+    })?;
+    if !complete {
+        let (line, column) = state.last_position.unwrap_or((1, 1));
+        state.push(
+            "script.malformed-statement",
+            line,
+            Some(column),
+            None,
+            "line continuation '_' at the end of the script is not followed by a statement"
+                .to_string(),
+        );
+    }
+    state.finish();
+    let option_explicit = state.option_explicit;
+    let findings = state.findings;
+    let mut summary = SeveritySummary::default();
+    for finding in &findings {
+        summary.total += 1;
+        match finding.severity.as_str() {
+            "warning" => summary.warning += 1,
+            "info" => summary.info += 1,
+            _ => summary.other += 1,
+        }
+    }
+    Ok(CompilePreflight {
+        schema_version: 1,
+        option_explicit,
+        findings,
+        summary,
+    })
+}
+
+fn procedure_keyword_index(tokens: &[Token<'_>]) -> Option<usize> {
+    let mut index = 0usize;
+    while ["public", "private", "default", "static", "global"]
+        .iter()
+        .any(|modifier| word_is(tokens.get(index), modifier))
+    {
+        index += 1;
+    }
+    ["sub", "function", "property"]
+        .iter()
+        .any(|keyword| word_is(tokens.get(index), keyword))
+        .then_some(index)
+}
+
+fn keyword_after_visibility(tokens: &[Token<'_>], keyword: &str) -> Option<usize> {
+    let mut index = 0usize;
+    while ["public", "private", "global", "static", "default"]
+        .iter()
+        .any(|modifier| word_is(tokens.get(index), modifier))
+    {
+        index += 1;
+    }
+    word_is(tokens.get(index), keyword).then_some(index)
+}
+
+fn procedure_name_index(tokens: &[Token<'_>]) -> Option<usize> {
+    let mut index = 0usize;
+    while ["public", "private", "default", "static", "global"]
+        .iter()
+        .any(|modifier| word_is(tokens.get(index), modifier))
+    {
+        index += 1;
+    }
+    if word_is(tokens.get(index), "sub") || word_is(tokens.get(index), "function") {
+        return (matches!(tokens.get(index + 1), Some(Token::Word(_)))).then_some(index + 1);
+    }
+    if word_is(tokens.get(index), "property") {
+        index += 1;
+        if ["get", "let", "set"]
+            .iter()
+            .any(|accessor| word_is(tokens.get(index), accessor))
+        {
+            index += 1;
+        }
+        return (matches!(tokens.get(index), Some(Token::Word(_)))).then_some(index);
+    }
+    None
+}
+
+fn parameter_names(tokens: &[Token<'_>], name_index: usize) -> Vec<String> {
+    let Some(Token::Symbol(b'(')) = tokens.get(name_index + 1) else {
+        return Vec::new();
+    };
+    let mut depth = 0usize;
+    let mut segments: Vec<Vec<&Token<'_>>> = vec![Vec::new()];
+    for token in tokens.iter().skip(name_index + 1) {
+        match token {
+            Token::Symbol(b'(') => {
+                depth += 1;
+                if depth > 1 {
+                    segments.last_mut().expect("parameter list").push(token);
+                }
+            }
+            Token::Symbol(b')') => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    break;
+                }
+                segments.last_mut().expect("parameter list").push(token);
+            }
+            Token::Symbol(b',') if depth == 1 => segments.push(Vec::new()),
+            _ => segments.last_mut().expect("parameter list").push(token),
+        }
+    }
+    let mut names = Vec::new();
+    for segment in segments {
+        for token in segment {
+            if let Token::Word(word) = token {
+                if ["byval", "byref", "optional", "paramarray"]
+                    .iter()
+                    .any(|modifier| word.eq_ignore_ascii_case(modifier))
+                {
+                    continue;
+                }
+                names.push(word.to_string());
+                break;
+            }
+        }
+    }
+    names
+}
+
+fn declaration_names_after<'a>(
+    tokens: &[Token<'a>],
+    start: usize,
+    skip_preserve: bool,
+) -> Vec<(&'a str, usize)> {
+    let mut names = Vec::new();
+    let mut depth = 0usize;
+    for (index, token) in tokens.iter().enumerate().skip(start) {
+        match token {
+            Token::Symbol(b'(') => depth += 1,
+            Token::Symbol(b')') => depth = depth.saturating_sub(1),
+            Token::Word(word) if depth == 0 => {
+                if skip_preserve && word.eq_ignore_ascii_case("preserve") && names.is_empty() {
+                    continue;
+                }
+                names.push((*word, index));
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
+fn branch_start_indices(tokens: &[Token<'_>]) -> Vec<usize> {
+    let mut starts = vec![0usize];
+    for (index, token) in tokens.iter().enumerate() {
+        if (word_is(Some(token), "then") || word_is(Some(token), "else"))
+            && index + 1 < tokens.len()
+        {
+            starts.push(index + 1);
+        }
+    }
+    starts.sort_unstable();
+    starts.dedup();
+    starts
+}
+
+fn find_assignment_index(tokens: &[Token<'_>], start: usize, end: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for index in start..end.min(tokens.len()) {
+        match &tokens[index] {
+            Token::Symbol(b'(') => depth += 1,
+            Token::Symbol(b')') => depth = depth.saturating_sub(1),
+            Token::Symbol(b'=') if depth == 0 => {
+                if index > start
+                    && matches!(
+                        tokens.get(index - 1),
+                        Some(Token::Symbol(b'<'))
+                            | Some(Token::Symbol(b'>'))
+                            | Some(Token::Symbol(b':'))
+                    )
+                {
+                    continue;
+                }
+                if matches!(tokens.get(index + 1), Some(Token::Symbol(b'='))) {
+                    continue;
+                }
+                return Some(index);
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn is_vb_reserved_word(word: &str) -> bool {
+    let lower = word.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "option"
+            | "explicit"
+            | "sub"
+            | "function"
+            | "property"
+            | "get"
+            | "let"
+            | "set"
+            | "public"
+            | "private"
+            | "default"
+            | "static"
+            | "global"
+            | "dim"
+            | "redim"
+            | "preserve"
+            | "const"
+            | "if"
+            | "then"
+            | "else"
+            | "elseif"
+            | "end"
+            | "select"
+            | "case"
+            | "with"
+            | "for"
+            | "each"
+            | "in"
+            | "to"
+            | "step"
+            | "next"
+            | "while"
+            | "wend"
+            | "do"
+            | "loop"
+            | "until"
+            | "exit"
+            | "on"
+            | "error"
+            | "resume"
+            | "goto"
+            | "gosub"
+            | "call"
+            | "new"
+            | "class"
+            | "me"
+            | "byval"
+            | "byref"
+            | "optional"
+            | "paramarray"
+            | "and"
+            | "or"
+            | "xor"
+            | "not"
+            | "mod"
+            | "eqv"
+            | "imp"
+            | "is"
+            | "like"
+            | "true"
+            | "false"
+            | "nothing"
+            | "empty"
+            | "null"
+            | "stop"
+            | "err"
+            | "controller"
+            | "vpmtimer"
+            | "table"
+            | "wscript"
+            | "scriptengine"
+            | "abs"
+            | "array"
+            | "asc"
+            | "ascw"
+            | "atn"
+            | "cbool"
+            | "cbyte"
+            | "ccur"
+            | "cdate"
+            | "cdbl"
+            | "chr"
+            | "chrw"
+            | "cint"
+            | "clng"
+            | "cos"
+            | "createobject"
+            | "csng"
+            | "cstr"
+            | "date"
+            | "dateadd"
+            | "datediff"
+            | "datepart"
+            | "dateserial"
+            | "datevalue"
+            | "day"
+            | "eval"
+            | "execute"
+            | "executeglobal"
+            | "filter"
+            | "fix"
+            | "formatcurrency"
+            | "formatdatetime"
+            | "formatnumber"
+            | "formatpercent"
+            | "getlocale"
+            | "getobject"
+            | "getref"
+            | "hex"
+            | "hour"
+            | "inputbox"
+            | "instr"
+            | "instrrev"
+            | "int"
+            | "isarray"
+            | "isdate"
+            | "isempty"
+            | "isnull"
+            | "isnumeric"
+            | "isobject"
+            | "join"
+            | "lbound"
+            | "lcase"
+            | "left"
+            | "len"
+            | "loadpicture"
+            | "log"
+            | "ltrim"
+            | "mid"
+            | "minute"
+            | "month"
+            | "monthname"
+            | "msgbox"
+            | "now"
+            | "oct"
+            | "randomize"
+            | "replace"
+            | "rgb"
+            | "right"
+            | "rnd"
+            | "round"
+            | "rtrim"
+            | "scriptenginebuildversion"
+            | "scriptenginemajorversion"
+            | "scriptengineminorversion"
+            | "second"
+            | "setlocale"
+            | "sgn"
+            | "sin"
+            | "space"
+            | "split"
+            | "sqr"
+            | "strcomp"
+            | "string"
+            | "strreverse"
+            | "tan"
+            | "time"
+            | "timer"
+            | "timeserial"
+            | "timevalue"
+            | "trim"
+            | "typename"
+            | "ubound"
+            | "ucase"
+            | "vartype"
+            | "weekday"
+            | "weekdayname"
+            | "year"
+            | "cverr"
+            | "escape"
+            | "unescape"
+    ) || lower.starts_with("vb")
 }
 
 /// Table-object names the statement pass needs for object-binding rules.
@@ -917,7 +2482,6 @@ fn lint_script_with(
     let mut procedures: BTreeMap<String, usize> = BTreeMap::new();
     let mut class_stack: Vec<String> = Vec::new();
     let mut procedure: Option<String> = None;
-    let mut dims: BTreeSet<String> = BTreeSet::new();
     let mut colours: BTreeSet<String> = BTreeSet::new();
     let mut consts: BTreeMap<String, usize> = BTreeMap::new();
     let mut timer_refs: Vec<(usize, String, &'static str)> = Vec::new();
@@ -937,14 +2501,12 @@ fn lint_script_with(
         // procedures and do not share the table/system namespace.
         if word_is(tokens.first(), "end") && word_is(tokens.get(1), "class") {
             class_stack.pop();
-            dims.clear();
             colours.clear();
             return;
         }
         if word_is(tokens.first(), "class") {
             let name = word(tokens.get(1)).unwrap_or("class").to_ascii_lowercase();
             class_stack.push(name);
-            dims.clear();
             colours.clear();
             return;
         }
@@ -967,7 +2529,6 @@ fn lint_script_with(
                     procedures.insert(key, line);
                 }
             }
-            dims.clear();
             colours.clear();
             procedure = Some(lower.clone());
             if scope.is_empty() && kind == "sub" {
@@ -1061,7 +2622,6 @@ fn lint_script_with(
         }
         if is_end_procedure(tokens) {
             procedure = None;
-            dims.clear();
             colours.clear();
             return;
         }
@@ -1103,20 +2663,8 @@ fn lint_script_with(
             callbacks.push((line, name));
         }
         if word_is(tokens.first(), "dim") {
-            for name in dim_names(tokens) {
-                let lower = name.to_ascii_lowercase();
-                if !dims.insert(lower) {
-                    push(
-                        findings,
-                        "script.duplicate-declaration",
-                        Some(line),
-                        None,
-                        format!(
-                            "'{name}' is Dimmed more than once in this scope; the last definition wins silently"
-                        ),
-                    );
-                }
-            }
+            // Duplicate declarations are checked with line/column in the
+            // bounded compile preflight below.
             return;
         }
         if vpmtimer_add(tokens) {
@@ -1279,6 +2827,21 @@ fn lint_script_with(
             }
         }
     }
+    let mut compile_known: BTreeSet<String> = BTreeSet::new();
+    if let Some(table) = table {
+        compile_known.extend(table.all_names.iter().cloned());
+        if let Some(name) = &table.table_name {
+            compile_known.insert(name.clone());
+        }
+    }
+    if let Some(system) = system {
+        compile_known.extend(system.keys().cloned());
+    }
+    if let Some(plugin) = plugin {
+        compile_known.extend(plugin.iter().cloned());
+    }
+    let compile = compile_preflight_with_known(script, &compile_known)?;
+    findings.extend(compile.findings);
     Ok(())
 }
 
@@ -1946,7 +3509,7 @@ mod tests {
 
     #[test]
     fn clean_script_has_no_findings() -> Result<()> {
-        let script = "Option Explicit\r\nDim x, y\r\n\
+        let script = "Option Explicit\r\nDim x, y, mat, ba, gl, cc\r\n\
 Sub Init()\r\n  Dim local\r\n  If x Then y = 1 Else y = 2\r\n\
   If x Then\r\n    PulseSw 3\r\n  Else\r\n    PulseSw 4\r\n  End If\r\n\
   If x Then y = 3 : Else y = 4\r\n\

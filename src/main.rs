@@ -52,6 +52,7 @@ mod gamedata_resilience;
 mod gameitems_report;
 mod geometry;
 mod geometry_edit;
+mod geometry_preflight;
 mod group_transform;
 mod image_export;
 mod item_create;
@@ -88,6 +89,7 @@ mod repair;
 mod roundtrip;
 mod rules;
 mod runtime_control;
+mod runtime_pool;
 mod runtime_receipt;
 mod script_analysis;
 mod script_dialect;
@@ -103,6 +105,7 @@ mod sequence_stage;
 mod server;
 mod sidecar_script;
 mod source_write;
+mod spatial_query;
 mod streams;
 mod strip;
 mod structured_audit;
@@ -545,6 +548,27 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--object-index" {
             let exit_code = object_index::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--query-nearby-objects" {
+            let exit_code = spatial_query::cli_query(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--report-collisions" {
+            let exit_code = spatial_query::cli_collisions(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--runtime-pool" {
+            let exit_code = runtime_pool::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }
