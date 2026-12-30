@@ -9,12 +9,24 @@ embedded VBScript for two kinds of trap:
 * script shapes that fail **silently in every host**.
 
 It is bounded, static and read-only: nothing evaluates or executes the script,
-opens a player or writes a file. Every finding carries the physical `line`
-(and `column` where a token position is known, including compile-preflight
-findings), a `message`, the `fix` and the `source` the rule was learned from.
+opens a player or writes a file. Every finding carries the physical one-based
+`line` (and one-based character, not byte, `column` where a token position is
+known, including compile-preflight findings), a `message`, the `fix` and the
+`source` the rule was learned from. A UTF-8 BOM before `Option Explicit` is
+ignored for preflight detection.
+
 The WF-03 compile preflight adds duplicate local declarations plus missing block
 terminators, malformed statements/block nesting and detectable `Option Explicit`
-undeclared names.
+undeclared names. The preflight recognises numeric literals (`&H`, `&O`,
+scientific notation and the trailing `&` Long suffix), `Option Base`/`Option
+Compare`, file-I/O statements and contextual keywords without treating them as
+undeclared names, and treats `name:=value` named arguments as legal rather than
+statement separators. The rule table has twenty rules.
+
+Compile-preflight findings are capped at 200 per script; when the cap (or the
+pending-reference cap or a skipped >4096-token statement) truncates analysis,
+`findings_truncated` is set and `rules_not_run` lists the affected real rule
+IDs with the reason.
 
 ```powershell
 vpx-mcp --script-lint Development.vpx --json lint.json   # exit 0 clean, 3 findings
@@ -57,8 +69,8 @@ themselves there when no configured folder has `core.vbs`, `spike2.vbs` or
 | `dialect.then-bare-else` | warning | One-line `If c Then <bare call> Else …` where the `Then` branch is a bare (optionally dotted) identifier other than `Exit`/`End`. The Windows host stops at compile time with a syntax error at the `Else`. `Then X : Else Y`, assignments and calls with arguments are legal and are not flagged. | `pinball-preservation-toolkit` `tools/vbs_lint.py` (`then-bare-else`, 2026-10-14) |
 | `dialect.getmaterial-color-arith` | warning | Any expression on a `GetMaterial` colour output (arguments 9–11): on Windows the value is an unsigned 32-bit `VT_UI4` and the expression fails with *"Variable uses an Automation type not supported in VBScript"*. Passing it straight back to `UpdateMaterial`, or `Dim`ming it, is fine; the variables are scoped to the procedure. | `pinball-preservation-toolkit` `tools/vbs_lint.py` (`getmaterial-color-arith`, 2026-10-18) |
 | `dialect.reserved-parameter` | warning | A `Sub`/`Function` parameter named `on`. `On` is reserved (`On Error`), so the Windows host fails at load with *"Expected '('"*. | `pinball-preservation-toolkit` `gotchas/vpx-runtime.md` |
-| `script.duplicate-procedure` | warning | Two `Sub`/`Function`/`Property` declarations with the same name (case-insensitive) in the same scope; class-scoped members are checked per class, so the same method name in different classes is not a duplicate. | VPX does not always raise an error; the later definition silently wins, so an event handler such as `Foo_Collide` stops running. | `vpw-wiki` `docs/guides/vbscript-patterns.md` |
-| `script.duplicate-declaration` | warning | The same name `Dim`med twice in one scope (procedure, or module level). The last definition wins; VPX 10.8.1 reports it as a table validation warning. | `vpw-wiki` `docs/guides/vbscript-patterns.md`, `docs/guides/troubleshooting.md` |
+| `script.duplicate-procedure` | warning | Two `Sub`/`Function`/`Property` declarations with the same name (case-insensitive) in the same scope, or a repeated Property accessor kind; `Property Get`/`Let`/`Set` accessors with different kinds coexist. Class-scoped members are checked per class, so the same method name in different classes is not a duplicate. VPX does not always raise an error; the later definition silently wins, so an event handler such as `Foo_Collide` stops running. | `vpw-wiki` `docs/guides/vbscript-patterns.md` (Duplicate Sub Names) |
+| `script.duplicate-declaration` | warning | The same name declared twice in one scope (procedure, class or module) across `Dim`, parameters, visibility declarations, `Const` and `ReDim`; includes duplicate names in one `ReDim a, a` statement. Legal dynamic-array `ReDim` after `Dim` (and later resizes) is accepted. The last definition wins; VPX 10.8.1 reports it as a table validation warning. | `vpw-wiki` `docs/guides/vbscript-patterns.md`, `docs/guides/troubleshooting.md` |
 | `script.vpmtimer-add` | warning | A `vpmTimer.Add` call. The helper is broken; in quantity, a mistyped callback name fails at runtime as an opaque VBSE_OLE error with no line number. | `vpw-wiki` `docs/guides/vbscript-patterns.md` |
 | `script.flasher-filter-case` | warning | `<flasher>.filter = "<value>"` whose value matches `Additive`, `Multiply`, `Overlay` or `Screen` case-insensitively but not exactly. Flasher filter strings are case-sensitive. | `vpw-wiki` `docs/guides/vbscript-patterns.md` |
 | `script.globalplugin-collision` | warning | A top-level (non-class) declaration that also exists in a `globalplugin.vbs` under `VPX_SCRIPT_ROOTS`. VPX loads the plugin into the table script's namespace, so the plugin's definition silently overrides the table's. | `vpw-wiki` `docs/guides/vbscript-patterns.md` |
@@ -71,8 +83,8 @@ themselves there when no configured folder has `core.vbs`, `spike2.vbs` or
 | `script.const-redefinition` | warning | A second `Const` of the same name (case-insensitive) in the same scope, typically after script injection or conversion appends duplicate header constants. Class and procedure scopes are checked separately, and duplicate `Dim`s remain under `script.duplicate-declaration`. | `Transformers LE/vpx-mcp_usage_report_whitewood.md` §5.5 (2026-12-30) |
 | `script.missing-end` | warning | An open `Sub`, `Function`, `Property`, `If`, `Select Case`, `With`, `Do`, `For`, `While` or `Class` block has no matching `End ...` terminator before the end of the script. | White-wood 0.2 field report WF-03 (2026-12-30) and VBScript block syntax |
 | `script.block-nesting` | warning | Mismatched or stray `Else`, `Case` or `End ...` terminators, or blocks closed in the wrong order. Single-line colon-separated blocks (`If ... Then ... : End If`, plus `Public Sub ... : ... : End Sub`) are accepted as legal VBScript. | White-wood 0.2 field report WF-03 (2026-12-30) and VBScript control-flow syntax |
-| `script.malformed-statement` | warning | Unbalanced parentheses, unterminated strings, missing `Then`, incomplete declarations or dangling assignments that stop VBScript compilation. Omitted comma-separated arguments such as `Err.Raise 8732 ,, "message"` are legal and not flagged. | White-wood 0.2 field report WF-03 (2026-12-30) and VBScript statement grammar |
-| `script.option-explicit-undeclared` | warning | With `Option Explicit`, a name used without `Dim`/`Const`/`ReDim`/parameter or a visible class/module declaration (case-insensitive; table objects, collections, common VPX/VPM globals and VBScript built-ins are treated as declared). Scripts that load external runtime declarations via `ExecuteGlobal`/`GetTextFile`/`LoadVPM` are skipped because the external declarations are unavailable to static analysis. | White-wood 0.2 field report WF-03 (2026-12-30) and VBScript Option Explicit rules |
+| `script.malformed-statement` | warning | Unbalanced parentheses, unterminated strings, missing `Then`, incomplete declarations, dangling assignments, unexpected `:=` outside a named argument or invalid mid-statement symbols that stop VBScript compilation. Omitted comma-separated arguments such as `Err.Raise 8732 ,, "message"` and named arguments with `:=` are legal and not flagged. | White-wood 0.2 field report WF-03 (2026-12-30) and VBScript statement grammar |
+| `script.option-explicit-undeclared` | warning | With `Option Explicit`, a name used without `Dim`/`Const`/`ReDim`/parameter or a visible class/module declaration (case-insensitive; table objects, collections, common VPX/VPM globals and VBScript built-ins are treated as declared). Only an executable `ExecuteGlobal` statement suppresses the whole-script check, because it can inject arbitrary global declarations; `LoadVPM` and `GetTextFile` calls alone do not suppress it. | White-wood 0.2 field report WF-03 (2026-12-30) and VBScript Option Explicit rules |
 | `object.name-identifier` | warning | A table object whose name is longer than 31 characters (VPX truncates silently), starts with a digit (not a VBScript identifier), or contains a character outside letters, digits, underscore and space (quotes and slashes break the VBScript arrays VPX generates). Spaces are deliberately not flagged. | `vpw-wiki` `docs/guides/best-practices.md`, `docs/guides/vbscript-patterns.md` |
 
 ## What it does not do
