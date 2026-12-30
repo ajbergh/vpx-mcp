@@ -1,4 +1,6 @@
+mod build;
 mod model;
+mod reduce;
 mod snapshot;
 
 use std::{ffi::OsString, path::PathBuf};
@@ -21,13 +23,14 @@ pub fn cli(args: Vec<OsString>) -> u8 {
 fn run(args: Vec<OsString>) -> Result<String> {
     let mut args = args.into_iter();
     let Some(command) = args.next() else {
-        bail!("usage: --studio snapshot --root <path> [--manifest <relative-json>]");
+        bail!("usage: --studio <snapshot|assemble> --root <path> [--manifest <relative-json>]");
     };
-    if command != "snapshot" {
+    if command != "snapshot" && command != "assemble" {
         bail!("unknown Studio command {:?}", command);
     }
     let mut root = None;
     let mut manifest = None;
+    let mut proposals = None;
     while let Some(option) = args.next() {
         match option.to_str() {
             Some("--root") if root.is_none() => {
@@ -41,10 +44,33 @@ fn run(args: Vec<OsString>) -> Result<String> {
                         .map_err(|_| anyhow::anyhow!("manifest is not Unicode"))?,
                 );
             }
+            Some("--proposals") if command == "assemble" && proposals.is_none() => {
+                proposals = Some(
+                    args.next()
+                        .context("--proposals needs a relative JSON file")?
+                        .into_string()
+                        .map_err(|_| anyhow::anyhow!("proposal file is not Unicode"))?,
+                );
+            }
             _ => bail!("unknown or repeated Studio option {:?}", option),
         }
     }
     let root = root.context("--root is required")?;
-    let snapshot = snapshot::load(&root, manifest.as_deref().unwrap_or("studio.json"))?;
-    Ok(serde_json::to_string_pretty(&snapshot)?)
+    let manifest = manifest.as_deref().unwrap_or("studio.json");
+    if command == "snapshot" {
+        return Ok(serde_json::to_string_pretty(&snapshot::load(
+            &root, manifest,
+        )?)?);
+    }
+    let proposals: Vec<model::Proposal> = match proposals {
+        Some(path) => serde_json::from_slice(&snapshot::read_document(&root, &path, 1024 * 1024)?)
+            .context("Studio proposals must be a JSON array")?,
+        None => Vec::new(),
+    };
+    if proposals.len() > 64 {
+        bail!("Studio accepts at most 64 proposals per build");
+    }
+    Ok(serde_json::to_string_pretty(&build::assemble(
+        &root, manifest, &proposals,
+    )?)?)
 }
