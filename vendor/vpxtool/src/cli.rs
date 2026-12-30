@@ -1754,7 +1754,7 @@ fn build_command() -> Command {
                     Arg::new(ARG_DURING_PLAY)
                         .long("during-play")
                         .action(ArgAction::SetTrue)
-                        .help("Request a during-play capture. Unsupported by this attract-mode capture path (vpinball -CaptureAttract only renders attract mode), so the option fails closed with a nonzero error instead of reporting an attract frame as during-play; use the vpx-mcp --player-session/--runtime path instead."),
+                        .help("Request a during-play capture. Not implemented by this attract-mode capture command (vpinball -CaptureAttract only renders attract mode), so the option fails closed with a nonzero error instead of reporting an attract frame as during-play; use vpx-mcp --player-session --request <session.json> --runtime-request <receipt.json> (read back with --runtime-receipt <receipt.json>) instead."),
                 )
                 .arg(
                     Arg::new(ARG_OUT)

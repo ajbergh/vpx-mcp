@@ -36,6 +36,7 @@ fn stub_player(dir: &Path) -> anyhow::Result<PathBuf> {
              goto loop\r\n\
              :done\r\n\
              if not defined SPEC exit /b 2\r\n\
+             if defined STUB_WRITE_BEFORE_SLEEP if defined STUB_FRAME_FILE for %%I in (\"%SPEC%\") do copy /Y \"%STUB_FRAME_FILE%\" \"%%~dpIplayfield.webp\" >nul 2>nul\r\n\
              powershell -NoProfile -ExecutionPolicy Bypass -Command \"$s = Get-Content -Raw -LiteralPath $env:SPEC | ConvertFrom-Json; Copy-Item -LiteralPath $env:SPEC -Destination $env:SPEC_COPY -Force; if ($env:ENV_DUMP) {{ $lines = @(); foreach ($k in @('SDL_VIDEODRIVER','SDL_RENDER_DRIVER')) {{ $v = [Environment]::GetEnvironmentVariable($k); if ($null -eq $v) {{ $lines += ($k + '=<unset>') }} else {{ $lines += ($k + '=set:' + $v) }} }}; [IO.File]::WriteAllLines($env:ENV_DUMP, $lines) }}; if ($env:STUB_EMIT_PROGRESS) {{ Write-Output ('VPXCAPTURE ' + (ConvertTo-Json @{{phase='render'; frame=1}} -Compress)) }}; if ($env:STUB_STARTED_FILE) {{ [IO.File]::WriteAllText($env:STUB_STARTED_FILE, 'started') }}; if ($env:STUB_WRITE_BEFORE_SLEEP) {{ if ($env:STUB_FRAME_FILE) {{ Copy-Item -LiteralPath $env:STUB_FRAME_FILE -Destination $s.displays[0].file -Force }} else {{ [IO.File]::WriteAllBytes($s.displays[0].file, [Convert]::FromBase64String('{TINY_PNG_BASE64}')) }} }}; if ($env:STUB_SLEEP) {{ Start-Sleep -Seconds ([int]$env:STUB_SLEEP) }}; if ($env:STUB_AFTER_SLEEP_FILE) {{ [IO.File]::WriteAllText($env:STUB_AFTER_SLEEP_FILE, 'late') }}; if (-not $env:STUB_WRITE_BEFORE_SLEEP) {{ if ($env:STUB_FRAME_FILE) {{ Copy-Item -LiteralPath $env:STUB_FRAME_FILE -Destination $s.displays[0].file -Force }} else {{ [IO.File]::WriteAllBytes($s.displays[0].file, [Convert]::FromBase64String('{TINY_PNG_BASE64}')) }} }}\"\r\n\
              exit /b %ERRORLEVEL%\r\n"
         );
@@ -54,6 +55,9 @@ fn stub_player(dir: &Path) -> anyhow::Result<PathBuf> {
                shift\n\
              done\n\
              [ -n \"$spec\" ] || exit 2\n\
+             if [ -n \"$STUB_WRITE_BEFORE_SLEEP\" ] && [ -n \"$STUB_FRAME_FILE\" ]; then\n\
+               cp \"$STUB_FRAME_FILE\" \"$(dirname \"$spec\")/playfield.webp\"\n\
+             fi\n\
              python3 - \"$spec\" <<'PY'\n\
              import base64, json, os, shutil, sys, time\n\
              spec = json.load(open(sys.argv[1], encoding='utf-8'))\n\
@@ -112,6 +116,56 @@ fn make_minimal_table(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
     let table = dir.join(name);
     vpin::vpx::new_minimal_vpx(&table)?;
     Ok(table)
+}
+
+#[cfg(unix)]
+fn make_dir_link(link: &Path, target: &Path) -> anyhow::Result<()> {
+    std::os::unix::fs::symlink(target, link)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn make_dir_link(link: &Path, target: &Path) -> anyhow::Result<()> {
+    let status = Command::new("cmd")
+        .arg("/C")
+        .arg("mklink")
+        .arg("/J")
+        .arg(link)
+        .arg(target)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    anyhow::ensure!(
+        status.success(),
+        "failed to create junction {} -> {}",
+        link.display(),
+        target.display()
+    );
+    Ok(())
+}
+
+#[cfg(not(any(unix, windows)))]
+fn make_dir_link(_link: &Path, _target: &Path) -> anyhow::Result<()> {
+    anyhow::bail!("directory links are not supported on this platform")
+}
+
+#[cfg(unix)]
+fn make_dangling_dir_link(link: &Path, missing_target: &Path) -> anyhow::Result<()> {
+    std::os::unix::fs::symlink(missing_target, link)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn make_dangling_dir_link(link: &Path, missing_target: &Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(missing_target)?;
+    make_dir_link(link, missing_target)?;
+    std::fs::remove_dir(missing_target)?;
+    Ok(())
+}
+
+#[cfg(not(any(unix, windows)))]
+fn make_dangling_dir_link(_link: &Path, _missing_target: &Path) -> anyhow::Result<()> {
+    anyhow::bail!("directory links are not supported on this platform")
 }
 
 fn make_framed_png(
@@ -724,7 +778,12 @@ fn capture_during_play_fails_closed_without_capturing() -> anyhow::Result<()> {
     );
     let stderr = text(&output.stderr);
     assert!(
-        stderr.contains("--during-play") && stderr.contains("not supported"),
+        stderr.contains("--during-play")
+            && (stderr.contains("not implemented") || stderr.contains("attract-mode"))
+            && stderr.contains("--player-session")
+            && stderr.contains("--runtime-request")
+            && stderr.contains("--runtime-receipt")
+            && !stderr.contains("--runtime path"),
         "stderr={stderr}"
     );
     assert!(
@@ -1169,7 +1228,12 @@ fn capture_default_timeout_tracks_startup_wait() -> anyhow::Result<()> {
 fn capture_timeout_with_written_frame_salvages_frame() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let stub = stub_player(dir.path())?;
+    let frame = dir.path().join("saved-frame.png");
+    make_framed_png(&frame, 16, 8, (0, 0, 16, 8))?;
     let table = make_table(dir.path(), "HangAfterFrame.vpx")?;
+    // The stub copies STUB_FRAME_FILE directly in its shell/cmd wrapper before
+    // the long sleep and before PowerShell startup, so the frame is guaranteed
+    // to exist long before the timeout.
     let output = run_capture(
         dir.path(),
         &[
@@ -1181,10 +1245,14 @@ fn capture_timeout_with_written_frame_salvages_frame() -> anyhow::Result<()> {
             "0",
             "--no-crop",
             "--timeout",
-            "10",
+            "5",
             table.to_str().unwrap(),
         ],
-        &[("STUB_SLEEP", "60"), ("STUB_WRITE_BEFORE_SLEEP", "1")],
+        &[
+            ("STUB_SLEEP", "30"),
+            ("STUB_WRITE_BEFORE_SLEEP", "1"),
+            ("STUB_FRAME_FILE", frame.to_str().unwrap()),
+        ],
     )?;
     assert_eq!(
         output.status.code(),
@@ -1195,6 +1263,7 @@ fn capture_timeout_with_written_frame_salvages_frame() -> anyhow::Result<()> {
     );
     let cropped = dir.path().join("media/HangAfterFrame.png");
     assert!(cropped.is_file(), "{}", cropped.display());
+    assert_eq!(image::image_dimensions(&cropped)?, (16, 8));
     let events = progress_events(&output);
     let complete = event(&events, "capture_complete");
     assert_eq!(complete["status"], "captured-after-hang", "{complete}");
@@ -1685,5 +1754,135 @@ fn capture_batch_refuses_same_stem_vpx_vpz_and_emits_terminal_event() -> anyhow:
     assert_eq!(error["duringPlay"]["executed"], false, "{error}");
     assert!(error["timing"].is_object(), "{error}");
     assert!(!events.iter().any(|event| event["event"] == "capture_complete"));
+    Ok(())
+}
+
+/// Fix regression: a symlink/junction parent followed by `..` must resolve the
+/// way the OS does, so `link/../Source.vpx` cannot overwrite the source table.
+#[test]
+fn capture_refuses_symlink_parent_dotdot_source_alias() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let stub = stub_player(dir.path())?;
+    let real_sub = dir.path().join("real").join("sub");
+    std::fs::create_dir_all(&real_sub)?;
+    let link = dir.path().join("link");
+    make_dir_link(&link, &real_sub)?;
+
+    // On Unix `link/..` resolves through the symlink to `<base>/real`; on
+    // Windows DOS path normalization collapses `..` first to `<base>`.
+    #[cfg(unix)]
+    let table_dir = dir.path().join("real");
+    #[cfg(not(unix))]
+    let table_dir = dir.path().to_path_buf();
+    let table = table_dir.join("Source.vpx");
+    std::fs::write(&table, b"source table bytes")?;
+    let original = std::fs::read(&table)?;
+    let alias_out = link.join("..").join("Source.vpx");
+    let spec_copy = dir.path().join("spec-copy.json");
+
+    let output = run_capture(
+        dir.path(),
+        &[
+            "--vpinball",
+            stub.to_str().unwrap(),
+            "--format",
+            "png",
+            "--out",
+            alias_out.to_str().unwrap(),
+            "--force",
+            table.to_str().unwrap(),
+        ],
+        &[("SPEC_COPY", spec_copy.to_str().unwrap())],
+    )?;
+    assert_ne!(
+        output.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        text(&output.stdout),
+        text(&output.stderr)
+    );
+    let stderr = text(&output.stderr).to_lowercase();
+    assert!(
+        stderr.contains("source table") || stderr.contains("input table"),
+        "{stderr}"
+    );
+    assert_eq!(std::fs::read(&table)?, original);
+    assert!(!spec_copy.exists(), "player must not launch");
+    let events = progress_events(&output);
+    let error = event(&events, "capture_error");
+    assert!(
+        error["error"]
+            .as_str()
+            .is_some_and(|message| message.to_lowercase().contains("source table")),
+        "{error}"
+    );
+    Ok(())
+}
+
+/// Fix regression: output parent chains with an existing file ancestor or a
+/// dangling symlink/junction ancestor fail before the player is launched.
+#[test]
+fn capture_rejects_ancestor_file_and_dangling_parent_before_launch() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let stub = stub_player(dir.path())?;
+    let table = make_table(dir.path(), "ParentChain.vpx")?;
+    let spec_copy = dir.path().join("spec-copy.json");
+    let stub_arg = stub.to_str().unwrap();
+    let table_arg = table.to_str().unwrap();
+
+    let file_ancestor = dir.path().join("existing-file");
+    std::fs::write(&file_ancestor, b"not a directory")?;
+    let file_target = file_ancestor.join("newdir").join("out.png");
+    let output = run_capture(
+        dir.path(),
+        &[
+            "--vpinball",
+            stub_arg,
+            "--format",
+            "png",
+            "--out",
+            file_target.to_str().unwrap(),
+            table_arg,
+        ],
+        &[("SPEC_COPY", spec_copy.to_str().unwrap())],
+    )?;
+    assert_ne!(output.status.code(), Some(0));
+    let stderr = text(&output.stderr).to_lowercase();
+    assert!(stderr.contains("not a directory"), "{stderr}");
+    assert!(!spec_copy.exists(), "player must not launch for file ancestor");
+    assert!(!file_ancestor.join("newdir").exists());
+    let events = progress_events(&output);
+    let error = event(&events, "capture_error");
+    assert!(
+        error["error"]
+            .as_str()
+            .is_some_and(|message| message.to_lowercase().contains("not a directory")),
+        "{error}"
+    );
+
+    let dangling_link = dir.path().join("dangling-parent");
+    make_dangling_dir_link(&dangling_link, &dir.path().join("missing-parent"))?;
+    let dangling_target = dangling_link.join("out.png");
+    let output = run_capture(
+        dir.path(),
+        &[
+            "--vpinball",
+            stub_arg,
+            "--format",
+            "png",
+            "--out",
+            dangling_target.to_str().unwrap(),
+            table_arg,
+        ],
+        &[("SPEC_COPY", spec_copy.to_str().unwrap())],
+    )?;
+    assert_ne!(output.status.code(), Some(0));
+    let stderr = text(&output.stderr).to_lowercase();
+    assert!(
+        stderr.contains("dangling") || stderr.contains("not a directory"),
+        "{stderr}"
+    );
+    assert!(!spec_copy.exists(), "player must not launch for dangling parent");
+    assert!(!dir.path().join("missing-parent").exists());
     Ok(())
 }

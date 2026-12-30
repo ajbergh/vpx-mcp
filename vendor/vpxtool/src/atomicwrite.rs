@@ -1,20 +1,21 @@
 use std::fs::{self, File};
 use std::io;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Write `path` atomically: writes through a sibling `.tmp` file, fsyncs the
-/// content, renames on success, then fsyncs the parent directory. The `.tmp`
-/// is removed on any error path. An interrupted run (Ctrl-C, crash) leaves
-/// the previous file intact instead of a half-written one.
+/// content, renames on success, then best-effort fsyncs the parent directory.
+/// The `.tmp` is removed on any error path. An interrupted run (Ctrl-C,
+/// crash) leaves the previous file intact instead of a half-written one.
 ///
 /// The parent-directory fsync makes the rename durable against power loss
 /// (without it, a crash in the brief window after rename returns could leave
-/// the old file under the target name). On filesystems that don't support
-/// directory fsync - notably macOS SMB/NFS mounts which return ENOTSUP -
-/// we treat it as a soft success, since the rename itself has already
-/// happened. This is the same trade-off the popular atomic-write crates
-/// make implicitly, except they propagate the unsupported-error and there's
-/// no opt-out:
+/// the old file under the target name). Once the rename has succeeded the
+/// output is already in place, so post-rename directory fsync failures are
+/// reported as best-effort warnings instead of surfacing as write failures.
+/// On filesystems that don't support directory fsync - notably macOS SMB/NFS
+/// mounts which return ENOTSUP - we treat it as a soft success. This is the
+/// same trade-off the popular atomic-write crates make implicitly:
 ///   - atomicwrites: https://github.com/untitaker/rust-atomicwrites
 ///     (issue #45 about making the dir fsync optional)
 ///   - atomic-write-file: https://github.com/andreacorbellini/rust-atomic-write-file
@@ -30,7 +31,10 @@ where
         write(&mut file)?;
         file.sync_all()?;
         fs::rename(&tmp_path, path)?;
-        fsync_parent_best_effort(path)
+        if let Err(error) = fsync_parent_best_effort(path) {
+            warn_post_rename_fsync(path, &error);
+        }
+        Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(&tmp_path);
@@ -59,15 +63,38 @@ where
 }
 
 /// Durably moves a fully written `tmp` file onto `final_path`: reopens and
-/// fsyncs the temp, renames it into place, then fsyncs the parent directory
-/// so the rename survives power loss. The caller need not fsync the temp
-/// first. The temp is left in place on error so the caller can clean it up.
+/// fsyncs the temp, renames it into place, then best-effort fsyncs the parent
+/// directory so the rename survives power loss. The caller need not fsync the
+/// temp first. The temp is left in place on error so the caller can clean it
+/// up. Post-rename parent fsync failures are warnings because the final file
+/// is already in place.
 pub(crate) fn finalize_temp(tmp: &Path, final_path: &Path) -> io::Result<()> {
+    finalize_temp_with_parent_fsync(tmp, final_path, fsync_parent_best_effort)
+}
+
+fn finalize_temp_with_parent_fsync<F>(
+    tmp: &Path,
+    final_path: &Path,
+    fsync_parent: F,
+) -> io::Result<()>
+where
+    F: FnOnce(&Path) -> io::Result<()>,
+{
     // flushing needs a handle with write access on Windows, where
     // FlushFileBuffers on a read-only one fails with access denied
     fs::OpenOptions::new().write(true).open(tmp)?.sync_all()?;
     fs::rename(tmp, final_path)?;
-    fsync_parent_best_effort(final_path)
+    if let Err(error) = fsync_parent(final_path) {
+        warn_post_rename_fsync(final_path, &error);
+    }
+    Ok(())
+}
+
+fn warn_post_rename_fsync(path: &Path, error: &io::Error) {
+    let _ = crate::eprintln!(
+        "Warning: {} was written, but syncing its parent directory failed: {error}; the file is already in place",
+        path.display()
+    );
 }
 
 #[cfg(unix)]
@@ -98,4 +125,29 @@ fn is_dir_fsync_unsupported(e: &io::Error) -> bool {
     // macOS SMB/NFS returns ENOTSUP (errno 45), which Rust's ErrorKind
     // doesn't classify as Unsupported.
     cfg!(target_os = "macos") && e.raw_os_error() == Some(45)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_finalize_temp_ignores_post_rename_fsync_failure() -> io::Result<()> {
+        let dir = testdir::testdir!();
+        let tmp = dir.join("output.tmp");
+        let final_path = dir.join("output.bin");
+        fs::write(&tmp, b"new contents")?;
+        fs::write(&final_path, b"old contents")?;
+
+        finalize_temp_with_parent_fsync(&tmp, &final_path, |_path| {
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "injected post-rename fsync failure",
+            ))
+        })?;
+
+        assert!(!tmp.exists());
+        assert_eq!(fs::read(&final_path)?, b"new contents");
+        Ok(())
+    }
 }

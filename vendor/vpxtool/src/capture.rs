@@ -31,13 +31,13 @@ pub const MIN_CAPTURE_DIMENSION: u32 = 64;
 pub const MAX_CAPTURE_DIMENSION: u32 = 8192;
 /// Smallest accepted `--max-width` downscale bound.
 pub const MIN_CAPTURE_MAX_WIDTH: u32 = 1;
-/// Largest accepted `--max-width` downscale bound (matching the runtime path).
+/// Largest accepted `--max-width` downscale bound (matching the player-session capture path).
 pub const MAX_CAPTURE_MAX_WIDTH: u32 = 16384;
 
 /// Clear error used whenever `--during-play` is requested from this
 /// attract-mode-only capture path.
 const DURING_PLAY_UNSUPPORTED: &str =
-    "--during-play is not supported by capture: vpinball -CaptureAttract only renders an attract-mode still frame and cannot capture during play or scripted input; use the vpx-mcp --player-session/--runtime path for during-play capture";
+    "--during-play is not implemented by capture: vpinball -CaptureAttract only renders an attract-mode still frame, so capture refuses to report an attract frame as during-play/scripted input. Use the runtime player-session path instead: vpx-mcp --player-session --request <session.json> --runtime-request <receipt.json> (read it back with --runtime-receipt <receipt.json>).";
 
 /// Output image format for a captured playfield screenshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -339,21 +339,11 @@ pub fn validate_capture_options(options: &CaptureOptions) -> io::Result<()> {
     Ok(())
 }
 
-/// Make `path` absolute and remove `.`/`..` components lexically without
-/// touching the filesystem.
-fn absolute_lexical(path: &Path) -> PathBuf {
-    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut normalized = PathBuf::new();
-    for component in absolute.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other.as_os_str()),
-        }
-    }
-    normalized
+/// Make `path` absolute without collapsing `..`: collapsing before resolving
+/// symlinks would change `link/../x` into `x` even when the OS resolves
+/// `link` to a subdirectory first.
+fn raw_absolute(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Fold path spelling on platforms whose default filesystems are
@@ -370,58 +360,177 @@ fn fold_path_key(path: &Path) -> PathBuf {
     }
 }
 
-/// Canonicalize the deepest existing ancestor of an absolute lexical path and
-/// append the remaining components. This resolves symlinked/junction parent
-/// directories even when the final output file does not exist yet.
-fn canonicalize_with_missing_tail(path: &Path) -> PathBuf {
-    let mut existing = path.to_path_buf();
-    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+/// Resolve a raw absolute path the way the OS does: canonicalize the deepest
+/// existing prefix directly (without collapsing `..` first, so symlinked
+/// parents and `link/../name` resolve correctly) and append only the missing
+/// tail components.
+fn canonicalize_raw_path(path: &Path) -> PathBuf {
+    enum TailPart {
+        Normal(std::ffi::OsString),
+        Parent,
+    }
+
+    let raw = raw_absolute(path);
+    let mut prefix = raw.clone();
+    let mut tail: Vec<TailPart> = Vec::new();
     loop {
-        if let Ok(canonical) = fs::canonicalize(&existing) {
+        if let Ok(canonical) = fs::canonicalize(&prefix) {
             let mut result = canonical;
             for part in tail.iter().rev() {
-                result.push(part);
+                match part {
+                    TailPart::Normal(name) => result.push(name),
+                    TailPart::Parent => {
+                        let _ = result.pop();
+                    }
+                }
             }
             return result;
         }
-        match existing.file_name() {
-            Some(name) => {
-                tail.push(name.to_os_string());
-                if !existing.pop() {
-                    break;
-                }
+        use std::path::Component;
+        match prefix.components().next_back() {
+            Some(Component::Normal(name)) => {
+                tail.push(TailPart::Normal(name.to_os_string()));
+                let _ = prefix.pop();
             }
-            None => break,
+            Some(Component::ParentDir) => {
+                tail.push(TailPart::Parent);
+                let _ = prefix.pop();
+            }
+            Some(Component::CurDir) => {
+                let _ = prefix.pop();
+            }
+            _ => break,
         }
     }
-    path.to_path_buf()
+    raw
 }
 
 /// Normalize a resolved output path for duplicate/equality detection. Relative
-/// paths are made absolute, `.`/`..` are removed lexically, existing parent
-/// directories are canonicalized to resolve symlink/junction aliases, and
-/// comparison is case-folded on case-insensitive platforms.
+/// paths are made absolute, the deepest existing prefix is canonicalized
+/// (resolving symlink/junction aliases and `..` in OS order), and comparison is
+/// case-folded on case-insensitive platforms.
 fn normalized_output_key(path: &Path) -> PathBuf {
-    let lexical = absolute_lexical(path);
-    let canonical = canonicalize_with_missing_tail(&lexical);
-    fold_path_key(&canonical)
+    fold_path_key(&canonicalize_raw_path(path))
 }
 
 /// True when two paths spell the same location lexically or resolve to the
 /// same existing/canonical location (including alias parents).
 fn paths_refer_to_same_location(a: &Path, b: &Path) -> bool {
-    if fold_path_key(&absolute_lexical(a)) == fold_path_key(&absolute_lexical(b)) {
+    if fold_path_key(&raw_absolute(a)) == fold_path_key(&raw_absolute(b)) {
         return true;
     }
     normalized_output_key(a) == normalized_output_key(b)
 }
 
+/// Walk the output's raw parent chain from the root, resolving existing
+/// components through the OS. Every existing ancestor must be a directory
+/// (following symlinks/junctions); dangling symlinks and file ancestors are
+/// rejected before the player is launched. Missing trailing directories are
+/// allowed because capture creates them after the player writes a frame.
+fn validate_output_parent_chain(output_path: &Path) -> io::Result<()> {
+    let raw = raw_absolute(output_path);
+    let Some(parent) = raw.parent() else {
+        return Ok(());
+    };
+    let mut prefix = PathBuf::new();
+    let mut missing_depth = 0usize;
+    for component in parent.components() {
+        use std::path::Component;
+        match component {
+            Component::Prefix(prefix_component) => {
+                prefix.push(prefix_component.as_os_str());
+                continue;
+            }
+            Component::RootDir => {
+                prefix.push(component.as_os_str());
+                continue;
+            }
+            Component::CurDir => continue,
+            Component::ParentDir => {
+                prefix.push("..");
+                if missing_depth > 0 {
+                    missing_depth -= 1;
+                    if missing_depth > 0 {
+                        continue;
+                    }
+                }
+            }
+            Component::Normal(name) => {
+                prefix.push(name);
+                if missing_depth > 0 {
+                    missing_depth += 1;
+                    continue;
+                }
+            }
+        }
+        match fs::symlink_metadata(&prefix) {
+            Ok(metadata) => {
+                let file_type = metadata.file_type();
+                if file_type.is_symlink() {
+                    match fs::metadata(&prefix) {
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidInput,
+                                format!(
+                                    "capture output parent {} is a dangling symbolic link; refusing to write through it",
+                                    prefix.display()
+                                ),
+                            ));
+                        }
+                        Err(error) => {
+                            return Err(io::Error::new(
+                                error.kind(),
+                                format!(
+                                    "cannot inspect capture output parent {}: {error}",
+                                    prefix.display()
+                                ),
+                            ));
+                        }
+                        Ok(target) if !target.is_dir() => {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidInput,
+                                format!(
+                                    "capture output parent {} is not a directory (symbolic link to a non-directory)",
+                                    prefix.display()
+                                ),
+                            ));
+                        }
+                        Ok(_) => {}
+                    }
+                } else if !file_type.is_dir() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!(
+                            "capture output parent {} is not a directory (ancestor is not a directory)",
+                            prefix.display()
+                        ),
+                    ));
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                missing_depth = 1;
+            }
+            Err(error) => {
+                return Err(io::Error::new(
+                    error.kind(),
+                    format!(
+                        "cannot inspect capture output parent {}: {error}",
+                        prefix.display()
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Validate an explicit/default output target before spawning the player.
 ///
 /// Refuses an output that resolves to the input table (lexically or through
-/// canonical aliases), an existing directory or non-regular file, and any
+/// canonical aliases), an existing directory or non-regular file, any
 /// symbolic link (including dangling links, which `Path::exists()` reports as
-/// absent).
+/// absent), and parent chains whose existing ancestor is a file or dangling
+/// symlink.
 pub fn validate_capture_output_path(vpx_path: &Path, output_path: &Path) -> io::Result<()> {
     if paths_refer_to_same_location(vpx_path, output_path) {
         return Err(io::Error::new(
@@ -433,6 +542,7 @@ pub fn validate_capture_output_path(vpx_path: &Path, output_path: &Path) -> io::
             ),
         ));
     }
+    validate_output_parent_chain(output_path)?;
     match fs::symlink_metadata(output_path) {
         Ok(metadata) => {
             let file_type = metadata.file_type();
@@ -506,20 +616,6 @@ pub fn validate_capture_output_path(vpx_path: &Path, output_path: &Path) -> io::
                 ),
             ));
         }
-    }
-    // If the parent already exists it must be a directory (or a symlink to one).
-    let lexical = absolute_lexical(output_path);
-    if let Some(parent) = lexical.parent()
-        && let Ok(metadata) = fs::metadata(parent)
-        && !metadata.is_dir()
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!(
-                "capture output parent {} is not a directory",
-                parent.display()
-            ),
-        ));
     }
     Ok(())
 }
@@ -1401,6 +1497,29 @@ fn convert_frame(
     max_width: Option<u32>,
     crop: bool,
 ) -> io::Result<FrameGeometry> {
+    convert_frame_with_finalizer(
+        frame,
+        output_path,
+        format,
+        max_width,
+        crop,
+        |temp_path, final_path| crate::atomicwrite::finalize_temp(temp_path, final_path),
+    )
+}
+
+/// Like [`convert_frame`], with an injectable finalization step used by tests
+/// to force failures after the temp file has already been encoded.
+fn convert_frame_with_finalizer<F>(
+    frame: &Path,
+    output_path: &Path,
+    format: CaptureFormat,
+    max_width: Option<u32>,
+    crop: bool,
+    finalize: F,
+) -> io::Result<FrameGeometry>
+where
+    F: FnOnce(&Path, &Path) -> io::Result<()>,
+{
     if let Some(max_width) = max_width
         && !(MIN_CAPTURE_MAX_WIDTH..=MAX_CAPTURE_MAX_WIDTH).contains(&max_width)
     {
@@ -1443,7 +1562,7 @@ fn convert_frame(
     let temp_path = temp_conversion_path(output_path);
     let result = (|| -> io::Result<()> {
         write_image_file(&image, &temp_path, format, output_path)?;
-        crate::atomicwrite::finalize_temp(&temp_path, output_path)
+        finalize(&temp_path, output_path)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temp_path);
@@ -1464,6 +1583,48 @@ fn convert_frame(
 mod tests {
     use super::*;
     use image::GenericImage;
+
+    #[cfg(unix)]
+    fn make_dir_link(link: &Path, target: &Path) -> bool {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
+
+    #[cfg(windows)]
+    fn make_dir_link(link: &Path, target: &Path) -> bool {
+        Command::new("cmd")
+            .arg("/C")
+            .arg("mklink")
+            .arg("/J")
+            .arg(link)
+            .arg(target)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    fn make_dir_link(_link: &Path, _target: &Path) -> bool {
+        false
+    }
+
+    #[cfg(unix)]
+    fn make_dangling_dir_link(link: &Path, missing_target: &Path) -> bool {
+        std::os::unix::fs::symlink(missing_target, link).is_ok()
+    }
+
+    #[cfg(windows)]
+    fn make_dangling_dir_link(link: &Path, missing_target: &Path) -> bool {
+        if fs::create_dir_all(missing_target).is_err() || !make_dir_link(link, missing_target) {
+            return false;
+        }
+        fs::remove_dir(missing_target).is_ok()
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    fn make_dangling_dir_link(_link: &Path, _missing_target: &Path) -> bool {
+        false
+    }
 
     #[test]
     fn test_capture_format_from_str() {
@@ -1812,6 +1973,132 @@ mod tests {
         let bad_frame = dir.join("bad.png");
         fs::write(&bad_frame, b"not a png").unwrap();
         assert!(convert_frame(&bad_frame, &output, CaptureFormat::Png, None, false).is_err());
+        assert_eq!(fs::read(&output).unwrap(), old_bytes);
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    #[test]
+    fn test_capture_output_path_rejects_symlink_parent_dotdot_and_parent_chain() {
+        let dir = testdir::testdir!();
+        let real_sub = dir.join("real").join("sub");
+        fs::create_dir_all(&real_sub).unwrap();
+        let link = dir.join("link");
+        if !make_dir_link(&link, &real_sub) {
+            return;
+        }
+        #[cfg(unix)]
+        let table = dir.join("real").join("Source.vpx");
+        #[cfg(not(unix))]
+        let table = dir.join("Source.vpx");
+        fs::write(&table, b"table bytes").unwrap();
+
+        // `link/../Source.vpx` resolves through the link to the same file as
+        // `table` (Unix) or via DOS `..` normalization to it (Windows).
+        let alias = link.join("..").join("Source.vpx");
+        let err = validate_capture_output_path(&table, &alias).unwrap_err();
+        assert!(
+            err.to_string().to_lowercase().contains("source table"),
+            "{err}"
+        );
+        assert_eq!(fs::read(&table).unwrap(), b"table bytes");
+
+        // Duplicate detection resolves the same alias parent and `..`.
+        let options = CaptureOptions {
+            format: CaptureFormat::Png,
+            ..CaptureOptions::default()
+        };
+        #[cfg(unix)]
+        let table_a = dir.join("real").join("Dup.vpx");
+        #[cfg(not(unix))]
+        let table_a = dir.join("Dup.vpx");
+        let table_b = link.join("..").join("Dup.vpz");
+        let duplicates = duplicate_capture_outputs(
+            [table_a.as_path(), table_b.as_path()],
+            &options,
+        );
+        assert_eq!(duplicates.len(), 1, "{duplicates:?}");
+
+        // Existing file ancestor is rejected before launch.
+        let existing_file = dir.join("existing-file");
+        fs::write(&existing_file, b"not a dir").unwrap();
+        let err = validate_capture_output_path(
+            &table,
+            &existing_file.join("newdir").join("out.png"),
+        )
+        .unwrap_err();
+        assert!(err.to_string().to_lowercase().contains("not a directory"), "{err}");
+
+        // Dangling directory link ancestor is rejected too.
+        let dangling = dir.join("dangling-parent");
+        assert!(make_dangling_dir_link(&dangling, &dir.join("missing-parent")));
+        let err = validate_capture_output_path(&table, &dangling.join("out.png")).unwrap_err();
+        assert!(
+            err.to_string().to_lowercase().contains("dangling")
+                || err.to_string().to_lowercase().contains("not a directory"),
+            "{err}"
+        );
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn test_duplicate_capture_outputs_case_folds_on_case_insensitive_platforms() {
+        let dir = testdir::testdir!();
+        let options = CaptureOptions {
+            format: CaptureFormat::Png,
+            ..CaptureOptions::default()
+        };
+        let table_a = dir.join("Tables").join("A.vpx");
+        let table_b = dir.join("tables").join("A.vpz");
+        let duplicates = duplicate_capture_outputs(
+            [table_a.as_path(), table_b.as_path()],
+            &options,
+        );
+        assert_eq!(duplicates.len(), 1, "{duplicates:?}");
+    }
+
+    #[test]
+    fn test_convert_frame_cleans_temp_after_post_write_failure() {
+        let dir = testdir::testdir!();
+        let frame = dir.join("frame.png");
+        let mut image = DynamicImage::new_rgba8(24, 12);
+        for y in 0..12 {
+            for x in 0..24 {
+                image.put_pixel(x, y, image::Rgba([30, 90, 170, 255]));
+            }
+        }
+        image.save_with_format(&frame, ImageFormat::Png).unwrap();
+
+        let output = dir.join("out.png");
+        let old_image = DynamicImage::new_rgba8(4, 4);
+        old_image
+            .save_with_format(&output, ImageFormat::Png)
+            .unwrap();
+        let old_bytes = fs::read(&output).unwrap();
+
+        let err = convert_frame_with_finalizer(
+            &frame,
+            &output,
+            CaptureFormat::Png,
+            None,
+            false,
+            |temp, _final_path| {
+                assert!(temp.is_file(), "temp file should exist before finalize");
+                assert!(
+                    temp.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .contains(".tmp-")
+                );
+                Err(io::Error::other("injected post-write failure"))
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("injected post-write failure"), "{err}");
         assert_eq!(fs::read(&output).unwrap(), old_bytes);
         let leftovers: Vec<_> = fs::read_dir(&dir)
             .unwrap()
