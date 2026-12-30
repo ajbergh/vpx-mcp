@@ -5,6 +5,17 @@
 //! unique logs, per-run timeouts, cancellation and process cleanup. The
 //! combined report carries exit codes, findings, traces and captures.
 //!
+//! Each pool job launches its configured `exe` directly with the expanded
+//! `args` followed by `-Play <table copy> -PrefPath <prefs> -Ini <ini>`; pool
+//! entries are raw worker launches, not player-session JSON requests.
+//!
+//! The generated private `VPinballX.ini` sets `[Standalone] PinMAMEPath` to
+//! the job's private `<work_dir>/pinmame` folder (whose `nvram` subfolder is
+//! the isolated NVRAM directory), so real VPinball/PinMAME launches consume
+//! the private folder through `-Ini`. `VPX_MCP_*`, `VPX_PINMAME_DIR` and
+//! `VPX_NVRAM_DIR` are convenience variables for stub/helper workers, not
+//! variables read by VPinball/PinMAME itself.
+//!
 //! Remaining shared constraints: GPU rendering, audio devices and desktop
 //! window focus are host-wide resources. Isolation covers files, NVRAM, logs
 //! and processes, not GPU/audio hardware; use one job per GPU-heavy session or
@@ -42,6 +53,68 @@ pub const SHARED_CONSTRAINTS: [&str; 2] = [
     "GPU rendering, audio devices and desktop window focus are shared host resources; per-job work directories, preferences/ini, NVRAM, logs and timeouts isolate files and processes, not GPU/audio hardware.",
     "Run one job per GPU-heavy session or use a separate desktop/session for focus-sensitive captures; stub workers do not require a display.",
 ];
+
+/// Stage that produced a pool failure; validation errors map to exit code 2
+/// and execution/output setup failures map to exit code 4.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PoolErrorStage {
+    InvalidInput,
+    Execution,
+}
+
+/// Typed pool failure carrying whether the error came from request validation
+/// or from execution/output setup.
+#[derive(Debug)]
+pub struct PoolError {
+    stage: PoolErrorStage,
+    error: anyhow::Error,
+}
+
+impl PoolError {
+    fn invalid_input(error: anyhow::Error) -> Self {
+        Self {
+            stage: PoolErrorStage::InvalidInput,
+            error,
+        }
+    }
+
+    fn execution(error: anyhow::Error) -> Self {
+        Self {
+            stage: PoolErrorStage::Execution,
+            error,
+        }
+    }
+
+    pub fn stage(&self) -> PoolErrorStage {
+        self.stage
+    }
+
+    pub fn exit_code(&self) -> u8 {
+        match self.stage() {
+            PoolErrorStage::InvalidInput => 2,
+            PoolErrorStage::Execution => 4,
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self.stage() {
+            PoolErrorStage::InvalidInput => "VPX_RUNTIME_POOL_INVALID_INPUT",
+            PoolErrorStage::Execution => "VPX_RUNTIME_POOL_OUTPUT_ERROR",
+        }
+    }
+}
+
+impl std::fmt::Display for PoolError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{:#}", self.error)
+    }
+}
+
+impl std::error::Error for PoolError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.error.as_ref())
+    }
+}
 
 /// Cancellation token shared with running worker jobs.
 #[derive(Debug, Clone, Default)]
@@ -188,17 +261,83 @@ pub struct NvramFixtureReport {
 }
 
 pub fn help_text() -> &'static str {
-    "--runtime-pool options:\n  --request <pool.json>      worker-pool request (schema_version 1)\n  --jobs <N>                 bounded concurrency (1-16)\n  --out-root <folder>        output root for per-job work directories\n  --json <fresh report.json> write the combined report\n  --timeout-ms <ms>          default per-job timeout (1-3600000)\n  --cancel-after-ms <ms>     cancel queued/running jobs after a delay (tests/abort)\n  --help                     show this help\n\nEach job gets an isolated work directory, table copy, prefs/ini (-PrefPath/-Ini), private PinMAME/NVRAM folder, unique log files and a bounded timeout. Remaining shared constraints: GPU rendering, audio devices and desktop window focus are host-wide; isolation does not partition GPU/audio hardware. Use one job per GPU-heavy session or a separate desktop/session for focus-sensitive captures. Stub workers do not need a display.\nLegal values: jobs 1-16 (bounded), per-job timeout 1-3600000 ms, unique plain job ids, NVRAM fixture snapshot path with mode restore or seed."
+    r#"--runtime-pool options:
+  --request <pool.json>      worker-pool request (schema_version 1)
+  --jobs <N>                 bounded concurrency (1-16)
+  --out-root <folder>        output root for per-job work directories
+  --json <fresh report.json> write the combined report
+  --timeout-ms <ms>          default per-job timeout (1-3600000)
+  --cancel-after-ms <ms>     cancel queued/running jobs after a delay (tests/abort)
+  --help, -h                 show this help
+
+Pool request schema (schema_version 1):
+  schema_version   required, must be 1
+  id               optional pool id (plain id rules below)
+  out_root         optional safe output root path
+  timeout_ms       optional default per-job timeout (1-3600000 ms)
+  pinmame_dir      optional shared PinMAME folder copied into each job's private folder
+  nvram_fixture    optional shared fixture object { snapshot, mode?, rom?, filename? };
+                   snapshot is a safe path, mode is "restore" (default) or "seed"
+  jobs             required array of 1-64 job objects:
+                   { id, table, exe|command|player_exe, args?, timeout_ms?,
+                     env?, rom?, nvram_fixture? }
+  Job fields:
+    id             unique plain id (1-64 chars: letters, digits, '_', '-', '.';
+                   no leading/trailing whitespace, trailing dot or '..')
+    table          path to the .vpx table (copied into the job workdir)
+    exe            path to the worker executable (aliases: command, player_exe)
+    args           optional array (up to 64) expanded with placeholders
+    timeout_ms     optional per-job timeout (1-3600000 ms)
+    env            optional map (up to 32) of environment overrides
+    rom            optional plain ROM name (1-64 chars)
+    nvram_fixture  optional job fixture override (same shape as above)
+
+Launch contract:
+  Each pool job launches the configured raw `exe` directly (pool jobs are not
+  player-session JSON requests) with the expanded `args` followed by:
+    -Play <table copy> -PrefPath <prefs dir> -Ini <private VPinballX.ini>
+  The generated private ini contains `[Standalone] PinMAMEPath = <private
+  pinmame dir>` (whose `nvram` subfolder is the isolated NVRAM directory) so
+  real VPinball/PinMAME picks up the private folder through `-Ini`.
+  Stub/helper environment variables set for each job are VPX_MCP_JOB_ID,
+  VPX_MCP_WORK_DIR, VPX_MCP_LOG, VPX_MCP_OUT_ROOT, VPX_MCP_TABLE_COPY,
+  VPX_PINMAME_DIR, VPX_NVRAM_DIR and APPDATA. VPX_PINMAME_DIR/VPX_NVRAM_DIR and
+  the VPX_MCP_* variables are conveniences for stub workers, not settings read
+  by a direct VPinball/PinMAME launch.
+
+Placeholders expanded in `args`:
+  {job_id} {work_dir} {table} {prefs} {ini} {log} {pinmame_dir}
+  {nvram_dir} {out_root}
+
+Snapshot paths:
+  An absolute `nvram_fixture.snapshot` is used as-is. A relative snapshot path
+  always resolves against the effective pool `--out-root` (never the process
+  working directory) and must exist there before the job starts.
+
+Exit codes:
+  0  all jobs completed and none were cancelled
+  2  invalid input/request (parse or validation error)
+  3  one or more jobs failed, timed out or were cancelled
+  4  execution or output setup error (for example cannot create out-root,
+     cannot write --json, or --json already exists)
+
+Each job gets an isolated work directory, table copy, prefs/ini (-PrefPath/-Ini),
+private PinMAME/NVRAM folder, unique log files and a bounded timeout. Remaining
+shared constraints: GPU rendering, audio devices and desktop window focus are
+host-wide; isolation does not partition GPU/audio hardware. Use one job per
+GPU-heavy session or a separate desktop/session for focus-sensitive captures.
+Stub workers do not need a display."#
 }
 
 fn valid_job_id(id: &str) -> bool {
-    let trimmed = id.trim();
-    !trimmed.is_empty()
-        && trimmed.chars().count() <= 64
-        && trimmed != "."
-        && trimmed != ".."
-        && !trimmed.contains("..")
-        && trimmed
+    if id.is_empty() || id != id.trim() || id.ends_with('.') {
+        return false;
+    }
+    id.chars().count() <= 64
+        && id != "."
+        && id != ".."
+        && !id.contains("..")
+        && id
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
 }
@@ -212,14 +351,15 @@ fn valid_path_text(value: &str, max: usize) -> bool {
 }
 
 fn valid_plain_name(value: &str, max: usize) -> bool {
-    let trimmed = value.trim();
-    !trimmed.is_empty()
-        && trimmed.chars().count() <= max
-        && trimmed != "."
-        && trimmed != ".."
-        && !trimmed.contains("..")
-        && !trimmed.contains(['/', '\\', ':'])
-        && !trimmed.contains('\0')
+    if value.is_empty() || value != value.trim() || value.ends_with('.') {
+        return false;
+    }
+    value.chars().count() <= max
+        && value != "."
+        && value != ".."
+        && !value.contains("..")
+        && !value.contains(['/', '\\', ':'])
+        && !value.contains('\0')
 }
 
 fn validate_timeout(value: u64, label: &str) -> Result<()> {
@@ -287,9 +427,11 @@ pub fn validate_request(request: &PoolRequest) -> Result<()> {
     let mut seen = std::collections::BTreeSet::new();
     for job in &request.jobs {
         if !valid_job_id(&job.id) {
-            bail!("job id must be 1-64 plain characters (letters, digits, '_', '-', '.')");
+            bail!(
+                "job id must be 1-64 plain characters (letters, digits, '_', '-', '.') without leading/trailing whitespace, trailing dots or '..'"
+            );
         }
-        if !seen.insert(job.id.as_str()) {
+        if !seen.insert(job.id.to_ascii_lowercase()) {
             bail!("duplicate job id '{}'", job.id);
         }
         if !valid_path_text(&job.table, 1024) {
@@ -523,16 +665,17 @@ fn copy_pinmame_dir(source: &Path, destination: &Path) -> Result<usize> {
     Ok(files)
 }
 
+/// Resolves a fixture snapshot path against one explicit base: absolute paths
+/// are used as-is, while relative paths always resolve under `out_root` (never
+/// the process working directory). Existence is checked by the caller, so a
+/// stale file in either location cannot change which base is selected.
 fn resolve_snapshot_path(raw: &str, out_root: &Path) -> PathBuf {
     let path = PathBuf::from(raw);
     if path.is_absolute() {
-        return path;
+        path
+    } else {
+        out_root.join(path)
     }
-    let under_out = out_root.join(&path);
-    if under_out.is_file() {
-        return under_out;
-    }
-    path
 }
 
 fn prepare_nvram(
@@ -595,6 +738,12 @@ fn prepare_nvram(
                     .map(str::to_string)
             })
             .unwrap_or_else(|| "nvram.nv".to_string());
+        if !valid_plain_name(&target_name, 128) {
+            bail!(
+                "nvram_fixture target filename '{}' must be a plain file name of 1-128 characters",
+                target_name
+            );
+        }
         let target_name = if target_name.to_ascii_lowercase().ends_with(".nv") {
             target_name
         } else {
@@ -632,6 +781,16 @@ fn prepare_nvram(
             )
         }),
     }
+}
+
+fn write_private_ini(path: &Path, pinmame: &Path) -> Result<()> {
+    let pinmame_text = pinmame.display().to_string();
+    if pinmame_text.contains(['\r', '\n']) {
+        bail!("private PinMAME path contains a line break and cannot be written to VPinballX.ini");
+    }
+    let content = format!("[Player]\r\n[Standalone]\r\nPinMAMEPath = {pinmame_text}\r\n");
+    std::fs::write(path, content)
+        .with_context(|| format!("Cannot create private ini {}", path.display()))
 }
 
 fn quote_arg(value: &str) -> String {
@@ -864,18 +1023,7 @@ fn run_job(
         report.duration_ms = started.elapsed().as_millis() as u64;
         return report;
     }
-    let ini = work_dir.join("VPinballX.ini");
-    if let Err(error) = std::fs::write(&ini, b"[Player]\r\n") {
-        notes.push(format!(
-            "cannot create private ini {}: {error}",
-            ini.display()
-        ));
-        report.notes = notes;
-        report.duration_ms = started.elapsed().as_millis() as u64;
-        return report;
-    }
     report.prefs_dir = Some(prefs.display().to_string());
-    report.ini = Some(ini.display().to_string());
     let appdata = work_dir.join("appdata");
     let _ = std::fs::create_dir_all(&appdata);
     let log = work_dir.join("vpinball.log");
@@ -910,9 +1058,24 @@ fn run_job(
         }
     };
     notes.extend(nvram_notes);
+    let ini = work_dir.join("VPinballX.ini");
+    if let Err(error) = write_private_ini(&ini, &pinmame) {
+        notes.push(format!(
+            "cannot create private ini {}: {error:#}",
+            ini.display()
+        ));
+        report.notes = notes;
+        report.duration_ms = started.elapsed().as_millis() as u64;
+        return report;
+    }
+    report.ini = Some(ini.display().to_string());
     report.pinmame_dir = Some(pinmame.display().to_string());
     report.nvram_dir = Some(nvram.display().to_string());
     report.nvram_fixture = fixture_report;
+    notes.push(format!(
+        "private VPinballX.ini sets [Standalone] PinMAMEPath = {}",
+        pinmame.display()
+    ));
     if cancel.is_cancelled() {
         report.status = "cancelled".into();
         notes.push("cancelled before the worker was launched".into());
@@ -1064,25 +1227,41 @@ fn run_job(
     report
 }
 
+pub(crate) fn derive_cancelled(jobs: &[JobReport]) -> bool {
+    jobs.iter().any(|job| job.status == "cancelled")
+}
+
 /// Runs the pool with bounded concurrency (`max_jobs` 1-16) and no external
 /// cancellation token.
-pub fn run(request: &PoolRequest, out_root: &Path, max_jobs: usize) -> Result<PoolReport> {
+pub fn run(
+    request: &PoolRequest,
+    out_root: &Path,
+    max_jobs: usize,
+) -> std::result::Result<PoolReport, PoolError> {
     run_with_cancel(request, out_root, max_jobs, &CancelToken::new())
 }
 
-/// Runs the pool with bounded concurrency and a cancellation token.
+/// Runs the pool with bounded concurrency and a cancellation token. Validation
+/// failures and execution/output setup failures carry distinct [`PoolError`]
+/// stages so callers can map them to exit codes 2 and 4 respectively.
 pub fn run_with_cancel(
     request: &PoolRequest,
     out_root: &Path,
     max_jobs: usize,
     cancel: &CancelToken,
-) -> Result<PoolReport> {
-    validate_request(request)?;
+) -> std::result::Result<PoolReport, PoolError> {
+    validate_request(request).map_err(PoolError::invalid_input)?;
     if !(MIN_JOBS..=MAX_JOBS).contains(&max_jobs) {
-        bail!("max_jobs must be between {MIN_JOBS} and {MAX_JOBS}");
+        return Err(PoolError::invalid_input(anyhow::anyhow!(
+            "max_jobs must be between {MIN_JOBS} and {MAX_JOBS}"
+        )));
     }
-    std::fs::create_dir_all(out_root)
-        .with_context(|| format!("Cannot create pool output root {}", out_root.display()))?;
+    std::fs::create_dir_all(out_root).map_err(|error| {
+        PoolError::execution(anyhow::Error::new(error).context(format!(
+            "Cannot create pool output root {}",
+            out_root.display()
+        )))
+    })?;
     let out_root = dunce::canonicalize(out_root).unwrap_or_else(|_| out_root.to_path_buf());
     let started = Instant::now();
     let default_timeout = request.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
@@ -1156,6 +1335,7 @@ pub fn run_with_cancel(
         .collect();
     let jobs_completed = jobs.iter().filter(|job| job.status == "completed").count();
     let jobs_failed = jobs.len().saturating_sub(jobs_completed);
+    let cancelled = derive_cancelled(&jobs);
     Ok(PoolReport {
         schema_version: SCHEMA_VERSION,
         id: request.id.clone(),
@@ -1165,7 +1345,7 @@ pub fn run_with_cancel(
         jobs_completed,
         jobs_failed,
         duration_ms: started.elapsed().as_millis() as u64,
-        cancelled: cancel.is_cancelled(),
+        cancelled,
         shared_constraints: SHARED_CONSTRAINTS.to_vec(),
         jobs,
     })
@@ -1264,8 +1444,8 @@ pub fn cli(args: Vec<OsString>) -> u8 {
     let report = match run_with_cancel(&request, &out_root, options.jobs, &cancel) {
         Ok(report) => report,
         Err(error) => {
-            eprintln!("VPX_RUNTIME_POOL_INVALID_INPUT: {error:#}");
-            return 2;
+            eprintln!("{}: {error}", error.label());
+            return error.exit_code();
         }
     };
     if let Some((sender, handle)) = timer {

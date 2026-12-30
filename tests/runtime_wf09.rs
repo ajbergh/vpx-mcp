@@ -3,7 +3,7 @@
 #[path = "../src/runtime_pool.rs"]
 mod runtime_pool;
 
-use runtime_pool::{CancelToken, Job, NvramFixture, PoolRequest, validate_request};
+use runtime_pool::{CancelToken, Job, NvramFixture, PoolErrorStage, PoolRequest, validate_request};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -453,5 +453,573 @@ fn pool_fails_closed_when_explicit_nvram_fixture_is_missing() -> anyhow::Result<
         !Path::new(work_dir).join("launched.txt").exists(),
         "stub must not launch when fixture preparation fails"
     );
+    Ok(())
+}
+
+/// Reviewer regression OI-23: raw ids and plain names are used for directories
+/// and fixture filenames, so leading/trailing whitespace and Windows trailing
+/// dots must be rejected instead of merely trimmed for validation.
+#[test]
+fn pool_validation_rejects_untrimmed_and_windows_colliding_ids_and_names() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let table = dir.path().join("Stub.vpx");
+    std::fs::write(&table, b"table")?;
+    let stub = write_stub(dir.path(), "noop.cmd", "exit /b 0")?;
+    let base = || request(vec![job("ok", &table, &stub)]);
+
+    for bad_id in ["a ", "a.", " a", ".", "..", "a..b", "", "a/b", "a\\b"] {
+        let mut pool = base();
+        pool.jobs[0].id = bad_id.into();
+        assert!(
+            validate_request(&pool).is_err(),
+            "job id {bad_id:?} must be rejected"
+        );
+    }
+    for bad_id in ["a ", "a.", " a"] {
+        let mut pool = base();
+        pool.id = Some(bad_id.into());
+        assert!(
+            validate_request(&pool).is_err(),
+            "pool id {bad_id:?} must be rejected"
+        );
+    }
+    for bad_name in ["a ", "a.", " a"] {
+        let mut job_rom = base();
+        job_rom.jobs[0].rom = Some(bad_name.into());
+        assert!(
+            validate_request(&job_rom).is_err(),
+            "job rom {bad_name:?} must be rejected"
+        );
+
+        let mut fixture_rom = base();
+        fixture_rom.jobs[0].nvram_fixture = Some(NvramFixture {
+            snapshot: "snap.nv".into(),
+            mode: Some("restore".into()),
+            rom: Some(bad_name.into()),
+            filename: None,
+        });
+        assert!(
+            validate_request(&fixture_rom).is_err(),
+            "fixture rom {bad_name:?} must be rejected"
+        );
+
+        let mut fixture_filename = base();
+        fixture_filename.jobs[0].nvram_fixture = Some(NvramFixture {
+            snapshot: "snap.nv".into(),
+            mode: Some("restore".into()),
+            rom: None,
+            filename: Some(bad_name.into()),
+        });
+        assert!(
+            validate_request(&fixture_filename).is_err(),
+            "fixture filename {bad_name:?} must be rejected"
+        );
+    }
+    let mut valid = base();
+    valid.jobs[0].rom = Some("acdr_087h.nv".into());
+    valid.jobs[0].nvram_fixture = Some(NvramFixture {
+        snapshot: "snap.nv".into(),
+        mode: Some("seed".into()),
+        rom: Some("acdr_087h".into()),
+        filename: Some("acdr_087h.nv".into()),
+    });
+    validate_request(&valid)?;
+
+    let duplicate = request(vec![job("dup", &table, &stub), job("dup", &table, &stub)]);
+    assert!(validate_request(&duplicate).is_err());
+    let case_collision = request(vec![job("Dup", &table, &stub), job("dup", &table, &stub)]);
+    assert!(validate_request(&case_collision).is_err());
+    Ok(())
+}
+
+#[test]
+fn pool_validation_rejects_malformed_requests() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let table = dir.path().join("Stub.vpx");
+    std::fs::write(&table, b"table")?;
+    let stub = write_stub(dir.path(), "noop.cmd", "exit /b 0")?;
+
+    let mut bad_schema = request(vec![job("ok", &table, &stub)]);
+    bad_schema.schema_version = 2;
+    assert!(validate_request(&bad_schema).is_err());
+    assert!(validate_request(&request(vec![])).is_err());
+
+    let mut bad_timeout = request(vec![job("ok", &table, &stub)]);
+    bad_timeout.timeout_ms = Some(0);
+    assert!(validate_request(&bad_timeout).is_err());
+    let mut bad_job_timeout = request(vec![job("ok", &table, &stub)]);
+    bad_job_timeout.jobs[0].timeout_ms = Some(3_600_001);
+    assert!(validate_request(&bad_job_timeout).is_err());
+
+    let mut bad_table = request(vec![job("ok", &table, &stub)]);
+    bad_table.jobs[0].table = "../escape.vpx".into();
+    assert!(validate_request(&bad_table).is_err());
+
+    let mut bad_fixture_mode = request(vec![job("ok", &table, &stub)]);
+    bad_fixture_mode.nvram_fixture = Some(NvramFixture {
+        snapshot: "snap.nv".into(),
+        mode: Some("replace".into()),
+        rom: None,
+        filename: None,
+    });
+    assert!(validate_request(&bad_fixture_mode).is_err());
+
+    let mut traversal_snapshot = request(vec![job("ok", &table, &stub)]);
+    traversal_snapshot.jobs[0].nvram_fixture = Some(NvramFixture {
+        snapshot: "../snap.nv".into(),
+        mode: None,
+        rom: None,
+        filename: None,
+    });
+    assert!(validate_request(&traversal_snapshot).is_err());
+
+    let mut too_many_args = request(vec![job("ok", &table, &stub)]);
+    too_many_args.jobs[0].args = vec!["x".into(); 65];
+    assert!(validate_request(&too_many_args).is_err());
+    let mut nul_arg = request(vec![job("ok", &table, &stub)]);
+    nul_arg.jobs[0].args = vec!["bad\0arg".into()];
+    assert!(validate_request(&nul_arg).is_err());
+
+    let mut bad_env = request(vec![job("ok", &table, &stub)]);
+    bad_env.jobs[0].env.insert("bad key".into(), "value".into());
+    assert!(validate_request(&bad_env).is_err());
+    let mut too_many_env = request(vec![job("ok", &table, &stub)]);
+    for index in 0..33 {
+        too_many_env.jobs[0]
+            .env
+            .insert(format!("VAR_{index}"), "value".into());
+    }
+    assert!(validate_request(&too_many_env).is_err());
+
+    let mut too_many_jobs = request(Vec::new());
+    for index in 0..65 {
+        too_many_jobs
+            .jobs
+            .push(job(&format!("job-{index}"), &table, &stub));
+    }
+    assert!(validate_request(&too_many_jobs).is_err());
+    Ok(())
+}
+
+/// Reviewer regression OI-41/OI-22: fixture seed skips an existing target,
+/// seeds an absent target, and restore overwrites an existing target, while
+/// the shared PinMAME folder is copied per job and never modified.
+#[test]
+fn pool_nvram_fixture_seed_skips_existing_and_restore_overwrites() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let out_root = dir.path().join("out");
+    let table = dir.path().join("Stub.vpx");
+    std::fs::write(&table, b"table")?;
+    let stub = write_stub(dir.path(), "fixture.cmd", "exit /b 0")?;
+    let snapshot = dir.path().join("start.nv");
+    let snapshot_bytes = b"new-fixture-bytes";
+    std::fs::write(&snapshot, snapshot_bytes)?;
+    let shared_pinmame = dir.path().join("SharedPinMAME");
+    std::fs::create_dir_all(shared_pinmame.join("nvram"))?;
+    let shared_nvram = shared_pinmame.join("nvram").join("tfmt_100h.nv");
+    std::fs::write(&shared_nvram, b"shared-existing-bytes")?;
+
+    let mut seed_existing = job("seed-existing", &table, &stub);
+    seed_existing.nvram_fixture = Some(NvramFixture {
+        snapshot: snapshot.display().to_string(),
+        mode: Some("seed".into()),
+        rom: None,
+        filename: Some("tfmt_100h.nv".into()),
+    });
+    let mut seed_absent = job("seed-absent", &table, &stub);
+    seed_absent.nvram_fixture = Some(NvramFixture {
+        snapshot: snapshot.display().to_string(),
+        mode: Some("seed".into()),
+        rom: None,
+        filename: Some("absent_rom.nv".into()),
+    });
+    let mut restore = job("restore", &table, &stub);
+    restore.nvram_fixture = Some(NvramFixture {
+        snapshot: snapshot.display().to_string(),
+        mode: Some("restore".into()),
+        rom: None,
+        filename: Some("tfmt_100h.nv".into()),
+    });
+    let mut pool = request(vec![seed_existing, seed_absent, restore]);
+    pool.pinmame_dir = Some(shared_pinmame.display().to_string());
+    validate_request(&pool)?;
+
+    let report = runtime_pool::run(&pool, &out_root, 3)?;
+    assert_eq!(report.jobs_completed, 3, "{report:?}");
+    assert_eq!(report.jobs_failed, 0);
+    let find = |id: &str| report.jobs.iter().find(|item| item.id == id).unwrap();
+
+    let seed_existing_report = find("seed-existing");
+    let fixture = seed_existing_report.nvram_fixture.as_ref().unwrap();
+    assert_eq!(fixture.state, "skipped", "{fixture:?}");
+    let target = PathBuf::from(fixture.target.as_deref().unwrap());
+    assert_eq!(std::fs::read(&target)?, b"shared-existing-bytes");
+    assert!(target.starts_with(seed_existing_report.pinmame_dir.as_deref().unwrap()));
+
+    let seed_absent_report = find("seed-absent");
+    let fixture = seed_absent_report.nvram_fixture.as_ref().unwrap();
+    assert_eq!(fixture.state, "applied", "{fixture:?}");
+    let target = PathBuf::from(fixture.target.as_deref().unwrap());
+    assert_eq!(std::fs::read(&target)?, snapshot_bytes);
+
+    let restore_report = find("restore");
+    let fixture = restore_report.nvram_fixture.as_ref().unwrap();
+    assert_eq!(fixture.state, "applied", "{fixture:?}");
+    let target = PathBuf::from(fixture.target.as_deref().unwrap());
+    assert_eq!(std::fs::read(&target)?, snapshot_bytes);
+    assert_ne!(
+        restore_report.pinmame_dir, seed_existing_report.pinmame_dir,
+        "each job must receive its own private PinMAME folder"
+    );
+    assert_eq!(
+        std::fs::read(&shared_nvram)?,
+        b"shared-existing-bytes",
+        "shared PinMAME source must not be modified"
+    );
+    Ok(())
+}
+
+struct CwdGuard {
+    previous: PathBuf,
+}
+
+impl CwdGuard {
+    fn change_to(path: &Path) -> anyhow::Result<Self> {
+        let previous = std::env::current_dir()?;
+        std::env::set_current_dir(path)?;
+        Ok(Self { previous })
+    }
+}
+
+impl Drop for CwdGuard {
+    fn drop(&mut self) {
+        let _ = std::env::set_current_dir(&self.previous);
+    }
+}
+
+/// Reviewer regression OI-23: relative snapshots resolve only under the pool
+/// out-root; a stale file in the process working directory is never used and
+/// cannot change which base is selected.
+#[test]
+fn pool_relative_snapshot_resolves_only_against_out_root() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let cwd = dir.path().join("cwd");
+    std::fs::create_dir_all(&cwd)?;
+    let out_root = dir.path().join("out");
+    std::fs::create_dir_all(&out_root)?;
+    let table = dir.path().join("Stub.vpx");
+    std::fs::write(&table, b"table")?;
+    let stub = write_stub(dir.path(), "snapshot.cmd", "exit /b 0")?;
+    std::fs::write(cwd.join("stale.nv"), b"cwd-stale-bytes")?;
+    let _guard = CwdGuard::change_to(&cwd)?;
+
+    let mut cwd_only = job("cwd-only", &table, &stub);
+    cwd_only.nvram_fixture = Some(NvramFixture {
+        snapshot: "stale.nv".into(),
+        mode: Some("restore".into()),
+        rom: None,
+        filename: Some("rom.nv".into()),
+    });
+    let report = runtime_pool::run(&request(vec![cwd_only]), &out_root, 1)?;
+    assert_eq!(report.jobs_failed, 1, "{report:?}");
+    assert_eq!(report.jobs[0].status, "invalid");
+    assert!(
+        report.jobs[0]
+            .notes
+            .iter()
+            .any(|note| note.contains("refusing to launch a non-deterministic run")),
+        "{:?}",
+        report.jobs[0].notes
+    );
+
+    let out_fixture_bytes = b"out-root-fixture-bytes";
+    std::fs::write(out_root.join("stale.nv"), out_fixture_bytes)?;
+    std::fs::write(cwd.join("stale.nv"), b"cwd-other-bytes")?;
+    let mut from_root = job("from-root", &table, &stub);
+    from_root.nvram_fixture = Some(NvramFixture {
+        snapshot: "stale.nv".into(),
+        mode: Some("restore".into()),
+        rom: None,
+        filename: Some("rom.nv".into()),
+    });
+    let report = runtime_pool::run(&request(vec![from_root]), &out_root, 1)?;
+    assert_eq!(report.jobs_completed, 1, "{report:?}");
+    let fixture = report.jobs[0].nvram_fixture.as_ref().unwrap();
+    assert_eq!(fixture.state, "applied");
+    let expected_snapshot = dunce::canonicalize(&out_root)?.join("stale.nv");
+    assert_eq!(PathBuf::from(&fixture.snapshot), expected_snapshot);
+    let target = PathBuf::from(fixture.target.as_deref().unwrap());
+    assert_eq!(std::fs::read(&target)?, out_fixture_bytes);
+    Ok(())
+}
+
+#[test]
+fn pool_expands_all_placeholders_in_job_args() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let out_root = dir.path().join("out");
+    let table = dir.path().join("Stub.vpx");
+    std::fs::write(&table, b"table")?;
+    let stub = write_stub(
+        dir.path(),
+        "args.cmd",
+        concat!(
+            "echo arg1=%1\r\n",
+            "echo arg2=%2\r\n",
+            "echo arg3=%3\r\n",
+            "echo arg4=%4\r\n",
+            "echo arg5=%5\r\n",
+            "echo arg6=%6\r\n",
+            "echo arg7=%7\r\n",
+            "echo arg8=%8\r\n",
+            "echo arg9=%9\r\n",
+            "exit /b 0"
+        ),
+    )?;
+    let mut placeholders = job("placeholders", &table, &stub);
+    placeholders.args = vec![
+        "{job_id}".into(),
+        "{work_dir}".into(),
+        "{table}".into(),
+        "{prefs}".into(),
+        "{ini}".into(),
+        "{log}".into(),
+        "{pinmame_dir}".into(),
+        "{nvram_dir}".into(),
+        "{out_root}".into(),
+    ];
+    let report = runtime_pool::run(&request(vec![placeholders]), &out_root, 1)?;
+    assert_eq!(report.jobs_completed, 1, "{report:?}");
+    let job_report = &report.jobs[0];
+    assert_eq!(job_report.status, "completed", "{job_report:?}");
+    let expected = [
+        ("job_id", "placeholders".to_string()),
+        ("work_dir", job_report.work_dir.clone().unwrap()),
+        ("table", job_report.table_copy.clone().unwrap()),
+        ("prefs", job_report.prefs_dir.clone().unwrap()),
+        ("ini", job_report.ini.clone().unwrap()),
+        ("log", job_report.log.clone().unwrap()),
+        ("pinmame_dir", job_report.pinmame_dir.clone().unwrap()),
+        ("nvram_dir", job_report.nvram_dir.clone().unwrap()),
+        ("out_root", report.out_root.clone()),
+    ];
+    let stdout = job_report.stdout_tail.join("\n");
+    assert!(
+        !job_report.command_line.contains('{'),
+        "{}",
+        job_report.command_line
+    );
+    assert!(!stdout.contains('{'), "{stdout}");
+    for (label, value) in &expected {
+        assert!(
+            job_report.command_line.contains(value.as_str()),
+            "command line missing {label}={value}: {}",
+            job_report.command_line
+        );
+        assert!(
+            stdout.contains(value.as_str()),
+            "stdout missing {label}={value}: {stdout}"
+        );
+    }
+    for placeholder in [
+        "{job_id}",
+        "{work_dir}",
+        "{table}",
+        "{prefs}",
+        "{ini}",
+        "{log}",
+        "{pinmame_dir}",
+        "{nvram_dir}",
+        "{out_root}",
+    ] {
+        assert!(
+            !job_report.command_line.contains(placeholder),
+            "unexpanded {placeholder} in {}",
+            job_report.command_line
+        );
+    }
+    Ok(())
+}
+
+/// Reviewer regression OI-22: the private ini must wire `[Standalone]
+/// PinMAMEPath` to the job's private PinMAME folder (which contains the
+/// isolated nvram folder), and stub workers see those folders through the
+/// documented helper environment variables.
+#[test]
+fn pool_private_ini_wires_pinmame_path_and_stub_sees_isolated_folders() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let out_root = dir.path().join("out");
+    let table = dir.path().join("Stub.vpx");
+    std::fs::write(&table, b"table")?;
+    let shared_pinmame = dir.path().join("SharedPinMAME");
+    std::fs::create_dir_all(shared_pinmame.join("nvram"))?;
+    std::fs::write(shared_pinmame.join("nvram").join("rom.nv"), b"shared")?;
+    let stub = write_stub(
+        dir.path(),
+        "pinmame.cmd",
+        concat!(
+            "echo pinmame=%VPX_PINMAME_DIR%\r\n",
+            "echo nvram=%VPX_NVRAM_DIR%\r\n",
+            "echo workdir=%VPX_MCP_WORK_DIR%\r\n",
+            "if not exist \"%VPX_PINMAME_DIR%\\nvram\" exit /b 9\r\n",
+            "if not exist \"%VPX_NVRAM_DIR%\" exit /b 9\r\n",
+            "exit /b 0"
+        ),
+    )?;
+    let mut pool = request(vec![job("wired", &table, &stub)]);
+    pool.pinmame_dir = Some(shared_pinmame.display().to_string());
+    validate_request(&pool)?;
+
+    let report = runtime_pool::run(&pool, &out_root, 1)?;
+    assert_eq!(report.jobs_completed, 1, "{report:?}");
+    let job_report = &report.jobs[0];
+    assert_eq!(job_report.status, "completed", "{job_report:?}");
+    let work_dir = job_report.work_dir.clone().unwrap();
+    let pinmame = job_report.pinmame_dir.clone().unwrap();
+    let nvram = job_report.nvram_dir.clone().unwrap();
+    assert_ne!(Path::new(&pinmame), shared_pinmame.as_path());
+    assert!(Path::new(&pinmame).starts_with(&work_dir));
+    assert!(Path::new(&nvram).starts_with(&pinmame));
+    let ini = PathBuf::from(job_report.ini.as_deref().unwrap());
+    let ini_text = std::fs::read_to_string(&ini)?;
+    assert!(ini_text.contains("[Player]"), "{ini_text}");
+    assert!(ini_text.contains("[Standalone]"), "{ini_text}");
+    assert!(
+        ini_text.contains(&format!("PinMAMEPath = {pinmame}")),
+        "private ini must wire PinMAMEPath to the private folder: {ini_text}"
+    );
+    let stdout = job_report.stdout_tail.join("\n");
+    assert!(stdout.contains(&format!("pinmame={pinmame}")), "{stdout}");
+    assert!(stdout.contains(&format!("nvram={nvram}")), "{stdout}");
+    assert!(stdout.contains(&format!("workdir={work_dir}")), "{stdout}");
+    assert!(
+        job_report
+            .notes
+            .iter()
+            .any(|note| note.contains("[Standalone] PinMAMEPath")),
+        "{:?}",
+        job_report.notes
+    );
+    Ok(())
+}
+
+#[test]
+fn pool_help_documents_schema_placeholders_and_launch_contract() {
+    let help = runtime_pool::help_text();
+    for needle in [
+        "--jobs",
+        "GPU",
+        "audio",
+        "Pool request schema",
+        "schema_version",
+        "pinmame_dir",
+        "nvram_fixture",
+        "jobs",
+        "exe",
+        "{job_id}",
+        "{pinmame_dir}",
+        "{nvram_dir}",
+        "[Standalone] PinMAMEPath",
+        "-Play",
+        "-PrefPath",
+        "-Ini",
+        "player-session",
+        "raw",
+        "out-root",
+    ] {
+        assert!(
+            help.contains(needle),
+            "help_text missing {needle:?}:\n{help}"
+        );
+    }
+}
+
+/// Reviewer regression OI-24: validation failures stay exit code 2, while
+/// execution/output setup failures (for example cannot create out-root) are
+/// classified separately as exit code 4.
+#[test]
+fn pool_cli_classifies_validation_and_execution_errors() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let out_root = dir.path().join("out");
+    let table = dir.path().join("Stub.vpx");
+    std::fs::write(&table, b"table")?;
+    let stub = write_stub(dir.path(), "errors.cmd", "exit /b 0")?;
+
+    let mut bad_request = request(vec![job("ok", &table, &stub)]);
+    bad_request.schema_version = 2;
+    let error = runtime_pool::run(&bad_request, &out_root, 1).unwrap_err();
+    assert_eq!(error.stage(), PoolErrorStage::InvalidInput);
+    assert_eq!(error.exit_code(), 2);
+    assert_eq!(error.label(), "VPX_RUNTIME_POOL_INVALID_INPUT");
+
+    let valid_request = request(vec![job("ok", &table, &stub)]);
+    let error = runtime_pool::run(&valid_request, &out_root, 0).unwrap_err();
+    assert_eq!(error.stage(), PoolErrorStage::InvalidInput);
+    assert_eq!(error.exit_code(), 2);
+
+    let blocker = dir.path().join("blocker-file");
+    std::fs::write(&blocker, b"not a directory")?;
+    let blocked_root = blocker.join("out");
+    let error = runtime_pool::run(&valid_request, &blocked_root, 1).unwrap_err();
+    assert_eq!(error.stage(), PoolErrorStage::Execution);
+    assert_eq!(error.exit_code(), 4);
+    assert_eq!(error.label(), "VPX_RUNTIME_POOL_OUTPUT_ERROR");
+    assert!(
+        format!("{error:#}").contains("Cannot create pool output root"),
+        "{error:#}"
+    );
+
+    let request_path = dir.path().join("pool.json");
+    std::fs::write(&request_path, serde_json::to_vec_pretty(&valid_request)?)?;
+    let code = runtime_pool::cli(vec![
+        "--request".into(),
+        request_path.clone().into_os_string(),
+        "--out-root".into(),
+        blocked_root.into_os_string(),
+    ]);
+    assert_eq!(code, 4);
+
+    let bad_path = dir.path().join("bad.json");
+    std::fs::write(&bad_path, serde_json::to_vec_pretty(&bad_request)?)?;
+    let code = runtime_pool::cli(vec![
+        "--request".into(),
+        bad_path.into_os_string(),
+        "--out-root".into(),
+        out_root.into_os_string(),
+    ]);
+    assert_eq!(code, 2);
+    Ok(())
+}
+
+/// Reviewer regression OI-39: cancelled is derived from actual job statuses,
+/// not read live from the token after jobs have already completed.
+#[test]
+fn pool_report_cancelled_uses_job_statuses_not_a_late_cancel_token() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let out_root = dir.path().join("out");
+    let table = dir.path().join("Stub.vpx");
+    std::fs::write(&table, b"table")?;
+    let stub = write_stub(dir.path(), "quick.cmd", "exit /b 0")?;
+    let pool = request(vec![job("done", &table, &stub)]);
+
+    let cancel = CancelToken::new();
+    let report = runtime_pool::run_with_cancel(&pool, &out_root, 1, &cancel)?;
+    assert_eq!(report.jobs_completed, 1, "{report:?}");
+    assert!(!report.cancelled);
+    assert!(!runtime_pool::derive_cancelled(&report.jobs));
+
+    // Simulate a cancel timer firing after all jobs completed: the token is
+    // now cancelled, but the report must remain not-cancelled.
+    cancel.cancel();
+    assert!(!report.cancelled);
+    assert!(!runtime_pool::derive_cancelled(&report.jobs));
+
+    let cancelled_root = dir.path().join("out-cancelled");
+    let cancelled_token = CancelToken::new();
+    cancelled_token.cancel();
+    let cancelled_report =
+        runtime_pool::run_with_cancel(&pool, &cancelled_root, 1, &cancelled_token)?;
+    assert_eq!(cancelled_report.jobs[0].status, "cancelled");
+    assert!(cancelled_report.cancelled);
+    assert!(runtime_pool::derive_cancelled(&cancelled_report.jobs));
     Ok(())
 }
