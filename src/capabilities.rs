@@ -308,7 +308,12 @@ fn capabilities() -> Capabilities {
             }
         })
         .collect();
-    let source_caps = source_write::capabilities(None);
+    let table_root = std::env::var_os("VPX_TABLES_ROOT")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+        .and_then(|root| dunce::canonicalize(&root).ok())
+        .filter(|root| root.is_dir());
+    let source_caps = source_write::capabilities(table_root.as_deref());
     Capabilities {
         schema_version: 1,
         vpx_mcp_version: env!("CARGO_PKG_VERSION"),

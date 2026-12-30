@@ -1581,18 +1581,29 @@ fn prepare_self_driver(
         if !source.is_file() {
             continue;
         }
-        let metadata = std::fs::metadata(&source)
+        let metadata = std::fs::symlink_metadata(&source)
             .with_context(|| format!("Cannot inspect table-local sidecar {}", source.display()))?;
-        if metadata.len() > 64 * 1024 * 1024 {
+        let is_symlink_or_reparse = metadata.file_type().is_symlink() || {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                metadata.file_attributes() & 0x400 != 0
+            }
+            #[cfg(not(windows))]
+            {
+                false
+            }
+        };
+        if is_symlink_or_reparse || !metadata.file_type().is_file() {
             notes.push(format!(
-                "table-local sidecar {} exceeds 64 MiB and was not copied into the self-driver working folder",
+                "table-local sidecar {} is not a regular file (symlink or reparse point) and was not copied into the self-driver working folder",
                 source.display()
             ));
             continue;
         }
-        if metadata.file_type().is_symlink() || !metadata.is_file() {
+        if metadata.len() > 64 * 1024 * 1024 {
             notes.push(format!(
-                "table-local sidecar {} is not a regular file and was not copied into the self-driver working folder",
+                "table-local sidecar {} exceeds 64 MiB and was not copied into the self-driver working folder",
                 source.display()
             ));
             continue;

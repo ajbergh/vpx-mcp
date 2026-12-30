@@ -428,8 +428,24 @@ pub fn state_observation(line: &str, offset: u64) -> Option<StateObservation> {
     if line.len() > MAX_STATE_LINE_BYTES {
         return None;
     }
-    let marker = line.find(STATE_MARKER)?;
-    let mut rest = line[marker + STATE_MARKER.len()..].trim();
+    let mut marker_end = None;
+    for (index, _) in line.match_indices(STATE_MARKER) {
+        let before_ok = line[..index]
+            .chars()
+            .next_back()
+            .is_none_or(|ch| !(ch.is_ascii_alphanumeric() || ch == '_'));
+        let end = index + STATE_MARKER.len();
+        let after_ok = line[end..]
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_whitespace() || ch == ':' || ch == '=');
+        if before_ok && after_ok {
+            marker_end = Some(end);
+            break;
+        }
+    }
+    let end = marker_end?;
+    let mut rest = line[end..].trim_start();
     if let Some(stripped) = rest.strip_prefix(':').or_else(|| rest.strip_prefix('=')) {
         rest = stripped.trim_start();
     }
@@ -1138,6 +1154,10 @@ mod tests {
         assert_eq!(keyed.fields["label"], serde_json::json!("left flipper"));
 
         assert!(state_observation("no marker here", 0).is_none());
+        assert!(state_observation("VPX_MCP_STATEball=in_play", 0).is_none());
+        assert!(state_observation("prefixVPX_MCP_STATE ball=in_play", 0).is_none());
+        assert!(state_observation("x_VPX_MCP_STATE ball=in_play", 0).is_none());
+        assert!(state_observation("[VPX_MCP_STATE: ball=in_play]", 0).is_some());
         assert!(state_observation("VPX_MCP_STATE {not json", 0).is_none());
         assert!(state_observation("VPX_MCP_STATE {\"nested\":{\"a\":1}}", 0).is_none());
         assert!(state_observation("VPX_MCP_STATE =value", 0).is_none());

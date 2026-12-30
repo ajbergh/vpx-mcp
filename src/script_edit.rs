@@ -122,6 +122,9 @@ fn apply_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
         );
         return Ok(2);
     }
+    // Lint the proposed script against the pre-edit table so the summary and
+    // warning describe exactly what is about to be applied.
+    let script_lint = lint_plan_summary(&table, &plan);
     let request = source_write::Request {
         reviewed_plan_id: plan.plan_id.clone(),
         plan: ReviewedPlan::Script(plan.clone()),
@@ -138,7 +141,6 @@ fn apply_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
     if let Some(sidecar) = &sidecar_script {
         eprintln!("{}", crate::sidecar_script::warning_line(&table, sidecar));
     }
-    let script_lint = lint_plan_summary(&table, &plan);
     emit_lint_warning(&plan.source_path, &script_lint);
     let applied = Applied {
         schema_version: 1,

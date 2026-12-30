@@ -142,3 +142,66 @@ fn asset_large_script_surface_requires_tables_root() {
         "{surface}"
     );
 }
+
+#[test]
+fn capabilities_cli_matches_effective_source_writes_and_assemble_surfaces() {
+    let workspace = tempfile::tempdir().expect("tempdir");
+    let base = workspace.path();
+    let tables = base.join("tables");
+    let output = base.join("output");
+    let projects = base.join("projects");
+    let assets = base.join("assets");
+    for dir in [&tables, &output, &projects, &assets] {
+        std::fs::create_dir_all(dir).expect("dir");
+    }
+    let report = capabilities(
+        base,
+        &[
+            ("VPX_TABLES_ROOT", tables.to_str().unwrap()),
+            ("VPX_OUTPUT_ROOT", output.to_str().unwrap()),
+            ("VPX_PROJECTS_ROOT", projects.to_str().unwrap()),
+            ("VPX_ASSETS_ROOT", assets.to_str().unwrap()),
+            ("VPX_ENABLE_MCP_WRITES", "1"),
+            ("VPX_ENABLE_SOURCE_WRITES", "1"),
+            ("VPX_ENABLE_WRITES", "1"),
+        ],
+    );
+    assert_eq!(
+        report["effective_write_gates"]["effective_source_writes"], true,
+        "{report}"
+    );
+    assert_eq!(
+        surface(&report, "mcp_source_writes")["available"],
+        true,
+        "{report}"
+    );
+    assert_eq!(
+        surface(&report, "mcp_assemble_tree_projects")["available"],
+        true,
+        "{report}"
+    );
+    assert_eq!(
+        surface(&report, "mcp_assemble_tree_assets")["available"],
+        true,
+        "{report}"
+    );
+
+    let report = capabilities(
+        base,
+        &[
+            ("VPX_OUTPUT_ROOT", output.to_str().unwrap()),
+            ("VPX_PROJECTS_ROOT", projects.to_str().unwrap()),
+            ("VPX_ENABLE_WRITES", "1"),
+        ],
+    );
+    assert_eq!(
+        surface(&report, "mcp_assemble_tree_projects")["available"],
+        true,
+        "{report}"
+    );
+    assert_eq!(
+        surface(&report, "mcp_assemble_tree_assets")["available"],
+        false,
+        "{report}"
+    );
+}

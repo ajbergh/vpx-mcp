@@ -120,6 +120,7 @@ fn mac_changed(original: &Path, candidate: &Path) -> bool {
         .join("GameStg")
         .join("MAC");
     match (read_stream(original, &mac), read_stream(candidate, &mac)) {
+        (None, None) => false,
         (Some(before), Some(after)) => before != after,
         _ => true,
     }
@@ -397,6 +398,25 @@ mod tests {
             report
                 .classifications
                 .contains(&"exact_byte_match".to_string())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn tables_without_a_mac_stream_are_not_reported_as_having_a_changed_mac() -> Result<()> {
+        let path = table("NoMac.vpx", "Option Explicit\r\n")?;
+        {
+            let mut compound = cfb::open_rw(&path)?;
+            compound.remove_stream("/GameStg/MAC")?;
+            compound.flush()?;
+        }
+        let report = compare(&path, &path)?;
+        assert!(report.exact_file_match);
+        assert!(!report.mac_stream_changed);
+        assert!(
+            !report
+                .classifications
+                .contains(&"mac_recomputed".to_string())
         );
         Ok(())
     }

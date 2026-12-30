@@ -413,7 +413,7 @@ fn script_edit_plan_and_apply_surface_lint_warning_and_summary() -> anyhow::Resu
             "--old-text",
             "Sub Main()",
             "--new-text",
-            "Sub Main()\r\n  If ShooterSensed Then Foo Else Bar",
+            "Sub Entry()\r\n  If ShooterSensed Then Foo Else Bar",
             "--json",
             plan_path.to_str().unwrap(),
         ],

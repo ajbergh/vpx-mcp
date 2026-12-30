@@ -366,6 +366,17 @@ fn validate(request: &Request) -> Result<()> {
             bail!("planned events must be input events");
         }
     }
+    if request
+        .receipt
+        .events
+        .iter()
+        .any(|event| event.planned == Some(true))
+        && !request.receipt.injected_diagnostics
+    {
+        bail!(
+            "receipt with planned input events requires injected_diagnostics=true; planned events are not verified observed inputs"
+        );
+    }
     if let Some(stop) = &request.receipt.stop {
         if !matches!(stop.requested.as_str(), "kill" | "close" | "leave") {
             bail!("unsupported stop.requested '{}'", stop.requested);
@@ -603,7 +614,14 @@ fn matches(step: &Step, event: &Event) -> bool {
         return false;
     }
     if step.kind == "input" {
-        return event.kind == "input";
+        if event.kind != "input" {
+            return false;
+        }
+        return match (step.value, event.value) {
+            (Some(expected), Some(observed)) => expected == observed,
+            (None, _) => true,
+            (Some(_), None) => false,
+        };
     }
     match (step.value, event.value) {
         (Some(expected), Some(observed)) if event.kind == "observation" => {
@@ -1050,5 +1068,40 @@ mod tests {
                 .to_string()
                 .contains("planned events must be input events")
         );
+
+        let mut undocumented_planned = request();
+        undocumented_planned.receipt.events = vec![Event {
+            t_ms: 5,
+            kind: "input".into(),
+            name: "switch.9".into(),
+            value: Some(1),
+            planned: Some(true),
+        }];
+        assert!(
+            validate(&undocumented_planned)
+                .unwrap_err()
+                .to_string()
+                .contains("planned input events requires injected_diagnostics=true")
+        );
+
+        let mut wrong_value = request();
+        wrong_value.scenario.steps = vec![Step {
+            id: "sw9".into(),
+            kind: "input".into(),
+            name: "switch.9".into(),
+            value: Some(1),
+            deadline_ms: 1000,
+        }];
+        wrong_value.receipt.injected_diagnostics = true;
+        wrong_value.receipt.events = vec![Event {
+            t_ms: 5,
+            kind: "input".into(),
+            name: "switch.9".into(),
+            value: Some(0),
+            planned: Some(true),
+        }];
+        let report = evaluate(&wrong_value).unwrap();
+        assert_eq!(report.verdict, "rejected", "{report:?}");
+        assert!(report.issues.contains(&"missing_input"), "{report:?}");
     }
 }

@@ -23,7 +23,6 @@ const SLOT_WAIT: Duration = Duration::from_secs(30);
 #[derive(Debug, Clone, Copy)]
 pub enum Operation {
     Version,
-    Info,
     GameData,
     GameItems,
     Images,
@@ -44,7 +43,6 @@ impl Operation {
     fn args(self) -> &'static [&'static str] {
         match self {
             Self::Version => &["--version"],
-            Self::Info => &["info", "show"],
             Self::GameData => &["gamedata", "show"],
             Self::GameItems => &["gameitems", "list"],
             Self::Images => &["images", "list"],

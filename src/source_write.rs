@@ -505,9 +505,11 @@ fn availability(
 ) -> AvailabilityReport {
     let table = environment.root("VPX_TABLES_ROOT").cloned();
     let projects = environment.root("VPX_PROJECTS_ROOT").cloned();
+    let assets = environment.root("VPX_ASSETS_ROOT").cloned();
     let output = environment.root("VPX_OUTPUT_ROOT").cloned();
     let table_ok = table.as_ref().is_some_and(|root| root.available);
     let projects_ok = projects.as_ref().is_some_and(|root| root.available);
+    let assets_ok = assets.as_ref().is_some_and(|root| root.available);
     let output_ok = output.as_ref().is_some_and(|root| root.available);
     let project_reads = table_ok && projects_ok;
 
@@ -567,6 +569,42 @@ fn availability(
     };
     let working_copy_remedy = if working_copy_reason.is_some() {
         Some("Configure the Project roots, set VPX_ENABLE_PROJECT_WRITES=1 and set VPX_OUTPUT_ROOT to an existing directory disjoint from the Table and Project roots.".into())
+    } else {
+        None
+    };
+    let assemble_projects_available = gates.local_writes_enabled && projects_ok && output_ok;
+    let assemble_projects_reason = if !gates.local_writes_enabled {
+        Some("VPX_ENABLE_WRITES is not set to 1".to_string())
+    } else if !projects_ok {
+        projects_reason
+            .clone()
+            .or_else(|| Some("VPX_PROJECTS_ROOT is not available".into()))
+    } else if !output_ok {
+        output_reason.clone()
+    } else {
+        None
+    };
+    let assemble_projects_remedy = if assemble_projects_reason.is_some() {
+        Some("Set VPX_ENABLE_WRITES=1 and configure an available VPX_PROJECTS_ROOT and disjoint VPX_OUTPUT_ROOT for vpx_apply_assemble_tree root=projects.".into())
+    } else {
+        None
+    };
+    let assets_reason = assets.as_ref().and_then(|root| root.issue.clone());
+    let assets_remedy = assets.as_ref().and_then(|root| root.remedy.clone());
+    let assemble_assets_available = gates.local_writes_enabled && assets_ok && output_ok;
+    let assemble_assets_reason = if !gates.local_writes_enabled {
+        Some("VPX_ENABLE_WRITES is not set to 1".to_string())
+    } else if !assets_ok {
+        assets_reason
+    } else if !output_ok {
+        output_reason.clone()
+    } else {
+        None
+    };
+    let assemble_assets_remedy = if assemble_assets_reason.is_some() {
+        Some(assets_remedy.unwrap_or_else(|| {
+            "Set VPX_ENABLE_WRITES=1 and configure an available VPX_ASSETS_ROOT and disjoint VPX_OUTPUT_ROOT for vpx_apply_assemble_tree root=assets.".into()
+        }))
     } else {
         None
     };
@@ -699,6 +737,40 @@ fn availability(
                 working_copy_remedy
             },
             None,
+        ),
+        surface(
+            "mcp_assemble_tree_projects",
+            assemble_projects_available,
+            false,
+            &["VPX_ENABLE_WRITES=1", "VPX_PROJECTS_ROOT", "VPX_OUTPUT_ROOT"],
+            if assemble_projects_available {
+                None
+            } else {
+                assemble_projects_reason
+            },
+            if assemble_projects_available {
+                None
+            } else {
+                assemble_projects_remedy
+            },
+            Some("vpx_apply_assemble_tree with root=projects (default); does not require VPX_TABLES_ROOT.".into()),
+        ),
+        surface(
+            "mcp_assemble_tree_assets",
+            assemble_assets_available,
+            false,
+            &["VPX_ENABLE_WRITES=1", "VPX_ASSETS_ROOT", "VPX_OUTPUT_ROOT"],
+            if assemble_assets_available {
+                None
+            } else {
+                assemble_assets_reason
+            },
+            if assemble_assets_available {
+                None
+            } else {
+                assemble_assets_remedy
+            },
+            Some("vpx_apply_assemble_tree with root=assets; does not require VPX_TABLES_ROOT.".into()),
         ),
         surface(
             "mcp_local_approval_and_copy_apply",

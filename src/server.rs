@@ -3788,11 +3788,16 @@ impl VpxServer {
                 AssembleValidationSummary,
                 Option<String>,
             )> {
+                let tree_before = project::directory_summary(&source_for_validation)?;
                 let validation = assemble_validation::validate_directory(&source_for_validation)?;
+                let tree_after_validation = project::directory_summary(&source_for_validation)?;
+                if tree_after_validation != tree_before {
+                    bail!("Source tree changed during validation; refusing assembly");
+                }
                 let summary = assemble_validation_summary(&validation, allow_warnings);
                 let block_reason = assemble_validation_block_reason(&validation, &summary);
                 let tree_before = if block_reason.is_none() {
-                    Some(project::directory_summary(&source_for_validation)?)
+                    Some(tree_before)
                 } else {
                     None
                 };
@@ -4726,7 +4731,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Lexical lint of the embedded script for traps that fail on the Windows VBScript host but pass on Wine, and for script shapes that fail silently: one-line `If … Then <bare call> Else`, expressions on GetMaterial colour outputs, a parameter named `on`, duplicate Sub/Function names (class-scoped members are separate from globals), duplicate Dim in one scope, vpmTimer.Add, Flasher.filter case, declarations that collide with globalplugin.vbs or configured core.vbs/spike2.vbs/VPMKeys.vbs signatures, and object names that break generated identifiers. Optional exclude/severity_overrides/baseline (relative to VPX_ASSETS_ROOT) and new_only support CI no-new-findings checks; summary counts by severity. Each finding carries its fix and source citation; test structure and MAC with vpx_verify_table.",
+        description = "Lexical lint of the embedded script (sixteen rules; `--script-lint --rules` lists them with citations) for Windows VBScript-host traps and silent failures: one-line `If … Then <bare call> Else`, GetMaterial colour expressions, reserved parameter `on`, duplicate procedures/declarations (class-scoped members separate), vpmTimer.Add, Flasher.filter case, globalplugin/core.vbs/spike2.vbs/VPMKeys.vbs declaration and SolCallback collisions, missing Timer objects (e.g. PulseTimer), event handlers without matching objects, unreferenced event geometry (info), VPM option ordering after controller init, duplicate Const and object-name identifiers. Optional exclude/severity_overrides/baseline (relative to VPX_ASSETS_ROOT) and new_only support CI no-new-findings checks; summary counts by severity. Each finding carries its fix and source citation; test structure and MAC with vpx_verify_table.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_audit_script_dialect(
