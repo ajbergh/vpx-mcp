@@ -256,6 +256,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 let path = sub_matches.get_one::<String>("VPXPATH").map(|s| s.as_str());
                 let path = path.unwrap_or("");
                 let expanded_path = path_exists(path)?;
+                warn_sidecar_script(&expanded_path)?;
                 crate::println!("importing info for {}", expanded_path.display())?;
                 info_import(&expanded_path)
             }
@@ -263,6 +264,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 let path = sub_matches.get_one::<String>("VPXPATH").map(|s| s.as_str());
                 let path = path.unwrap_or("");
                 let expanded_path = path_exists(path)?;
+                warn_sidecar_script(&expanded_path)?;
                 let loaded_config = config::load_config()?;
                 let config = loaded_config.as_ref().map(|c| &c.1);
                 crate::println!("editing info for {}", expanded_path.display())?;
@@ -273,6 +275,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 let path = sub_matches.get_one::<String>("VPXPATH").map(|s| s.as_str());
                 let path = path.unwrap_or("");
                 let expanded_path = path_exists(path)?;
+                warn_sidecar_script(&expanded_path)?;
                 let loaded_config = config::load_config()?;
                 let config = loaded_config.as_ref().map(|c| &c.1);
                 crate::println!("diffing info for {}", expanded_path.display())?;
@@ -293,7 +296,9 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                     .map(|s| s.as_str())
                     .unwrap_or("");
                 let original_path = path_exists(original)?;
+                warn_sidecar_script(&original_path)?;
                 let modified_path = path_exists(modified)?;
+                warn_sidecar_script(&modified_path)?;
                 let with_script = sub_matches.get_flag("SCRIPT");
                 let loaded_config = config::load_config()?;
                 let config = loaded_config.as_ref().map(|c| &c.1);
@@ -315,6 +320,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
             let path = sub_matches.get_one::<String>("VPXPATH").map(|s| s.as_str());
             let path = path.unwrap_or("");
             let expanded_path = path_exists(path)?;
+            warn_sidecar_script(&expanded_path)?;
             let loaded_config = config::load_config()?;
             let config = loaded_config.as_ref().map(|c| &c.1);
             match script_diff(&expanded_path, config) {
@@ -431,6 +437,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 let vbs_path_opt = sub_matches.get_one::<String>("VBSPATH").map(PathBuf::from);
 
                 let expanded_path = path_exists(path)?;
+                warn_sidecar_script(&expanded_path)?;
                 crate::eprintln!(
                     "{}",
                     "VPX_IMPORTVBS_WARNING: writes the table in place without a backup or a reviewed plan; prefer the reviewed script replacement when one is available".truecolor(255, 125, 0)
@@ -438,7 +445,6 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 match importvbs(&expanded_path, vbs_path_opt) {
                     Ok(vbs_path) => {
                         let result = report_imported_script(&vbs_path, &expanded_path)?;
-                        warn_sidecar_script(&expanded_path)?;
                         Ok(result)
                     }
                     Err(e) => {
@@ -455,6 +461,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                     .unwrap_or_default();
 
                 let expanded_vpx_path = path_exists(path)?;
+                warn_sidecar_script(&expanded_vpx_path)?;
 
                 let loaded_config = config::load_config()?;
                 let config = loaded_config.as_ref().map(|c| &c.1);
@@ -473,6 +480,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                     .unwrap_or_default();
 
                 let expanded_path = path_exists(path)?;
+                warn_sidecar_script(&expanded_path)?;
                 let loaded_config = config::load_config()?;
                 let config = loaded_config.as_ref().map(|c| &c.1);
                 let diff = script_diff(&expanded_path, config)?;
@@ -558,6 +566,12 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
             }
         }
         Some((CMD_ASSEMBLE, sub_matches)) => {
+            if sub_matches.get_flag("DRY_RUN") {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "assemble --dry-run is handled by the vpx-mcp wrapper; run `vpx-mcp assemble --dry-run ...`",
+                ));
+            }
             let force = sub_matches.get_flag("FORCE");
             let dir_path = sub_matches
                 .get_one::<String>("DIRPATH")
@@ -618,6 +632,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
             let path: &str = sub_matches.get_one::<String>("VPXPATH").unwrap().as_str();
             let vbs_path_opt = sub_matches.get_one::<String>("VBSPATH").map(PathBuf::from);
             let expanded_path = path_exists(path)?;
+            warn_sidecar_script(&expanded_path)?;
             crate::eprintln!(
                 "{}",
                 "VPX_IMPORTVBS_WARNING: writes the table in place without a backup or a reviewed plan; prefer the reviewed script replacement when one is available".truecolor(255, 125, 0)
@@ -650,7 +665,6 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 match importvbs(&expanded_path, vbs_path_opt) {
                     Ok(vbs_path) => {
                         let result = report_imported_script(&vbs_path, &expanded_path)?;
-                        warn_sidecar_script(&expanded_path)?;
                         Ok(result)
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => Err(e),
@@ -671,17 +685,22 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 .get_one::<String>("PATCHPATH")
                 .map(|s| Path::new(OsStr::new(s)))
                 .expect("PATCHPATH is required");
+            let resolved_vpx_path = match path_exists(vpx_path) {
+                Ok(path) => path,
+                Err(_) if !vpx_path.exists() => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotFound,
+                        format!("VPXPATH not found: {}", vpx_path.display()),
+                    ));
+                }
+                Err(error) => return Err(error),
+            };
+            warn_sidecar_script(&resolved_vpx_path)?;
             let patched_vpx_path = sub_matches
                 .get_one::<String>("OUTVPXPATH")
                 .map(PathBuf::from)
-                .unwrap_or_else(|| vpx_path.with_extension("patched.vpx"));
+                .unwrap_or_else(|| resolved_vpx_path.with_extension("patched.vpx"));
 
-            if !vpx_path.exists() {
-                return Err(io::Error::new(
-                    io::ErrorKind::NotFound,
-                    format!("VPXPATH not found: {}", vpx_path.display()),
-                ));
-            }
             if !patch_path.exists() {
                 return Err(io::Error::new(
                     io::ErrorKind::NotFound,
@@ -694,9 +713,9 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                     format!("OUTVPXPATH already exists: {}", patched_vpx_path.display()),
                 ));
             }
-            let vpx_file = File::open(vpx_path)?;
+            let vpx_file = File::open(&resolved_vpx_path)?;
             let patch_file = File::open(patch_path)?;
-            let patched_vpx_file = File::create(patched_vpx_path)?;
+            let patched_vpx_file = File::create(&patched_vpx_path)?;
 
             let mut vpx_reader = BufReader::new(vpx_file);
             let mut patch_reader = BufReader::new(patch_file);
@@ -1519,7 +1538,7 @@ fn build_command() -> Command {
                         .long("vpinball-ini")
                         .visible_alias("vpx-config")
                         .value_name("PATH")
-                        .help("VPinballX.ini passed to the player with -Ini. Overrides vpxtool.cfg; omitted from the command line when the resolved file does not exist."),
+                        .help("VPinballX.ini passed to the player with -Ini. Overrides vpxtool.cfg. An explicitly supplied --vpinball-ini must exist (a missing path fails with a remedy); an auto-discovered or configured ini that does not exist is omitted from the command line so Visual Pinball uses its own settings."),
                 )
                 .arg(
                     Arg::new(ARG_TABLES_FOLDER)
@@ -1824,13 +1843,26 @@ fn build_command() -> Command {
         .subcommand(
             Command::new(CMD_ASSEMBLE)
                 .about("Assembles a vpx file")
-                .long_about("Assembles a vpx file from an extracted directory. In images.json and sounds.json, `path` values are metadata only: assemble matches extracted files by name under images/ and sounds/ and never opens the original import path, so stale absolute Windows paths can stay as they are and round-trip unchanged. Unknown keys in extracted JSON files are reported on stderr with the source file, offending key/value, a fix hint and allowed-key guidance where available. A same-name <output>.vbs sidecar beside the assembled table triggers a VPX_SIDECAR_SCRIPT_WARNING on stderr.")
+                .long_about("Assembles a vpx file from an extracted directory. In images.json and sounds.json, `path` values are metadata only: assemble matches extracted files by name under images/ and sounds/ and never opens the original import path, so stale absolute Windows paths can stay as they are and round-trip unchanged. Unknown keys in extracted JSON files are reported on stderr with the source file, offending key/value, a fix hint and allowed-key guidance where available. A same-name <output>.vbs sidecar beside the assembled table triggers a VPX_SIDECAR_SCRIPT_WARNING on stderr. Pass --dry-run to validate the tree and report the planned output without writing a .vpx; add --json for one structured report.")
                 .arg(
                     Arg::new("FORCE")
                         .short('f')
                         .long("force")
                         .num_args(0)
                         .help("Do not ask for confirmation before overwriting existing files"),
+                )
+                .arg(
+                    Arg::new("DRY_RUN")
+                        .long("dry-run")
+                        .action(ArgAction::SetTrue)
+                        .help("Validate the extracted tree and report the planned output without writing a .vpx (handled by vpx-mcp)"),
+                )
+                .arg(
+                    Arg::new("JSON")
+                        .long("json")
+                        .action(ArgAction::SetTrue)
+                        .requires("DRY_RUN")
+                        .help("With --dry-run, print one structured JSON dry-run report"),
                 )
                 .arg(arg!(<DIRPATH> "The path to the extracted vpx structure").required(true))
                 .arg(arg!([VPXPATH] "Optional path of the VPX file to assemble to. Defaults to <DIRPATH>.vpx.")),
@@ -3841,6 +3873,8 @@ pub fn extract(
 ) -> io::Result<ExitCode> {
     // a bad glob should fail before anything is touched
     let options = filter.expand_options()?;
+    // Warn before any confirmation, removal or creation of the output folder.
+    warn_sidecar_script(vpx_file_path)?;
     let default_dir = vpx_file_path.with_extension("");
     let root_dir_path = output_dir.unwrap_or(default_dir.as_path());
 
@@ -3874,7 +3908,6 @@ pub fn extract(
     let mut root_dir = std::fs::DirBuilder::new();
     root_dir.recursive(true);
     root_dir.create(root_dir_path)?;
-    warn_sidecar_script(vpx_file_path)?;
     let result = {
         let table = readable(vpx_file_path)?;
         let vpx = vpx::read(table.path())?;

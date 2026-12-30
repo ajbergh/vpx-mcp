@@ -16,6 +16,26 @@ fn run(args: &[&str]) -> Output {
         .expect("run vpx-mcp")
 }
 
+fn run_with_env(args: &[&str], env: &[(&str, &str)]) -> Output {
+    let mut command = Command::new(binary());
+    command.args(args);
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    command.output().expect("run vpx-mcp")
+}
+
+fn editor_env() -> Vec<(&'static str, &'static str)> {
+    #[cfg(windows)]
+    {
+        vec![("VISUAL", ""), ("EDITOR", "cmd.exe /c exit 0")]
+    }
+    #[cfg(not(windows))]
+    {
+        vec![("VISUAL", ""), ("EDITOR", "/bin/true")]
+    }
+}
+
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
@@ -174,6 +194,133 @@ fn other_table_open_commands_warn_about_a_sidecar() -> anyhow::Result<()> {
             "{args:?}: {stderr}"
         );
     }
+    Ok(())
+}
+
+/// WW-04: remaining table-open/diff/edit commands warn about a sidecar on
+/// stderr, including edit commands with a non-interactive stub editor.
+#[test]
+fn additional_table_commands_warn_about_a_sidecar() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let other = table(dir.path(), "Other.vpx", SCRIPT)?;
+    let table = table(dir.path(), "Shadowed.vpx", SCRIPT)?;
+    let sidecar = table.with_extension("vbs");
+    std::fs::write(&sidecar, SCRIPT)?;
+    let table_arg = table.to_str().unwrap();
+    let other_arg = other.to_str().unwrap();
+
+    let diff = run(&["table", "diff", table_arg, other_arg]);
+    let stderr = text(&diff.stderr);
+    assert!(stderr.contains("VPX_SIDECAR_SCRIPT_WARNING"), "{stderr}");
+    assert!(stderr.contains("Shadowed.vbs"), "{stderr}");
+
+    let info_diff = run(&["info", "diff", table_arg]);
+    let stderr = text(&info_diff.stderr);
+    assert!(stderr.contains("VPX_SIDECAR_SCRIPT_WARNING"), "{stderr}");
+    assert!(stderr.contains("Shadowed.vbs"), "{stderr}");
+
+    for args in [&["diff", table_arg][..], &["script", "diff", table_arg][..]] {
+        let output = run(args);
+        let stderr = text(&output.stderr);
+        assert!(
+            stderr.contains("VPX_SIDECAR_SCRIPT_WARNING") && stderr.contains("Shadowed.vbs"),
+            "{args:?}: {stderr}"
+        );
+    }
+
+    let editor = editor_env();
+    for args in [
+        &["script", "edit", table_arg][..],
+        &["info", "edit", table_arg][..],
+    ] {
+        let output = run_with_env(args, &editor);
+        let stderr = text(&output.stderr);
+        assert!(
+            stderr.contains("VPX_SIDECAR_SCRIPT_WARNING") && stderr.contains("Shadowed.vbs"),
+            "{args:?}: {stderr}"
+        );
+    }
+    Ok(())
+}
+
+/// WW-04: importvbs --dry-run and patch warn about a sidecar even when they
+/// do not write a table.
+#[test]
+fn importvbs_dry_run_and_patch_warn_about_a_sidecar() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let table = table(dir.path(), "Shadowed.vpx", SCRIPT)?;
+    let sidecar = table.with_extension("vbs");
+    std::fs::write(&sidecar, SCRIPT)?;
+    let table_arg = table.to_str().unwrap();
+
+    let dry_run = run(&["importvbs", "--dry-run", table_arg]);
+    assert_eq!(
+        dry_run.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        text(&dry_run.stdout),
+        text(&dry_run.stderr)
+    );
+    assert!(text(&dry_run.stdout).contains("DRY RUN"));
+    let stderr = text(&dry_run.stderr);
+    assert!(stderr.contains("VPX_IMPORTVBS_WARNING"), "{stderr}");
+    assert!(stderr.contains("VPX_SIDECAR_SCRIPT_WARNING"), "{stderr}");
+    assert!(stderr.contains("Shadowed.vbs"), "{stderr}");
+    assert_eq!(
+        stderr.matches("VPX_SIDECAR_SCRIPT_WARNING").count(),
+        1,
+        "sidecar warning should be emitted once: {stderr}"
+    );
+
+    let missing_patch = dir.path().join("missing.dif");
+    let output_vpx = dir.path().join("Patched.vpx");
+    let patched = run(&[
+        "patch",
+        table_arg,
+        missing_patch.to_str().unwrap(),
+        output_vpx.to_str().unwrap(),
+    ]);
+    let stderr = text(&patched.stderr);
+    assert!(stderr.contains("VPX_SIDECAR_SCRIPT_WARNING"), "{stderr}");
+    assert!(stderr.contains("Shadowed.vbs"), "{stderr}");
+    assert!(
+        !output_vpx.exists(),
+        "patch must not create output on failure"
+    );
+    Ok(())
+}
+
+/// WW-04: extract warns about a source sidecar before it refuses or touches
+/// the output directory.
+#[test]
+fn extract_warns_about_a_sidecar_before_existing_directory_refusal() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let table = table(dir.path(), "Shadowed.vpx", SCRIPT)?;
+    let sidecar = table.with_extension("vbs");
+    std::fs::write(&sidecar, SCRIPT)?;
+    let existing = dir.path().join("existing");
+    std::fs::create_dir_all(&existing)?;
+    let sentinel = existing.join("keep.txt");
+    std::fs::write(&sentinel, b"keep")?;
+
+    let output = run(&[
+        "extract",
+        "-o",
+        existing.to_str().unwrap(),
+        table.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains("VPX_SIDECAR_SCRIPT_WARNING"), "{stderr}");
+    assert!(stderr.contains("Shadowed.vbs"), "{stderr}");
+    assert!(
+        stderr.contains("output directory exists; pass --force to overwrite"),
+        "{stderr}"
+    );
+    assert!(
+        sentinel.is_file(),
+        "refusal must leave the existing folder intact"
+    );
     Ok(())
 }
 

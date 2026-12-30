@@ -43,6 +43,8 @@ const SLOT_WAIT: Duration = Duration::from_secs(30);
 #[serde(tag = "operation", content = "arguments", rename_all = "snake_case")]
 pub enum NativeOp {
     Summary,
+    StructuredVerify,
+    StructuredTableInfo,
     DescribeController,
     ConversionAudit {
         profile: Option<String>,
@@ -446,6 +448,12 @@ fn execute(request: Request) -> Result<Value> {
     };
     let value = match request.op {
         NativeOp::Summary => serde_json::to_value(native::summary(&path)?)?,
+        NativeOp::StructuredVerify => {
+            serde_json::to_value(crate::structured_table::verify(&path, &request.path)?)?
+        }
+        NativeOp::StructuredTableInfo => {
+            serde_json::to_value(crate::structured_table::info(&path, &request.path)?)?
+        }
         NativeOp::DescribeController => {
             serde_json::to_value(crate::controller_description::describe_table(&path)?)?
         }

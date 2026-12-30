@@ -1241,7 +1241,7 @@ fn step_budget(step: &Step) -> u64 {
         "wait_log" | "wait_window" => step.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS),
         "key" => step.hold_ms.unwrap_or(DEFAULT_HOLD_MS),
         "wait" => step.ms.unwrap_or(0),
-        "switch" => 0,
+        "switch" => step.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS),
         "capture" => {
             let frames = u64::from(step.frames.unwrap_or(1));
             let every = step.every_ms.unwrap_or(DEFAULT_EVERY_MS);
@@ -1431,6 +1431,7 @@ fn write_fresh_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 struct PreparedSelfDriver {
     launch_table: PathBuf,
     evidence: SelfDriverEvidence,
+    notes: Vec<String>,
 }
 
 /// Prepares a fresh working copy of `table` under `out_root/self-driver/`
@@ -1489,15 +1490,50 @@ fn prepare_self_driver(
     if snippet.len() > MAX_DRIVER_BYTES {
         bail!("self_driver exceeds the {MAX_DRIVER_BYTES}-byte limit");
     }
-    let (original, _) = crate::gamedata_resilience::read_script(table).with_context(|| {
-        format!(
-            "Cannot read the embedded script from {} for the self-driver sidecar",
-            table.display()
-        )
-    })?;
+    let mut notes = Vec::new();
+    let source_sidecar = table.with_extension("vbs");
+    let original = if source_sidecar.is_file() {
+        let metadata = std::fs::metadata(&source_sidecar).with_context(|| {
+            format!(
+                "Cannot inspect existing sidecar script {}",
+                source_sidecar.display()
+            )
+        })?;
+        if metadata.len() as usize > MAX_EMBEDDED_SCRIPT_BYTES {
+            bail!(
+                "existing sidecar script {} exceeds the {MAX_EMBEDDED_SCRIPT_BYTES}-byte self-driver sidecar limit",
+                source_sidecar.display()
+            );
+        }
+        let bytes = std::fs::read(&source_sidecar).with_context(|| {
+            format!(
+                "Cannot read existing sidecar script {} for the self-driver sidecar",
+                source_sidecar.display()
+            )
+        })?;
+        let text = String::from_utf8(bytes).with_context(|| {
+            format!(
+                "existing sidecar script {} must be UTF-8 VBScript text",
+                source_sidecar.display()
+            )
+        })?;
+        notes.push(format!(
+            "self-driver used the existing sidecar script {} as the base script instead of the embedded script",
+            source_sidecar.display()
+        ));
+        text
+    } else {
+        let (embedded, _) = crate::gamedata_resilience::read_script(table).with_context(|| {
+            format!(
+                "Cannot read the embedded script from {} for the self-driver sidecar",
+                table.display()
+            )
+        })?;
+        embedded
+    };
     if original.len() > MAX_EMBEDDED_SCRIPT_BYTES {
         bail!(
-            "embedded script from {} exceeds the {MAX_EMBEDDED_SCRIPT_BYTES}-byte self-driver sidecar limit",
+            "effective script from {} exceeds the {MAX_EMBEDDED_SCRIPT_BYTES}-byte self-driver sidecar limit",
             table.display()
         );
     }
@@ -1540,6 +1576,40 @@ fn prepare_self_driver(
             working_copy.display()
         )
     })?;
+    for extension in ["ini", "nix", "directb2s"] {
+        let source = table.with_extension(extension);
+        if !source.is_file() {
+            continue;
+        }
+        let metadata = std::fs::metadata(&source)
+            .with_context(|| format!("Cannot inspect table-local sidecar {}", source.display()))?;
+        if metadata.len() > 64 * 1024 * 1024 {
+            notes.push(format!(
+                "table-local sidecar {} exceeds 64 MiB and was not copied into the self-driver working folder",
+                source.display()
+            ));
+            continue;
+        }
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            notes.push(format!(
+                "table-local sidecar {} is not a regular file and was not copied into the self-driver working folder",
+                source.display()
+            ));
+            continue;
+        }
+        let destination = working_copy.with_extension(extension);
+        std::fs::copy(&source, &destination).with_context(|| {
+            format!(
+                "Cannot copy table-local sidecar {} to {}",
+                source.display(),
+                destination.display()
+            )
+        })?;
+        notes.push(format!(
+            "copied table-local sidecar {} into the self-driver working folder",
+            source.display()
+        ));
+    }
     let sidecar_path = working_copy.with_extension("vbs");
     let mut sidecar = original;
     if !sidecar.ends_with('\n') {
@@ -1570,6 +1640,7 @@ fn prepare_self_driver(
     Ok(Some(PreparedSelfDriver {
         launch_table: working_copy,
         evidence,
+        notes,
     }))
 }
 
@@ -1605,6 +1676,9 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     let start = Instant::now();
     let deadline = start + Duration::from_secs(request.stop.max_seconds);
     let mut notes: Vec<String> = Vec::new();
+    if let Some(driver) = &prepared_driver {
+        notes.extend(driver.notes.iter().cloned());
+    }
     if let Some(evidence) = &self_driver_evidence {
         notes.push(format!(
             "self-driver attached (mode={}, driver_sha256={}, sidecar_sha256={}, driver_bytes={}): launched working copy {} with sidecar {}; retained={}",
@@ -1620,11 +1694,11 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     if has_switch_steps {
         if self_driver_evidence.is_some() {
             notes.push(
-                "switch steps are planned input events; the attached self-driver performs Controller.Switch injection and state_observations only come from explicit VPX_MCP_STATE marker lines".into(),
+                "switch steps are planned input events; actual Controller.Switch injection depends on the attached self-driver snippet implementing it, and state_observations only come from explicit VPX_MCP_STATE marker lines".into(),
             );
         } else {
             notes.push(
-                "switch steps were recorded as planned input events only; attach self_driver or self_driver_file to have the sidecar driver perform Controller.Switch injection".into(),
+                "switch steps were recorded as planned input events only; attach self_driver or self_driver_file (with a snippet that performs Controller.Switch injection) to have the sidecar driver perform it".into(),
             );
         }
     }
@@ -1756,7 +1830,7 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                     ))
                 } else {
                     let injection = if self_driver_evidence.is_some() {
-                        "the attached self-driver performs Controller.Switch injection"
+                        "the attached self-driver snippet is responsible for performing Controller.Switch injection when it implements it"
                     } else {
                         "no self-driver was attached, so no Controller.Switch injection was performed"
                     };

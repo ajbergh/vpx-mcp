@@ -1,5 +1,5 @@
 use crate::{
-    asset_create, asset_plan,
+    assemble_validation, asset_create, asset_plan,
     assets::{AssetPage, AssetQuery, ImageRow, MaterialRow, PhysicsRow, SoundRow, TableSettings},
     backend::{Backend, CommandReport, Operation},
     backup, batch_plan,
@@ -20,6 +20,7 @@ use crate::{
     script_sources::{PreviousScripts, Profile, ScriptReport, ScriptRoots},
     semantic_diff, source_write,
     structured_audit::{AuditPage, AuditQuery},
+    structured_table::{self, TableInfoReport, VerifyReport},
     table_create, table_plan, table_reference, table_review,
     tool_profiles::ToolProfiles,
     transaction, typed_property,
@@ -32,9 +33,12 @@ use rmcp::{
     schemars::JsonSchema, service::RequestContext, tool, tool_handler, tool_router,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
 use std::{
     env,
-    path::{Path, PathBuf},
+    fs::File,
+    io::{Read, Write},
+    path::{Component, Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
@@ -676,6 +680,56 @@ struct GroupTransformRequest {
 struct SourceWriteRequest {
     path: String,
     request: source_write::Request,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AssembleTreeRequest {
+    /// Extracted tree directory relative to the selected root, using forward slashes.
+    directory: String,
+    /// Fresh .vpx file name directly below VPX_OUTPUT_ROOT; must not already exist.
+    output_name: String,
+    /// Must be true to assemble and publish the reviewed tree.
+    confirm_apply: bool,
+    /// Permit warning/info validation findings (errors and truncated findings always block); default false blocks on any finding.
+    allow_warnings: Option<bool>,
+    /// Source root for `directory`: `projects` (default, VPX_PROJECTS_ROOT) or `assets` (VPX_ASSETS_ROOT).
+    root: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+struct AssembleValidationSummary {
+    errors: usize,
+    warnings: usize,
+    info: usize,
+    other: usize,
+    findings_total: usize,
+    findings_truncated: usize,
+    allow_warnings: bool,
+    blocked: bool,
+    policy: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+struct AssembleTreeReport {
+    schema_version: u32,
+    status: String,
+    assembled: bool,
+    root: String,
+    tree_path: String,
+    output_name: String,
+    output_path: String,
+    output_size: u64,
+    output_sha256: String,
+    validation: assemble_validation::Report,
+    validation_summary: AssembleValidationSummary,
+    table_verification: VerifyReport,
+    tree_unchanged: bool,
+    tree_sha256: String,
+    backup_created: bool,
+    staging_cleanup: String,
+    runtime_tested: bool,
+    notes: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1341,6 +1395,232 @@ fn require_project_command_success(report: &CommandReport, operation: &str) -> R
             report.exit_code
         );
     }
+    Ok(())
+}
+
+fn parse_assemble_root(value: Option<&str>) -> Result<(String, &'static str), ErrorData> {
+    let name = value.unwrap_or("projects").trim().to_ascii_lowercase();
+    match name.as_str() {
+        "projects" => Ok((name, "VPX_PROJECTS_ROOT")),
+        "assets" => Ok((name, "VPX_ASSETS_ROOT")),
+        _ => Err(invalid(anyhow::anyhow!(
+            "Assemble root must be 'projects' (VPX_PROJECTS_ROOT, default) or 'assets' (VPX_ASSETS_ROOT)"
+        ))),
+    }
+}
+
+fn required_available_root(
+    environment: &source_write::EnvironmentReport,
+    variable: &str,
+    role: &str,
+    mention_assets_alternative: bool,
+) -> Result<PathBuf, ErrorData> {
+    let Some(entry) = environment.root(variable) else {
+        return Err(invalid(anyhow::anyhow!(
+            "{role} requires {variable}, but its status is unavailable"
+        )));
+    };
+    if !entry.available {
+        let issue = entry
+            .issue
+            .clone()
+            .unwrap_or_else(|| format!("{variable} is unavailable"));
+        let remedy = entry.remedy.clone().unwrap_or_else(|| {
+            format!(
+                "Set {variable} to an existing directory separate from the other configured roots and restart the server."
+            )
+        });
+        let alternative = if mention_assets_alternative {
+            " If the tree lives under VPX_ASSETS_ROOT, configure that root and pass root=\"assets\"."
+        } else {
+            ""
+        };
+        return Err(invalid(anyhow::anyhow!(
+            "{role} requires an available {variable}: {issue}. {remedy}{alternative}"
+        )));
+    }
+    let configured = env::var_os(variable)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            invalid(anyhow::anyhow!(
+                "{role} requires {variable} to be set to an existing directory"
+            ))
+        })?;
+    let configured = PathBuf::from(configured);
+    let canonical = dunce::canonicalize(&configured).map_err(|error| {
+        invalid(anyhow::anyhow!(
+            "Cannot resolve {variable} ({}): {error}",
+            configured.display()
+        ))
+    })?;
+    if !canonical.is_dir() {
+        return Err(invalid(anyhow::anyhow!(
+            "{variable} ({}) is not a directory",
+            canonical.display()
+        )));
+    }
+    Ok(canonical)
+}
+
+fn assemble_is_reparse(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = metadata;
+        false
+    }
+}
+
+fn resolve_assemble_directory(root: &Path, input: &str) -> Result<PathBuf> {
+    let relative = project::safe_relative_path(input, "assemble directory")?;
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        let Component::Normal(part) = component else {
+            bail!("Use a relative assemble directory with no parent traversal");
+        };
+        current.push(part);
+        let metadata = std::fs::symlink_metadata(&current).with_context(|| {
+            format!(
+                "Extracted tree directory '{input}' was not found below {}",
+                root.display()
+            )
+        })?;
+        if metadata.file_type().is_symlink() || assemble_is_reparse(&metadata) {
+            bail!(
+                "Assemble directory must not traverse a symbolic link or reparse point: {}",
+                current.display()
+            );
+        }
+        if !metadata.is_dir() {
+            bail!("{} is not a directory", current.display());
+        }
+    }
+    let canonical = dunce::canonicalize(&current).with_context(|| {
+        format!(
+            "Cannot resolve extracted tree directory '{input}' below {}",
+            root.display()
+        )
+    })?;
+    if !canonical.starts_with(root) {
+        bail!("Assemble directory escaped its configured root");
+    }
+    Ok(canonical)
+}
+
+fn assemble_validation_summary(
+    report: &assemble_validation::Report,
+    allow_warnings: bool,
+) -> AssembleValidationSummary {
+    let mut errors = 0usize;
+    let mut warnings = 0usize;
+    let mut info = 0usize;
+    let mut other = 0usize;
+    for finding in &report.findings {
+        match finding.severity.as_str() {
+            "error" => errors += 1,
+            "warning" => warnings += 1,
+            "info" => info += 1,
+            _ => other += 1,
+        }
+    }
+    let hidden =
+        report.counts.findings_truncated > 0 || report.counts.findings > report.findings.len();
+    let blocked = errors > 0 || hidden || (!allow_warnings && report.counts.findings > 0);
+    AssembleValidationSummary {
+        errors,
+        warnings,
+        info,
+        other,
+        findings_total: report.counts.findings,
+        findings_truncated: report.counts.findings_truncated,
+        allow_warnings,
+        blocked,
+        policy: "errors always block; warning/info findings block unless allow_warnings=true; truncated finding lists always block".into(),
+    }
+}
+
+fn assemble_validation_block_reason(
+    report: &assemble_validation::Report,
+    summary: &AssembleValidationSummary,
+) -> Option<String> {
+    if !summary.blocked {
+        return None;
+    }
+    let mut reason = format!(
+        "Extracted tree validation blocked assembly: {} error(s), {} warning(s), {} info and {} other finding(s)",
+        summary.errors, summary.warnings, summary.info, summary.other
+    );
+    if summary.findings_truncated > 0 || summary.findings_total > report.findings.len() {
+        reason.push_str("; findings were truncated, so hidden errors cannot be excluded");
+    }
+    if summary.errors == 0 && summary.findings_total > 0 && !summary.allow_warnings {
+        reason.push_str(
+            "; set allow_warnings=true to permit warning/info findings (errors are never allowed)",
+        );
+    }
+    if let Some(finding) = report.findings.first() {
+        reason.push_str(&format!(
+            "; first finding: [{}] {} in {}: {}",
+            finding.severity,
+            finding.code,
+            finding.file.as_deref().unwrap_or("tree"),
+            finding.message
+        ));
+    }
+    Some(reason)
+}
+
+fn publish_assembled_noclobber(
+    candidate: &Path,
+    output_root: &Path,
+    target: &Path,
+    expected: &Fingerprint,
+) -> Result<()> {
+    match std::fs::symlink_metadata(target) {
+        Ok(_) => bail!("Output already exists"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error).context("Cannot inspect output path"),
+    }
+    let metadata =
+        std::fs::symlink_metadata(candidate).context("Assembled staging candidate is missing")?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() || assemble_is_reparse(&metadata) {
+        bail!("Assembled staging candidate must be a regular file without links");
+    }
+    let mut input = File::open(candidate).context("Assembled staging candidate is unreadable")?;
+    let mut temporary = tempfile::Builder::new()
+        .prefix(".vpx-assemble-publish-")
+        .tempfile_in(output_root)
+        .context("Cannot create publication stage under VPX_OUTPUT_ROOT")?;
+    let mut digest = Sha256::new();
+    let mut bytes = 0u64;
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let count = input.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        temporary.as_file_mut().write_all(&buffer[..count])?;
+        digest.update(&buffer[..count]);
+        bytes = bytes
+            .checked_add(count as u64)
+            .context("Assembled output size overflow")?;
+        if bytes > expected.bytes {
+            bail!("Assembled staging candidate changed before publication");
+        }
+    }
+    let sha256 = format!("{:x}", digest.finalize());
+    if bytes != expected.bytes || sha256 != expected.sha256 {
+        bail!("Assembled staging candidate changed before publication");
+    }
+    temporary.as_file().sync_all()?;
+    temporary
+        .persist_noclobber(target)
+        .map_err(|error| error.error)
+        .context("Cannot publish assembled table without overwrite")?;
     Ok(())
 }
 
@@ -3448,6 +3728,165 @@ impl VpxServer {
     }
 
     #[tool(
+        description = "Validate an extracted VPX tree and assemble it into a fresh table under VPX_OUTPUT_ROOT without per-object plans. `directory` is a safe relative path under `root`: `projects` (default, VPX_PROJECTS_ROOT) or `assets` (VPX_ASSETS_ROOT). Requires confirm_apply=true, VPX_ENABLE_WRITES=1 and an available VPX_OUTPUT_ROOT disjoint from the selected source root; refuses existing output names. Bounded tree validation runs first: errors always block, warning/info findings block unless allow_warnings=true, and truncated findings always block. Assembles with embedded VPXTool in private staging under VPX_OUTPUT_ROOT, verifies MAC/fingerprint plus structured table fields (including bounded script lint), then publishes exact bytes no-clobber. Never modifies the source tree or creates a backup; private staging is removed. Queues on backend worker slots; runtime behavior is not tested.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn vpx_apply_assemble_tree(
+        &self,
+        Parameters(req): Parameters<AssembleTreeRequest>,
+    ) -> Result<Json<AssembleTreeReport>, ErrorData> {
+        if !req.confirm_apply {
+            return Err(invalid(anyhow::anyhow!(
+                "Assemble-tree apply requires confirm_apply=true"
+            )));
+        }
+        if env::var("VPX_ENABLE_WRITES").ok().as_deref() != Some("1") {
+            return Err(invalid(anyhow::anyhow!(
+                "Assemble-tree apply requires explicit VPX_ENABLE_WRITES=1"
+            )));
+        }
+        let (root_name, root_variable) = parse_assemble_root(req.root.as_deref())?;
+        let allow_warnings = req.allow_warnings.unwrap_or(false);
+        let environment = source_write::environment_report();
+        let source_root = required_available_root(
+            &environment,
+            root_variable,
+            "Assemble-tree apply",
+            root_name == "projects",
+        )?;
+        let output_root = required_available_root(
+            &environment,
+            "VPX_OUTPUT_ROOT",
+            "Assemble-tree apply",
+            false,
+        )?;
+        if source_root == output_root
+            || source_root.starts_with(&output_root)
+            || output_root.starts_with(&source_root)
+        {
+            return Err(invalid(anyhow::anyhow!(
+                "VPX_OUTPUT_ROOT ({}) must be disjoint from the selected assemble source root ({})",
+                output_root.display(),
+                source_root.display()
+            )));
+        }
+        let source_dir =
+            resolve_assemble_directory(&source_root, &req.directory).map_err(invalid)?;
+        let target =
+            crate::apply_plan::output_path(&output_root, &req.output_name).map_err(invalid)?;
+
+        let source_for_validation = source_dir.clone();
+        let (validation, tree_before, summary, block_reason) = tokio::task::spawn_blocking(
+            move || -> Result<(
+                assemble_validation::Report,
+                Option<project::DirectorySummary>,
+                AssembleValidationSummary,
+                Option<String>,
+            )> {
+                let validation = assemble_validation::validate_directory(&source_for_validation)?;
+                let summary = assemble_validation_summary(&validation, allow_warnings);
+                let block_reason = assemble_validation_block_reason(&validation, &summary);
+                let tree_before = if block_reason.is_none() {
+                    Some(project::directory_summary(&source_for_validation)?)
+                } else {
+                    None
+                };
+                Ok((validation, tree_before, summary, block_reason))
+            },
+        )
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map_err(invalid)?;
+        if let Some(reason) = block_reason {
+            return Err(invalid(anyhow::anyhow!(reason)));
+        }
+        let tree_before = tree_before
+            .context("Validated tree summary is missing")
+            .map_err(internal)?;
+
+        let staging = tempfile::Builder::new()
+            .prefix(".vpx-assemble-tree-")
+            .tempdir_in(&output_root)
+            .map_err(|error| internal(error.into()))?;
+        let candidate = staging.path().join("candidate.vpx");
+        let assembled = self
+            .backend
+            .run(
+                Operation::Assemble,
+                &[source_dir.clone(), candidate.clone()],
+            )
+            .await
+            .map_err(internal)?;
+        require_project_command_success(&assembled, "assemble").map_err(internal)?;
+
+        let tree_path = req.directory.replace('\\', "/");
+        let output_name = req.output_name.clone();
+        let target_for_publish = target.clone();
+        let output_root_for_publish = output_root.clone();
+        let source_for_publish = source_dir.clone();
+        let report = tokio::task::spawn_blocking(move || -> Result<AssembleTreeReport> {
+            let tree_after = project::directory_summary(&source_for_publish)?;
+            if tree_after != tree_before {
+                bail!("Source tree changed during assembly; refusing publication");
+            }
+            let fingerprint = change_plan::fingerprint(&candidate)?;
+            crate::apply_plan::require_mac(&candidate)?;
+            let table_verification = structured_table::verify(&candidate, &output_name)?;
+            if !table_verification.valid || table_verification.mac_state != "valid" {
+                bail!("Assembled candidate failed structured MAC verification");
+            }
+            let fresh_target =
+                crate::apply_plan::output_path(&output_root_for_publish, &output_name)?;
+            if fresh_target != target_for_publish {
+                bail!("Output path changed during assembly");
+            }
+            publish_assembled_noclobber(
+                &candidate,
+                &output_root_for_publish,
+                &target_for_publish,
+                &fingerprint,
+            )?;
+            Ok(AssembleTreeReport {
+                schema_version: 1,
+                status: "assembled".into(),
+                assembled: true,
+                root: root_name,
+                tree_path,
+                output_name,
+                output_path: target_for_publish
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+                output_size: fingerprint.bytes,
+                output_sha256: fingerprint.sha256.clone(),
+                validation,
+                validation_summary: summary,
+                table_verification,
+                tree_unchanged: true,
+                tree_sha256: tree_before.sha256.clone(),
+                backup_created: false,
+                staging_cleanup:
+                    "private staging directory under VPX_OUTPUT_ROOT removed after publication"
+                        .into(),
+                runtime_tested: false,
+                notes: vec![
+                    "No source tree files were modified; no backup was created because the output is a new file.".into(),
+                    "Structure and MAC verification passed; gameplay/runtime behavior was not tested.".into(),
+                ],
+            })
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map_err(internal)?;
+        drop(staging);
+        Ok(Json(report))
+    }
+
+    #[tool(
         description = "Compare two VPX files by exact non-MAC stream hashes, decoded script fingerprints/first differing line and selected stored table settings. Paginated changed stream slots, not stable object identity or a full semantic diff. Read-only.",
         annotations(read_only_hint = true)
     )]
@@ -4159,14 +4598,15 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Read embedded table metadata.",
+        description = "Read structured table metadata: relative path, SHA-256 fingerprint, format version and support flag, table/author/version names, stored item counts, script byte/line counts, editor lock, GameData warnings and sidecar script. Read-only; a short GameData CODE length is read tolerantly with warnings and never rewritten.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_get_table_info(
         &self,
         Parameters(req): Parameters<TableRequest>,
-    ) -> Result<Json<CommandReport>, ErrorData> {
-        self.inspect(Operation::Info, req.path).await
+    ) -> Result<Json<TableInfoReport>, ErrorData> {
+        self.native_read(req.path, NativeOp::StructuredTableInfo)
+            .await
     }
 
     #[tool(
@@ -4452,14 +4892,14 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Check VPX signature or MAC integrity; the embedded JSON report carries `sidecar_script` when a `<table>.vbs` beside the table overrides the embedded script. Does not prove runtime compatibility. Concurrent reads queue for a bounded backend slot instead of failing immediately.",
+        description = "Check VPX structure and MAC integrity and return structured fields: relative path, file SHA-256/bytes, valid, mac_state, mac, computed_mac, mac_basis, error, GameData warnings, sidecar_script and runtime_tested=false. `script_lint` adds a bounded lexical script-lint summary (available, findings_count, warning/info/other/total counts and at most 50 rule/severity/line/message findings) that never changes valid/MAC semantics and reports available=false with a note if lint fails. A `<table>.vbs` sidecar is reported but not linted here. Does not prove runtime compatibility; use --script-lint for full findings and fixes. Concurrent reads queue for a bounded worker slot instead of failing immediately.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_verify_table(
         &self,
         Parameters(req): Parameters<TableRequest>,
-    ) -> Result<Json<CommandReport>, ErrorData> {
-        self.inspect(Operation::Verify, req.path).await
+    ) -> Result<Json<VerifyReport>, ErrorData> {
+        self.native_read(req.path, NativeOp::StructuredVerify).await
     }
 
     #[tool(

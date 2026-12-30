@@ -49,6 +49,7 @@ mod evidence;
 mod field_diff;
 mod gamedata_records;
 mod gamedata_resilience;
+mod gameitems_report;
 mod geometry;
 mod geometry_edit;
 mod group_transform;
@@ -84,6 +85,7 @@ mod property_plan;
 mod reference_edit;
 mod references;
 mod repair;
+mod roundtrip;
 mod rules;
 mod runtime_control;
 mod runtime_receipt;
@@ -104,6 +106,7 @@ mod source_write;
 mod streams;
 mod strip;
 mod structured_audit;
+mod structured_table;
 mod table_conventions;
 mod table_create;
 mod table_plan;
@@ -171,6 +174,41 @@ fn run() -> Result<std::process::ExitCode> {
                 std::process::exit(i32::from(code));
             }
             return Ok(std::process::ExitCode::SUCCESS);
+        }
+        if arg == "--list-game-items" {
+            let code = gameitems_report::cli(args.collect());
+            if code != 0 {
+                std::process::exit(i32::from(code));
+            }
+            return Ok(std::process::ExitCode::SUCCESS);
+        }
+        if arg == "--verify-roundtrip" || arg == "--verify-identical" {
+            let code = roundtrip::cli(args.collect());
+            if code != 0 {
+                std::process::exit(i32::from(code));
+            }
+            return Ok(std::process::ExitCode::SUCCESS);
+        }
+        if arg == "assemble" {
+            let rest = args.collect::<Vec<_>>();
+            let wants_help = rest
+                .iter()
+                .any(|value| matches!(value.to_str(), Some("--help" | "-h")));
+            let dry_run = rest.iter().any(|value| value.to_str() == Some("--dry-run"));
+            if dry_run && !wants_help {
+                let code = assemble_validation::assemble_dry_run_cli(rest);
+                if code != 0 {
+                    std::process::exit(i32::from(code));
+                }
+                return Ok(std::process::ExitCode::SUCCESS);
+            }
+            return Ok(run_embedded_vpxtool(|| {
+                vpxtool::cli::run_from(
+                    std::iter::once(OsString::from("vpxtool"))
+                        .chain(std::iter::once(OsString::from("assemble")))
+                        .chain(rest),
+                )
+            }));
         }
         if is_vpxtool_invocation(&arg) {
             if is_top_level_help(&arg, args.peek().is_some()) {

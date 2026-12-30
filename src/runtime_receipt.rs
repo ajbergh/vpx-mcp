@@ -561,6 +561,11 @@ fn validate(request: &Request) -> Result<()> {
             bail!("a state observation has malformed or oversized fields");
         }
     }
+    if request.receipt.self_driver.is_some() && !request.receipt.injected_diagnostics {
+        bail!(
+            "receipt self_driver evidence requires injected_diagnostics=true; a self-driver modifies the effective script and cannot be a verified unmodified replay"
+        );
+    }
     if let Some(self_driver) = &request.receipt.self_driver {
         if !matches!(self_driver.mode.as_str(), "inline" | "file") {
             bail!("unsupported self_driver.mode '{}'", self_driver.mode);
@@ -961,6 +966,7 @@ mod tests {
                 ("trough".into(), serde_json::json!(3)),
             ]),
         }];
+        valid_request.receipt.injected_diagnostics = true;
         valid_request.receipt.self_driver = Some(SelfDriverEvidence {
             mode: "inline".into(),
             working_copy: "self-driver/Stub-1/Stub.driver.vpx".into(),
@@ -972,13 +978,31 @@ mod tests {
             retained: true,
         });
         let report = evaluate(&valid_request).unwrap();
-        assert_eq!(report.verdict, "replay_verified", "{report:?}");
+        assert_eq!(report.verdict, "diagnostic_replay", "{report:?}");
         assert_eq!(report.runtime_errors, valid_request.receipt.runtime_errors);
         assert_eq!(
             report.state_observations,
             valid_request.receipt.state_observations
         );
         assert_eq!(report.self_driver, valid_request.receipt.self_driver);
+
+        let mut undisclosed_driver = request();
+        undisclosed_driver.receipt.self_driver = Some(SelfDriverEvidence {
+            mode: "inline".into(),
+            working_copy: "self-driver/Stub-1/Stub.driver.vpx".into(),
+            sidecar: "self-driver/Stub-1/Stub.driver.vbs".into(),
+            driver_sha256: "c".repeat(64),
+            driver_bytes: 42,
+            sidecar_sha256: "d".repeat(64),
+            table_sha256: "e".repeat(64),
+            retained: true,
+        });
+        assert!(
+            validate(&undisclosed_driver)
+                .unwrap_err()
+                .to_string()
+                .contains("requires injected_diagnostics=true")
+        );
 
         let mut bad_fields = request();
         bad_fields.receipt.state_observations = vec![StateObservation {
@@ -994,6 +1018,7 @@ mod tests {
         );
 
         let mut bad_driver = request();
+        bad_driver.receipt.injected_diagnostics = true;
         bad_driver.receipt.self_driver = Some(SelfDriverEvidence {
             mode: "shell".into(),
             working_copy: "copy.vpx".into(),

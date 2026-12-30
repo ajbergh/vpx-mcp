@@ -33,7 +33,7 @@ fn stub_player(dir: &Path) -> anyhow::Result<PathBuf> {
              goto loop\r\n\
              :done\r\n\
              if not defined SPEC exit /b 2\r\n\
-             powershell -NoProfile -ExecutionPolicy Bypass -Command \"$s = Get-Content -Raw -LiteralPath $env:SPEC | ConvertFrom-Json; Copy-Item -LiteralPath $env:SPEC -Destination $env:SPEC_COPY -Force; [IO.File]::WriteAllBytes($s.displays[0].file, [Convert]::FromBase64String('{TINY_PNG_BASE64}'))\"\r\n\
+             powershell -NoProfile -ExecutionPolicy Bypass -Command \"$s = Get-Content -Raw -LiteralPath $env:SPEC | ConvertFrom-Json; Copy-Item -LiteralPath $env:SPEC -Destination $env:SPEC_COPY -Force; if ($env:ENV_DUMP) {{ $lines = @(); foreach ($k in @('SDL_VIDEODRIVER','SDL_RENDER_DRIVER')) {{ $v = [Environment]::GetEnvironmentVariable($k); if ($null -eq $v) {{ $lines += ($k + '=<unset>') }} else {{ $lines += ($k + '=set:' + $v) }} }}; [IO.File]::WriteAllLines($env:ENV_DUMP, $lines) }}; [IO.File]::WriteAllBytes($s.displays[0].file, [Convert]::FromBase64String('{TINY_PNG_BASE64}'))\"\r\n\
              exit /b %ERRORLEVEL%\r\n"
         );
         std::fs::write(&path, body)?;
@@ -55,6 +55,12 @@ fn stub_player(dir: &Path) -> anyhow::Result<PathBuf> {
              import base64, json, os, sys\n\
              spec = json.load(open(sys.argv[1], encoding='utf-8'))\n\
              open(os.environ['SPEC_COPY'], 'w', encoding='utf-8').write(json.dumps(spec))\n\
+             env_dump = os.environ.get('ENV_DUMP')\n\
+             if env_dump:\n\
+                 with open(env_dump, 'w', encoding='utf-8') as f:\n\
+                     for key in ('SDL_VIDEODRIVER', 'SDL_RENDER_DRIVER'):\n\
+                         value = os.environ.get(key)\n\
+                         f.write(key + '=' + ('<unset>' if value is None else 'set:' + value) + '\\n')\n\
              open(spec['displays'][0]['file'], 'wb').write(base64.b64decode('{TINY_PNG_BASE64}'))\n\
              PY\n"
         );
@@ -198,5 +204,72 @@ fn capture_reports_missing_explicit_player_and_ini_with_a_remedy() -> anyhow::Re
     let stderr = text(&output.stderr);
     assert!(stderr.contains("missing.ini"), "{stderr}");
     assert!(stderr.contains("--vpinball-ini"), "{stderr}");
+    Ok(())
+}
+
+/// WW-01: empty launch-template env values remove inherited SDL_* variables
+/// instead of leaving the parent's values in the player process.
+#[test]
+fn capture_removes_inherited_env_vars_named_by_empty_template_values() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let stub = stub_player(dir.path())?;
+    let table = make_table(dir.path(), "EnvCleared.vpx")?;
+    let spec_copy = dir.path().join("spec-copy.json");
+    let env_dump = dir.path().join("env-dump.txt");
+    let output = run_capture(
+        dir.path(),
+        &[
+            "--vpinball",
+            stub.to_str().unwrap(),
+            table.to_str().unwrap(),
+        ],
+        &[
+            ("SPEC_COPY", spec_copy.to_str().unwrap()),
+            ("ENV_DUMP", env_dump.to_str().unwrap()),
+            ("SDL_VIDEODRIVER", "inherited-driver"),
+            ("SDL_RENDER_DRIVER", "inherited-render"),
+        ],
+    )?;
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        text(&output.stdout),
+        text(&output.stderr)
+    );
+    let dump = std::fs::read_to_string(&env_dump)?;
+    assert!(
+        dump.contains("SDL_VIDEODRIVER=<unset>"),
+        "inherited SDL_VIDEODRIVER was not removed: {dump}"
+    );
+    assert!(
+        dump.contains("SDL_RENDER_DRIVER=<unset>"),
+        "inherited SDL_RENDER_DRIVER was not removed: {dump}"
+    );
+    assert!(!dump.contains("inherited-driver"), "{dump}");
+    assert!(!dump.contains("inherited-render"), "{dump}");
+    Ok(())
+}
+
+/// WW-01: capture help distinguishes a missing explicit --vpinball-ini
+/// (fails) from a missing auto-discovered/configured ini (omitted).
+#[test]
+fn capture_help_distinguishes_missing_explicit_and_discovered_ini() -> anyhow::Result<()> {
+    let output = Command::new(binary())
+        .args(["capture", "--help"])
+        .output()?;
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let help = text(&output.stdout)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        help.contains("explicitly supplied --vpinball-ini must exist"),
+        "{help}"
+    );
+    assert!(
+        help.contains("auto-discovered or configured ini that does not exist is omitted"),
+        "{help}"
+    );
     Ok(())
 }

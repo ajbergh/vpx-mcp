@@ -735,3 +735,33 @@ fn malformed_json_and_unsafe_index_paths_are_findings() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn disabled_trigger_without_handler_is_clean() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let tree = dir.path().join("tree");
+    fs::create_dir_all(&tree)?;
+    init_tree(&tree, "")?;
+    write_item(
+        &tree,
+        "trigger.Disabled.json",
+        "Trigger",
+        json!({
+            "name": "Disabled",
+            "radius": 25.0,
+            "shape": "wire_a",
+            "is_enabled": false,
+            "hit_height": 50.0,
+            "material": "",
+            "surface": "",
+            "drag_points": points(&[(0.0, 0.0), (50.0, 0.0), (25.0, 50.0)]),
+        }),
+    )?;
+    write_index(&tree, &["trigger.Disabled.json"])?;
+    let output = run(&["--assemble-validate", tree.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stdout));
+    let report = parse_report(&output);
+    assert_eq!(report["status"], "clean", "{report}");
+    assert!(codes(&report).is_empty(), "{report}");
+    Ok(())
+}

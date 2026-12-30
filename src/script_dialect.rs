@@ -808,11 +808,18 @@ fn option_assignment<'a>(tokens: &[Token<'a>]) -> Option<&'a str> {
 
 /// `Controller.GameName = …` or `.GameName = …` inside `With Controller`.
 fn assigns_gamename(tokens: &[Token<'_>]) -> bool {
-    tokens.iter().enumerate().any(|(index, token)| {
-        word_is(Some(token), "gamename")
-            && matches!(tokens.get(index + 1), Some(Token::Symbol(b'=')))
-            && (index == 0 || matches!(tokens.get(index - 1), Some(Token::Symbol(b'.'))))
-    })
+    let index = if word_is(tokens.first(), "controller")
+        && matches!(tokens.get(1), Some(Token::Symbol(b'.')))
+    {
+        2
+    } else if matches!(tokens.first(), Some(Token::Symbol(b'.'))) {
+        1
+    } else {
+        return false;
+    };
+    word_is(tokens.get(index), "gamename")
+        && matches!(tokens.get(index + 1), Some(Token::Symbol(b'=')))
+        && tokens.get(index + 2).is_some()
 }
 
 /// `vpmInit Me` call.
@@ -859,29 +866,43 @@ fn timer_property_reference<'a>(tokens: &[Token<'a>]) -> Option<&'a str> {
 /// Handler name registered by `SolCallback(n) = "Name"` (or the equivalent
 /// `SolModCallback`/`SolMask` assignment).
 fn callback_registration(tokens: &[Token<'_>]) -> Option<String> {
-    if word_is(tokens.first(), "dim") || word_is(tokens.first(), "const") {
+    let method = word(tokens.first())?;
+    if !["solcallback", "solmodcallback", "solmask"]
+        .iter()
+        .any(|name| method.eq_ignore_ascii_case(name))
+    {
         return None;
     }
-    for (index, token) in tokens.iter().enumerate() {
-        if !matches!(token, Token::Symbol(b'=')) {
-            continue;
-        }
-        let Some(Token::Quoted(value)) = tokens.get(index + 1) else {
-            continue;
-        };
-        let name = value.trim();
-        if name.is_empty() || name.len() > 128 {
-            continue;
-        }
-        let before = &tokens[..index];
-        if ["solcallback", "solmodcallback", "solmask"]
-            .iter()
-            .any(|method| has_word(before, method))
-        {
-            return Some(name.to_string());
+    if !matches!(tokens.get(1), Some(Token::Symbol(b'('))) {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut close = None;
+    for (index, token) in tokens.iter().enumerate().skip(1) {
+        match token {
+            Token::Symbol(b'(') => depth += 1,
+            Token::Symbol(b')') => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    close = Some(index);
+                    break;
+                }
+            }
+            _ => {}
         }
     }
-    None
+    let close = close?;
+    if !matches!(tokens.get(close + 1), Some(Token::Symbol(b'='))) {
+        return None;
+    }
+    let Some(Token::Quoted(value)) = tokens.get(close + 2) else {
+        return None;
+    };
+    let name = value.trim();
+    if name.is_empty() || name.len() > 128 {
+        return None;
+    }
+    Some(name.to_string())
 }
 
 /// Findings of the statement pass: the script rules of [`RULES`].
@@ -1594,16 +1615,32 @@ pub fn parse_baseline(bytes: &[u8]) -> Result<Vec<Finding>> {
 pub fn audit_with(table: &Path, options: &LintOptions) -> Result<ScriptDialect> {
     options.validate()?;
     let (script, _warnings) = crate::gamedata_resilience::read_script(table)?;
+    audit_script_with(table, &script, options)
+}
+
+/// Lints a supplied script text against the table's context without changing
+/// the table. Replacement planning uses it to lint the proposed script.
+pub fn audit_script_with(
+    table: &Path,
+    script: &str,
+    options: &LintOptions,
+) -> Result<ScriptDialect> {
+    options.validate()?;
     if script.len() > MAX_SCRIPT {
         bail!("Decoded script exceeds 8 MiB analysis limit");
     }
     let roots = scan_script_roots()?;
     let plugin = roots.plugin;
     let system = roots.system;
-    let mut file = vpin::vpx::open(table).context("Cannot open VPX")?;
+    // A short CODE length is read through a temporary repaired copy without
+    // touching the source table; canonical tables use the original path.
+    let readable = crate::gamedata_resilience::readable_table(table)?;
+    let table_path = readable.path();
+    let mut file = vpin::vpx::open(table_path).context("Cannot open VPX")?;
     let items = file.read_gameitems().context("Cannot read game items")?;
     let collections = file.read_collections().context("Cannot read collections")?;
-    let gamedata = file.read_gamedata().context("Cannot read game data")?;
+    let (gamedata, _) =
+        crate::gamedata_resilience::read_gamedata(table_path).context("Cannot read game data")?;
     let mut context = TableContext::default();
     if !gamedata.name.is_empty() {
         context.table_name = Some(gamedata.name.to_ascii_lowercase());
@@ -1645,7 +1682,7 @@ pub fn audit_with(table: &Path, options: &LintOptions) -> Result<ScriptDialect> 
     }
     let mut findings: Vec<Finding> = Vec::new();
     lint_script_with(
-        &script,
+        script,
         plugin.as_ref(),
         system.as_ref(),
         Some(&context),
@@ -2022,6 +2059,12 @@ Sub Other(bOn)\r\n  Dim local\r\nEnd Sub\r\n";
             )?,
             ["script.vpm-option-order"]
         );
+        assert_eq!(
+            rules(
+                "Sub Init()\r\n  With Controller\r\n    .GameName = cGameName\r\n  End With\r\n  UseLamps = True\r\nEnd Sub\r\n"
+            )?,
+            ["script.vpm-option-order"]
+        );
         assert!(
             rules("Const UseLamps = True\r\nSub Init()\r\n  Controller.GameName = cGameName\r\nEnd Sub\r\n")?
                 .is_empty()
@@ -2029,6 +2072,57 @@ Sub Other(bOn)\r\n  Dim local\r\nEnd Sub\r\n";
         assert_eq!(
             rules("Sub Init()\r\n  vpmInit Me\r\n  UseSolenoids = 2\r\nEnd Sub\r\n")?,
             ["script.vpm-option-order"]
+        );
+        // Comparisons and unrelated bare GameName variables are not controller
+        // initialization and must not reorder later option assignments.
+        for script in [
+            "Sub Init()\r\n  If Controller.GameName = cGameName Then\r\n  End If\r\n  UseLamps = True\r\nEnd Sub\r\n",
+            "Sub Init()\r\n  If GameName = \"x\" Then\r\n  End If\r\n  UseLamps = True\r\nEnd Sub\r\n",
+            "GameName = \"x\"\r\nUseLamps = True\r\n",
+            "ElseIf Controller.GameName = cGameName Then\r\nUseLamps = True\r\n",
+            "While Controller.GameName = cGameName\r\nUseLamps = True\r\nWend\r\n",
+        ] {
+            let found = rules(script)?;
+            assert!(
+                !found.iter().any(|rule| rule == "script.vpm-option-order"),
+                "{script:?} produced {found:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn solcallback_comparisons_are_not_registrations() -> Result<()> {
+        let system = system_map("core.vbs", "Sub SolLFlipper(ByVal state)\r\nEnd Sub\r\n");
+        let script = "Sub Init()\r\n\
+  SolCallback(1) = \"SolLFlipper\"\r\n\
+  If SolCallback(2) = \"SolLFlipper\" Then\r\n\
+  ElseIf SolCallback(3) = \"SolLFlipper\" Then\r\n\
+  End If\r\n\
+End Sub\r\n";
+        let mut findings = Vec::new();
+        lint_script(script, None, Some(&system), &mut findings)?;
+        let collisions: Vec<&Finding> = findings
+            .iter()
+            .filter(|finding| finding.rule == "script.solcallback-builtin-collision")
+            .collect();
+        assert_eq!(collisions.len(), 1, "{findings:?}");
+        assert_eq!(collisions[0].line, Some(2));
+        assert_eq!(collisions[0].object.as_deref(), Some("SolLFlipper"));
+
+        // A comparison alone is not a registration.
+        let mut findings = Vec::new();
+        lint_script(
+            "Sub Init()\r\n  If SolCallback(1) = \"SolLFlipper\" Then\r\n  End If\r\nEnd Sub\r\n",
+            None,
+            Some(&system),
+            &mut findings,
+        )?;
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.rule == "script.solcallback-builtin-collision"),
+            "{findings:?}"
         );
         Ok(())
     }

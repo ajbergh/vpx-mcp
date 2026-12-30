@@ -8,6 +8,7 @@
 //! given tree.
 use anyhow::{Context, Result, bail};
 use regex::Regex;
+use schemars::JsonSchema;
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -66,7 +67,7 @@ const RULE_SCRIPT_HANDLERS: &str = "script.handlers";
 const RULE_TREE_PATHS: &str = "tree.path-safety";
 const RULE_TREE_BOUNDS: &str = "tree.bounds";
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct Finding {
     pub severity: String,
     pub code: String,
@@ -78,7 +79,7 @@ pub struct Finding {
     pub fix: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct Counts {
     pub files_scanned: usize,
     pub game_items: usize,
@@ -113,13 +114,13 @@ impl Default for Counts {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct NotRun {
     pub rule: String,
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct Report {
     pub schema_version: u32,
     pub status: &'static str,
@@ -1615,7 +1616,18 @@ impl Validator {
                         Vec::new()
                     }
                 }
-                "Trigger" => vec![format!("{lower}_hit"), format!("{lower}_unhit")],
+                "Trigger" => {
+                    let enabled = item
+                        .payload
+                        .get("is_enabled")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(true);
+                    if enabled {
+                        vec![format!("{lower}_hit"), format!("{lower}_unhit")]
+                    } else {
+                        Vec::new()
+                    }
+                }
                 "Spinner" => vec![format!("{lower}_spin"), format!("{lower}_hit")],
                 _ => Vec::new(),
             };
@@ -1923,5 +1935,243 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
         }
     }
     println!("{text}");
+    if report.counts.findings == 0 { 0 } else { 3 }
+}
+
+pub const DRY_RUN_SCHEMA_VERSION: u32 = 1;
+
+/// Planned output summary for `assemble --dry-run`. No bytes are written.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct PlannedOutput {
+    pub path: String,
+    pub exists: bool,
+    pub write: bool,
+    pub action: String,
+    pub stream_summary: String,
+}
+
+/// Structured report for `assemble --dry-run [--json]`.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DryRunReport {
+    pub schema_version: u32,
+    pub mode: String,
+    /// Resolved extracted-tree directory path.
+    pub tree: String,
+    /// Planned `.vpx` output path.
+    pub output: String,
+    pub output_exists: bool,
+    pub planned_output: PlannedOutput,
+    pub validation: Report,
+    pub counts: Counts,
+    pub findings: Vec<Finding>,
+    pub runtime_tested: bool,
+}
+
+fn absolute_planned_output(path: &Path) -> Result<PathBuf> {
+    if path.is_absolute() {
+        Ok(path.to_path_buf())
+    } else {
+        Ok(std::env::current_dir()
+            .context("Cannot resolve the current directory")?
+            .join(path))
+    }
+}
+
+/// Validates an extracted tree and describes the planned output without
+/// creating or modifying any file.
+pub fn dry_run_report(directory: &Path, output: Option<&Path>) -> Result<DryRunReport> {
+    let tree = dunce::canonicalize(directory)
+        .with_context(|| format!("Cannot resolve {}", directory.display()))?;
+    let metadata = fs::metadata(&tree).context("Cannot inspect extracted directory")?;
+    if !metadata.is_dir() {
+        bail!("{} is not a directory", directory.display());
+    }
+    let output_path = match output {
+        Some(path) => absolute_planned_output(path)?,
+        None => {
+            let file_name = match tree.file_name() {
+                Some(name) => format!("{}.vpx", name.to_string_lossy()),
+                None => bail!("Invalid extracted directory path"),
+            };
+            tree.with_file_name(file_name)
+        }
+    };
+    let output_exists = match fs::symlink_metadata(&output_path) {
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => {
+            return Err(error).with_context(|| {
+                format!("Cannot inspect planned output {}", output_path.display())
+            });
+        }
+    };
+    let validation = validate_directory(&tree)?;
+    let counts = validation.counts.clone();
+    let findings = validation.findings.clone();
+    let planned_output = PlannedOutput {
+        path: output_path.to_string_lossy().into_owned(),
+        exists: output_exists,
+        write: false,
+        action: "assemble".into(),
+        stream_summary: "VPXTool would write a fresh .vpx container (GameData plus media streams) from the validated extracted tree; --dry-run writes nothing.".into(),
+    };
+    Ok(DryRunReport {
+        schema_version: DRY_RUN_SCHEMA_VERSION,
+        mode: "dry_run".into(),
+        tree: tree.to_string_lossy().into_owned(),
+        output: output_path.to_string_lossy().into_owned(),
+        output_exists,
+        planned_output,
+        validation,
+        counts,
+        findings,
+        runtime_tested: false,
+    })
+}
+
+struct DryRunCli {
+    directory: PathBuf,
+    output: Option<PathBuf>,
+    json: bool,
+}
+
+fn parse_dry_run_cli(args: Vec<std::ffi::OsString>) -> Result<DryRunCli> {
+    let mut directory = None;
+    let mut output = None;
+    let mut json = false;
+    let mut dry_run = false;
+    for value in args {
+        let text = value
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("arguments must be Unicode"))?;
+        match text.as_str() {
+            "--dry-run" => {
+                if dry_run {
+                    bail!("--dry-run may be supplied once");
+                }
+                dry_run = true;
+            }
+            "--json" => {
+                if json {
+                    bail!("--json may be supplied once");
+                }
+                json = true;
+            }
+            other if other.starts_with('-') => bail!("unknown option {other}"),
+            other => {
+                if directory.is_none() {
+                    directory = Some(PathBuf::from(other));
+                } else if output.is_none() {
+                    output = Some(PathBuf::from(other));
+                } else {
+                    bail!("assemble accepts at most <tree> and [output.vpx]");
+                }
+            }
+        }
+    }
+    if !dry_run {
+        bail!("assemble dry-run requires --dry-run");
+    }
+    Ok(DryRunCli {
+        directory: directory
+            .ok_or_else(|| anyhow::anyhow!("an extracted directory path is required"))?,
+        output,
+        json,
+    })
+}
+
+fn print_human_dry_run(report: &DryRunReport) {
+    println!(
+        "assemble dry-run: {} -> {} ({}; nothing written)",
+        report.tree,
+        report.output,
+        if report.output_exists {
+            "output exists and would not be overwritten"
+        } else {
+            "output does not exist"
+        }
+    );
+    let counts = &report.counts;
+    println!(
+        "validation: {} - {} file(s), {} game item(s) ({} walls, {} lights, {} triggers), {} finding(s){}",
+        report.validation.status,
+        counts.files_scanned,
+        counts.game_items,
+        counts.walls,
+        counts.lights,
+        counts.triggers,
+        counts.findings,
+        if counts.findings_truncated > 0 {
+            format!(" ({} truncated)", counts.findings_truncated)
+        } else {
+            String::new()
+        }
+    );
+    for finding in report.findings.iter().take(20) {
+        let location = match (&finding.file, &finding.object) {
+            (Some(file), Some(object)) => format!("{file}; {object}"),
+            (Some(file), None) => file.clone(),
+            (None, Some(object)) => object.clone(),
+            (None, None) => "tree".into(),
+        };
+        println!(
+            "  [{}] {} ({}): {} | fix: {}",
+            finding.severity, finding.code, location, finding.message, finding.fix
+        );
+    }
+    if report.findings.len() > 20 {
+        println!(
+            "  ... {} more finding(s); use --json for the bounded report",
+            report.findings.len() - 20
+        );
+    }
+    println!("planned output: {}", report.planned_output.stream_summary);
+}
+
+/// Entry point for `assemble --dry-run [--json] <tree> [output.vpx]`.
+///
+/// Returns 0 for a clean tree, 2 for invalid input, 3 for findings and 4 for
+/// execution or output errors. The output table is never written.
+pub fn assemble_dry_run_cli(args: Vec<std::ffi::OsString>) -> u8 {
+    let options = match parse_dry_run_cli(args) {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("VPX_ASSEMBLE_DRY_RUN_INVALID_INPUT: {error}");
+            return 2;
+        }
+    };
+    let directory =
+        match crate::cli_path::resolve_existing(&options.directory, "extracted directory") {
+            Ok(directory) => directory,
+            Err(error) => {
+                eprintln!("VPX_ASSEMBLE_DRY_RUN_INVALID_INPUT: {error:#}");
+                return 2;
+            }
+        };
+    if !directory.is_dir() {
+        eprintln!(
+            "VPX_ASSEMBLE_DRY_RUN_INVALID_INPUT: {} is not a directory",
+            directory.display()
+        );
+        return 2;
+    }
+    let report = match dry_run_report(&directory, options.output.as_deref()) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("VPX_ASSEMBLE_DRY_RUN_EXECUTION_ERROR: {error:#}");
+            return 4;
+        }
+    };
+    if options.json {
+        match serde_json::to_string_pretty(&report) {
+            Ok(text) => println!("{text}"),
+            Err(error) => {
+                eprintln!("VPX_ASSEMBLE_DRY_RUN_OUTPUT_ERROR: {error}");
+                return 4;
+            }
+        }
+    } else {
+        print_human_dry_run(&report);
+    }
     if report.counts.findings == 0 { 0 } else { 3 }
 }

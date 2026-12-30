@@ -289,10 +289,13 @@ fn run_capture(
     let mut cmd = Command::new(&config.vpx_executable);
     // Reuse the environment from the first launch template (e.g. SDL_VIDEO_DRIVER
     // on Wayland) so capture behaves like a normal launch. The default template
-    // stores empty values for variables it wants unset; do not export those.
+    // stores empty values for variables it wants unset; remove any inherited
+    // value instead of leaving the parent's SDL_* variable in the child.
     if let Some(env) = config.launch_templates.first().and_then(|t| t.env.as_ref()) {
         for (key, value) in env.iter() {
-            if !value.is_empty() {
+            if value.is_empty() {
+                cmd.env_remove(key);
+            } else {
                 cmd.env(key, value);
             }
         }

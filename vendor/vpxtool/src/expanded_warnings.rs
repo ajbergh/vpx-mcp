@@ -9,10 +9,11 @@
 //! wrapper so every expanded-read warning keeps a bounded one-line form.
 use log::{Log, Metadata, Record};
 use serde_json::Value;
-use std::collections::BTreeSet;
-use std::fs;
-use std::io;
-use std::path::Path;
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// stderr warning prefix for an unknown key in an extracted-tree JSON file.
 pub const WARNING_PREFIX: &str = "VPX_EXPANDED_JSON_WARNING";
@@ -21,6 +22,67 @@ pub const WARNING_PREFIX: &str = "VPX_EXPANDED_JSON_WARNING";
 const MAX_VALUE_CHARS: usize = 160;
 /// How many allowed keys are listed on one warning line.
 const MAX_ALLOWED_KEYS_SHOWN: usize = 24;
+/// Largest extracted-tree JSON file read for warning details. Larger files are
+/// skipped instead of being loaded into memory just to add a value preview.
+const MAX_JSON_BYTES: u64 = 4 * 1024 * 1024;
+/// Number of parsed JSON files kept in the process-wide cache.
+const MAX_CACHED_JSON_FILES: usize = 16;
+
+#[derive(Default)]
+struct JsonCache {
+    entries: HashMap<PathBuf, Arc<Value>>,
+    order: VecDeque<PathBuf>,
+}
+
+static JSON_CACHE: OnceLock<Mutex<JsonCache>> = OnceLock::new();
+
+fn json_cache() -> &'static Mutex<JsonCache> {
+    JSON_CACHE.get_or_init(|| Mutex::new(JsonCache::default()))
+}
+
+fn cached_json(path: &Path) -> Option<Arc<Value>> {
+    cached_json_with(json_cache(), path)
+}
+
+fn cached_json_with(cache: &Mutex<JsonCache>, path: &Path) -> Option<Arc<Value>> {
+    let key = path.to_path_buf();
+    {
+        let cache = cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(value) = cache.entries.get(&key) {
+            return Some(value.clone());
+        }
+    }
+    let metadata = fs::metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_JSON_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    File::open(path)
+        .ok()?
+        .take(MAX_JSON_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_JSON_BYTES {
+        return None;
+    }
+    let parsed = Arc::new(serde_json::from_slice::<Value>(&bytes).ok()?);
+    let mut cache = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !cache.entries.contains_key(&key) {
+        while cache.entries.len() >= MAX_CACHED_JSON_FILES {
+            let Some(oldest) = cache.order.pop_front() else {
+                break;
+            };
+            cache.entries.remove(&oldest);
+        }
+        cache.order.push_back(key.clone());
+    }
+    cache.entries.insert(key, parsed.clone());
+    Some(parsed)
+}
 
 /// Wraps the env_logger logger so vpin expanded-reader unknown-key warnings are
 /// emitted with their value and a fix hint; every other record is unchanged.
@@ -77,10 +139,8 @@ pub fn enrich_unknown_key_warning(message: &str) -> Option<String> {
 
 /// Builds one bounded warning line for an unknown key in `path`.
 pub fn describe_unknown_key(path: &Path, key: &str) -> String {
-    let root = fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-    let (value, parent, leaf) = match &root {
+    let root = cached_json(path);
+    let (value, parent, leaf) = match root.as_deref() {
         Some(root) => lookup_with_parent(root, key),
         None => (
             None,
@@ -88,7 +148,7 @@ pub fn describe_unknown_key(path: &Path, key: &str) -> String {
             key.rsplit('.').next().unwrap_or(key).to_string(),
         ),
     };
-    let allowed = allowed_keys(path, key, &leaf, parent);
+    let (allowed, from_schema) = allowed_keys(path, &leaf, parent);
     let file_name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -114,12 +174,22 @@ pub fn describe_unknown_key(path: &Path, key: &str) -> String {
             .take(MAX_ALLOWED_KEYS_SHOWN)
             .map(String::as_str)
             .collect();
-        line.push_str(&format!(
-            "; allowed keys for {file_name}: {}",
-            shown.join(", ")
-        ));
-        if total > shown.len() {
-            line.push_str(&format!(", ... ({total} allowed keys total)"));
+        if from_schema {
+            line.push_str(&format!(
+                "; allowed keys for {file_name}: {}",
+                shown.join(", ")
+            ));
+            if total > shown.len() {
+                line.push_str(&format!(", ... ({total} allowed keys total)"));
+            }
+        } else {
+            line.push_str(&format!(
+                "; present sibling keys in {file_name} (schema unavailable, not a complete allowed-key list): {}",
+                shown.join(", ")
+            ));
+            if total > shown.len() {
+                line.push_str(&format!(", ... ({total} sibling keys total)"));
+            }
         }
     } else {
         line.push_str(&format!(
@@ -192,14 +262,14 @@ fn lookup_with_parent<'a>(
     }
 }
 
-fn allowed_keys(path: &Path, key: &str, leaf: &str, parent: Option<&Value>) -> Vec<String> {
+fn allowed_keys(path: &Path, leaf: &str, parent: Option<&Value>) -> (Vec<String>, bool) {
     let file_name = path
         .file_name()
         .map(|name| name.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
-    let top_level = !key.contains('.') && !key.contains('[');
-    if top_level && top_level_keys_available(&file_name) {
-        return schema_keys(&file_name);
+    let schema = schema_keys(&file_name);
+    if !schema.is_empty() {
+        return (schema, true);
     }
     let mut keys = BTreeSet::new();
     if let Some(parent) = parent
@@ -211,22 +281,7 @@ fn allowed_keys(path: &Path, key: &str, leaf: &str, parent: Option<&Value>) -> V
             }
         }
     }
-    if keys.is_empty() && top_level && top_level_keys_available(&file_name) {
-        return schema_keys(&file_name);
-    }
-    keys.into_iter().collect()
-}
-
-fn top_level_keys_available(file_name: &str) -> bool {
-    matches!(
-        file_name,
-        "gamedata.json"
-            | "images.json"
-            | "sounds.json"
-            | "info.json"
-            | "collections.json"
-            | "gameitems.json"
-    )
+    (keys.into_iter().collect(), false)
 }
 
 fn schema_keys(file_name: &str) -> Vec<String> {
@@ -419,7 +474,7 @@ mod tests {
     }
 
     #[test]
-    fn nested_and_array_unknown_keys_lookup_the_value_and_siblings() {
+    fn array_entry_unknown_key_uses_schema_keys_not_only_present_siblings() {
         let dir = scratch();
         let images = dir.join("images.json");
         fs::write(
@@ -435,7 +490,84 @@ mod tests {
             "{line}"
         );
         assert!(line.contains("fix:"), "{line}");
-        assert!(line.contains("name, path"), "{line}");
+        assert!(line.contains("allowed keys for images.json"), "{line}");
+        // Keys the entry did not contain are still offered from the schema.
+        assert!(line.contains("md5_hash"), "{line}");
+        assert!(line.contains("width"), "{line}");
+        assert!(!line.contains("not a complete allowed-key list"), "{line}");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn unknown_file_fallback_labels_present_sibling_keys_clearly() {
+        let dir = scratch();
+        let item = dir.join("Light.json");
+        fs::write(
+            &item,
+            r#"{"name":"Lamp","center":{"x":1.0,"y":2.0},"legacy_flag":true}"#,
+        )
+        .unwrap();
+        let line = describe_unknown_key(&item, "legacy_flag");
+        assert!(line.contains("Light.json"), "{line}");
+        assert!(line.contains("legacy_flag"), "{line}");
+        assert!(
+            line.contains("present sibling keys in Light.json"),
+            "{line}"
+        );
+        assert!(line.contains("not a complete allowed-key list"), "{line}");
+        assert!(!line.contains("; allowed keys for Light.json"), "{line}");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn repeated_warnings_reuse_cached_json_and_the_cache_is_bounded() {
+        let dir = scratch();
+        let cache = Mutex::new(JsonCache::default());
+        let path = dir.join("repeated.json");
+        fs::write(&path, r#"{"name":"Lamp","legacy_flag":true}"#).unwrap();
+        let first = cached_json_with(&cache, &path).expect("first parse");
+        fs::remove_file(&path).unwrap();
+        let second = cached_json_with(&cache, &path).expect("cached parse");
+        assert!(Arc::ptr_eq(&first, &second), "second lookup must use cache");
+
+        for index in 0..MAX_CACHED_JSON_FILES + 4 {
+            let file = dir.join(format!("entry-{index}.json"));
+            fs::write(&file, b"{}").unwrap();
+            assert!(cached_json_with(&cache, &file).is_some());
+        }
+        let cache = cache.lock().unwrap();
+        assert!(
+            cache.entries.len() <= MAX_CACHED_JSON_FILES,
+            "cache grew to {} entries",
+            cache.entries.len()
+        );
+        assert_eq!(cache.entries.len(), cache.order.len());
+        drop(cache);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn large_json_file_is_skipped_without_losing_the_warning_hint() {
+        let dir = scratch();
+        let path = dir.join("gamedata.json");
+        File::create(&path)
+            .unwrap()
+            .set_len(MAX_JSON_BYTES + 1)
+            .unwrap();
+        let cache = Mutex::new(JsonCache::default());
+        assert!(cached_json_with(&cache, &path).is_none());
+        assert!(cache.lock().unwrap().entries.is_empty());
+        let first = describe_unknown_key(&path, "backglass_image_full_full_single_screen");
+        let second = describe_unknown_key(&path, "backglass_image_full_full_single_screen");
+        assert_eq!(first, second);
+        assert!(first.contains("VPX_EXPANDED_JSON_WARNING"), "{first}");
+        assert!(
+            first.contains("backglass_image_full_full_single_screen"),
+            "{first}"
+        );
+        assert!(first.contains("fix:"), "{first}");
+        assert!(first.contains("allowed keys for gamedata.json"), "{first}");
+        assert!(!first.contains("(value "), "{first}");
         fs::remove_dir_all(&dir).ok();
     }
 

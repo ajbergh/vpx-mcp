@@ -271,6 +271,12 @@ struct Capabilities {
     mcp_tools: Vec<String>,
     /// Configured versus unset VPX_* roots and their availability.
     environment: source_write::EnvironmentReport,
+    /// Effective root/overlap-aware write gates (same shape as vpx_get_write_capabilities).
+    effective_write_gates: source_write::WriteGatesReport,
+    /// Available/blocked surfaces derived from the current environment.
+    availability: source_write::AvailabilityReport,
+    /// Large-script/asset root readiness.
+    large_script_replacement: source_write::LargeScriptReplacement,
 }
 
 fn registered_tool_names() -> Vec<String> {
@@ -302,6 +308,7 @@ fn capabilities() -> Capabilities {
             }
         })
         .collect();
+    let source_caps = source_write::capabilities(None);
     Capabilities {
         schema_version: 1,
         vpx_mcp_version: env!("CARGO_PKG_VERSION"),
@@ -328,7 +335,10 @@ fn capabilities() -> Capabilities {
         embedded_vpxtool_note: EMBEDDED_VPXTOOL_UNGATED,
         tasks,
         mcp_tools: registered,
-        environment: source_write::environment_report(),
+        environment: source_caps.environment.clone(),
+        effective_write_gates: source_caps.write_gates,
+        availability: source_caps.availability,
+        large_script_replacement: source_caps.large_script_replacement,
     }
 }
 

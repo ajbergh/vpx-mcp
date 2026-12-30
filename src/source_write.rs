@@ -351,6 +351,30 @@ pub fn environment_report() -> EnvironmentReport {
             "Move VPX_PROJECTS_ROOT to a separate directory outside VPX_TABLES_ROOT.",
         );
     }
+    if projects_root.available
+        && output_root.available
+        && let (Some(projects), Some(output)) = (projects.as_deref(), output.as_deref())
+        && roots_overlap(projects, output)
+    {
+        mark_unavailable(
+            &mut projects_root,
+            "overlap",
+            "VPX_PROJECTS_ROOT overlaps VPX_OUTPUT_ROOT",
+            "Move VPX_PROJECTS_ROOT to a separate directory outside VPX_OUTPUT_ROOT.",
+        );
+    }
+    if projects_root.available
+        && assets_root.available
+        && let (Some(projects), Some(assets)) = (projects.as_deref(), assets.as_deref())
+        && roots_overlap(projects, assets)
+    {
+        mark_unavailable(
+            &mut projects_root,
+            "overlap",
+            "VPX_PROJECTS_ROOT overlaps VPX_ASSETS_ROOT",
+            "Move VPX_PROJECTS_ROOT to a separate directory outside VPX_ASSETS_ROOT.",
+        );
+    }
     if output_root.available
         && table_root.available
         && let (Some(output), Some(tables)) = (output.as_deref(), tables.as_deref())
@@ -577,8 +601,8 @@ fn availability(
             table_ok,
             false,
             &["VPX_TABLES_ROOT"],
-            if table_ok { None } else { table_reason },
-            if table_ok { None } else { table_remedy },
+            if table_ok { None } else { table_reason.clone() },
+            if table_ok { None } else { table_remedy.clone() },
             Some("Independent read calls queue for one of the bounded worker/backend slots instead of failing immediately.".into()),
         ),
         surface(
@@ -597,15 +621,19 @@ fn availability(
         ),
         surface(
             "mcp_asset_and_large_script_planning",
-            large_script.ready,
+            large_script.ready && table_ok,
             false,
             &["VPX_TABLES_ROOT", "VPX_ASSETS_ROOT", "VPX_OUTPUT_ROOT"],
-            if large_script.ready {
+            if !table_ok {
+                table_reason.clone()
+            } else if large_script.ready {
                 None
             } else {
                 large_script.issue.clone()
             },
-            if large_script.ready {
+            if !table_ok {
+                table_remedy.clone()
+            } else if large_script.ready {
                 None
             } else {
                 large_script.remedy.clone()

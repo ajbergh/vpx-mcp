@@ -1588,10 +1588,9 @@ fn player_session_self_driver_launches_working_copy_with_sidecar_and_switch_step
             .as_str()
             .unwrap_or_default()
             .contains("planned switch 9=true")
-            && switch_step["detail"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("self-driver performs Controller.Switch injection"),
+            && switch_step["detail"].as_str().unwrap_or_default().contains(
+                "self-driver snippet is responsible for performing Controller.Switch injection"
+            ),
         "{switch_step}"
     );
     let events = report["receipt"]["events"]
@@ -1874,5 +1873,94 @@ fn player_session_validates_self_driver_and_switch_request_fields() -> anyhow::R
         );
         assert!(!log.exists(), "the player stub must not have run: {stderr}");
     }
+    Ok(())
+}
+
+#[test]
+fn player_session_switch_first_step_has_positive_budget_in_runtime_receipt() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = stub(dir.path(), &log)?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "sw9", "kind": "switch", "number": 9, "state": true }
+        ]),
+    );
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 0, "{stderr} {report}");
+    let runtime: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("session.runtime.json"))?)?;
+    assert!(
+        runtime["scenario"]["steps"][0]["deadline_ms"]
+            .as_u64()
+            .unwrap_or(0)
+            > 0,
+        "{runtime}"
+    );
+    let validated = validate_runtime_request(dir.path())?;
+    assert_eq!(validated["verdict"], "diagnostic_replay", "{validated}");
+    assert_eq!(validated["issues"], serde_json::json!([]), "{validated}");
+    assert_eq!(
+        validated["steps"][0]["within_deadline"], true,
+        "{validated}"
+    );
+    Ok(())
+}
+
+#[test]
+fn player_session_self_driver_preserves_existing_sidecar_and_table_local_ini() -> anyhow::Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let original = "Option Explicit\r\n' embedded script\r\n";
+    let table = real_table(dir.path(), original)?;
+    let sidecar_text = "Option Explicit\r\n' existing sidecar script\r\n";
+    std::fs::write(table.with_extension("vbs"), sidecar_text)?;
+    std::fs::write(table.with_extension("ini"), "[Player]\r\nx=1\r\n")?;
+    let stub = stub(dir.path(), &log)?;
+    let driver = "Sub VpxMcpDriver()\r\nEnd Sub\r\n";
+    let mut request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "boot", "kind": "wait_log", "pattern": "acdr_087h", "timeout_ms": 15000 }
+        ]),
+    );
+    request["self_driver"] = serde_json::json!(driver);
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 0, "{stderr} {report}");
+    let evidence = &report["self_driver"];
+    let sidecar = PathBuf::from(evidence["sidecar"].as_str().expect("sidecar"));
+    let working = PathBuf::from(evidence["working_copy"].as_str().expect("working copy"));
+    let generated_sidecar = std::fs::read_to_string(&sidecar)?;
+    assert!(
+        generated_sidecar.contains("existing sidecar script"),
+        "{generated_sidecar}"
+    );
+    assert!(
+        !generated_sidecar.contains("embedded script"),
+        "{generated_sidecar}"
+    );
+    assert!(
+        generated_sidecar.contains("VpxMcpDriver"),
+        "{generated_sidecar}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(working.with_extension("ini"))?,
+        "[Player]\r\nx=1\r\n"
+    );
+    let notes = report["notes"].as_array().cloned().unwrap_or_default();
+    assert!(notes.iter().any(|note| {
+        note.as_str()
+            .unwrap_or_default()
+            .contains("existing sidecar script")
+    }));
+    assert!(notes.iter().any(|note| {
+        note.as_str()
+            .unwrap_or_default()
+            .contains("copied table-local sidecar")
+    }));
     Ok(())
 }
