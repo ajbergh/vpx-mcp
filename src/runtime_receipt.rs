@@ -662,7 +662,10 @@ fn validate(request: &Request) -> Result<()> {
                 .any(|part| part.is_empty() || matches!(*part, "." | ".."))
             || capture.file.trim() != capture.file
         {
-            bail!("capture file '{}' must be a plain relative path", capture.file);
+            bail!(
+                "capture file '{}' must be relative and a plain relative path segment",
+                capture.file
+            );
         }
         if !CAPTURE_WINDOWS.contains(&capture.window.as_str()) {
             bail!(
@@ -808,16 +811,14 @@ fn validate(request: &Request) -> Result<()> {
             }
         }
         if fixture.state == "unavailable"
-            && (fixture.credit_state != "unavailable"
-                || fixture.start_state != "unavailable")
+            && (fixture.credit_state != "unavailable" || fixture.start_state != "unavailable")
         {
             bail!(
                 "nvram_fixture.state 'unavailable' requires credit_state and start_state to be 'unavailable'"
             );
         }
         if matches!(fixture.state.as_str(), "applied" | "skipped")
-            && (fixture.credit_state == "unavailable"
-                || fixture.start_state == "unavailable")
+            && (fixture.credit_state == "unavailable" || fixture.start_state == "unavailable")
         {
             bail!(
                 "nvram_fixture.state '{}' cannot report credit_state or start_state as 'unavailable'",
@@ -832,9 +833,7 @@ fn validate(request: &Request) -> Result<()> {
                 .and_then(|summary| summary.credits)
                 .is_none()
         {
-            bail!(
-                "nvram_fixture.credit_state 'observed' requires observation_summary.credits"
-            );
+            bail!("nvram_fixture.credit_state 'observed' requires observation_summary.credits");
         }
         if fixture.start_state == "observed"
             && request
@@ -844,9 +843,7 @@ fn validate(request: &Request) -> Result<()> {
                 .and_then(|summary| summary.start.as_ref())
                 .is_none()
         {
-            bail!(
-                "nvram_fixture.start_state 'observed' requires observation_summary.start"
-            );
+            bail!("nvram_fixture.start_state 'observed' requires observation_summary.start");
         }
         if matches!(fixture.state.as_str(), "applied" | "skipped")
             && (fixture.snapshot_sha256.is_none()
@@ -936,13 +933,9 @@ fn validate(request: &Request) -> Result<()> {
         if background.mode == "hidden" && !background.window_hidden {
             bail!("background.mode 'hidden' requires window_hidden=true");
         }
-        if background.mode == "offscreen"
-            && !background.window_hidden
-            && !background.sdl_offscreen
+        if background.mode == "offscreen" && !background.window_hidden && !background.sdl_offscreen
         {
-            bail!(
-                "background.mode 'offscreen' requires window_hidden=true or sdl_offscreen=true"
-            );
+            bail!("background.mode 'offscreen' requires window_hidden=true or sdl_offscreen=true");
         }
         if background.foreground_key_injection {
             bail!("background.foreground_key_injection must be false");
@@ -983,17 +976,10 @@ fn validate(request: &Request) -> Result<()> {
             }
         }
         if background.self_driver_required && request.receipt.self_driver.is_none() {
-            bail!(
-                "background.self_driver_required=true requires receipt.self_driver evidence"
-            );
+            bail!("background.self_driver_required=true requires receipt.self_driver evidence");
         }
         if background.sdl_offscreen {
-            if background
-                .env
-                .get("SDL_VIDEODRIVER")
-                .map(String::as_str)
-                != Some("offscreen")
-            {
+            if background.env.get("SDL_VIDEODRIVER").map(String::as_str) != Some("offscreen") {
                 bail!(
                     "background.sdl_offscreen=true requires background.env.SDL_VIDEODRIVER=offscreen"
                 );
@@ -1003,9 +989,7 @@ fn validate(request: &Request) -> Result<()> {
                 .get("SDL_RENDER_DRIVER")
                 .is_none_or(|value| value.trim().is_empty())
             {
-                bail!(
-                    "background.sdl_offscreen=true requires background.env.SDL_RENDER_DRIVER"
-                );
+                bail!("background.sdl_offscreen=true requires background.env.SDL_RENDER_DRIVER");
             }
         } else if background
             .env

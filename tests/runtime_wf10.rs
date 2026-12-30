@@ -228,7 +228,10 @@ fn declarative_steps_execute_without_editing_source_and_build_timeline_and_findi
     assert!(sidecar.contains("VpxMcpReleasedSwitch"), "{sidecar}");
     assert!(sidecar.contains("& \"=false\""), "{sidecar}");
     assert!(sidecar.contains("Function VpxMcpNum"), "{sidecar}");
-    assert!(sidecar.contains("Replace(CStr(value), \",\", \".\")"), "{sidecar}");
+    assert!(
+        sidecar.contains("Replace(CStr(value), \",\", \".\")"),
+        "{sidecar}"
+    );
     let capacity_check = sidecar
         .find("If VpxMcpPulseCount < VpxMcpMaxPulses Then")
         .expect("pulse capacity check");
@@ -741,7 +744,6 @@ fn runtime_receipt_validates_timeline_and_finding_fields() -> anyhow::Result<()>
     Ok(())
 }
 
-
 #[test]
 fn assertions_continue_after_failure_and_record_failed_events() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
@@ -943,8 +945,9 @@ fn generated_marker_contract_parses_into_summary_and_timeline() -> anyhow::Resul
     assert_eq!(report["observation_summary"]["switches"]["9"], true);
     assert_eq!(report["observation_summary"]["stuck_ball"]["samples"], 1);
     let timeline = report["timeline"].as_array().expect("timeline");
-    assert!(timeline.iter().any(|event| event["x"] == serde_json::json!(12.0)
-        && event["y"] == serde_json::json!(34.0)));
+    assert!(timeline.iter().any(
+        |event| event["x"] == serde_json::json!(12.0) && event["y"] == serde_json::json!(34.0)
+    ));
     Ok(())
 }
 
@@ -974,13 +977,14 @@ fn background_short_step_deadline_excludes_launch_and_hide_setup() -> anyhow::Re
     assert_eq!(code, 0, "{stderr}");
     let issues = validated["issues"].as_array().expect("issues");
     assert!(
-        !issues.iter().any(|issue| issue == "observation_after_deadline"),
+        !issues
+            .iter()
+            .any(|issue| issue == "observation_after_deadline"),
         "{validated}"
     );
     assert_eq!(validated["verdict"], "diagnostic_replay", "{validated}");
     Ok(())
 }
-
 
 #[test]
 fn generated_driver_contract_handles_two_pulses_and_release_markers() -> anyhow::Result<()> {
@@ -1014,10 +1018,16 @@ fn generated_driver_contract_handles_two_pulses_and_release_markers() -> anyhow:
     assert_eq!(report["findings"][0]["observed"]["hits"], 2);
     assert_eq!(report["observation_summary"]["switches"]["9"], false);
     let timeline = report["timeline"].as_array().expect("timeline");
-    assert!(timeline.iter().any(|event| event["name"] == "9"
-        && event["state"] == serde_json::json!(true)));
-    assert!(timeline.iter().any(|event| event["name"] == "9"
-        && event["state"] == serde_json::json!(false)));
+    assert!(
+        timeline
+            .iter()
+            .any(|event| event["name"] == "9" && event["state"] == serde_json::json!(true))
+    );
+    assert!(
+        timeline
+            .iter()
+            .any(|event| event["name"] == "9" && event["state"] == serde_json::json!(false))
+    );
     Ok(())
 }
 
@@ -1181,11 +1191,13 @@ fn self_driver_output_root_io_failure_is_an_execution_error() -> anyhow::Result<
     );
     let (code, _, stderr) = run_session(&request, dir.path(), true)?;
     assert_eq!(code, 4, "{stderr}");
-    assert!(stderr.contains("VPX_PLAYER_SESSION_EXECUTION_ERROR"), "{stderr}");
+    assert!(
+        stderr.contains("VPX_PLAYER_SESSION_EXECUTION_ERROR"),
+        "{stderr}"
+    );
     assert!(!log.exists(), "player must not launch: {stderr}");
     Ok(())
 }
-
 
 #[test]
 fn capture_rejects_dangling_file_symlink_or_reparse_at_output_path() -> anyhow::Result<()> {
@@ -1278,10 +1290,12 @@ fn stop_max_seconds_enforces_overall_session_cap() -> anyhow::Result<()> {
         "{steps:?}"
     );
     let duration = report["duration_ms"].as_u64().unwrap_or(u64::MAX);
-    assert!(duration < 4000, "session exceeded bounded cap: {duration} ms");
+    assert!(
+        duration < 4000,
+        "session exceeded bounded cap: {duration} ms"
+    );
     Ok(())
 }
-
 
 #[test]
 #[cfg(windows)]
@@ -1323,7 +1337,6 @@ fn hidden_background_startup_respects_overall_stop_max_seconds() -> anyhow::Resu
     Ok(())
 }
 
-
 #[test]
 #[cfg(windows)]
 fn hidden_background_startup_timeout_with_empty_steps_leave_is_terminated() -> anyhow::Result<()> {
@@ -1357,13 +1370,7 @@ fn hidden_background_startup_timeout_with_empty_steps_leave_is_terminated() -> a
     );
     let pid = report["player"]["pid"].as_u64().expect("player pid");
     let output = Command::new("tasklist")
-        .args([
-            "/FI",
-            &format!("PID eq {pid}"),
-            "/NH",
-            "/FO",
-            "CSV",
-        ])
+        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
         .output()?;
     let listing = text(&output.stdout);
     assert!(

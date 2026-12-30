@@ -807,7 +807,11 @@ fn capture_during_play_fails_closed_without_capturing() -> anyhow::Result<()> {
     assert_eq!(error["duringPlay"]["executed"], false, "{error}");
     assert_eq!(error["timing"]["duringPlay"], true, "{error}");
     assert_eq!(error["timing"]["planned"], false, "{error}");
-    assert!(!events.iter().any(|event| event["event"] == "capture_complete"));
+    assert!(
+        !events
+            .iter()
+            .any(|event| event["event"] == "capture_complete")
+    );
     Ok(())
 }
 
@@ -1156,7 +1160,10 @@ fn capture_viewport_boundary_terminal_events_and_live_progress() -> anyhow::Resu
         error_event["error"].as_str().is_some_and(|e| !e.is_empty()),
         "{error_event}"
     );
-    assert_eq!(error_event["duringPlay"]["requested"], false, "{error_event}");
+    assert_eq!(
+        error_event["duringPlay"]["requested"], false,
+        "{error_event}"
+    );
 
     // Live progress: the player prints VPXCAPTURE before sleeping, and the
     // timeout kills it; player_progress must already have been forwarded.
@@ -1400,7 +1407,10 @@ fn capture_refuses_out_equal_to_source_and_invalid_targets() -> anyhow::Result<(
             stderr.contains("directory") && !stderr.contains("skipping"),
             "force={force} stderr={stderr}"
         );
-        assert!(!spec_copy.exists(), "player must not launch for directory out");
+        assert!(
+            !spec_copy.exists(),
+            "player must not launch for directory out"
+        );
         let events = progress_events(&output);
         let error = event(&events, "capture_error");
         assert!(
@@ -1470,7 +1480,10 @@ fn capture_max_width_validates_and_preserves_aspect_without_upscaling() -> anyho
         assert_ne!(output.status.code(), Some(0), "max-width={bad}");
         let stderr = text(&output.stderr).to_lowercase();
         assert!(stderr.contains("--max-width"), "{stderr}");
-        assert!(!spec_copy.exists(), "player must not launch for max-width={bad}");
+        assert!(
+            !spec_copy.exists(),
+            "player must not launch for max-width={bad}"
+        );
         let events = progress_events(&output);
         let error = event(&events, "capture_error");
         assert!(
@@ -1545,7 +1558,8 @@ fn capture_max_width_validates_and_preserves_aspect_without_upscaling() -> anyho
 /// OI-20: a failing --force conversion preserves the previous output and leaves
 /// no partial/temp output behind.
 #[test]
-fn capture_force_conversion_failure_preserves_existing_output_and_no_partial() -> anyhow::Result<()> {
+fn capture_force_conversion_failure_preserves_existing_output_and_no_partial() -> anyhow::Result<()>
+{
     let dir = tempfile::tempdir()?;
     let stub = stub_player(dir.path())?;
     let table = make_table(dir.path(), "Preserve.vpx")?;
@@ -1605,7 +1619,10 @@ fn capture_force_conversion_failure_preserves_existing_output_and_no_partial() -
         .filter_map(|entry| entry.ok())
         .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp-"))
         .collect::<Vec<_>>();
-    assert!(leftovers.is_empty(), "temp files left behind: {leftovers:?}");
+    assert!(
+        leftovers.is_empty(),
+        "temp files left behind: {leftovers:?}"
+    );
     let events = progress_events(&failed);
     let error = event(&events, "capture_error");
     assert!(
@@ -1755,7 +1772,11 @@ fn capture_batch_refuses_same_stem_vpx_vpz_and_emits_terminal_event() -> anyhow:
     assert_eq!(error["duringPlay"]["requested"], false, "{error}");
     assert_eq!(error["duringPlay"]["executed"], false, "{error}");
     assert!(error["timing"].is_object(), "{error}");
-    assert!(!events.iter().any(|event| event["event"] == "capture_complete"));
+    assert!(
+        !events
+            .iter()
+            .any(|event| event["event"] == "capture_complete")
+    );
     Ok(())
 }
 
@@ -1851,7 +1872,10 @@ fn capture_rejects_ancestor_file_and_dangling_parent_before_launch() -> anyhow::
     assert_ne!(output.status.code(), Some(0));
     let stderr = text(&output.stderr).to_lowercase();
     assert!(stderr.contains("not a directory"), "{stderr}");
-    assert!(!spec_copy.exists(), "player must not launch for file ancestor");
+    assert!(
+        !spec_copy.exists(),
+        "player must not launch for file ancestor"
+    );
     assert!(!file_ancestor.join("newdir").exists());
     let events = progress_events(&output);
     let error = event(&events, "capture_error");
@@ -1884,7 +1908,10 @@ fn capture_rejects_ancestor_file_and_dangling_parent_before_launch() -> anyhow::
         stderr.contains("dangling") || stderr.contains("not a directory"),
         "{stderr}"
     );
-    assert!(!spec_copy.exists(), "player must not launch for dangling parent");
+    assert!(
+        !spec_copy.exists(),
+        "player must not launch for dangling parent"
+    );
     assert!(!dir.path().join("missing-parent").exists());
     Ok(())
 }

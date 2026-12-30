@@ -1444,11 +1444,8 @@ fn capture_step(
     let mut last_detail = String::new();
     for index in 0..frames {
         let file = format!("{folder}/{}-{index:02}.{}", step.id, format.extension());
-        let output_path = canonical_folder.join(format!(
-            "{}-{index:02}.{}",
-            step.id,
-            format.extension()
-        ));
+        let output_path =
+            canonical_folder.join(format!("{}-{index:02}.{}", step.id, format.extension()));
         if !output_path.starts_with(&root) {
             return (
                 Outcome::failed(format!(
@@ -2062,19 +2059,17 @@ fn analyze_observations(observations: &[StateObservation]) -> ObservationAnalysi
                 }
             }
         }
-        let marker_state = fields
-            .iter()
-            .find_map(|(key, value)| {
-                (key.eq_ignore_ascii_case("ball") || key.eq_ignore_ascii_case("ball_state"))
-                    .then(|| value.as_str().map(|text| text.to_ascii_lowercase()))
-                    .flatten()
-            });
-        let state_drained = marker_state.as_deref().is_some_and(|state| {
-            matches!(state, "drained" | "trough" | "ejected" | "none")
+        let marker_state = fields.iter().find_map(|(key, value)| {
+            (key.eq_ignore_ascii_case("ball") || key.eq_ignore_ascii_case("ball_state"))
+                .then(|| value.as_str().map(|text| text.to_ascii_lowercase()))
+                .flatten()
         });
-        let state_in_play = marker_state.as_deref().is_some_and(|state| {
-            matches!(state, "in_play" | "playing" | "kick" | "live")
-        });
+        let state_drained = marker_state
+            .as_deref()
+            .is_some_and(|state| matches!(state, "drained" | "trough" | "ejected" | "none"));
+        let state_in_play = marker_state
+            .as_deref()
+            .is_some_and(|state| matches!(state, "in_play" | "playing" | "kick" | "live"));
         if state_drained || explicit_count == Some(0) {
             analysis.ball_count = Some(0);
             analysis.latest_position = None;
@@ -2290,10 +2285,7 @@ fn evaluate_assertion(
                 "detected".into(),
                 serde_json::json!(summary.stuck_ball.detected),
             );
-            observed.insert(
-                "ball_evidence".into(),
-                serde_json::json!(ball_evidence),
-            );
+            observed.insert("ball_evidence".into(), serde_json::json!(ball_evidence));
             observed.insert(
                 "samples".into(),
                 serde_json::json!(summary.stuck_ball.samples),
@@ -3876,9 +3868,7 @@ fn invalid_error(message: impl Into<String>) -> anyhow::Error {
 }
 
 fn is_invalid_input(error: &anyhow::Error) -> bool {
-    error
-        .chain()
-        .any(|cause| cause.is::<InvalidInputError>())
+    error.chain().any(|cause| cause.is::<InvalidInputError>())
 }
 
 #[cfg(windows)]
@@ -3894,7 +3884,11 @@ fn hide_visible_player_windows(pid: u32, mode: &str) -> Result<bool> {
             );
         }
     }
-    if crate::win32::find_windows(pid, false).into_iter().next().is_some() {
+    if crate::win32::find_windows(pid, false)
+        .into_iter()
+        .next()
+        .is_some()
+    {
         bail!(
             "background {mode} mode left a visible player window for pid {pid}; refusing to continue with a potentially visible window"
         );
@@ -3970,9 +3964,10 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     }
     let log_path = match &request.log {
         Some(path) => PathBuf::from(path),
-        None => invalid_input(crate::conversion_environment::default_log_path().context(
-            "APPDATA is not set; name the log file as `log` in the request",
-        ))?,
+        None => invalid_input(
+            crate::conversion_environment::default_log_path()
+                .context("APPDATA is not set; name the log file as `log` in the request"),
+        )?,
     };
     let log_from = std::fs::metadata(&log_path)
         .map(|meta| meta.len())
@@ -3984,8 +3979,7 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
             .with_context(|| format!("Cannot create session output root {}", out_root.display()))?;
     }
     let nvram_target = resolve_nvram(request, &table);
-    let mut nvram_fixture =
-        invalid_input(prepare_nvram_fixture(request, &nvram_target, out_root))?;
+    let mut nvram_fixture = invalid_input(prepare_nvram_fixture(request, &nvram_target, out_root))?;
     let prepared_background = prepare_background(background_config.as_ref(), &table, out_root)?;
     let prepared_driver = prepare_self_driver(request, &table, out_root, &log_path)?;
     let self_driver_evidence = prepared_driver
@@ -4166,9 +4160,7 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         if let Some(background) = &prepared_background
             && (background.evidence.window_hidden || background.evidence.sdl_offscreen)
         {
-            if let Err(error) =
-                hide_visible_player_windows(pid, &background.evidence.mode)
-            {
+            if let Err(error) = hide_visible_player_windows(pid, &background.evidence.mode) {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(restore_after_failure(&mut nvram_restore, error));
@@ -5494,16 +5486,23 @@ mod tests {
 
     #[test]
     fn generated_driver_marker_contract_deduplicates_switches_and_parses() {
-        let snippet = declarative_driver_snippet(
-            Path::new("control.txt"),
-            Path::new("vpinball.log"),
-        );
+        let snippet =
+            declarative_driver_snippet(Path::new("control.txt"), Path::new("vpinball.log"));
         assert!(snippet.contains("alreadyReleased"), "{snippet}");
-        assert!(snippet.contains("releasedEmitted < 4 And emittedCount < 8"), "{snippet}");
-        assert!(snippet.contains("VpxMcpReleasedSwitch(k) = VpxMcpReleasedSwitch(i)"), "{snippet}");
+        assert!(
+            snippet.contains("releasedEmitted < 4 And emittedCount < 8"),
+            "{snippet}"
+        );
+        assert!(
+            snippet.contains("VpxMcpReleasedSwitch(k) = VpxMcpReleasedSwitch(i)"),
+            "{snippet}"
+        );
         assert!(snippet.contains("If Not duplicate Then"), "{snippet}");
         assert!(snippet.contains("stillActive"), "{snippet}");
-        assert!(snippet.contains("If VpxMcpReleasedSwitch(r) <> n Then"), "{snippet}");
+        assert!(
+            snippet.contains("If VpxMcpReleasedSwitch(r) <> n Then"),
+            "{snippet}"
+        );
         // Active markers are emitted before released markers, so active true
         // wins over released false for the same switch.
         let active_pos = snippet.find("& \"=true\"").expect("active marker");
@@ -5520,11 +5519,8 @@ mod tests {
         // A same-switch duplicate would be rejected by the parser, which is
         // why the driver deduplicates active and released entries.
         assert!(
-            crate::player_log::state_observation(
-                "VPX_MCP_STATE switch.9=true switch.9=false",
-                0
-            )
-            .is_none()
+            crate::player_log::state_observation("VPX_MCP_STATE switch.9=true switch.9=false", 0)
+                .is_none()
         );
     }
 }

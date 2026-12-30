@@ -678,7 +678,10 @@ fn runtime_receipt_validates_new_fixture_observation_and_background_fields() -> 
         "compatibility": "unverified",
         "env": {}
     });
-    run_bad(hidden_without_flag, "background.mode 'hidden' requires window_hidden=true")?;
+    run_bad(
+        hidden_without_flag,
+        "background.mode 'hidden' requires window_hidden=true",
+    )?;
 
     let mut offscreen_without_flags = runtime.clone();
     offscreen_without_flags["receipt"]["background"] = serde_json::json!({
@@ -697,7 +700,12 @@ fn runtime_receipt_validates_new_fixture_observation_and_background_fields() -> 
     )?;
 
     // OI-02: capture file paths must stay plain and relative.
-    for bad_file in ["/tmp/a.png", "\\server\\share\\a.png", "a//b.png", "../a.png"] {
+    for bad_file in [
+        "/tmp/a.png",
+        "\\server\\share\\a.png",
+        "a//b.png",
+        "../a.png",
+    ] {
         let mut bad_capture = runtime.clone();
         bad_capture["receipt"]["captures"] = serde_json::json!([{
             "file": bad_file,
@@ -798,7 +806,6 @@ fn background_hidden_mode_fails_closed_when_no_window_is_found() -> anyhow::Resu
     Ok(())
 }
 
-
 #[test]
 fn more_than_64_markers_keep_rolling_tail_and_report_truncation() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
@@ -836,7 +843,11 @@ fn more_than_64_markers_keep_rolling_tail_and_report_truncation() -> anyhow::Res
     assert_eq!(last["fields"]["marker"], 99);
     assert_eq!(last["fields"]["ball_x"], 99);
     let timeline = report["timeline"].as_array().expect("timeline");
-    assert!(timeline.iter().any(|event| event["x"] == serde_json::json!(99.0)));
+    assert!(
+        timeline
+            .iter()
+            .any(|event| event["x"] == serde_json::json!(99.0))
+    );
     Ok(())
 }
 
@@ -872,10 +883,7 @@ fn nvram_fixture_is_not_written_when_preparation_fails() -> anyhow::Result<()> {
     request["self_driver_file"] = serde_json::json!("missing-driver.vbs");
     let (code, _, stderr) = run_session(&request, dir.path(), true)?;
     assert_eq!(code, 2, "{stderr}");
-    assert!(
-        stderr.contains("self_driver_file"),
-        "stderr={stderr}"
-    );
+    assert!(stderr.contains("self_driver_file"), "stderr={stderr}");
     assert_eq!(
         std::fs::read(&target)?,
         b"original-target-bytes",
@@ -922,7 +930,6 @@ fn nvram_fixture_reports_observed_credit_and_start_state() -> anyhow::Result<()>
     Ok(())
 }
 
-
 #[test]
 fn nvram_fixture_restores_existing_and_removes_new_target_on_spawn_failure() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
@@ -951,7 +958,10 @@ fn nvram_fixture_restores_existing_and_removes_new_target_on_spawn_failure() -> 
     });
     let (code, _, stderr) = run_session(&request, dir.path(), true)?;
     assert_eq!(code, 4, "{stderr}");
-    assert!(stderr.contains("Cannot launch") || stderr.contains("EXECUTION_ERROR"), "{stderr}");
+    assert!(
+        stderr.contains("Cannot launch") || stderr.contains("EXECUTION_ERROR"),
+        "{stderr}"
+    );
     assert_eq!(
         std::fs::read(&target)?,
         b"original-target-bytes",
@@ -1012,7 +1022,10 @@ fn nvram_fixture_restores_target_on_background_hide_failure() -> anyhow::Result<
     request["background"] = serde_json::json!({ "mode": "hidden" });
     let (code, _, stderr) = run_session(&request, dir.path(), true)?;
     assert_eq!(code, 4, "{stderr}");
-    assert!(stderr.contains("could not locate the player window"), "{stderr}");
+    assert!(
+        stderr.contains("could not locate the player window"),
+        "{stderr}"
+    );
     assert_eq!(
         std::fs::read(&target)?,
         b"original-hidden-bytes",

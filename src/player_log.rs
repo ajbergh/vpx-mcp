@@ -504,19 +504,17 @@ pub fn summarize_state_observations(
                 start = Some(value.clone());
             }
         }
-        let marker_state = fields
-            .iter()
-            .find_map(|(key, value)| {
-                (key.eq_ignore_ascii_case("ball") || key.eq_ignore_ascii_case("ball_state"))
-                    .then(|| value.as_str().map(|text| text.to_ascii_lowercase()))
-                    .flatten()
-            });
-        let state_drained = marker_state.as_deref().is_some_and(|state| {
-            matches!(state, "drained" | "trough" | "ejected" | "none")
+        let marker_state = fields.iter().find_map(|(key, value)| {
+            (key.eq_ignore_ascii_case("ball") || key.eq_ignore_ascii_case("ball_state"))
+                .then(|| value.as_str().map(|text| text.to_ascii_lowercase()))
+                .flatten()
         });
-        let state_in_play = marker_state.as_deref().is_some_and(|state| {
-            matches!(state, "in_play" | "playing" | "kick" | "live")
-        });
+        let state_drained = marker_state
+            .as_deref()
+            .is_some_and(|state| matches!(state, "drained" | "trough" | "ejected" | "none"));
+        let state_in_play = marker_state
+            .as_deref()
+            .is_some_and(|state| matches!(state, "in_play" | "playing" | "kick" | "live"));
         if state_drained || (explicit_count == Some(0) && !state_in_play) {
             ball_count = Some(0);
             last_pos = None;
@@ -528,7 +526,9 @@ pub fn summarize_state_observations(
             ball_count = Some(1);
         }
         if let Some(position) = marker_position(fields) {
-            if ball_count.is_none_or(|count| count <= 0) && (state_in_play || explicit_count.is_none()) {
+            if ball_count.is_none_or(|count| count <= 0)
+                && (state_in_play || explicit_count.is_none())
+            {
                 ball_count = Some(1);
             }
             let count = ball_count.unwrap_or(0);
@@ -1582,13 +1582,25 @@ mod tests {
         // Stuck detection is not sticky: moving or draining clears it.
         let moving_after_stuck = vec![
             state_observation("VPX_MCP_STATE ball_count=1 t_ms=0 ball_x=10 ball_y=20", 0).unwrap(),
-            state_observation("VPX_MCP_STATE ball_count=1 t_ms=1000 ball_x=10 ball_y=20", 1).unwrap(),
-            state_observation("VPX_MCP_STATE ball_count=1 t_ms=1100 ball_x=40 ball_y=20", 2).unwrap(),
+            state_observation(
+                "VPX_MCP_STATE ball_count=1 t_ms=1000 ball_x=10 ball_y=20",
+                1,
+            )
+            .unwrap(),
+            state_observation(
+                "VPX_MCP_STATE ball_count=1 t_ms=1100 ball_x=40 ball_y=20",
+                2,
+            )
+            .unwrap(),
         ];
         assert!(!stuck_ball_detected(&moving_after_stuck, &calibration));
         let drained_after_stuck = vec![
             state_observation("VPX_MCP_STATE ball_count=1 t_ms=0 ball_x=10 ball_y=20", 0).unwrap(),
-            state_observation("VPX_MCP_STATE ball_count=1 t_ms=1000 ball_x=10 ball_y=20", 1).unwrap(),
+            state_observation(
+                "VPX_MCP_STATE ball_count=1 t_ms=1000 ball_x=10 ball_y=20",
+                1,
+            )
+            .unwrap(),
             state_observation("VPX_MCP_STATE ball_count=0 ball=drained t_ms=1100", 2).unwrap(),
         ];
         assert!(!stuck_ball_detected(&drained_after_stuck, &calibration));
@@ -1611,7 +1623,8 @@ mod tests {
         };
         let drained_without_count = vec![
             state_observation("VPX_MCP_STATE ball_count=1 t_ms=0 ball_x=10 ball_y=10", 0).unwrap(),
-            state_observation("VPX_MCP_STATE ball_count=1 t_ms=600 ball_x=10 ball_y=10", 1).unwrap(),
+            state_observation("VPX_MCP_STATE ball_count=1 t_ms=600 ball_x=10 ball_y=10", 1)
+                .unwrap(),
             state_observation("VPX_MCP_STATE ball=drained t_ms=700", 2).unwrap(),
         ];
         let summary = summarize_state_observations(&drained_without_count, 0, &calibration);
@@ -1621,16 +1634,10 @@ mod tests {
 
         let reinplay = vec![
             state_observation("VPX_MCP_STATE ball_count=0 t_ms=0", 0).unwrap(),
-            state_observation(
-                "VPX_MCP_STATE ball=in_play t_ms=100 ball_x=20 ball_y=30",
-                1,
-            )
-            .unwrap(),
-            state_observation(
-                "VPX_MCP_STATE ball=in_play t_ms=700 ball_x=20 ball_y=30",
-                2,
-            )
-            .unwrap(),
+            state_observation("VPX_MCP_STATE ball=in_play t_ms=100 ball_x=20 ball_y=30", 1)
+                .unwrap(),
+            state_observation("VPX_MCP_STATE ball=in_play t_ms=700 ball_x=20 ball_y=30", 2)
+                .unwrap(),
         ];
         let summary = summarize_state_observations(&reinplay, 0, &calibration);
         assert_eq!(summary.ball_count, Some(1));
@@ -1649,8 +1656,7 @@ mod tests {
                 index
             ));
         }
-        let (observations, truncated) =
-            state_observations_in_window_bounded(&window, 100);
+        let (observations, truncated) = state_observations_in_window_bounded(&window, 100);
         assert!(truncated);
         assert_eq!(observations.len(), MAX_STATE_OBSERVATIONS);
         let first = observations.first().unwrap();

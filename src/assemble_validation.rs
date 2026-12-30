@@ -1700,12 +1700,23 @@ impl Validator {
             &crate::script_dialect::LintOptions::default(),
         ) {
             Ok(dialect) => {
+                let token_limit_skipped = dialect
+                    .rules_not_run
+                    .iter()
+                    .any(|entry| entry.reason.contains("4096-token"));
                 for rule in &dialect.rules_run {
                     self.run_rule(rule);
                 }
                 for not_run in dialect.rules_not_run {
                     self.rules_run.remove(&not_run.rule);
                     self.rules_not_run.insert(not_run.rule, not_run.reason);
+                }
+                if token_limit_skipped {
+                    self.rules_run.remove("script.compile");
+                    self.rules_not_run.insert(
+                        "script.compile".to_string(),
+                        "script analysis was incomplete: one or more statements exceeded the 4096-token analysis limit and were skipped".to_string(),
+                    );
                 }
                 if dialect.findings_truncated {
                     self.findings_truncated = self.findings_truncated.saturating_add(1);

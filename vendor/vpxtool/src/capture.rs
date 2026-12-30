@@ -36,8 +36,7 @@ pub const MAX_CAPTURE_MAX_WIDTH: u32 = 16384;
 
 /// Clear error used whenever `--during-play` is requested from this
 /// attract-mode-only capture path.
-const DURING_PLAY_UNSUPPORTED: &str =
-    "--during-play is not implemented by capture: vpinball -CaptureAttract only renders an attract-mode still frame, so capture refuses to report an attract frame as during-play/scripted input. Use the runtime player-session path instead: vpx-mcp --player-session --request <session.json> --runtime-request <receipt.json> (read it back with --runtime-receipt <receipt.json>).";
+const DURING_PLAY_UNSUPPORTED: &str = "--during-play is not implemented by capture: vpinball -CaptureAttract only renders an attract-mode still frame, so capture refuses to report an attract frame as during-play/scripted input. Use the runtime player-session path instead: vpx-mcp --player-session --request <session.json> --runtime-request <receipt.json> (read it back with --runtime-receipt <receipt.json>).";
 
 /// Output image format for a captured playfield screenshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -557,15 +556,13 @@ pub fn validate_capture_output_path(vpx_path: &Path, output_path: &Path) -> io::
             }
             if file_type.is_symlink() {
                 return match fs::metadata(output_path) {
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                        Err(io::Error::new(
-                            io::ErrorKind::InvalidInput,
-                            format!(
-                                "capture output {} is a dangling symbolic link; refusing to write through it",
-                                output_path.display()
-                            ),
-                        ))
-                    }
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!(
+                            "capture output {} is a dangling symbolic link; refusing to write through it",
+                            output_path.display()
+                        ),
+                    )),
                     Err(error) => Err(io::Error::new(
                         error.kind(),
                         format!(
@@ -1930,10 +1927,8 @@ mod tests {
                 format: CaptureFormat::Png,
                 ..CaptureOptions::default()
             };
-            let duplicates = duplicate_capture_outputs(
-                [table_a.as_path(), table_b.as_path()],
-                &options,
-            );
+            let duplicates =
+                duplicate_capture_outputs([table_a.as_path(), table_b.as_path()], &options);
             assert_eq!(duplicates.len(), 1, "{duplicates:?}");
         }
         #[cfg(not(unix))]
@@ -1960,7 +1955,8 @@ mod tests {
         assert_eq!(image::image_dimensions(&output).unwrap(), (50, 25));
 
         // max_width larger than the frame must not upscale.
-        let geometry = convert_frame(&frame, &output, CaptureFormat::Png, Some(500), false).unwrap();
+        let geometry =
+            convert_frame(&frame, &output, CaptureFormat::Png, Some(500), false).unwrap();
         assert_eq!((geometry.width, geometry.height), (200, 100));
 
         // Invalid max_width is rejected before touching the output.
@@ -2017,25 +2013,27 @@ mod tests {
         #[cfg(not(unix))]
         let table_a = dir.join("Dup.vpx");
         let table_b = link.join("..").join("Dup.vpz");
-        let duplicates = duplicate_capture_outputs(
-            [table_a.as_path(), table_b.as_path()],
-            &options,
-        );
+        let duplicates =
+            duplicate_capture_outputs([table_a.as_path(), table_b.as_path()], &options);
         assert_eq!(duplicates.len(), 1, "{duplicates:?}");
 
         // Existing file ancestor is rejected before launch.
         let existing_file = dir.join("existing-file");
         fs::write(&existing_file, b"not a dir").unwrap();
-        let err = validate_capture_output_path(
-            &table,
-            &existing_file.join("newdir").join("out.png"),
-        )
-        .unwrap_err();
-        assert!(err.to_string().to_lowercase().contains("not a directory"), "{err}");
+        let err =
+            validate_capture_output_path(&table, &existing_file.join("newdir").join("out.png"))
+                .unwrap_err();
+        assert!(
+            err.to_string().to_lowercase().contains("not a directory"),
+            "{err}"
+        );
 
         // Dangling directory link ancestor is rejected too.
         let dangling = dir.join("dangling-parent");
-        assert!(make_dangling_dir_link(&dangling, &dir.join("missing-parent")));
+        assert!(make_dangling_dir_link(
+            &dangling,
+            &dir.join("missing-parent")
+        ));
         let err = validate_capture_output_path(&table, &dangling.join("out.png")).unwrap_err();
         assert!(
             err.to_string().to_lowercase().contains("dangling")
@@ -2054,10 +2052,8 @@ mod tests {
         };
         let table_a = dir.join("Tables").join("A.vpx");
         let table_b = dir.join("tables").join("A.vpz");
-        let duplicates = duplicate_capture_outputs(
-            [table_a.as_path(), table_b.as_path()],
-            &options,
-        );
+        let duplicates =
+            duplicate_capture_outputs([table_a.as_path(), table_b.as_path()], &options);
         assert_eq!(duplicates.len(), 1, "{duplicates:?}");
     }
 
@@ -2098,7 +2094,10 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert!(err.to_string().contains("injected post-write failure"), "{err}");
+        assert!(
+            err.to_string().contains("injected post-write failure"),
+            "{err}"
+        );
         assert_eq!(fs::read(&output).unwrap(), old_bytes);
         let leftovers: Vec<_> = fs::read_dir(&dir)
             .unwrap()

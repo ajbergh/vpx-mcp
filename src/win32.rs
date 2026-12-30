@@ -362,13 +362,8 @@ mod imp {
         use std::os::windows::ffi::OsStrExt;
         let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
         let target: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
-        let result = unsafe {
-            MoveFileExW(
-                source.as_ptr(),
-                target.as_ptr(),
-                0x0000_0001 | 0x0000_0008,
-            )
-        };
+        let result =
+            unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), 0x0000_0001 | 0x0000_0008) };
         if result == 0 {
             return Err(std::io::Error::last_os_error())
                 .context("MoveFileExW failed to replace the target file");

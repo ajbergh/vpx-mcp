@@ -1256,12 +1256,8 @@ fn handle_capture(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         Some(arg) => match path_exists(arg) {
             Ok(path) => Some(path),
             Err(e) => {
-                let _ = emit_preflight_error(
-                    &options,
-                    None,
-                    options.out.as_deref(),
-                    &e.to_string(),
-                );
+                let _ =
+                    emit_preflight_error(&options, None, options.out.as_deref(), &e.to_string());
                 return Err(e);
             }
         },
