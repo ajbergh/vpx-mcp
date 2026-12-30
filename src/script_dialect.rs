@@ -893,6 +893,9 @@ struct CompileState {
     current_proc: Option<usize>,
     blocks: Vec<Block>,
     pending_inline_if: bool,
+    inline_if_line: Option<usize>,
+    last_statement_line: Option<usize>,
+    external_declarations: bool,
     refs: Vec<NameRef>,
     last_position: Option<(usize, usize)>,
 }
@@ -905,6 +908,31 @@ impl CompileState {
             known: known_names
                 .iter()
                 .map(|name| name.to_ascii_lowercase())
+                .chain(
+                    [
+                        "gametime",
+                        "activeball",
+                        "activeballs",
+                        "leftflipperkey",
+                        "rightflipperkey",
+                        "plungerkey",
+                        "startgamekey",
+                        "lefttiltkey",
+                        "righttiltkey",
+                        "centertiltkey",
+                        "mechanicaltilt",
+                        "ballsize",
+                        "ballmass",
+                        "tablewidth",
+                        "tableheight",
+                        "getballs",
+                        "dofcontactors",
+                        "dofknocker",
+                        "dof",
+                    ]
+                    .into_iter()
+                    .map(str::to_string),
+                )
                 .collect(),
             scopes: vec![DeclScope {
                 parent: None,
@@ -915,6 +943,9 @@ impl CompileState {
             current_proc: None,
             blocks: Vec::new(),
             pending_inline_if: false,
+            inline_if_line: None,
+            last_statement_line: None,
+            external_declarations: false,
             refs: Vec::new(),
             last_position: None,
         }
@@ -1051,7 +1082,13 @@ impl CompileState {
 
         self.check_malformed_tokens(&tokens, &spans, starts);
 
-        let was_pending_inline_if = self.pending_inline_if;
+        if self.last_statement_line != Some(statement_line) {
+            self.inline_if_line = None;
+            self.pending_inline_if = false;
+        }
+        self.last_statement_line = Some(statement_line);
+        let was_pending_inline_if =
+            self.pending_inline_if || self.inline_if_line == Some(statement_line);
         self.pending_inline_if = false;
 
         if word_is(tokens.first(), "end") {
@@ -1073,6 +1110,11 @@ impl CompileState {
                     return;
                 }
                 Some("if") => {
+                    if self.inline_if_line == Some(statement_line) || self.pending_inline_if {
+                        self.inline_if_line = None;
+                        self.pending_inline_if = false;
+                        return;
+                    }
                     let (line, column) = first_pos;
                     self.close_block(BlockKind::If, line, column);
                     return;
@@ -1421,6 +1463,7 @@ impl CompileState {
             let has_else = tokens[then_index + 1..]
                 .iter()
                 .any(|token| word_is(Some(token), "else"));
+            self.inline_if_line = Some(first_pos.0);
             if !has_else {
                 self.pending_inline_if = true;
             }
@@ -1471,11 +1514,13 @@ impl CompileState {
 
     fn handle_else(&mut self, was_pending_inline_if: bool, first_pos: (usize, usize)) {
         if was_pending_inline_if
+            || self.inline_if_line == Some(first_pos.0)
             || self
                 .blocks
                 .last()
                 .is_some_and(|block| block.kind == BlockKind::If)
         {
+            self.inline_if_line = None;
             return;
         }
         self.push(
@@ -1745,23 +1790,6 @@ impl CompileState {
                 );
             }
         }
-
-        for (index, token) in tokens.iter().enumerate() {
-            if matches!(token, Token::Symbol(b','))
-                && (index == 0
-                    || index + 1 == tokens.len()
-                    || matches!(tokens.get(index + 1), Some(Token::Symbol(b','))))
-            {
-                let (line, column) = token_position(spans, starts, index).unwrap_or((1, 1));
-                self.push(
-                    "script.malformed-statement",
-                    line,
-                    Some(column),
-                    None,
-                    "misplaced comma in statement".to_string(),
-                );
-            }
-        }
     }
 
     fn collect_refs(
@@ -1845,7 +1873,7 @@ impl CompileState {
             );
         }
         let refs = std::mem::take(&mut self.refs);
-        if !self.option_explicit {
+        if !self.option_explicit || self.external_declarations {
             return;
         }
         let mut reported: BTreeSet<(usize, String)> = BTreeSet::new();
@@ -1900,6 +1928,10 @@ fn compile_preflight_impl(
 ) -> Result<CompilePreflight> {
     let starts = line_starts(script);
     let mut state = CompileState::new(known_names);
+    let lower_script = script.to_ascii_lowercase();
+    state.external_declarations = lower_script.contains("gettextfile")
+        || lower_script.contains("executeglobal")
+        || lower_script.contains("loadvpm");
     let complete = scan_statements_offsets(script, |line, raw| {
         state.visit(line, raw, &starts);
     })?;

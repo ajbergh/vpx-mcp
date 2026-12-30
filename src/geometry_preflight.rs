@@ -671,7 +671,12 @@ pub fn ball_size_from_script(script: &str) -> Option<f64> {
     for line in script.lines() {
         for statement in strip_vbscript_comments_and_split(line) {
             let lower = statement.to_ascii_lowercase();
-            let rest = match lower.strip_prefix("const") {
+            let trimmed = lower.trim_start();
+            let rest = ["public ", "private ", "global "]
+                .iter()
+                .find_map(|prefix| trimmed.strip_prefix(prefix))
+                .unwrap_or(trimmed);
+            let rest = match rest.strip_prefix("const") {
                 Some(rest) if rest.chars().next().is_some_and(|ch| ch.is_whitespace()) => rest,
                 _ => continue,
             };
@@ -695,6 +700,7 @@ pub fn ball_size_from_script(script: &str) -> Option<f64> {
                 && value.is_finite()
                 && value >= 1.0
                 && value <= 500.0
+                && found.is_none()
             {
                 found = Some(value);
             }
@@ -1693,11 +1699,8 @@ pub fn validate_vpx(table_path: &Path) -> Result<Report> {
         .map_err(|error| anyhow::anyhow!("Cannot read table geometry: {error}"))?;
     let staging = tempfile::tempdir().context("Cannot create geometry staging directory")?;
     let options = vpin::vpx::expanded::ExpandOptions::new().filter(|path: &Path| {
-        let text = path.to_string_lossy();
-        text == "gameitems.json"
-            || text.starts_with("gameitems/")
-            || text == "gameitems\\"
-            || text == "script.vbs"
+        let text = path.to_string_lossy().replace('\\', "/");
+        text == "gameitems.json" || text.starts_with("gameitems/") || text == "script.vbs"
     });
     vpin::vpx::expanded::write(&table, &staging.path().to_path_buf(), &options)
         .map_err(|error| anyhow::anyhow!("Cannot expand table geometry: {error}"))?;

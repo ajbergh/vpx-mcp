@@ -426,3 +426,90 @@ fn script_replace_and_edit_surface_compile_findings_with_columns() -> anyhow::Re
     assert!(stderr.contains("script.malformed-statement"), "{stderr}");
     Ok(())
 }
+
+/// Reviewer regression: single-line colon-separated blocks (including
+/// If/Else ... End If on one line) are legal VBScript and must not be reported
+/// as block-nesting or missing-end findings.
+#[test]
+fn inline_colon_separated_blocks_are_not_false_positives() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let script = concat!(
+        "Sub Main()\r\n",
+        "  Dim x, y\r\n",
+        "  If True Then x = 1 : y = 2 : End If\r\n",
+        "End Sub\r\n",
+        "Public Sub AddBall(aBall) : Dim q : If True Then q = 1 : End If : End Sub\r\n",
+        "Public Property Let StartPoint(aInput) : If IsObject(aInput) Then q = 1 Else q = 2 : End If : End Property\r\n",
+    );
+    let (code, report) = lint_json(dir.path(), "InlineBlocks.vpx", script)?;
+    let nesting = findings(&report, "script.block-nesting");
+    let missing = findings(&report, "script.missing-end");
+    assert!(
+        nesting.is_empty() && missing.is_empty(),
+        "code={code} report={report}"
+    );
+    Ok(())
+}
+
+/// Reviewer regression: omitted middle/trailing arguments are legal VBScript.
+#[test]
+fn omitted_comma_separated_arguments_are_not_malformed() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let script = concat!(
+        "Sub Main()\r\n",
+        "  Err.Raise 8732 ,, \"None dictionary object\"\r\n",
+        "  LightSeq.Play SeqBlinking, , 5, 150\r\n",
+        "End Sub\r\n",
+    );
+    let (code, report) = lint_json(dir.path(), "OmittedArgs.vpx", script)?;
+    let malformed = findings(&report, "script.malformed-statement");
+    assert!(
+        malformed.is_empty(),
+        "code={code} malformed={malformed:?} report={report}"
+    );
+    Ok(())
+}
+
+/// Reviewer regression: tables that load external runtime scripts via
+/// ExecuteGlobal/GetTextFile cannot be checked for undeclared names without
+/// those declarations; suppress the flood while keeping true undeclared names
+/// reported when no external loader is present.
+#[test]
+fn external_script_loader_suppresses_undeclared_global_flood() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let external = concat!(
+        "Option Explicit\r\n",
+        "ExecuteGlobal GetTextFile(\"controller.vbs\")\r\n",
+        "Sub Main()\r\n",
+        "  ActiveBall.VelX = 0\r\n",
+        "  DOFContactors.Knock 1, 1, 1\r\n",
+        "  Dim localOnly\r\n",
+        "  localOnly = LeftFlipperKey\r\n",
+        "End Sub\r\n",
+    );
+    let (code, report) = lint_json(dir.path(), "ExternalLoader.vpx", external)?;
+    let undeclared = findings(&report, "script.option-explicit-undeclared");
+    assert!(
+        undeclared.is_empty(),
+        "code={code} undeclared={undeclared:?} report={report}"
+    );
+
+    let plain = concat!(
+        "Option Explicit\r\n",
+        "Sub Main()\r\n",
+        "  Dim known\r\n",
+        "  known = 1\r\n",
+        "  genuinelyMissing = 5\r\n",
+        "End Sub\r\n",
+    );
+    let (code, report) = lint_json(dir.path(), "Plain.vpx", plain)?;
+    let undeclared = findings(&report, "script.option-explicit-undeclared");
+    assert_eq!(code, 3, "{report}");
+    assert!(
+        undeclared.iter().any(|finding| finding["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("genuinelyMissing"))),
+        "undeclared={undeclared:?} report={report}"
+    );
+    Ok(())
+}

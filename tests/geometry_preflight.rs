@@ -1063,3 +1063,71 @@ fn report_is_deterministic_and_findings_are_bounded() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+/// Reviewer regression: qualified Const declarations are parsed, and the first
+/// declaration wins consistently with the documented behavior.
+#[test]
+fn qualified_ball_size_const_is_parsed_and_first_value_wins() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, None)?;
+    for prefix in ["Private", "Public", "Global"] {
+        fs::write(
+            dir.join("script.vbs"),
+            format!("{prefix} Const BallSize = 40\r\nConst BallSize = 80\r\n"),
+        )?;
+        let report = validate_directory(dir)?;
+        assert_eq!(report.ball_size, 40.0, "prefix={prefix} report={report:#?}");
+    }
+    Ok(())
+}
+
+/// Reviewer regression: validate_vpx expands a real (.vpx) table and reports
+/// the same geometry preflight findings as the directory path.
+#[test]
+fn validate_vpx_reads_table_and_reports_geometry_defect() -> anyhow::Result<()> {
+    use vpin::vpx::gameitem::{GameItemEnum, dragpoint::DragPoint};
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("BadGeometry.vpx");
+    vpin::vpx::new_minimal_vpx(&path)?;
+    let mut table = vpin::vpx::read(&path)?;
+    let mut wall = vpin::vpx::gameitem::wall::Wall::default();
+    wall.name = "BadWall".into();
+    wall.is_collidable = true;
+    wall.height_bottom = 0.0;
+    wall.height_top = 50.0;
+    wall.drag_points = vec![
+        DragPoint {
+            x: 0.0,
+            y: 0.0,
+            ..Default::default()
+        },
+        DragPoint {
+            x: 0.0,
+            y: 0.0,
+            ..Default::default()
+        },
+        DragPoint {
+            x: 100.0,
+            y: 0.0,
+            ..Default::default()
+        },
+        DragPoint {
+            x: 0.0,
+            y: 100.0,
+            ..Default::default()
+        },
+    ];
+    table.add_game_item(GameItemEnum::Wall(wall));
+    table.gamedata.gameitems_size = table.gameitems.len() as u32;
+    vpin::vpx::write(&path, &table)?;
+    let report = geometry_preflight::validate_vpx(&path)?;
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|finding| finding.code == codes::WALL_DUPLICATE_POINTS),
+        "report={report:#?}"
+    );
+    Ok(())
+}

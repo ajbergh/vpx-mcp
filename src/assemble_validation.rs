@@ -1708,6 +1708,7 @@ impl Validator {
                 }
             }
             Err(error) => {
+                self.rules_run.remove("script.compile");
                 self.rules_not_run.insert(
                     "script.compile".to_string(),
                     format!("script compile preflight could not run: {error}"),
@@ -1861,6 +1862,11 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
     if let Some(script) = script {
         validator.validate_script(&script, &items, &object_names, &catalog.collections);
         validator.run_rule(RULE_SCRIPT_HANDLERS);
+    } else {
+        validator.rules_not_run.insert(
+            "script.compile".to_string(),
+            "script.vbs is absent; compile preflight did not run".to_string(),
+        );
     }
 
     // WF-02: bounded static geometry/spatial preflight.

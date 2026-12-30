@@ -770,3 +770,59 @@ fn disabled_trigger_without_handler_is_clean() -> anyhow::Result<()> {
     assert!(codes(&report).is_empty(), "{report}");
     Ok(())
 }
+
+/// Reviewer regression: geometry defects, compile findings and missing-script
+/// reporting flow through the CLI assemble validator (not just unit helpers).
+#[test]
+fn geometry_and_compile_findings_appear_in_assemble_validate() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(
+        dir,
+        "Sub Main()\r\n  Dim count\r\n  Dim count\r\nEnd Sub\r\n",
+    )?;
+    write_item(
+        dir,
+        "wall.Dup.json",
+        "Wall",
+        json!({
+            "name": "DupWall",
+            "drag_points": points(&[(0.0, 0.0), (0.0, 0.0), (100.0, 0.0), (0.0, 100.0)])
+        }),
+    )?;
+    write_index(dir, &["wall.Dup.json"])?;
+    let out = run(&["--assemble-validate", dir.to_str().unwrap()]);
+    let report = parse_report(&out);
+    let found = codes(&report);
+    assert!(
+        found.contains(&"wall.duplicate-points".to_owned()),
+        "report={report}"
+    );
+    assert!(
+        found.contains(&"script.duplicate-declaration".to_owned()),
+        "report={report}"
+    );
+    let rules = report["rules_run"].as_array().expect("rules_run");
+    assert!(
+        rules.iter().any(|rule| rule == "geometry.preflight")
+            && rules.iter().any(|rule| rule == "script.compile"),
+        "report={report}"
+    );
+
+    let temp2 = tempfile::tempdir()?;
+    let dir2 = temp2.path();
+    init_tree(dir2, "")?;
+    fs::remove_file(dir2.join("script.vbs"))?;
+    let out = run(&["--assemble-validate", dir2.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let report = parse_report(&out);
+    let not_run = report["rules_not_run"].as_array().expect("rules_not_run");
+    assert!(
+        not_run.iter().any(|entry| entry["rule"] == "script.compile"
+            && entry["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("script.vbs is absent"))),
+        "report={report}"
+    );
+    Ok(())
+}
