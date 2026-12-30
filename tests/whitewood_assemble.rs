@@ -311,9 +311,10 @@ fn assemble_dry_run_json_human_and_actual_assemble_still_work() -> anyhow::Resul
     );
     let default_report: Value = serde_json::from_slice(&default_dry.stdout)?;
     let default_output = tree.with_file_name("Tree.vpx");
+    let expected_default = dunce::canonicalize(tree.parent().unwrap())?.join("Tree.vpx");
     assert_eq!(
-        default_report["output"].as_str().unwrap(),
-        default_output.to_string_lossy()
+        Path::new(default_report["output"].as_str().unwrap()),
+        expected_default.as_path()
     );
     assert!(!default_output.exists());
 
@@ -707,11 +708,12 @@ fn mcp_apply_assemble_tree_publishes_verified_vpx_and_enforces_policy() -> anyho
     assert_eq!(report["root"], "projects", "{report}");
     assert_eq!(report["tree_path"], "Tree", "{report}");
     assert_eq!(report["output_name"], "Built.vpx", "{report}");
-    let expected_output = output_root.join("Built.vpx");
-    assert_eq!(
-        report["output_path"].as_str().unwrap(),
-        expected_output.to_string_lossy().replace('\\', "/")
-    );
+    let expected_output = dunce::canonicalize(&output_root)?.join("Built.vpx");
+    let reported_output = report["output_path"]
+        .as_str()
+        .unwrap()
+        .replace('/', std::path::MAIN_SEPARATOR_STR);
+    assert_eq!(Path::new(&reported_output), expected_output.as_path());
     let output_bytes = fs::read(&expected_output)?;
     assert_eq!(
         report["output_size"].as_u64().unwrap(),
