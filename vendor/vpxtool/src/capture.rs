@@ -8,8 +8,9 @@ use std::fmt::{Display, Formatter};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{fs, io, thread};
 
@@ -28,6 +29,15 @@ pub const CAPTURE_MAX_STARTUP_WAIT_SECONDS: u32 = 300;
 pub const MIN_CAPTURE_DIMENSION: u32 = 64;
 /// Largest accepted viewport dimension, matching vpinball's capture-spec limit.
 pub const MAX_CAPTURE_DIMENSION: u32 = 8192;
+/// Smallest accepted `--max-width` downscale bound.
+pub const MIN_CAPTURE_MAX_WIDTH: u32 = 1;
+/// Largest accepted `--max-width` downscale bound (matching the runtime path).
+pub const MAX_CAPTURE_MAX_WIDTH: u32 = 16384;
+
+/// Clear error used whenever `--during-play` is requested from this
+/// attract-mode-only capture path.
+const DURING_PLAY_UNSUPPORTED: &str =
+    "--during-play is not supported by capture: vpinball -CaptureAttract only renders an attract-mode still frame and cannot capture during play or scripted input; use the vpx-mcp --player-session/--runtime path for during-play capture";
 
 /// Output image format for a captured playfield screenshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -152,8 +162,8 @@ pub struct CaptureOptions {
     pub out: Option<PathBuf>,
     /// Keep the legacy `<table dir>/media/table.<ext>` output name.
     pub legacy_media_name: bool,
-    /// Request a during-play capture (recorded as a validated planned request
-    /// because embedded capture uses vpinball's attract-mode spec).
+    /// Request a during-play capture. This attract-mode capture path rejects
+    /// the option instead of pretending an attract frame was taken during play.
     pub during_play: bool,
 }
 
@@ -304,19 +314,34 @@ pub fn validate_capture_options(options: &CaptureOptions) -> io::Result<()> {
             "capture fps must be at least 1",
         ));
     }
+    if let Some(max_width) = options.max_width
+        && !(MIN_CAPTURE_MAX_WIDTH..=MAX_CAPTURE_MAX_WIDTH).contains(&max_width)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "--max-width must be between {MIN_CAPTURE_MAX_WIDTH} and {MAX_CAPTURE_MAX_WIDTH} pixels (got {max_width})"
+            ),
+        ));
+    }
     if options.out.is_some() && options.legacy_media_name {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "--out and --legacy-media-name cannot be combined",
         ));
     }
+    if options.during_play {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            DURING_PLAY_UNSUPPORTED,
+        ));
+    }
     Ok(())
 }
 
-/// Normalize a resolved output path for duplicate detection. Relative paths
-/// are made absolute and `.`/`..` components are removed lexically; on Windows
-/// comparison is case-insensitive.
-fn normalized_output_key(path: &Path) -> PathBuf {
+/// Make `path` absolute and remove `.`/`..` components lexically without
+/// touching the filesystem.
+fn absolute_lexical(path: &Path) -> PathBuf {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let mut normalized = PathBuf::new();
     for component in absolute.components() {
@@ -328,14 +353,175 @@ fn normalized_output_key(path: &Path) -> PathBuf {
             other => normalized.push(other.as_os_str()),
         }
     }
-    #[cfg(windows)]
+    normalized
+}
+
+/// Fold path spelling on platforms whose default filesystems are
+/// case-insensitive. Windows and macOS are treated as case-insensitive;
+/// Linux and other Unix filesystems are left as-is.
+fn fold_path_key(path: &Path) -> PathBuf {
+    #[cfg(any(windows, target_os = "macos"))]
     {
-        PathBuf::from(normalized.to_string_lossy().to_ascii_lowercase())
+        PathBuf::from(path.to_string_lossy().to_ascii_lowercase())
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
-        normalized
+        path.to_path_buf()
     }
+}
+
+/// Canonicalize the deepest existing ancestor of an absolute lexical path and
+/// append the remaining components. This resolves symlinked/junction parent
+/// directories even when the final output file does not exist yet.
+fn canonicalize_with_missing_tail(path: &Path) -> PathBuf {
+    let mut existing = path.to_path_buf();
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        if let Ok(canonical) = fs::canonicalize(&existing) {
+            let mut result = canonical;
+            for part in tail.iter().rev() {
+                result.push(part);
+            }
+            return result;
+        }
+        match existing.file_name() {
+            Some(name) => {
+                tail.push(name.to_os_string());
+                if !existing.pop() {
+                    break;
+                }
+            }
+            None => break,
+        }
+    }
+    path.to_path_buf()
+}
+
+/// Normalize a resolved output path for duplicate/equality detection. Relative
+/// paths are made absolute, `.`/`..` are removed lexically, existing parent
+/// directories are canonicalized to resolve symlink/junction aliases, and
+/// comparison is case-folded on case-insensitive platforms.
+fn normalized_output_key(path: &Path) -> PathBuf {
+    let lexical = absolute_lexical(path);
+    let canonical = canonicalize_with_missing_tail(&lexical);
+    fold_path_key(&canonical)
+}
+
+/// True when two paths spell the same location lexically or resolve to the
+/// same existing/canonical location (including alias parents).
+fn paths_refer_to_same_location(a: &Path, b: &Path) -> bool {
+    if fold_path_key(&absolute_lexical(a)) == fold_path_key(&absolute_lexical(b)) {
+        return true;
+    }
+    normalized_output_key(a) == normalized_output_key(b)
+}
+
+/// Validate an explicit/default output target before spawning the player.
+///
+/// Refuses an output that resolves to the input table (lexically or through
+/// canonical aliases), an existing directory or non-regular file, and any
+/// symbolic link (including dangling links, which `Path::exists()` reports as
+/// absent).
+pub fn validate_capture_output_path(vpx_path: &Path, output_path: &Path) -> io::Result<()> {
+    if paths_refer_to_same_location(vpx_path, output_path) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "capture output {} resolves to the input table {}; refusing to overwrite the source table",
+                output_path.display(),
+                vpx_path.display()
+            ),
+        ));
+    }
+    match fs::symlink_metadata(output_path) {
+        Ok(metadata) => {
+            let file_type = metadata.file_type();
+            if file_type.is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "capture output {} is a directory; expected a file path",
+                        output_path.display()
+                    ),
+                ));
+            }
+            if file_type.is_symlink() {
+                return match fs::metadata(output_path) {
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            format!(
+                                "capture output {} is a dangling symbolic link; refusing to write through it",
+                                output_path.display()
+                            ),
+                        ))
+                    }
+                    Err(error) => Err(io::Error::new(
+                        error.kind(),
+                        format!(
+                            "cannot inspect capture output {}: {error}",
+                            output_path.display()
+                        ),
+                    )),
+                    Ok(target) if target.is_dir() => Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!(
+                            "capture output {} is a symbolic link to a directory; expected a file path",
+                            output_path.display()
+                        ),
+                    )),
+                    Ok(target) if !target.is_file() => Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!(
+                            "capture output {} is a symbolic link to a non-regular file",
+                            output_path.display()
+                        ),
+                    )),
+                    Ok(_) => Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!(
+                            "capture output {} is a symbolic link; refusing to overwrite it",
+                            output_path.display()
+                        ),
+                    )),
+                };
+            }
+            if !file_type.is_file() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "capture output {} is not a regular file",
+                        output_path.display()
+                    ),
+                ));
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(io::Error::new(
+                error.kind(),
+                format!(
+                    "cannot inspect capture output {}: {error}",
+                    output_path.display()
+                ),
+            ));
+        }
+    }
+    // If the parent already exists it must be a directory (or a symlink to one).
+    let lexical = absolute_lexical(output_path);
+    if let Some(parent) = lexical.parent()
+        && let Ok(metadata) = fs::metadata(parent)
+        && !metadata.is_dir()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "capture output parent {} is not a directory",
+                parent.display()
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// Find tables whose resolved output paths collide, after lexical
@@ -365,14 +551,19 @@ pub fn duplicate_capture_outputs<'a>(
 /// always cleaned up, even when vpinball fails.
 struct TempCaptureDir(PathBuf);
 
+static TEMP_CAPTURE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
 impl TempCaptureDir {
     fn new() -> io::Result<Self> {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let dir =
-            std::env::temp_dir().join(format!("vpx-mcp-capture-{}-{nonce}", std::process::id()));
+        let counter = TEMP_CAPTURE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "vpx-mcp-capture-{}-{nonce}-{counter}",
+            std::process::id()
+        ));
         fs::create_dir_all(&dir)?;
         Ok(Self(dir))
     }
@@ -384,7 +575,14 @@ impl TempCaptureDir {
 
 impl Drop for TempCaptureDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        for attempt in 0..5 {
+            match fs::remove_dir_all(&self.0) {
+                Ok(()) => break,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => break,
+                Err(_) if attempt < 4 => thread::sleep(Duration::from_millis(50)),
+                Err(_) => break,
+            }
+        }
     }
 }
 
@@ -401,8 +599,8 @@ pub fn capture_spec_json(vpx_path: &Path, frame_path: &Path) -> io::Result<Strin
 /// Write the `-CaptureAttract` still-capture specification vpinball reads.
 ///
 /// The generated spec includes the requested playfield viewport dimensions,
-/// view mode, startup wait, border crop flag and (when requested) a clearly
-/// marked planned during-play request.
+/// view mode, startup wait and border crop flag. `--during-play` is rejected
+/// by validation because this path only runs vpinball's attract-mode capture.
 pub fn capture_spec_json_with_options(
     vpx_path: &Path,
     frame_path: &Path,
@@ -410,7 +608,7 @@ pub fn capture_spec_json_with_options(
 ) -> io::Result<String> {
     validate_capture_options(options)?;
     let table = std::path::absolute(vpx_path).unwrap_or_else(|_| vpx_path.to_path_buf());
-    let mut spec = serde_json::json!({
+    let spec = serde_json::json!({
         "version": 1,
         "table": table.to_string_lossy(),
         "mode": "still",
@@ -430,17 +628,6 @@ pub fn capture_spec_json_with_options(
             }
         ],
     });
-    if options.during_play {
-        spec["duringPlay"] = serde_json::json!({
-            "requested": true,
-            "planned": true,
-            "executed": false,
-            "mode": "self-driver",
-            "runtime": "runtime-self-driver",
-            "delaySeconds": options.startup_wait_seconds,
-            "note": "embedded capture runs vpinball -CaptureAttract; the during-play runtime self-driver is planned and not executed by this attract-mode capture",
-        });
-    }
     serde_json::to_string_pretty(&spec).map_err(io::Error::other)
 }
 
@@ -448,11 +635,12 @@ fn during_play_json(options: &CaptureOptions) -> serde_json::Value {
     if options.during_play {
         serde_json::json!({
             "requested": true,
-            "planned": true,
+            "supported": false,
+            "planned": false,
             "executed": false,
-            "mode": "self-driver",
-            "runtime": "runtime-self-driver",
-            "note": "embedded capture runs vpinball -CaptureAttract; the during-play runtime self-driver is planned and not executed by this attract-mode capture",
+            "mode": "unsupported",
+            "requestedMode": "self-driver",
+            "error": DURING_PLAY_UNSUPPORTED,
         })
     } else {
         serde_json::json!({
@@ -466,17 +654,13 @@ fn during_play_json(options: &CaptureOptions) -> serde_json::Value {
 fn timing_json(options: &CaptureOptions, elapsed: Option<Duration>) -> serde_json::Value {
     let timeout_seconds = options.timeout.map(|timeout| timeout.as_secs_f64());
     serde_json::json!({
-        "mode": if options.during_play { "during-play-planned" } else { "attract" },
+        "mode": if options.during_play { "during-play-unsupported" } else { "attract" },
         "startupWaitSeconds": options.startup_wait_seconds,
         "waitSeconds": options.startup_wait_seconds,
         "afterSeconds": options.startup_wait_seconds,
         "duringPlay": options.during_play,
-        "planned": options.during_play,
-        "selfDriver": if options.during_play {
-            serde_json::Value::String("runtime-self-driver".to_string())
-        } else {
-            serde_json::Value::Null
-        },
+        "planned": false,
+        "selfDriver": serde_json::Value::Null,
         "timeoutSeconds": timeout_seconds,
         "timeoutDisabled": options.timeout.is_none(),
         "elapsedSeconds": elapsed.map(|elapsed| elapsed.as_secs_f64()),
@@ -577,6 +761,41 @@ fn emit_capture_error(
             ("elapsedSeconds", serde_json::json!(elapsed.as_secs_f64())),
             ("timing", timing_json(options, Some(elapsed))),
             ("geometry", geometry_json(options, None)),
+            ("duringPlay", during_play_json(options)),
+        ]),
+    )
+}
+
+/// Emit a terminal `capture_error` progress event for failures detected before
+/// `capture_table` launches the player (CLI validation, batch duplicate output
+/// refusal, missing executable or config).
+pub fn emit_preflight_error(
+    options: &CaptureOptions,
+    table: Option<&Path>,
+    output: Option<&Path>,
+    message: &str,
+) -> io::Result<()> {
+    emit_progress(
+        "capture_error",
+        progress_fields(vec![
+            (
+                "table",
+                table
+                    .map(|path| serde_json::json!(path.to_string_lossy()))
+                    .unwrap_or(serde_json::Value::Null),
+            ),
+            (
+                "output",
+                output
+                    .map(|path| serde_json::json!(path.to_string_lossy()))
+                    .unwrap_or(serde_json::Value::Null),
+            ),
+            ("spec", serde_json::Value::Null),
+            ("error", serde_json::json!(message)),
+            ("elapsedSeconds", serde_json::json!(0.0)),
+            ("timing", timing_json(options, Some(Duration::ZERO))),
+            ("geometry", geometry_json(options, None)),
+            ("duringPlay", during_play_json(options)),
         ]),
     )
 }
@@ -596,8 +815,25 @@ pub fn capture_table(
     vpx_path: &Path,
     options: &CaptureOptions,
 ) -> io::Result<CaptureOutcome> {
-    validate_capture_options(options)?;
     let output_path = capture_output_path(vpx_path, options);
+    if let Err(error) = validate_capture_options(options) {
+        let _ = emit_preflight_error(
+            options,
+            Some(vpx_path),
+            Some(&output_path),
+            &error.to_string(),
+        );
+        return Err(error);
+    }
+    if let Err(error) = validate_capture_output_path(vpx_path, &output_path) {
+        let _ = emit_preflight_error(
+            options,
+            Some(vpx_path),
+            Some(&output_path),
+            &error.to_string(),
+        );
+        return Err(error);
+    }
     if output_path.exists() && !options.force {
         emit_progress(
             "capture_skipped",
@@ -697,6 +933,7 @@ pub fn capture_table(
                 ("timeoutSeconds", serde_json::json!(secs)),
                 ("elapsedSeconds", serde_json::json!(elapsed.as_secs_f64())),
                 ("timing", timing_json(options, Some(elapsed))),
+                ("duringPlay", during_play_json(options)),
             ]),
         )?;
         return Err(io::Error::other(format!(
@@ -801,6 +1038,7 @@ pub fn capture_table(
             ("height", serde_json::json!(geometry.height)),
             ("geometry", geometry_json(options, Some(&geometry))),
             ("timing", timing_json(options, Some(elapsed))),
+            ("duringPlay", during_play_json(options)),
         ]),
     )?;
     emit_progress(
@@ -863,6 +1101,40 @@ struct CaptureRun {
     log: String,
 }
 
+/// Terminate the player and every process it spawned. On Windows the player may
+/// be a `.cmd` wrapper that launches PowerShell/Visual Pinball as a grandchild,
+/// so killing only the direct child leaks the tree; `taskkill /T /F` kills the
+/// whole tree. On Unix the child is placed in its own process group at spawn
+/// time and the group is killed so grandchildren do not survive a timeout.
+fn terminate_process_tree(child: &mut Child) {
+    let pid = child.id();
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let _ = child.kill();
+    }
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn killpg(pgrp: i32, sig: i32) -> i32;
+        }
+        // SIGKILL == 9 on every supported Unix target.
+        if let Ok(pgid) = i32::try_from(pid) {
+            let _ = unsafe { killpg(pgid, 9) };
+        }
+        let _ = child.kill();
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+}
+
 /// Spawn vpinball in capture mode and wait for it to exit (or be killed after
 /// the timeout). stdout/stderr are read incrementally by reader threads so
 /// `VPXCAPTURE` progress lines are forwarded live, while the complete output is
@@ -896,6 +1168,11 @@ fn run_capture(
     cmd.arg(spec_path);
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
 
     let mut child = cmd.spawn()?;
     let stdout = child.stdout.take();
@@ -929,8 +1206,7 @@ fn run_capture(
     let status = loop {
         while let Ok(line) = rx.try_recv() {
             if let Err(error) = forward_player_progress_line(&line) {
-                let _ = child.kill();
-                let _ = child.wait();
+                terminate_process_tree(&mut child);
                 return Err(error);
             }
             log.push_str(&line);
@@ -940,16 +1216,14 @@ fn run_capture(
             Ok(Some(exit)) => break Some(exit),
             Ok(None) => {}
             Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                terminate_process_tree(&mut child);
                 return Err(error);
             }
         }
         if let Some(timeout) = options.timeout
             && start.elapsed() >= timeout
         {
-            let _ = child.kill();
-            let _ = child.wait();
+            terminate_process_tree(&mut child);
             break None;
         }
         thread::sleep(Duration::from_millis(50));
@@ -1057,9 +1331,69 @@ pub fn detect_black_border_crop(image: &DynamicImage) -> (u32, u32, u32, u32) {
     (left, top, right - left, bottom - top)
 }
 
-/// Decode the frame written by vpinball and write it to `output_path` in the
-/// requested format, optionally cropping uniform black borders and downscaling
-/// first.
+/// Build a unique temporary sibling path in the destination directory so
+/// conversion writes and renames within the same filesystem.
+fn temp_conversion_path(output_path: &Path) -> PathBuf {
+    let parent = output_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let name = output_path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "capture".to_string());
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let counter = TEMP_CAPTURE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    parent.join(format!(
+        ".{name}.tmp-{}-{nonce}-{counter}",
+        std::process::id()
+    ))
+}
+
+/// Encode `image` into `path` in the requested format (no atomicity here).
+fn write_image_file(
+    image: &DynamicImage,
+    path: &Path,
+    format: CaptureFormat,
+    display_target: &Path,
+) -> io::Result<()> {
+    fn write_err(target: &Path, error: impl Display) -> io::Error {
+        io::Error::other(format!("Unable to write {}: {error}", target.display()))
+    }
+    match format {
+        // png and webp keep the alpha channel as captured.
+        CaptureFormat::Png => image
+            .save_with_format(path, ImageFormat::Png)
+            .map_err(|error| write_err(display_target, error)),
+        CaptureFormat::Webp => image
+            .save_with_format(path, ImageFormat::WebP)
+            .map_err(|error| write_err(display_target, error)),
+        // jpeg has no alpha channel, so drop it first; encode at JPEG_QUALITY.
+        CaptureFormat::Jpg => {
+            let rgb = image.to_rgb8();
+            let mut writer = BufWriter::new(File::create(path)?);
+            JpegEncoder::new_with_quality(&mut writer, JPEG_QUALITY)
+                .encode_image(&rgb)
+                .map_err(|error| write_err(display_target, error))?;
+            writer
+                .flush()
+                .map_err(|error| write_err(display_target, error))
+        }
+        CaptureFormat::Qoi => image
+            .save_with_format(path, ImageFormat::Qoi)
+            .map_err(|error| write_err(display_target, error)),
+    }
+}
+
+/// Decode the frame written by vpinball and atomically write it to
+/// `output_path` in the requested format, optionally cropping uniform black
+/// borders and downscaling first. Encoding goes to a temp sibling in the
+/// destination directory and is renamed only after a successful flush/sync,
+/// so a conversion failure leaves an existing output intact and no partial
+/// file behind.
 fn convert_frame(
     frame: &Path,
     output_path: &Path,
@@ -1067,6 +1401,16 @@ fn convert_frame(
     max_width: Option<u32>,
     crop: bool,
 ) -> io::Result<FrameGeometry> {
+    if let Some(max_width) = max_width
+        && !(MIN_CAPTURE_MAX_WIDTH..=MAX_CAPTURE_MAX_WIDTH).contains(&max_width)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "--max-width must be between {MIN_CAPTURE_MAX_WIDTH} and {MAX_CAPTURE_MAX_WIDTH} pixels (got {max_width})"
+            ),
+        ));
+    }
     let mut image = ImageReader::open(frame)?
         .with_guessed_format()?
         .decode()
@@ -1096,27 +1440,15 @@ fn convert_frame(
     let width = image.width();
     let height = image.height();
 
-    let write_err = |e| io::Error::other(format!("Unable to write {}: {e}", output_path.display()));
-    match format {
-        // png and webp keep the alpha channel as captured.
-        CaptureFormat::Png => image
-            .save_with_format(output_path, ImageFormat::Png)
-            .map_err(write_err),
-        CaptureFormat::Webp => image
-            .save_with_format(output_path, ImageFormat::WebP)
-            .map_err(write_err),
-        // jpeg has no alpha channel, so drop it first; encode at JPEG_QUALITY.
-        CaptureFormat::Jpg => {
-            let rgb = image.to_rgb8();
-            let mut writer = BufWriter::new(File::create(output_path)?);
-            JpegEncoder::new_with_quality(&mut writer, JPEG_QUALITY)
-                .encode_image(&rgb)
-                .map_err(write_err)
-        }
-        CaptureFormat::Qoi => image
-            .save_with_format(output_path, ImageFormat::Qoi)
-            .map_err(write_err),
-    }?;
+    let temp_path = temp_conversion_path(output_path);
+    let result = (|| -> io::Result<()> {
+        write_image_file(&image, &temp_path, format, output_path)?;
+        crate::atomicwrite::finalize_temp(&temp_path, output_path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result?;
 
     Ok(FrameGeometry {
         source_width,
@@ -1268,6 +1600,22 @@ mod tests {
         assert!(validate_capture_options(&options).is_err());
         options.startup_wait_seconds = CAPTURE_MAX_STARTUP_WAIT_SECONDS;
         assert!(validate_capture_options(&options).is_ok());
+
+        options.max_width = Some(0);
+        assert!(validate_capture_options(&options).is_err());
+        options.max_width = Some(MAX_CAPTURE_MAX_WIDTH + 1);
+        assert!(validate_capture_options(&options).is_err());
+        options.max_width = Some(MIN_CAPTURE_MAX_WIDTH);
+        assert!(validate_capture_options(&options).is_ok());
+        options.max_width = Some(MAX_CAPTURE_MAX_WIDTH);
+        assert!(validate_capture_options(&options).is_ok());
+        options.max_width = None;
+
+        options.during_play = true;
+        let err = validate_capture_options(&options).unwrap_err();
+        assert!(err.to_string().contains("--during-play"), "{err}");
+        options.during_play = false;
+
         options.out = Some(PathBuf::from("out.png"));
         options.legacy_media_name = true;
         assert!(validate_capture_options(&options).is_err());
@@ -1307,14 +1655,13 @@ mod tests {
     }
 
     #[test]
-    fn test_capture_spec_json_forwards_options_and_during_play_plan() {
+    fn test_capture_spec_json_forwards_options() {
         let options = CaptureOptions {
             view: CaptureView::Cabinet,
             width: 720,
             height: 1280,
             crop: false,
             startup_wait_seconds: 12,
-            during_play: true,
             ..CaptureOptions::default()
         };
         let spec = capture_spec_json_with_options(
@@ -1331,10 +1678,147 @@ mod tests {
         assert_eq!(value["crop"], false);
         assert_eq!(value["displays"][0]["width"], 720);
         assert_eq!(value["displays"][0]["height"], 1280);
-        assert_eq!(value["duringPlay"]["requested"], true);
-        assert_eq!(value["duringPlay"]["planned"], true);
-        assert_eq!(value["duringPlay"]["executed"], false);
-        assert_eq!(value["duringPlay"]["mode"], "self-driver");
+        assert!(value.get("duringPlay").is_none());
+    }
+
+    #[test]
+    fn test_capture_spec_rejects_during_play_placeholder() {
+        let options = CaptureOptions {
+            during_play: true,
+            ..CaptureOptions::default()
+        };
+        let err = capture_spec_json_with_options(
+            Path::new("/tables/Foo.vpx"),
+            Path::new("/tmp/capture/playfield.webp"),
+            &options,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("--during-play"), "{err}");
+        let metadata = during_play_json(&options);
+        assert_eq!(metadata["requested"], true);
+        assert_eq!(metadata["supported"], false);
+        assert_eq!(metadata["executed"], false);
+        assert_eq!(metadata["planned"], false);
+    }
+
+    #[test]
+    fn test_capture_output_path_rejects_source_and_invalid_targets() {
+        let dir = testdir::testdir!();
+        let table = dir.join("Source.vpx");
+        fs::write(&table, b"table bytes").unwrap();
+
+        // Same file lexically and via a relative `.` component.
+        for candidate in [
+            table.clone(),
+            dir.join(".").join("Source.vpx"),
+            dir.join("sub").join("..").join("Source.vpx"),
+        ] {
+            assert!(
+                validate_capture_output_path(&table, &candidate).is_err(),
+                "{candidate:?}"
+            );
+        }
+        assert_eq!(fs::read(&table).unwrap(), b"table bytes");
+
+        // Existing directory output is rejected even without --force.
+        let output_dir = dir.join("outdir");
+        fs::create_dir(&output_dir).unwrap();
+        let err = validate_capture_output_path(&table, &output_dir).unwrap_err();
+        assert!(err.to_string().contains("directory"), "{err}");
+
+        // A normal new file target is accepted.
+        assert!(validate_capture_output_path(&table, &dir.join("shot.png")).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_capture_output_path_rejects_symlink_aliases_and_dangling_links() {
+        use std::os::unix::fs::symlink;
+        let dir = testdir::testdir!();
+        let table = dir.join("Source.vpx");
+        fs::write(&table, b"table bytes").unwrap();
+
+        let alias = dir.join("alias.vpx");
+        symlink(&table, &alias).unwrap();
+        assert!(validate_capture_output_path(&table, &alias).is_err());
+
+        let parent_alias = dir.join("parent-alias");
+        symlink(&dir, &parent_alias).unwrap();
+        assert!(validate_capture_output_path(&table, &parent_alias.join("Source.vpx")).is_err());
+
+        let dangling = dir.join("dangling.png");
+        symlink(dir.join("missing-target.png"), &dangling).unwrap();
+        let err = validate_capture_output_path(&table, &dangling).unwrap_err();
+        assert!(err.to_string().contains("dangling"), "{err}");
+        assert_eq!(fs::read(&table).unwrap(), b"table bytes");
+    }
+
+    #[test]
+    fn test_duplicate_capture_outputs_canonicalizes_parent_aliases() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let dir = testdir::testdir!();
+            let real_dir = dir.join("tables");
+            fs::create_dir(&real_dir).unwrap();
+            let alias_dir = dir.join("tables-alias");
+            symlink(&real_dir, &alias_dir).unwrap();
+            let table_a = real_dir.join("A.vpx");
+            let table_b = alias_dir.join("A.vpz");
+            let options = CaptureOptions {
+                format: CaptureFormat::Png,
+                ..CaptureOptions::default()
+            };
+            let duplicates = duplicate_capture_outputs(
+                [table_a.as_path(), table_b.as_path()],
+                &options,
+            );
+            assert_eq!(duplicates.len(), 1, "{duplicates:?}");
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = testdir::testdir!();
+        }
+    }
+
+    #[test]
+    fn test_convert_frame_downscales_without_upscaling_and_is_atomic() {
+        let dir = testdir::testdir!();
+        let frame = dir.join("frame.png");
+        let mut image = DynamicImage::new_rgba8(200, 100);
+        for y in 0..100 {
+            for x in 0..200 {
+                image.put_pixel(x, y, image::Rgba([120, 40, 200, 255]));
+            }
+        }
+        image.save_with_format(&frame, ImageFormat::Png).unwrap();
+
+        let output = dir.join("out.png");
+        let geometry = convert_frame(&frame, &output, CaptureFormat::Png, Some(50), false).unwrap();
+        assert_eq!((geometry.width, geometry.height), (50, 25));
+        assert_eq!(image::image_dimensions(&output).unwrap(), (50, 25));
+
+        // max_width larger than the frame must not upscale.
+        let geometry = convert_frame(&frame, &output, CaptureFormat::Png, Some(500), false).unwrap();
+        assert_eq!((geometry.width, geometry.height), (200, 100));
+
+        // Invalid max_width is rejected before touching the output.
+        let err = convert_frame(&frame, &output, CaptureFormat::Png, Some(0), false).unwrap_err();
+        assert!(err.to_string().contains("--max-width"), "{err}");
+        assert_eq!(image::image_dimensions(&output).unwrap(), (200, 100));
+
+        // A failing conversion preserves the previous output and leaves no temp file.
+        let old_bytes = fs::read(&output).unwrap();
+        let bad_frame = dir.join("bad.png");
+        fs::write(&bad_frame, b"not a png").unwrap();
+        assert!(convert_frame(&bad_frame, &output, CaptureFormat::Png, None, false).is_err());
+        assert_eq!(fs::read(&output).unwrap(), old_bytes);
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
     }
 
     #[test]

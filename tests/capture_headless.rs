@@ -7,7 +7,8 @@
 //! capture spec, copies it for inspection and writes a tiny PNG (or a caller
 //! supplied frame file) to the spec's playfield output path.
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 fn binary() -> &'static str {
     env!("CARGO_BIN_EXE_vpx-mcp")
@@ -35,7 +36,7 @@ fn stub_player(dir: &Path) -> anyhow::Result<PathBuf> {
              goto loop\r\n\
              :done\r\n\
              if not defined SPEC exit /b 2\r\n\
-             powershell -NoProfile -ExecutionPolicy Bypass -Command \"$s = Get-Content -Raw -LiteralPath $env:SPEC | ConvertFrom-Json; Copy-Item -LiteralPath $env:SPEC -Destination $env:SPEC_COPY -Force; if ($env:ENV_DUMP) {{ $lines = @(); foreach ($k in @('SDL_VIDEODRIVER','SDL_RENDER_DRIVER')) {{ $v = [Environment]::GetEnvironmentVariable($k); if ($null -eq $v) {{ $lines += ($k + '=<unset>') }} else {{ $lines += ($k + '=set:' + $v) }} }}; [IO.File]::WriteAllLines($env:ENV_DUMP, $lines) }}; if ($env:STUB_EMIT_PROGRESS) {{ Write-Output ('VPXCAPTURE ' + (ConvertTo-Json @{{phase='render'; frame=1}} -Compress)) }}; if ($env:STUB_WRITE_BEFORE_SLEEP) {{ if ($env:STUB_FRAME_FILE) {{ Copy-Item -LiteralPath $env:STUB_FRAME_FILE -Destination $s.displays[0].file -Force }} else {{ [IO.File]::WriteAllBytes($s.displays[0].file, [Convert]::FromBase64String('{TINY_PNG_BASE64}')) }} }}; if ($env:STUB_SLEEP) {{ Start-Sleep -Seconds ([int]$env:STUB_SLEEP) }}; if (-not $env:STUB_WRITE_BEFORE_SLEEP) {{ if ($env:STUB_FRAME_FILE) {{ Copy-Item -LiteralPath $env:STUB_FRAME_FILE -Destination $s.displays[0].file -Force }} else {{ [IO.File]::WriteAllBytes($s.displays[0].file, [Convert]::FromBase64String('{TINY_PNG_BASE64}')) }} }}\"\r\n\
+             powershell -NoProfile -ExecutionPolicy Bypass -Command \"$s = Get-Content -Raw -LiteralPath $env:SPEC | ConvertFrom-Json; Copy-Item -LiteralPath $env:SPEC -Destination $env:SPEC_COPY -Force; if ($env:ENV_DUMP) {{ $lines = @(); foreach ($k in @('SDL_VIDEODRIVER','SDL_RENDER_DRIVER')) {{ $v = [Environment]::GetEnvironmentVariable($k); if ($null -eq $v) {{ $lines += ($k + '=<unset>') }} else {{ $lines += ($k + '=set:' + $v) }} }}; [IO.File]::WriteAllLines($env:ENV_DUMP, $lines) }}; if ($env:STUB_EMIT_PROGRESS) {{ Write-Output ('VPXCAPTURE ' + (ConvertTo-Json @{{phase='render'; frame=1}} -Compress)) }}; if ($env:STUB_STARTED_FILE) {{ [IO.File]::WriteAllText($env:STUB_STARTED_FILE, 'started') }}; if ($env:STUB_WRITE_BEFORE_SLEEP) {{ if ($env:STUB_FRAME_FILE) {{ Copy-Item -LiteralPath $env:STUB_FRAME_FILE -Destination $s.displays[0].file -Force }} else {{ [IO.File]::WriteAllBytes($s.displays[0].file, [Convert]::FromBase64String('{TINY_PNG_BASE64}')) }} }}; if ($env:STUB_SLEEP) {{ Start-Sleep -Seconds ([int]$env:STUB_SLEEP) }}; if ($env:STUB_AFTER_SLEEP_FILE) {{ [IO.File]::WriteAllText($env:STUB_AFTER_SLEEP_FILE, 'late') }}; if (-not $env:STUB_WRITE_BEFORE_SLEEP) {{ if ($env:STUB_FRAME_FILE) {{ Copy-Item -LiteralPath $env:STUB_FRAME_FILE -Destination $s.displays[0].file -Force }} else {{ [IO.File]::WriteAllBytes($s.displays[0].file, [Convert]::FromBase64String('{TINY_PNG_BASE64}')) }} }}\"\r\n\
              exit /b %ERRORLEVEL%\r\n"
         );
         std::fs::write(&path, body)?;
@@ -65,6 +66,9 @@ fn stub_player(dir: &Path) -> anyhow::Result<PathBuf> {
                          f.write(key + '=' + ('<unset>' if value is None else 'set:' + value) + '\\n')\n\
              if os.environ.get('STUB_EMIT_PROGRESS'):\n\
                  print('VPXCAPTURE {{\"phase\":\"render\",\"frame\":1}}', flush=True)\n\
+             started = os.environ.get('STUB_STARTED_FILE')\n\
+             if started:\n\
+                 open(started, 'w', encoding='utf-8').write('started')\n\
              if os.environ.get('STUB_WRITE_BEFORE_SLEEP'):\n\
                  if os.environ.get('STUB_FRAME_FILE'):\n\
                      shutil.copyfile(os.environ['STUB_FRAME_FILE'], spec['displays'][0]['file'])\n\
@@ -72,6 +76,9 @@ fn stub_player(dir: &Path) -> anyhow::Result<PathBuf> {
                      open(spec['displays'][0]['file'], 'wb').write(base64.b64decode('{TINY_PNG_BASE64}'))\n\
              if os.environ.get('STUB_SLEEP'):\n\
                  time.sleep(float(os.environ['STUB_SLEEP']))\n\
+             after = os.environ.get('STUB_AFTER_SLEEP_FILE')\n\
+             if after:\n\
+                 open(after, 'w', encoding='utf-8').write('late')\n\
              if not os.environ.get('STUB_WRITE_BEFORE_SLEEP'):\n\
                  if os.environ.get('STUB_FRAME_FILE'):\n\
                      shutil.copyfile(os.environ['STUB_FRAME_FILE'], spec['displays'][0]['file'])\n\
@@ -681,13 +688,15 @@ fn capture_timeout_reports_bounded_timing_failure() -> anyhow::Result<()> {
     let timeout = event(&events, "capture_timeout");
     assert_eq!(timeout["timeoutSeconds"], 1, "{timeout}");
     assert_eq!(timeout["timing"]["startupWaitSeconds"], 2, "{timeout}");
+    assert_eq!(timeout["duringPlay"]["requested"], false, "{timeout}");
     Ok(())
 }
 
-/// WF-05: --during-play records a validated planned runtime self-driver
-/// request in the spec and report instead of claiming attract mode executed it.
+/// WF-05/OI-04: --during-play fails closed before launching vpinball instead of
+/// writing planned placeholder metadata and reporting an attract frame as a
+/// successful during-play capture.
 #[test]
-fn capture_during_play_records_validated_planned_request() -> anyhow::Result<()> {
+fn capture_during_play_fails_closed_without_capturing() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let stub = stub_player(dir.path())?;
     let table = make_table(dir.path(), "DuringPlay.vpx")?;
@@ -706,33 +715,38 @@ fn capture_during_play_records_validated_planned_request() -> anyhow::Result<()>
         ],
         &[("SPEC_COPY", spec_copy.to_str().unwrap())],
     )?;
-    assert_eq!(
+    assert_ne!(
         output.status.code(),
         Some(0),
         "stdout={} stderr={}",
         text(&output.stdout),
         text(&output.stderr)
     );
-    let spec: serde_json::Value = serde_json::from_slice(&std::fs::read(&spec_copy)?)?;
-    assert_eq!(spec["mode"], "still", "{spec}");
-    assert_eq!(spec["duringPlay"]["requested"], true, "{spec}");
-    assert_eq!(spec["duringPlay"]["planned"], true, "{spec}");
-    assert_eq!(spec["duringPlay"]["executed"], false, "{spec}");
-    assert_eq!(spec["duringPlay"]["mode"], "self-driver", "{spec}");
-    assert_eq!(spec["duringPlay"]["delaySeconds"], 3, "{spec}");
-    let events = progress_events(&output);
-    let start = event(&events, "capture_start");
-    assert_eq!(start["timing"]["mode"], "during-play-planned", "{start}");
-    assert_eq!(start["timing"]["duringPlay"], true, "{start}");
-    assert_eq!(start["timing"]["planned"], true, "{start}");
-    assert_eq!(
-        start["timing"]["selfDriver"], "runtime-self-driver",
-        "{start}"
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.contains("--during-play") && stderr.contains("not supported"),
+        "stderr={stderr}"
     );
-    assert_eq!(start["duringPlay"]["planned"], true, "{start}");
-    let complete = event(&events, "capture_complete");
-    assert_eq!(complete["duringPlay"]["planned"], true, "{complete}");
-    assert_eq!(complete["duringPlay"]["executed"], false, "{complete}");
+    assert!(
+        !dir.path().join("media/DuringPlay.png").exists(),
+        "no attract frame may be written for a refused during-play request"
+    );
+    assert!(!spec_copy.exists(), "the player must not be launched");
+    let events = progress_events(&output);
+    let error = event(&events, "capture_error");
+    assert!(
+        error["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("--during-play")),
+        "{error}"
+    );
+    assert_eq!(error["duringPlay"]["requested"], true, "{error}");
+    assert_eq!(error["duringPlay"]["supported"], false, "{error}");
+    assert_eq!(error["duringPlay"]["planned"], false, "{error}");
+    assert_eq!(error["duringPlay"]["executed"], false, "{error}");
+    assert_eq!(error["timing"]["duringPlay"], true, "{error}");
+    assert_eq!(error["timing"]["planned"], false, "{error}");
+    assert!(!events.iter().any(|event| event["event"] == "capture_complete"));
     Ok(())
 }
 
@@ -1081,6 +1095,7 @@ fn capture_viewport_boundary_terminal_events_and_live_progress() -> anyhow::Resu
         error_event["error"].as_str().is_some_and(|e| !e.is_empty()),
         "{error_event}"
     );
+    assert_eq!(error_event["duringPlay"]["requested"], false, "{error_event}");
 
     // Live progress: the player prints VPXCAPTURE before sleeping, and the
     // timeout kills it; player_progress must already have been forwarded.
@@ -1106,6 +1121,7 @@ fn capture_viewport_boundary_terminal_events_and_live_progress() -> anyhow::Resu
     assert_eq!(player["progress"]["phase"], "render", "{player}");
     let timeout = event(&events, "capture_timeout");
     assert_eq!(timeout["timeoutSeconds"], 1, "{timeout}");
+    assert_eq!(timeout["duringPlay"]["requested"], false, "{timeout}");
     Ok(())
 }
 
@@ -1165,10 +1181,10 @@ fn capture_timeout_with_written_frame_salvages_frame() -> anyhow::Result<()> {
             "0",
             "--no-crop",
             "--timeout",
-            "2",
+            "10",
             table.to_str().unwrap(),
         ],
-        &[("STUB_SLEEP", "5"), ("STUB_WRITE_BEFORE_SLEEP", "1")],
+        &[("STUB_SLEEP", "60"), ("STUB_WRITE_BEFORE_SLEEP", "1")],
     )?;
     assert_eq!(
         output.status.code(),
@@ -1217,5 +1233,457 @@ fn capture_post_start_conversion_failure_emits_terminal_error() -> anyhow::Resul
             .is_some_and(|message| message.contains("convert captured frame")),
         "{error_event}"
     );
+    Ok(())
+}
+
+/// OI-03: --out identical to the input table is refused even with --force, and
+/// directory/dangling targets fail cleanly without launching the player.
+#[test]
+fn capture_refuses_out_equal_to_source_and_invalid_targets() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let stub = stub_player(dir.path())?;
+    let table = make_table(dir.path(), "Source.vpx")?;
+    let original = std::fs::read(&table)?;
+    let spec_copy = dir.path().join("spec-copy.json");
+    let table_arg = table.to_str().unwrap();
+    let stub_arg = stub.to_str().unwrap();
+
+    for out in [
+        table.to_string_lossy().into_owned(),
+        dir.path()
+            .join(".")
+            .join("Source.vpx")
+            .to_string_lossy()
+            .into_owned(),
+    ] {
+        let output = run_capture(
+            dir.path(),
+            &[
+                "--vpinball",
+                stub_arg,
+                "--format",
+                "png",
+                "--out",
+                &out,
+                "--force",
+                table_arg,
+            ],
+            &[("SPEC_COPY", spec_copy.to_str().unwrap())],
+        )?;
+        assert_ne!(
+            output.status.code(),
+            Some(0),
+            "out={out} stdout={} stderr={}",
+            text(&output.stdout),
+            text(&output.stderr)
+        );
+        let stderr = text(&output.stderr).to_lowercase();
+        assert!(
+            stderr.contains("source table")
+                || stderr.contains("input table")
+                || stderr.contains("overwrite"),
+            "out={out} stderr={stderr}"
+        );
+        assert_eq!(std::fs::read(&table)?, original, "source table changed");
+        assert!(!spec_copy.exists(), "player must not launch for out={out}");
+        let events = progress_events(&output);
+        let error = event(&events, "capture_error");
+        assert!(
+            error["error"]
+                .as_str()
+                .is_some_and(|message| message.to_lowercase().contains("source table")),
+            "{error}"
+        );
+        assert_eq!(error["duringPlay"]["requested"], false, "{error}");
+    }
+
+    let target_dir = dir.path().join("target-dir");
+    std::fs::create_dir(&target_dir)?;
+    for force in [false, true] {
+        let mut args = vec![
+            "--vpinball",
+            stub_arg,
+            "--format",
+            "png",
+            "--out",
+            target_dir.to_str().unwrap(),
+        ];
+        if force {
+            args.push("--force");
+        }
+        args.push(table_arg);
+        let output = run_capture(
+            dir.path(),
+            &args,
+            &[("SPEC_COPY", spec_copy.to_str().unwrap())],
+        )?;
+        assert_ne!(
+            output.status.code(),
+            Some(0),
+            "force={force} stdout={} stderr={}",
+            text(&output.stdout),
+            text(&output.stderr)
+        );
+        let stderr = text(&output.stderr).to_lowercase();
+        assert!(
+            stderr.contains("directory") && !stderr.contains("skipping"),
+            "force={force} stderr={stderr}"
+        );
+        assert!(!spec_copy.exists(), "player must not launch for directory out");
+        let events = progress_events(&output);
+        let error = event(&events, "capture_error");
+        assert!(
+            error["error"]
+                .as_str()
+                .is_some_and(|message| message.to_lowercase().contains("directory")),
+            "{error}"
+        );
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let dangling = dir.path().join("dangling.png");
+        symlink(dir.path().join("missing-target.png"), &dangling)?;
+        let output = run_capture(
+            dir.path(),
+            &[
+                "--vpinball",
+                stub_arg,
+                "--format",
+                "png",
+                "--out",
+                dangling.to_str().unwrap(),
+                "--force",
+                table_arg,
+            ],
+            &[("SPEC_COPY", spec_copy.to_str().unwrap())],
+        )?;
+        assert_ne!(output.status.code(), Some(0));
+        let stderr = text(&output.stderr).to_lowercase();
+        assert!(stderr.contains("dangling"), "{stderr}");
+        assert!(!spec_copy.exists());
+        assert!(!dir.path().join("missing-target.png").exists());
+    }
+    Ok(())
+}
+
+/// OI-20: --max-width validates 1..=16384 and downscales keeping aspect ratio
+/// without ever upscaling.
+#[test]
+fn capture_max_width_validates_and_preserves_aspect_without_upscaling() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let stub = stub_player(dir.path())?;
+    let frame = dir.path().join("frame.png");
+    make_framed_png(&frame, 400, 200, (0, 0, 400, 200))?;
+    let table = make_table(dir.path(), "Scaled.vpx")?;
+    let spec_copy = dir.path().join("spec-copy.json");
+    let stub_arg = stub.to_str().unwrap();
+    let table_arg = table.to_str().unwrap();
+
+    for bad in ["0", "16385"] {
+        let output = run_capture(
+            dir.path(),
+            &[
+                "--vpinball",
+                stub_arg,
+                "--format",
+                "png",
+                "--max-width",
+                bad,
+                "--no-crop",
+                table_arg,
+            ],
+            &[("SPEC_COPY", spec_copy.to_str().unwrap())],
+        )?;
+        assert_ne!(output.status.code(), Some(0), "max-width={bad}");
+        let stderr = text(&output.stderr).to_lowercase();
+        assert!(stderr.contains("--max-width"), "{stderr}");
+        assert!(!spec_copy.exists(), "player must not launch for max-width={bad}");
+        let events = progress_events(&output);
+        let error = event(&events, "capture_error");
+        assert!(
+            error["error"]
+                .as_str()
+                .is_some_and(|message| message.contains("--max-width")),
+            "{error}"
+        );
+    }
+
+    let scaled = dir.path().join("scaled.png");
+    let output = run_capture(
+        dir.path(),
+        &[
+            "--vpinball",
+            stub_arg,
+            "--format",
+            "png",
+            "--max-width",
+            "100",
+            "--no-crop",
+            "--out",
+            scaled.to_str().unwrap(),
+            table_arg,
+        ],
+        &[("STUB_FRAME_FILE", frame.to_str().unwrap())],
+    )?;
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        text(&output.stdout),
+        text(&output.stderr)
+    );
+    assert_eq!(image::image_dimensions(&scaled)?, (100, 50));
+    let events = progress_events(&output);
+    let complete = event(&events, "capture_complete");
+    assert_eq!(complete["width"], 100, "{complete}");
+    assert_eq!(complete["height"], 50, "{complete}");
+    assert_eq!(complete["geometry"]["maxWidth"], 100, "{complete}");
+    assert_eq!(complete["geometry"]["sourceWidth"], 400, "{complete}");
+    assert_eq!(complete["geometry"]["sourceHeight"], 200, "{complete}");
+
+    let unscaled = dir.path().join("unscaled.png");
+    let output = run_capture(
+        dir.path(),
+        &[
+            "--vpinball",
+            stub_arg,
+            "--format",
+            "png",
+            "--max-width",
+            "1000",
+            "--no-crop",
+            "--out",
+            unscaled.to_str().unwrap(),
+            table_arg,
+        ],
+        &[("STUB_FRAME_FILE", frame.to_str().unwrap())],
+    )?;
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        text(&output.stdout),
+        text(&output.stderr)
+    );
+    assert_eq!(image::image_dimensions(&unscaled)?, (400, 200));
+    Ok(())
+}
+
+/// OI-20: a failing --force conversion preserves the previous output and leaves
+/// no partial/temp output behind.
+#[test]
+fn capture_force_conversion_failure_preserves_existing_output_and_no_partial() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let stub = stub_player(dir.path())?;
+    let table = make_table(dir.path(), "Preserve.vpx")?;
+    let output_path = dir.path().join("existing.png");
+    let stub_arg = stub.to_str().unwrap();
+    let table_arg = table.to_str().unwrap();
+    let out_arg = output_path.to_str().unwrap();
+
+    let first = run_capture(
+        dir.path(),
+        &[
+            "--vpinball",
+            stub_arg,
+            "--format",
+            "png",
+            "--no-crop",
+            "--out",
+            out_arg,
+            table_arg,
+        ],
+        &[],
+    )?;
+    assert_eq!(
+        first.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        text(&first.stdout),
+        text(&first.stderr)
+    );
+    let previous = std::fs::read(&output_path)?;
+    assert!(previous.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    let bad_frame = dir.path().join("bad-frame.png");
+    std::fs::write(&bad_frame, b"not a png")?;
+    let failed = run_capture(
+        dir.path(),
+        &[
+            "--vpinball",
+            stub_arg,
+            "--format",
+            "png",
+            "--no-crop",
+            "--force",
+            "--out",
+            out_arg,
+            table_arg,
+        ],
+        &[("STUB_FRAME_FILE", bad_frame.to_str().unwrap())],
+    )?;
+    assert_ne!(failed.status.code(), Some(0));
+    assert_eq!(
+        std::fs::read(&output_path)?,
+        previous,
+        "existing output was modified by a failed conversion"
+    );
+    let leftovers = std::fs::read_dir(dir.path())?
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp-"))
+        .collect::<Vec<_>>();
+    assert!(leftovers.is_empty(), "temp files left behind: {leftovers:?}");
+    let events = progress_events(&failed);
+    let error = event(&events, "capture_error");
+    assert!(
+        error["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("convert captured frame")),
+        "{error}"
+    );
+
+    // A successful --force regeneration replaces the existing output atomically.
+    let replacement_frame = dir.path().join("replacement.png");
+    make_framed_png(&replacement_frame, 12, 8, (0, 0, 12, 8))?;
+    let replaced = run_capture(
+        dir.path(),
+        &[
+            "--vpinball",
+            stub_arg,
+            "--format",
+            "png",
+            "--no-crop",
+            "--force",
+            "--out",
+            out_arg,
+            table_arg,
+        ],
+        &[("STUB_FRAME_FILE", replacement_frame.to_str().unwrap())],
+    )?;
+    assert_eq!(
+        replaced.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        text(&replaced.stdout),
+        text(&replaced.stderr)
+    );
+    assert_ne!(std::fs::read(&output_path)?, previous);
+    assert_eq!(image::image_dimensions(&output_path)?, (12, 8));
+    Ok(())
+}
+
+/// OI-21: timeout kills the whole player process tree (Windows .cmd wrapper ->
+/// PowerShell grandchild), so no late frame/marker is written after timeout.
+#[test]
+fn capture_timeout_terminates_process_tree_and_leaves_no_late_output() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let stub = stub_player(dir.path())?;
+    let table = make_table(dir.path(), "TreeTimeout.vpx")?;
+    let started = dir.path().join("started.txt");
+    let late = dir.path().join("late.txt");
+    let mut command = Command::new(binary());
+    command
+        .arg("capture")
+        .args([
+            "--vpinball",
+            stub.to_str().unwrap(),
+            "--format",
+            "png",
+            "--timeout",
+            "12",
+            "--wait-seconds",
+            "0",
+            "--no-crop",
+            table.to_str().unwrap(),
+        ])
+        .current_dir(dir.path())
+        .env_remove("VPX_PLAYER_EXE")
+        .env("STUB_STARTED_FILE", &started)
+        .env("STUB_AFTER_SLEEP_FILE", &late)
+        .env("STUB_SLEEP", "15")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let child = command.spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !started.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        started.exists(),
+        "stub player did not signal startup before the timeout"
+    );
+    let started_seen = Instant::now();
+    let output = child.wait_with_output()?;
+    assert_ne!(
+        output.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        text(&output.stdout),
+        text(&output.stderr)
+    );
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains("did not finish within 12s"), "{stderr}");
+    let events = progress_events(&output);
+    let timeout = event(&events, "capture_timeout");
+    assert_eq!(timeout["duringPlay"]["requested"], false, "{timeout}");
+
+    // Wait beyond the point where a surviving grandchild would write its marker.
+    let wait_until = started_seen + Duration::from_secs(16);
+    while Instant::now() < wait_until {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(
+        !late.exists(),
+        "a grandchild survived timeout and wrote {}",
+        late.display()
+    );
+    Ok(())
+}
+
+/// OI-38: batch duplicate detection catches same-stem .vpx/.vpz outputs and
+/// emits a terminal capture_error progress event with duringPlay fields.
+#[test]
+fn capture_batch_refuses_same_stem_vpx_vpz_and_emits_terminal_event() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let stub = stub_player(dir.path())?;
+    let vpx = make_minimal_table(dir.path(), "Same.vpx")?;
+    let table = vpin::vpx::read(&vpx)?;
+    let pack = vpin::vpz::from_vpx(&table, "Tue Oct  6 10:00:00 2026")?;
+    vpin::vpz::write(&pack, dir.path().join("Same.vpz"))?;
+    let spec_copy = dir.path().join("spec-copy.json");
+    let output = run_capture(
+        dir.path(),
+        &[
+            "--vpinball",
+            stub.to_str().unwrap(),
+            "--tables-folder",
+            dir.path().to_str().unwrap(),
+            "--format",
+            "png",
+        ],
+        &[("SPEC_COPY", spec_copy.to_str().unwrap())],
+    )?;
+    assert_ne!(output.status.code(), Some(0));
+    let stderr = text(&output.stderr).to_lowercase().replace('\\', "/");
+    assert!(stderr.contains("duplicate"), "{stderr}");
+    assert!(stderr.contains("same.vpx"), "{stderr}");
+    assert!(stderr.contains("same.vpz"), "{stderr}");
+    assert!(stderr.contains("media/same.png"), "{stderr}");
+    assert!(!spec_copy.exists(), "no player should have been launched");
+    assert!(!dir.path().join("media/Same.png").exists());
+    let events = progress_events(&output);
+    let error = event(&events, "capture_error");
+    assert!(
+        error["error"]
+            .as_str()
+            .is_some_and(|message| message.to_lowercase().contains("duplicate")),
+        "{error}"
+    );
+    assert_eq!(error["duringPlay"]["requested"], false, "{error}");
+    assert_eq!(error["duringPlay"]["executed"], false, "{error}");
+    assert!(error["timing"].is_object(), "{error}");
+    assert!(!events.iter().any(|event| event["event"] == "capture_complete"));
     Ok(())
 }

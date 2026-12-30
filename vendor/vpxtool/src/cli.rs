@@ -1,7 +1,8 @@
 // Modified by VPX MCP. See ../UPSTREAM.md.
 use crate::capture::{
     CaptureFormat, CaptureOptions, CaptureOutcome, CaptureView, capture_output_path, capture_table,
-    duplicate_capture_outputs, resolve_capture_dimensions, validate_capture_options,
+    duplicate_capture_outputs, emit_preflight_error, resolve_capture_dimensions,
+    validate_capture_options,
 };
 use crate::config::{ResolvedConfig, SetupConfigResult};
 use crate::indexer::{DEFAULT_INDEX_FILE_NAME, IndexError, Progress, is_pack};
@@ -1165,12 +1166,19 @@ fn handle_index(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
 
 fn handle_capture(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
     let force = sub_matches.get_flag(ARG_FORCE);
-    let format = sub_matches
+    let format = match sub_matches
         .get_one::<String>(ARG_FORMAT)
         .map(|s| s.parse::<CaptureFormat>())
         .transpose()
-        .map_err(io::Error::other)?
-        .unwrap_or_default();
+    {
+        Ok(format) => format.unwrap_or_default(),
+        Err(e) => {
+            let options = CaptureOptions::default();
+            let _ = emit_preflight_error(&options, None, None, &e.to_string());
+            crate::eprintln!("{}", format!("{NOK} Capture failed: {e}").red())?;
+            return Ok(ExitCode::FAILURE);
+        }
+    };
     let max_width = sub_matches.get_one::<u32>(ARG_MAX_WIDTH).copied();
     let mut timeout = sub_matches
         .get_one::<u64>(ARG_TIMEOUT)
@@ -1179,21 +1187,21 @@ fn handle_capture(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         .map(Duration::from_secs);
     let timeout_is_default =
         sub_matches.value_source(ARG_TIMEOUT) == Some(clap::parser::ValueSource::DefaultValue);
-    let view = sub_matches
+    let view = match sub_matches
         .get_one::<String>(ARG_VIEW)
         .map(|s| s.parse::<CaptureView>())
         .transpose()
-        .map_err(io::Error::other)?
-        .unwrap_or_default();
-    let width_arg = sub_matches.get_one::<u32>(ARG_WIDTH).copied();
-    let height_arg = sub_matches.get_one::<u32>(ARG_HEIGHT).copied();
-    let (width, height) = match resolve_capture_dimensions(width_arg, height_arg) {
-        Ok(dimensions) => dimensions,
+    {
+        Ok(view) => view.unwrap_or_default(),
         Err(e) => {
+            let options = CaptureOptions::default();
+            let _ = emit_preflight_error(&options, None, None, &e.to_string());
             crate::eprintln!("{}", format!("{NOK} Capture failed: {e}").red())?;
             return Ok(ExitCode::FAILURE);
         }
     };
+    let width_arg = sub_matches.get_one::<u32>(ARG_WIDTH).copied();
+    let height_arg = sub_matches.get_one::<u32>(ARG_HEIGHT).copied();
     let no_crop = sub_matches.get_flag(ARG_NO_CROP);
     let crop = !no_crop;
     let startup_wait_seconds = sub_matches
@@ -1211,14 +1219,14 @@ fn handle_capture(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
     let during_play = sub_matches.get_flag(ARG_DURING_PLAY);
     let out = sub_matches.get_one::<String>(ARG_OUT).map(PathBuf::from);
     let legacy_media_name = sub_matches.get_flag(ARG_LEGACY_MEDIA_NAME);
-    let options = CaptureOptions {
+    let mut options = CaptureOptions {
         format,
         force,
         max_width,
         timeout,
         view,
-        width,
-        height,
+        width: width_arg.unwrap_or(crate::capture::CAPTURE_DEFAULT_WIDTH),
+        height: height_arg.unwrap_or(crate::capture::CAPTURE_DEFAULT_HEIGHT),
         crop,
         startup_wait_seconds,
         out,
@@ -1226,24 +1234,43 @@ fn handle_capture(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         during_play,
         ..CaptureOptions::default()
     };
+    match resolve_capture_dimensions(width_arg, height_arg) {
+        Ok((width, height)) => {
+            options.width = width;
+            options.height = height;
+        }
+        Err(e) => {
+            let _ = emit_preflight_error(&options, None, options.out.as_deref(), &e.to_string());
+            crate::eprintln!("{}", format!("{NOK} Capture failed: {e}").red())?;
+            return Ok(ExitCode::FAILURE);
+        }
+    }
     if let Err(e) = validate_capture_options(&options) {
+        let _ = emit_preflight_error(&options, None, options.out.as_deref(), &e.to_string());
         crate::eprintln!("{}", format!("{NOK} Capture failed: {e}").red())?;
         return Ok(ExitCode::FAILURE);
     }
 
     let vpx_path_arg = sub_matches.get_one::<String>("VPXPATH");
     let vpx_path_resolved = match vpx_path_arg {
-        Some(arg) => Some(path_exists(arg)?),
+        Some(arg) => match path_exists(arg) {
+            Ok(path) => Some(path),
+            Err(e) => {
+                let _ = emit_preflight_error(
+                    &options,
+                    None,
+                    options.out.as_deref(),
+                    &e.to_string(),
+                );
+                return Err(e);
+            }
+        },
         None => None,
     };
     if vpx_path_resolved.is_none() && options.out.is_some() {
-        crate::eprintln!(
-            "{}",
-            format!(
-                "{NOK} Capture failed: --out requires a single VPXPATH argument; batch capture resolves one table-specific output path per table"
-            )
-            .red()
-        )?;
+        let message = "--out requires a single VPXPATH argument; batch capture resolves one table-specific output path per table";
+        let _ = emit_preflight_error(&options, None, options.out.as_deref(), message);
+        crate::eprintln!("{}", format!("{NOK} Capture failed: {message}").red())?;
         return Ok(ExitCode::FAILURE);
     }
 
@@ -1273,6 +1300,12 @@ fn handle_capture(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
     let resolved = match config::resolve_capture_config(&overrides) {
         Ok(resolved) => resolved,
         Err(e) => {
+            let _ = emit_preflight_error(
+                &options,
+                vpx_path_resolved.as_deref(),
+                options.out.as_deref(),
+                &e.to_string(),
+            );
             crate::eprintln!("{}", format!("{NOK} Capture failed: {e}").red())?;
             return Ok(ExitCode::FAILURE);
         }
@@ -1296,14 +1329,17 @@ fn handle_capture(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
     }
 
     if !config.vpx_executable.is_file() {
-        crate::eprintln!(
-            "{}",
-            format!(
-                "vpinball executable not found at {}; pass --vpinball <path>, set VPX_PLAYER_EXE, or configure vpxtool.cfg",
-                config.vpx_executable.display()
-            )
-            .red()
-        )?;
+        let message = format!(
+            "vpinball executable not found at {}; pass --vpinball <path>, set VPX_PLAYER_EXE, or configure vpxtool.cfg",
+            config.vpx_executable.display()
+        );
+        let _ = emit_preflight_error(
+            &options,
+            vpx_path_resolved.as_deref(),
+            options.out.as_deref(),
+            &message,
+        );
+        crate::eprintln!("{}", format!("{NOK} {message}").red())?;
         return Ok(ExitCode::FAILURE);
     }
 
@@ -1347,7 +1383,9 @@ fn handle_capture(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
     ) {
         Ok(tables) => tables,
         Err(e) => {
-            crate::eprintln!("{}", format!("Unable to index tables: {e:?}").red())?;
+            let message = format!("Unable to index tables: {e:?}");
+            let _ = emit_preflight_error(&options, None, options.out.as_deref(), &message);
+            crate::eprintln!("{}", format!("{NOK} {message}").red())?;
             return Ok(ExitCode::FAILURE);
         }
     };
@@ -1373,6 +1411,31 @@ fn handle_capture(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
                 .red()
             )?;
         }
+        let summary = duplicates
+            .iter()
+            .map(|(output, conflicting_tables)| {
+                format!(
+                    "duplicate capture output {} for tables {}",
+                    output.display(),
+                    conflicting_tables
+                        .iter()
+                        .map(|path| path.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        let message = format!(
+            "Batch capture aborted: {} duplicate output path(s) resolved; no tables were captured ({summary})",
+            duplicates.len()
+        );
+        let _ = emit_preflight_error(
+            &options,
+            None,
+            duplicates.first().map(|(output, _)| output.as_path()),
+            &message,
+        );
         crate::eprintln!(
             "{}",
             format!(
@@ -1632,7 +1695,7 @@ fn build_command() -> Command {
                     Arg::new(ARG_MAX_WIDTH)
                         .long("max-width")
                         .value_parser(clap::value_parser!(u32))
-                        .help("Downscale the image so its width does not exceed this many pixels (keeps aspect ratio). Defaults to the native vpinball playfield window resolution."),
+                        .help("Downscale the image so its width does not exceed this many pixels (1-16384, keeps aspect ratio, never upscales). Defaults to the native vpinball playfield window resolution."),
                 )
                 .arg(
                     Arg::new(ARG_TIMEOUT)
@@ -1691,7 +1754,7 @@ fn build_command() -> Command {
                     Arg::new(ARG_DURING_PLAY)
                         .long("during-play")
                         .action(ArgAction::SetTrue)
-                        .help("Request a during-play capture using the runtime self-driver. Embedded capture records and validates a planned during-play request in the spec/report (vpinball -CaptureAttract executes attract mode)."),
+                        .help("Request a during-play capture. Unsupported by this attract-mode capture path (vpinball -CaptureAttract only renders attract mode), so the option fails closed with a nonzero error instead of reporting an attract frame as during-play; use the vpx-mcp --player-session/--runtime path instead."),
                 )
                 .arg(
                     Arg::new(ARG_OUT)
