@@ -1,7 +1,7 @@
 # VPX MCP documentation
 
 The public tool schemas exposed by MCP and the Rust implementation are
-authoritative when details change. The working tree is the `0.2.0-beta.2`
+authoritative when details change. The working tree is the `0.3.0-beta.1`
 public beta candidate; `0.2.0-beta.1` is the previously published prerelease (see
 [Releasing](RELEASING.md) and the [beta release notes](BETA_RELEASE_NOTES.md)).
 The [roadmap](ROADMAP.md) records the post-PR #36 assessment and remaining
