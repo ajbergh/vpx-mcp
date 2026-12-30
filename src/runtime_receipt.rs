@@ -4,19 +4,62 @@
 //! receipt it produced and compares it with the scenario. Nothing here launches
 //! Visual Pinball, and a replay is never certified from injected diagnostics.
 use crate::player_log::{
-    MAX_LINE_BYTES, MAX_RUNTIME_ERRORS, MAX_STATE_OBSERVATIONS, RuntimeErrorSummary,
-    StateObservation, state_fields_valid,
+    MAX_LINE_BYTES, MAX_RUNTIME_ERRORS, MAX_STATE_OBSERVATIONS, MAX_STUCK_BALL_MS,
+    MIN_STUCK_BALL_MS, ObservationSummary, RuntimeErrorSummary, StateObservation,
+    observation_summary_valid, state_fields_valid,
 };
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 
 const MAX_CLI_INPUT_BYTES: usize = 1024 * 1024;
 const MAX_STEPS: usize = 512;
 const MAX_EVENTS: usize = 20_000;
 const MAX_CAPTURES: usize = 256;
+const MAX_NVRAM_FIXTURE_BYTES: u64 = 64 * 1024 * 1024;
+/// Bounds on the declarative timeline/trace and assertion findings.
+pub const MAX_TIMELINE_EVENTS: usize = 512;
+pub const MAX_FINDINGS: usize = 256;
 /// Window regions a capture may name; the same names `--window-capture` takes.
 pub const CAPTURE_WINDOWS: [&str; 5] = ["playfield", "scoreview", "lcd", "dmd", "desktop"];
+
+/// One bounded timeline/trace event derived from explicit `VPX_MCP_STATE`
+/// markers, declarative steps or assertions. Data only.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TraceEvent {
+    pub t_ms: u64,
+    /// `ball`, `switch`, `coil`, `lamp`, `input`, `step` or `note`.
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// Pass/fail outcome of one declarative assertion step.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AssertionFinding {
+    pub step_id: String,
+    /// `expect_switch`, `expect_coil`, `expect_ball` or `stuck_ball`.
+    pub kind: String,
+    pub passed: bool,
+    pub detail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed: Option<serde_json::Value>,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -103,6 +146,65 @@ pub struct NvramEvidence {
     pub state: String,
 }
 
+/// Deterministic NVRAM fixture restored or seeded before launch, as data.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct NvramFixtureEvidence {
+    /// Named snapshot label, when the request supplied one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// `restore` (replace target) or `seed` (create target only when absent).
+    pub mode: String,
+    /// `applied`, `skipped` (seed on an existing target) or `unavailable`.
+    pub state: String,
+    /// Resolved snapshot path, when one was resolved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<String>,
+    /// SHA-256 of the snapshot bytes, when the snapshot was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_sha256: Option<String>,
+    /// Size of the snapshot in bytes, when the snapshot was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_bytes: Option<u64>,
+    /// Target NVRAM path the fixture would write, when resolved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// Credit state: `unknown` for raw bytes that are not parsed, or
+    /// `unavailable` when no NVRAM target/fixture could be resolved.
+    pub credit_state: String,
+    /// Start-button state: `unknown` or `unavailable`, never inferred from raw
+    /// NVRAM bytes.
+    pub start_state: String,
+}
+
+/// Background gameplay launch evidence. Data only: the worker sets isolated
+/// preferences/ini and a hidden/offscreen environment, never foreground key
+/// injection.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BackgroundEvidence {
+    /// `hidden` or `offscreen`.
+    pub mode: String,
+    /// True when an isolated preferences directory/ini was created.
+    pub isolated_preferences: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preference_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ini: Option<String>,
+    /// True when the launch requested hidden-window behavior.
+    pub window_hidden: bool,
+    /// True when SDL offscreen environment variables were set.
+    pub sdl_offscreen: bool,
+    /// True when the request required an explicit self-driver.
+    pub self_driver_required: bool,
+    /// Always false for background launches; key steps are rejected.
+    pub foreground_key_injection: bool,
+    /// `unverified` when the host has not validated hidden/offscreen play.
+    pub compatibility: String,
+    /// Environment overrides applied to the player process.
+    pub env: BTreeMap<String, String>,
+}
+
 /// Working table copy and sidecar script evidence when a request attached a
 /// self-driver. The worker writes the copy and `<copy>.vbs` only under its
 /// output root; the source table is never modified.
@@ -170,6 +272,26 @@ pub struct Receipt {
     /// Working copy, sidecar and hashes when the session attached a self-driver.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub self_driver: Option<SelfDriverEvidence>,
+    /// Deterministic NVRAM fixture evidence, when the request named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nvram_fixture: Option<NvramFixtureEvidence>,
+    /// Bounded switch/coil/lamp/ball/trough/stuck-ball summary derived from
+    /// explicit `VPX_MCP_STATE` markers, when any markers were present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_summary: Option<ObservationSummary>,
+    /// Background gameplay launch evidence, when the request ran in background.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<BackgroundEvidence>,
+    /// Bounded timeline/trace (ball positions, switch/coil/lamp transitions)
+    /// built from explicit markers and declarative steps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timeline: Vec<TraceEvent>,
+    /// Pass/fail outcomes of declarative assertions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<AssertionFinding>,
+    /// True when the timeline was capped at `MAX_TIMELINE_EVENTS`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub timeline_truncated: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -260,6 +382,24 @@ pub struct Report {
     /// Self-driver working copy/sidecar evidence carried from the receipt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub self_driver: Option<SelfDriverEvidence>,
+    /// NVRAM fixture evidence carried from the receipt, when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nvram_fixture: Option<NvramFixtureEvidence>,
+    /// Bounded observation summary carried from the receipt, when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_summary: Option<ObservationSummary>,
+    /// Background launch evidence carried from the receipt, when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<BackgroundEvidence>,
+    /// Bounded timeline/trace carried from the receipt, when present.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timeline: Vec<TraceEvent>,
+    /// Declarative assertion findings carried from the receipt, when present.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<AssertionFinding>,
+    /// True when the timeline was capped at `MAX_TIMELINE_EVENTS`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub timeline_truncated: bool,
     pub minimum_player_build: u32,
     pub scenario_player_build: u32,
     pub receipt_player_build: u32,
@@ -298,11 +438,23 @@ pub struct CaptureSummary {
     pub metadata: Option<serde_json::Value>,
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 fn is_sha256(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn is_bounded_scalar(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => true,
+        serde_json::Value::String(text) => text.chars().count() <= 256,
+        _ => false,
+    }
 }
 
 fn validate(request: &Request) -> Result<()> {
@@ -578,7 +730,7 @@ fn validate(request: &Request) -> Result<()> {
         );
     }
     if let Some(self_driver) = &request.receipt.self_driver {
-        if !matches!(self_driver.mode.as_str(), "inline" | "file") {
+        if !matches!(self_driver.mode.as_str(), "inline" | "file" | "generated") {
             bail!("unsupported self_driver.mode '{}'", self_driver.mode);
         }
         for (label, value) in [
@@ -599,6 +751,173 @@ fn validate(request: &Request) -> Result<()> {
         ] {
             if !is_sha256(digest) {
                 bail!("{label} must be a lowercase SHA-256");
+            }
+        }
+    }
+    if let Some(fixture) = &request.receipt.nvram_fixture {
+        if !matches!(fixture.mode.as_str(), "restore" | "seed") {
+            bail!("unsupported nvram_fixture.mode '{}'", fixture.mode);
+        }
+        if !matches!(
+            fixture.state.as_str(),
+            "applied" | "skipped" | "unavailable"
+        ) {
+            bail!("unsupported nvram_fixture.state '{}'", fixture.state);
+        }
+        if let Some(name) = &fixture.name
+            && (name.trim().is_empty() || name.chars().count() > 128 || name.contains('\0'))
+        {
+            bail!("nvram_fixture.name must be 1-128 characters");
+        }
+        for (label, value) in [
+            ("nvram_fixture.snapshot", &fixture.snapshot),
+            ("nvram_fixture.target", &fixture.target),
+        ] {
+            if let Some(value) = value
+                && (value.trim().is_empty() || value.chars().count() > 1024 || value.contains('\0'))
+            {
+                bail!("{label} must be 1-1024 characters");
+            }
+        }
+        if let Some(digest) = &fixture.snapshot_sha256
+            && !is_sha256(digest)
+        {
+            bail!("nvram_fixture.snapshot_sha256 must be a lowercase SHA-256");
+        }
+        if let Some(bytes) = fixture.snapshot_bytes
+            && (bytes == 0 || bytes > MAX_NVRAM_FIXTURE_BYTES)
+        {
+            bail!("nvram_fixture.snapshot_bytes must be between 1 and {MAX_NVRAM_FIXTURE_BYTES}");
+        }
+        for (label, value) in [
+            ("nvram_fixture.credit_state", &fixture.credit_state),
+            ("nvram_fixture.start_state", &fixture.start_state),
+        ] {
+            if !matches!(value.as_str(), "unknown" | "unavailable" | "observed") {
+                bail!("unsupported {label} '{value}'");
+            }
+        }
+        if matches!(fixture.state.as_str(), "applied" | "skipped")
+            && (fixture.snapshot_sha256.is_none()
+                || fixture.snapshot_bytes.is_none()
+                || fixture.target.is_none())
+        {
+            bail!(
+                "nvram_fixture.state '{}' requires snapshot_sha256, snapshot_bytes and target",
+                fixture.state
+            );
+        }
+    }
+    if let Some(summary) = &request.receipt.observation_summary {
+        if !observation_summary_valid(summary) {
+            bail!("observation_summary is malformed, unbounded or oversized");
+        }
+        if summary.stuck_ball.threshold_ms < MIN_STUCK_BALL_MS
+            || summary.stuck_ball.threshold_ms > MAX_STUCK_BALL_MS
+        {
+            bail!("observation_summary.stuck_ball.threshold_ms is out of range");
+        }
+    }
+    if request.receipt.timeline.len() > MAX_TIMELINE_EVENTS {
+        bail!("receipt exceeds the {MAX_TIMELINE_EVENTS}-event timeline limit");
+    }
+    for event in &request.receipt.timeline {
+        if !matches!(
+            event.kind.as_str(),
+            "ball" | "switch" | "coil" | "lamp" | "input" | "step" | "note"
+        ) {
+            bail!("unsupported timeline event kind '{}'", event.kind);
+        }
+        if let Some(name) = &event.name
+            && (name.trim().is_empty() || name.chars().count() > 128)
+        {
+            bail!("a timeline event name must be 1-128 characters");
+        }
+        if let Some(state) = &event.state
+            && !is_bounded_scalar(state)
+        {
+            bail!("a timeline event state must be a bounded scalar");
+        }
+        if event.x.is_some_and(|v| !v.is_finite())
+            || event.y.is_some_and(|v| !v.is_finite())
+            || event.z.is_some_and(|v| !v.is_finite())
+        {
+            bail!("a timeline event coordinate must be finite");
+        }
+        if let Some(detail) = &event.detail
+            && (detail.trim().is_empty() || detail.chars().count() > 512)
+        {
+            bail!("a timeline event detail must be 1-512 characters");
+        }
+    }
+    if request.receipt.findings.len() > MAX_FINDINGS {
+        bail!("receipt exceeds the {MAX_FINDINGS}-finding limit");
+    }
+    for finding in &request.receipt.findings {
+        if !matches!(
+            finding.kind.as_str(),
+            "expect_switch" | "expect_coil" | "expect_ball" | "stuck_ball"
+        ) {
+            bail!("unsupported assertion finding kind '{}'", finding.kind);
+        }
+        if finding.step_id.trim().is_empty() || finding.step_id.chars().count() > 128 {
+            bail!("an assertion finding needs a step_id of 1-128 characters");
+        }
+        if finding.detail.trim().is_empty() || finding.detail.chars().count() > 512 {
+            bail!("an assertion finding needs a detail of 1-512 characters");
+        }
+        for (label, value) in [
+            ("expected", finding.expected.as_ref()),
+            ("observed", finding.observed.as_ref()),
+        ] {
+            if let Some(value) = value {
+                let text = serde_json::to_string(value).unwrap_or_default();
+                if text.len() > 1024 {
+                    bail!("assertion finding {label} exceeds the 1024-byte limit");
+                }
+            }
+        }
+    }
+    if let Some(background) = &request.receipt.background {
+        if !matches!(background.mode.as_str(), "hidden" | "offscreen") {
+            bail!("unsupported background.mode '{}'", background.mode);
+        }
+        if background.foreground_key_injection {
+            bail!("background.foreground_key_injection must be false");
+        }
+        if !matches!(background.compatibility.as_str(), "unverified" | "verified") {
+            bail!(
+                "unsupported background.compatibility '{}'",
+                background.compatibility
+            );
+        }
+        for (label, value) in [
+            ("background.preference_dir", &background.preference_dir),
+            ("background.ini", &background.ini),
+        ] {
+            if let Some(value) = value
+                && (value.trim().is_empty() || value.chars().count() > 1024 || value.contains('\0'))
+            {
+                bail!("{label} must be 1-1024 characters");
+            }
+        }
+        if background.isolated_preferences
+            && (background.preference_dir.is_none() || background.ini.is_none())
+        {
+            bail!("background.isolated_preferences requires preference_dir and ini");
+        }
+        if background.env.len() > 16 {
+            bail!("background.env exceeds the 16-entry limit");
+        }
+        for (key, value) in &background.env {
+            if key.trim().is_empty()
+                || key.chars().count() > 64
+                || key.contains('\0')
+                || key.contains('=')
+                || value.chars().count() > 256
+                || value.contains('\0')
+            {
+                bail!("background.env has a malformed or oversized entry");
             }
         }
     }
@@ -664,6 +983,9 @@ pub fn evaluate(request: &Request) -> Result<Report> {
         "crash" => issues.push("crash_observed"),
         "timeout" => issues.push("timeout"),
         _ => {}
+    }
+    if receipt.findings.iter().any(|finding| !finding.passed) {
+        issues.push("assertion_failed");
     }
     let mut steps = Vec::new();
     let mut missing_inputs = Vec::new();
@@ -744,6 +1066,12 @@ pub fn evaluate(request: &Request) -> Result<Report> {
         runtime_errors: receipt.runtime_errors.clone(),
         state_observations: receipt.state_observations.clone(),
         self_driver: receipt.self_driver.clone(),
+        nvram_fixture: receipt.nvram_fixture.clone(),
+        observation_summary: receipt.observation_summary.clone(),
+        background: receipt.background.clone(),
+        timeline: receipt.timeline.clone(),
+        findings: receipt.findings.clone(),
+        timeline_truncated: receipt.timeline_truncated,
         minimum_player_build: MINIMUM_PLAYER_BUILD,
         scenario_player_build: scenario.player_build,
         receipt_player_build: receipt.player_build,

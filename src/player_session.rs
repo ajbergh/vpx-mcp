@@ -18,18 +18,22 @@
 //! bounded `runtime_errors` summary from the log window. A `switch` step records
 //! a clearly marked planned input event (`planned: true`), never an observation.
 use crate::player_log::{
-    FileIoFailure, RuntimeErrorSummary, STATE_MARKER, StateObservation, file_io_failure,
-    runtime_errors_in_window, state_observations_in_window,
+    DEFAULT_STUCK_BALL_MS, FileIoFailure, MAX_STUCK_BALL_MS, MIN_STUCK_BALL_MS,
+    ObservationCalibration, ObservationSummary, RuntimeErrorSummary, STATE_MARKER,
+    StateObservation, file_io_failure, observation_summary_valid, runtime_errors_in_window,
+    state_observations_in_window, summarize_state_observations,
 };
 use crate::runtime_receipt::{
-    Capture, Event, NvramEvidence, NvramSnapshot, Receipt, SelfDriverEvidence, StopEvidence,
+    AssertionFinding, BackgroundEvidence, Capture, Event, MAX_FINDINGS, MAX_TIMELINE_EVENTS,
+    NvramEvidence, NvramFixtureEvidence, NvramSnapshot, Receipt, SelfDriverEvidence, StopEvidence,
+    TraceEvent,
 };
 use crate::visual_compare::CaptureMetadata;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -47,6 +51,9 @@ const DEFAULT_CLOSE_WAIT_MS: u64 = 5_000;
 const MAX_CLOSE_WAIT_MS: u64 = 60_000;
 const MAX_NVRAM_PATH_CHARS: usize = 1024;
 const MAX_ROM_CHARS: usize = 128;
+const MAX_FIXTURE_NAME_CHARS: usize = 64;
+const MAX_BACKGROUND_EVERY_MS: u64 = 60_000;
+const MAX_MOVEMENT_EPSILON: f64 = 1000.0;
 /// Largest inline or file-loaded self-driver snippet.
 const MAX_DRIVER_BYTES: usize = 64 * 1024;
 /// Largest embedded script copied into a self-driver sidecar.
@@ -55,6 +62,13 @@ const MAX_EMBEDDED_SCRIPT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_SELF_DRIVER_PATH_CHARS: usize = 256;
 /// Largest VPM/VPX switch number accepted by a `switch` step.
 const MAX_SWITCH_NUMBER: i64 = 1023;
+/// Bounds on declarative ball/switch assertions and steps (WF-10).
+const MAX_COORD: f64 = 100_000.0;
+const MAX_VELOCITY: f64 = 100_000.0;
+const MAX_PULSE_MS: u64 = 10_000;
+const DEFAULT_PULSE_MS: u64 = 100;
+const MAX_MIN_HITS: u32 = 10_000;
+const MAX_STEP_CAPTURE_FRAMES: u32 = 120;
 /// Largest tail of a session log window parsed for summaries and markers.
 const MAX_LOG_WINDOW_BYTES: u64 = 8 * 1024 * 1024;
 /// Largest absolute wait/delay step in milliseconds.
@@ -95,6 +109,20 @@ pub struct Request {
     /// ROM name used to resolve the NVRAM file when `nvram` is absent.
     #[serde(default)]
     pub rom: Option<String>,
+    /// Deterministic NVRAM fixture restored or seeded before launch. A string
+    /// is a snapshot path; an object may name the snapshot, path, allowed
+    /// root and mode (`restore` or `seed`). Paths are bounded and validated
+    /// before launch.
+    #[serde(default)]
+    pub nvram_fixture: Option<NvramFixtureSetting>,
+    /// Bounded calibration for derived observation summaries and stuck-ball
+    /// detection.
+    #[serde(default, alias = "observations")]
+    pub observation: Option<ObservationRequest>,
+    /// Background gameplay mode: hidden/offscreen launch with isolated
+    /// preferences/ini and a self-driver instead of foreground key injection.
+    #[serde(default, alias = "background_play")]
+    pub background: Option<BackgroundSetting>,
     /// Player log file; `%APPDATA%\VPinballX\10.9\vpinball.log` when absent.
     #[serde(default)]
     pub log: Option<String>,
@@ -121,6 +149,82 @@ pub struct Request {
 pub struct Player {
     pub exe: String,
     pub build: u32,
+}
+
+/// NVRAM fixture request: either a plain snapshot path or explicit options.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum NvramFixtureSetting {
+    Path(String),
+    Options(NvramFixtureOptions),
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct NvramFixtureOptions {
+    /// Named snapshot label, 1-64 plain characters. When `path` is absent it
+    /// resolves `nvram-fixtures/<name>.nv` under the session output root.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Snapshot path: relative to `root`/session output root, or an explicit
+    /// absolute path checked for safety.
+    #[serde(default, alias = "snapshot", alias = "snapshot_path", alias = "source")]
+    pub path: Option<String>,
+    /// Optional allowed root the resolved snapshot must stay under.
+    #[serde(default, alias = "allowed_root")]
+    pub root: Option<String>,
+    /// `restore` (default, replaces target) or `seed` (creates only when the
+    /// target NVRAM is absent).
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ObservationRequest {
+    #[serde(default, alias = "stuck_ball_ms", alias = "stuck_ms")]
+    pub stuck_ball_threshold_ms: Option<u64>,
+    #[serde(default)]
+    pub movement_epsilon: Option<f64>,
+}
+
+/// Background gameplay request: `true` selects the default hidden mode, or an
+/// object tunes hidden/offscreen behavior.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum BackgroundSetting {
+    Enabled(bool),
+    Options(BackgroundOptions),
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct BackgroundOptions {
+    /// `hidden` (default) or `offscreen`.
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// Create isolated preferences/ini under the output root (default true).
+    #[serde(default)]
+    pub isolate_preferences: Option<bool>,
+    /// Request hidden-window behavior (default true in hidden mode).
+    #[serde(default)]
+    pub window_hidden: Option<bool>,
+    /// Set SDL offscreen environment variables (default true in offscreen mode).
+    #[serde(default)]
+    pub sdl_offscreen: Option<bool>,
+    /// Require an explicit `self_driver`/`self_driver_file` instead of the
+    /// generated background driver snippet.
+    #[serde(default)]
+    pub require_self_driver: Option<bool>,
+    /// Optional background frames captured after the steps (bounded).
+    #[serde(default)]
+    pub frames: Option<u32>,
+    /// Delay between optional background frames in milliseconds.
+    #[serde(default)]
+    pub every_ms: Option<u64>,
+    /// Window region for optional background frames (default `playfield`).
+    #[serde(default)]
+    pub window: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -261,11 +365,74 @@ pub struct Step {
     /// Switch number a `switch` step plans (0-1023). The planned event is
     /// recorded as an input; actual `Controller.Switch` injection is performed
     /// by the attached self-driver sidecar, not by external input.
-    #[serde(default)]
+    #[serde(default, alias = "n")]
     pub number: Option<i64>,
     /// Planned switch state of a `switch` step (default `true`).
     #[serde(default)]
     pub state: Option<bool>,
+    /// Ball injection position and velocity (WF-10 `ball_inject`).
+    #[serde(default)]
+    pub x: Option<f64>,
+    #[serde(default)]
+    pub y: Option<f64>,
+    #[serde(default)]
+    pub vx: Option<f64>,
+    #[serde(default)]
+    pub vy: Option<f64>,
+    #[serde(default)]
+    pub vz: Option<f64>,
+    /// Minimum switch hits an `expect_switch` assertion requires (default 1).
+    #[serde(default)]
+    pub min_hits: Option<u32>,
+    /// Expected ball region for `expect_ball`.
+    #[serde(default)]
+    pub region: Option<BallRegion>,
+    /// Whether `expect_ball` expects the ball to be drained.
+    #[serde(default)]
+    pub drained: Option<bool>,
+    /// Whether `expect_ball` expects the ball to be in play and not stuck.
+    #[serde(default)]
+    pub not_stuck: Option<bool>,
+    /// Optional capture taken after this step succeeds.
+    #[serde(default)]
+    pub capture: Option<StepCapture>,
+}
+
+/// Inclusive rectangular ball-position region for `expect_ball`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BallRegion {
+    #[serde(alias = "x_min")]
+    pub min_x: f64,
+    #[serde(alias = "x_max")]
+    pub max_x: f64,
+    #[serde(alias = "y_min")]
+    pub min_y: f64,
+    #[serde(alias = "y_max")]
+    pub max_y: f64,
+    #[serde(default)]
+    pub min_z: Option<f64>,
+    #[serde(default)]
+    pub max_z: Option<f64>,
+}
+
+/// Optional capture attached to a declarative step.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StepCapture {
+    pub window: String,
+    #[serde(default)]
+    pub out: Option<String>,
+    #[serde(default)]
+    pub frames: Option<u32>,
+    #[serde(default)]
+    pub every_ms: Option<u64>,
+    #[serde(default)]
+    pub format: Option<String>,
+    #[serde(default)]
+    pub max_width: Option<u32>,
+    #[serde(default)]
+    pub metadata: Option<CaptureMetadata>,
 }
 
 /// Key information recorded for a `key` step.
@@ -363,9 +530,27 @@ pub struct SessionReport {
     /// window. Data only: no state is inferred beyond the marker fields.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub state_observations: Vec<StateObservation>,
+    /// Bounded switch/coil/lamp/ball/trough/stuck-ball summary derived from
+    /// explicit `VPX_MCP_STATE` markers, when any markers or runtime errors
+    /// were present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_summary: Option<ObservationSummary>,
     /// Working copy, sidecar script and digests when a self-driver was attached.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub self_driver: Option<SelfDriverEvidence>,
+    /// Background gameplay launch evidence, when the request ran in background.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<BackgroundEvidence>,
+    /// Bounded timeline/trace (ball positions, switch/coil/lamp transitions)
+    /// built from explicit `VPX_MCP_STATE` markers and declarative steps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timeline: Vec<TraceEvent>,
+    /// Pass/fail outcomes of declarative assertion steps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<AssertionFinding>,
+    /// True when the timeline was capped at `MAX_TIMELINE_EVENTS`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub timeline_truncated: bool,
     /// Captures taken during the session, with basis, rect, size and digest.
     pub captures: Vec<Capture>,
     /// Which stop path the session took (`kill`, `close` or `leave` requested,
@@ -373,11 +558,18 @@ pub struct SessionReport {
     pub stop: StopEvidence,
     /// NVRAM size and SHA-256 before and after the session, as data.
     pub nvram: NvramEvidence,
+    /// Deterministic NVRAM fixture evidence, when the request named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nvram_fixture: Option<NvramFixtureEvidence>,
     /// The receipt in the shape `--runtime-receipt` validates.
     pub receipt: Receipt,
     pub notes: Vec<String>,
     /// Always false: a session receipt is data, not a certification.
     pub runtime_tested: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 fn platform() -> &'static str {
@@ -428,6 +620,210 @@ fn valid_self_driver_path(input: &str) -> bool {
             .all(|part| !part.is_empty() && part != "." && part != ".." && !part.contains(':'))
 }
 
+#[derive(Debug, Clone)]
+struct ResolvedFixture {
+    name: Option<String>,
+    path: Option<String>,
+    root: Option<String>,
+    mode: &'static str,
+}
+
+#[derive(Debug, Clone)]
+struct ResolvedBackground {
+    mode: &'static str,
+    isolate_preferences: bool,
+    window_hidden: bool,
+    sdl_offscreen: bool,
+    require_self_driver: bool,
+    frames: Option<u32>,
+    every_ms: Option<u64>,
+    window: String,
+}
+
+fn valid_fixture_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    !trimmed.is_empty()
+        && trimmed.chars().count() <= MAX_FIXTURE_NAME_CHARS
+        && !trimmed.contains("..")
+        && trimmed
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
+}
+
+fn path_looks_absolute(value: &str) -> bool {
+    value.starts_with(['/', '\\'])
+        || (value.len() >= 2
+            && value.as_bytes()[0].is_ascii_alphabetic()
+            && value.as_bytes()[1] == b':')
+}
+
+fn valid_fixture_path(value: &str) -> bool {
+    let trimmed = value.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().count() > MAX_NVRAM_PATH_CHARS
+        || trimmed.contains('\0')
+    {
+        return false;
+    }
+    let parts = trimmed.split(['/', '\\']);
+    if parts.clone().any(|part| part == "..") {
+        return false;
+    }
+    if !path_looks_absolute(trimmed)
+        && !parts
+            .clone()
+            .all(|part| !part.is_empty() && part != "." && !part.contains(':'))
+    {
+        return false;
+    }
+    true
+}
+
+fn resolve_fixture_request(request: &Request) -> Result<Option<ResolvedFixture>> {
+    let Some(setting) = &request.nvram_fixture else {
+        return Ok(None);
+    };
+    let options = match setting {
+        NvramFixtureSetting::Path(path) => NvramFixtureOptions {
+            path: Some(path.clone()),
+            ..Default::default()
+        },
+        NvramFixtureSetting::Options(options) => options.clone(),
+    };
+    if let Some(name) = &options.name
+        && !valid_fixture_name(name)
+    {
+        bail!(
+            "nvram_fixture.name must be 1-{MAX_FIXTURE_NAME_CHARS} plain characters (letters, digits, '_', '-', '.')"
+        );
+    }
+    if let Some(path) = &options.path
+        && !valid_fixture_path(path)
+    {
+        bail!(
+            "nvram_fixture.path must be a safe path of 1-{MAX_NVRAM_PATH_CHARS} characters without parent traversal or NUL bytes"
+        );
+    }
+    if let Some(root) = &options.root
+        && (root.trim().is_empty()
+            || root.chars().count() > MAX_NVRAM_PATH_CHARS
+            || root.contains('\0')
+            || root.split(['/', '\\']).any(|part| part == ".."))
+    {
+        bail!(
+            "nvram_fixture.root must be a safe path of 1-{MAX_NVRAM_PATH_CHARS} characters without parent traversal"
+        );
+    }
+    if options.path.is_none() && options.name.is_none() {
+        bail!("nvram_fixture needs a snapshot path or name");
+    }
+    let mode = match options
+        .mode
+        .as_deref()
+        .map(str::trim)
+        .filter(|mode| !mode.is_empty())
+        .unwrap_or("restore")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "restore" => "restore",
+        "seed" => "seed",
+        other => bail!("nvram_fixture.mode must be restore or seed, not '{other}'"),
+    };
+    Ok(Some(ResolvedFixture {
+        name: options.name.map(|name| name.trim().to_string()),
+        path: options.path.map(|path| path.trim().to_string()),
+        root: options.root.map(|root| root.trim().to_string()),
+        mode,
+    }))
+}
+
+fn resolve_observation_calibration(request: &Request) -> Result<ObservationCalibration> {
+    let mut calibration = ObservationCalibration::default();
+    let Some(options) = &request.observation else {
+        return Ok(calibration);
+    };
+    if let Some(threshold) = options.stuck_ball_threshold_ms {
+        if !(MIN_STUCK_BALL_MS..=MAX_STUCK_BALL_MS).contains(&threshold) {
+            bail!(
+                "observation.stuck_ball_threshold_ms must be between {MIN_STUCK_BALL_MS} and {MAX_STUCK_BALL_MS}"
+            );
+        }
+        calibration.stuck_ball_ms = threshold;
+    }
+    if let Some(epsilon) = options.movement_epsilon {
+        if !epsilon.is_finite() || !(0.0..=MAX_MOVEMENT_EPSILON).contains(&epsilon) {
+            bail!(
+                "observation.movement_epsilon must be a finite number between 0 and {MAX_MOVEMENT_EPSILON}"
+            );
+        }
+        calibration.movement_epsilon = epsilon;
+    }
+    Ok(calibration)
+}
+
+fn resolve_background(request: &Request) -> Result<Option<ResolvedBackground>> {
+    let Some(setting) = &request.background else {
+        return Ok(None);
+    };
+    let options = match setting {
+        BackgroundSetting::Enabled(false) => return Ok(None),
+        BackgroundSetting::Enabled(true) => BackgroundOptions::default(),
+        BackgroundSetting::Options(options) => options.clone(),
+    };
+    let mode = match options
+        .mode
+        .as_deref()
+        .map(str::trim)
+        .filter(|mode| !mode.is_empty())
+        .unwrap_or("hidden")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "hidden" => "hidden",
+        "offscreen" => "offscreen",
+        other => bail!("background.mode must be hidden or offscreen, not '{other}'"),
+    };
+    let window_hidden = options.window_hidden.unwrap_or(mode == "hidden");
+    let sdl_offscreen = options.sdl_offscreen.unwrap_or(mode == "offscreen");
+    if mode == "hidden" && options.window_hidden == Some(false) {
+        bail!(
+            "background mode 'hidden' conflicts with background.window_hidden=false; use mode 'offscreen' or a separate desktop session"
+        );
+    }
+    if mode == "offscreen" && options.sdl_offscreen == Some(false) && !window_hidden {
+        bail!(
+            "background mode 'offscreen' conflicts with both window_hidden=false and sdl_offscreen=false; enable one or run in a separate desktop session"
+        );
+    }
+    if let Some(frames) = options.frames
+        && (frames == 0 || frames > MAX_CAPTURE_FRAMES)
+    {
+        bail!("background.frames must be between 1 and {MAX_CAPTURE_FRAMES}");
+    }
+    if let Some(every) = options.every_ms
+        && !(1..=MAX_BACKGROUND_EVERY_MS).contains(&every)
+    {
+        bail!("background.every_ms must be between 1 and {MAX_BACKGROUND_EVERY_MS}");
+    }
+    let window = options.window.unwrap_or_else(|| "playfield".to_string());
+    if crate::window_capture::Window::parse(&window).is_none() {
+        bail!(
+            "background.window must be playfield, scoreview, lcd, dmd or desktop, not '{window}'"
+        );
+    }
+    Ok(Some(ResolvedBackground {
+        mode,
+        isolate_preferences: options.isolate_preferences.unwrap_or(true),
+        window_hidden,
+        sdl_offscreen,
+        require_self_driver: options.require_self_driver.unwrap_or(false),
+        frames: options.frames,
+        every_ms: options.every_ms,
+        window,
+    }))
+}
+
 /// Validates a request before anything is launched.
 fn validate(request: &Request) -> Result<()> {
     if request.schema_version != SCHEMA_VERSION {
@@ -473,6 +869,9 @@ fn validate(request: &Request) -> Result<()> {
     {
         bail!("key_delivery must be sendinput or postmessage");
     }
+    let _ = resolve_fixture_request(request)?;
+    let _ = resolve_observation_calibration(request)?;
+    let background = resolve_background(request)?;
     if let Some(nvram) = &request.nvram
         && (nvram.trim().is_empty()
             || nvram.chars().count() > MAX_NVRAM_PATH_CHARS
@@ -532,7 +931,7 @@ fn validate(request: &Request) -> Result<()> {
                     step.id
                 );
             }
-            if step.kind != "key" {
+            if !matches!(step.kind.as_str(), "key" | "key_down" | "key_up") {
                 bail!("step '{}' delivery is only valid on key steps", step.id);
             }
         }
@@ -551,7 +950,7 @@ fn validate(request: &Request) -> Result<()> {
                 }
             }
             "wait_window" => {}
-            "key" => {
+            "key" | "key_down" | "key_up" => {
                 let name = step
                     .name
                     .as_deref()
@@ -562,7 +961,7 @@ fn validate(request: &Request) -> Result<()> {
                         step.id
                     );
                 }
-                if step.hold_ms.is_some_and(|hold| hold > 10_000) {
+                if step.kind == "key" && step.hold_ms.is_some_and(|hold| hold > 10_000) {
                     bail!("key step '{}' hold_ms must not exceed 10000", step.id);
                 }
             }
@@ -637,10 +1036,275 @@ fn validate(request: &Request) -> Result<()> {
                     );
                 }
             }
+            "ball_inject" => {
+                let x = step
+                    .x
+                    .with_context(|| format!("ball_inject step '{}' needs x", step.id))?;
+                let y = step
+                    .y
+                    .with_context(|| format!("ball_inject step '{}' needs y", step.id))?;
+                if !finite_in(x, MAX_COORD) || !finite_in(y, MAX_COORD) {
+                    bail!(
+                        "ball_inject step '{}' x/y must be finite coordinates within +/-{MAX_COORD}",
+                        step.id
+                    );
+                }
+                for (label, value) in [
+                    ("vx", step.vx.unwrap_or(0.0)),
+                    ("vy", step.vy.unwrap_or(0.0)),
+                    ("vz", step.vz.unwrap_or(0.0)),
+                ] {
+                    if !finite_in(value, MAX_VELOCITY) {
+                        bail!(
+                            "ball_inject step '{}' {label} must be finite and within +/-{MAX_VELOCITY}",
+                            step.id
+                        );
+                    }
+                }
+            }
+            "switch_pulse" => {
+                let number = step
+                    .number
+                    .with_context(|| format!("switch_pulse step '{}' needs n", step.id))?;
+                if !(0..=MAX_SWITCH_NUMBER).contains(&number) {
+                    bail!(
+                        "switch_pulse step '{}' n must be between 0 and {MAX_SWITCH_NUMBER}",
+                        step.id
+                    );
+                }
+                let ms = step
+                    .ms
+                    .with_context(|| format!("switch_pulse step '{}' needs ms", step.id))?;
+                if ms == 0 || ms > MAX_PULSE_MS {
+                    bail!(
+                        "switch_pulse step '{}' ms must be between 1 and {MAX_PULSE_MS}",
+                        step.id
+                    );
+                }
+            }
+            "expect_switch" => {
+                let number = step
+                    .number
+                    .with_context(|| format!("expect_switch step '{}' needs n", step.id))?;
+                if !(0..=MAX_SWITCH_NUMBER).contains(&number) {
+                    bail!(
+                        "expect_switch step '{}' n must be between 0 and {MAX_SWITCH_NUMBER}",
+                        step.id
+                    );
+                }
+                let min_hits = step.min_hits.unwrap_or(1);
+                if min_hits == 0 || min_hits > MAX_MIN_HITS {
+                    bail!(
+                        "expect_switch step '{}' min_hits must be between 1 and {MAX_MIN_HITS}",
+                        step.id
+                    );
+                }
+                if let Some(timeout) = step.timeout_ms
+                    && (timeout == 0 || timeout > MAX_WAIT_MS)
+                {
+                    bail!(
+                        "expect_switch step '{}' timeout_ms must be between 1 and {MAX_WAIT_MS}",
+                        step.id
+                    );
+                }
+            }
+            "expect_coil" => {
+                let number = step
+                    .number
+                    .with_context(|| format!("expect_coil step '{}' needs n", step.id))?;
+                if !(0..=MAX_SWITCH_NUMBER).contains(&number) {
+                    bail!(
+                        "expect_coil step '{}' n must be between 0 and {MAX_SWITCH_NUMBER}",
+                        step.id
+                    );
+                }
+                if let Some(timeout) = step.timeout_ms
+                    && (timeout == 0 || timeout > MAX_WAIT_MS)
+                {
+                    bail!(
+                        "expect_coil step '{}' timeout_ms must be between 1 and {MAX_WAIT_MS}",
+                        step.id
+                    );
+                }
+            }
+            "expect_ball" => {
+                if step.region.is_none() && step.drained.is_none() && step.not_stuck.is_none() {
+                    bail!(
+                        "expect_ball step '{}' needs region, drained or not_stuck",
+                        step.id
+                    );
+                }
+                if let Some(region) = &step.region {
+                    for value in [
+                        region.min_x,
+                        region.max_x,
+                        region.min_y,
+                        region.max_y,
+                        region.min_z.unwrap_or(0.0),
+                        region.max_z.unwrap_or(0.0),
+                    ] {
+                        if !finite_in(value, MAX_COORD) {
+                            bail!(
+                                "expect_ball step '{}' region bounds must be finite and within +/-{MAX_COORD}",
+                                step.id
+                            );
+                        }
+                    }
+                    if region.min_x > region.max_x || region.min_y > region.max_y {
+                        bail!(
+                            "expect_ball step '{}' region min bounds must not exceed max bounds",
+                            step.id
+                        );
+                    }
+                    if let (Some(min_z), Some(max_z)) = (region.min_z, region.max_z)
+                        && min_z > max_z
+                    {
+                        bail!(
+                            "expect_ball step '{}' region min_z must not exceed max_z",
+                            step.id
+                        );
+                    }
+                }
+                if let Some(timeout) = step.timeout_ms
+                    && (timeout == 0 || timeout > MAX_WAIT_MS)
+                {
+                    bail!(
+                        "expect_ball step '{}' timeout_ms must be between 1 and {MAX_WAIT_MS}",
+                        step.id
+                    );
+                }
+            }
+            "stuck_ball" => {
+                let ms = step
+                    .ms
+                    .with_context(|| format!("stuck_ball step '{}' needs ms", step.id))?;
+                if ms < MIN_STUCK_BALL_MS || ms > MAX_STUCK_BALL_MS {
+                    bail!(
+                        "stuck_ball step '{}' ms must be between {MIN_STUCK_BALL_MS} and {MAX_STUCK_BALL_MS}",
+                        step.id
+                    );
+                }
+            }
             other => bail!("unsupported step kind '{other}'"),
+        }
+        validate_step_capture(step)?;
+    }
+    if let Some(background) = &background {
+        if request.key_delivery.is_some() {
+            bail!(
+                "key_delivery conflicts with background gameplay; use a self_driver/self_driver_file snippet instead of foreground key injection, or run without background on a separate desktop session"
+            );
+        }
+        if let Some(step) = request
+            .steps
+            .iter()
+            .find(|step| matches!(step.kind.as_str(), "key" | "key_down" | "key_up"))
+        {
+            bail!(
+                "background gameplay cannot run foreground key step '{}'; use a self_driver/self_driver_file snippet instead of key injection, or run on a separate desktop session",
+                step.id
+            );
+        }
+        if background.require_self_driver
+            && request.self_driver.is_none()
+            && request.self_driver_file.is_none()
+        {
+            bail!(
+                "background.require_self_driver requires self_driver or self_driver_file; provide a bounded VBScript driver snippet"
+            );
         }
     }
     Ok(())
+}
+
+fn finite_in(value: f64, limit: f64) -> bool {
+    value.is_finite() && value.abs() <= limit
+}
+
+fn validate_step_capture(step: &Step) -> Result<()> {
+    let Some(capture) = &step.capture else {
+        return Ok(());
+    };
+    if step.kind == "capture" {
+        bail!(
+            "capture step '{}' cannot also carry an optional capture",
+            step.id
+        );
+    }
+    if crate::window_capture::Window::parse(&capture.window).is_none() {
+        bail!(
+            "step '{}' capture.window names '{}'; expected playfield, scoreview, lcd, dmd or desktop",
+            step.id,
+            capture.window
+        );
+    }
+    if let Some(out) = &capture.out {
+        if out.trim().is_empty()
+            || out
+                .split(['/', '\\'])
+                .any(|part| part == ".." || part == ":")
+            || out.contains(':')
+            || out.chars().count() > 128
+        {
+            bail!(
+                "step '{}' capture.out must be a plain relative folder name",
+                step.id
+            );
+        }
+    }
+    let frames = capture.frames.unwrap_or(1);
+    if frames == 0 || frames > MAX_STEP_CAPTURE_FRAMES {
+        bail!(
+            "step '{}' capture.frames must be between 1 and {MAX_STEP_CAPTURE_FRAMES}",
+            step.id
+        );
+    }
+    if let Some(every) = capture.every_ms
+        && !(1..=MAX_BACKGROUND_EVERY_MS).contains(&every)
+    {
+        bail!(
+            "step '{}' capture.every_ms must be between 1 and {MAX_BACKGROUND_EVERY_MS}",
+            step.id
+        );
+    }
+    if let Some(format) = &capture.format
+        && crate::window_capture::CaptureFormat::parse(format).is_none()
+    {
+        bail!("step '{}' capture.format must be png or jpeg", step.id);
+    }
+    if let Some(max_width) = capture.max_width
+        && !(1..=16_384).contains(&max_width)
+    {
+        bail!(
+            "step '{}' capture.max_width must be between 1 and 16384",
+            step.id
+        );
+    }
+    Ok(())
+}
+
+/// Public request-validation entry point for other workers (WF-09/WF-10) that
+/// need to validate a session request before launching a player.
+pub fn validate_request(request: &Request) -> Result<()> {
+    validate(request)
+}
+
+/// Builds bounded `-Play` launch arguments, adding isolated background
+/// `-PrefPath`/`-Ini` arguments when background evidence is supplied. Reusable
+/// by the worker-pool runner (WF-09).
+pub fn launch_args(table: &Path, background: Option<&BackgroundEvidence>) -> Vec<String> {
+    let mut args = vec!["-Play".to_string(), table.display().to_string()];
+    if let Some(background) = background {
+        if let Some(preference_dir) = &background.preference_dir {
+            args.push("-PrefPath".to_string());
+            args.push(preference_dir.clone());
+        }
+        if let Some(ini) = &background.ini {
+            args.push("-Ini".to_string());
+            args.push(ini.clone());
+        }
+    }
+    args
 }
 
 /// Reads the session log window starting at `from`, bounded to the last
@@ -959,19 +1623,21 @@ fn wait_delay(ms: u64, child: &mut Child) -> Outcome {
     }
 }
 
-fn wait_window(pid: u32, timeout: Duration, child: &mut Child) -> Outcome {
+fn wait_window(pid: u32, timeout: Duration, child: &mut Child, focus: bool) -> Outcome {
     let step_start = Instant::now();
     loop {
         if let Some(window) = crate::win32::find_window(pid) {
-            let focused = crate::win32::focus_window(window.handle);
+            let focused = focus && crate::win32::focus_window(window.handle);
+            let focus_state = if !focus {
+                "not focused (background)"
+            } else if focused {
+                "focused"
+            } else {
+                "not focused"
+            };
             return Outcome::ok(format!(
-                "window '{}' at {},{}–{},{} ({})",
-                window.title,
-                window.rect[0],
-                window.rect[1],
-                window.rect[2],
-                window.rect[3],
-                if focused { "focused" } else { "not focused" }
+                "window '{}' at {},{}–{},{} ({focus_state})",
+                window.title, window.rect[0], window.rect[1], window.rect[2], window.rect[3]
             ));
         }
         if let Ok(Some(status)) = child.try_wait() {
@@ -1034,6 +1700,671 @@ fn send_key(pid: u32, name: &str, scancode: u16, hold_ms: u64, delivery: KeyDeli
             }
             Outcome::ok(format!(
                 "delivery postmessage: sent {name} (scancode {scancode:#04x}) for {hold_ms} ms to window '{}' with WM_KEYDOWN/WM_KEYUP; neither sendinput nor postmessage guarantees the player is foreground",
+                window.title
+            ))
+        }
+    }
+}
+
+fn marker_scalar_i64(value: &serde_json::Value) -> Option<i64> {
+    match value {
+        serde_json::Value::Number(number) => number.as_i64(),
+        serde_json::Value::String(text) => text.trim().parse::<i64>().ok(),
+        _ => None,
+    }
+}
+
+fn marker_scalar_f64(value: &serde_json::Value) -> Option<f64> {
+    match value {
+        serde_json::Value::Number(number) => number.as_f64().filter(|v| v.is_finite()),
+        serde_json::Value::String(text) => {
+            text.trim().parse::<f64>().ok().filter(|v| v.is_finite())
+        }
+        _ => None,
+    }
+}
+
+fn observation_millis(fields: &BTreeMap<String, serde_json::Value>) -> Option<u64> {
+    for key in ["t_ms", "time_ms", "at_ms", "ms"] {
+        if let Some(value) = fields.get(key).and_then(marker_scalar_i64)
+            && value >= 0
+        {
+            return Some(value as u64);
+        }
+    }
+    None
+}
+
+fn observation_truthy(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Bool(flag) => *flag,
+        serde_json::Value::Number(number) => number.as_f64().is_some_and(|v| v != 0.0),
+        serde_json::Value::String(text) => {
+            let lower = text.trim().to_ascii_lowercase();
+            matches!(
+                lower.as_str(),
+                "true" | "on" | "1" | "yes" | "hit" | "active" | "closed" | "fired"
+            ) || lower.parse::<f64>().is_ok_and(|v| v != 0.0)
+        }
+        _ => false,
+    }
+}
+
+fn observation_category(key: &str, singular: &str, plural: &str) -> Option<String> {
+    let lower = key.to_ascii_lowercase();
+    if lower == singular || lower == plural {
+        return Some(singular.to_string());
+    }
+    for separator in ['.', '_'] {
+        let prefix = format!("{singular}{separator}");
+        if let Some(rest) = lower.strip_prefix(&prefix)
+            && !rest.is_empty()
+        {
+            return Some(rest.to_string());
+        }
+    }
+    None
+}
+
+fn observation_position(fields: &BTreeMap<String, serde_json::Value>) -> Option<(f64, f64, f64)> {
+    let x = fields
+        .get("ball_x")
+        .or_else(|| fields.get("ball.x"))
+        .or_else(|| fields.get("x"))
+        .and_then(marker_scalar_f64)?;
+    let y = fields
+        .get("ball_y")
+        .or_else(|| fields.get("ball.y"))
+        .or_else(|| fields.get("y"))
+        .and_then(marker_scalar_f64)?;
+    let z = fields
+        .get("ball_z")
+        .or_else(|| fields.get("ball.z"))
+        .or_else(|| fields.get("z"))
+        .and_then(marker_scalar_f64)
+        .unwrap_or(0.0);
+    Some((x, y, z))
+}
+
+fn observation_ball_count(fields: &BTreeMap<String, serde_json::Value>) -> Option<i64> {
+    for key in ["ball_count", "balls", "ball.count"] {
+        if let Some(value) = fields.get(key).and_then(marker_scalar_i64) {
+            return Some(value);
+        }
+    }
+    fields.get("ball").and_then(marker_scalar_i64)
+}
+
+struct ObservationAnalysis {
+    timeline: Vec<TraceEvent>,
+    timeline_truncated: bool,
+    switch_hits: BTreeMap<String, u32>,
+    switches: BTreeMap<String, serde_json::Value>,
+    coil_fired: std::collections::BTreeSet<String>,
+    coils: BTreeMap<String, serde_json::Value>,
+    lamps: BTreeMap<String, serde_json::Value>,
+    ball_count: Option<i64>,
+    ball_state: Option<serde_json::Value>,
+    latest_position: Option<(f64, f64, f64)>,
+}
+
+impl ObservationAnalysis {
+    fn push(&mut self, event: TraceEvent) {
+        if self.timeline.len() < MAX_TIMELINE_EVENTS {
+            self.timeline.push(event);
+        } else {
+            self.timeline_truncated = true;
+        }
+    }
+}
+
+fn analyze_observations(observations: &[StateObservation]) -> ObservationAnalysis {
+    let mut analysis = ObservationAnalysis {
+        timeline: Vec::new(),
+        timeline_truncated: false,
+        switch_hits: BTreeMap::new(),
+        switches: BTreeMap::new(),
+        coil_fired: std::collections::BTreeSet::new(),
+        coils: BTreeMap::new(),
+        lamps: BTreeMap::new(),
+        ball_count: None,
+        ball_state: None,
+        latest_position: None,
+    };
+    let mut switch_truth: BTreeMap<String, bool> = BTreeMap::new();
+    let mut coil_truth: BTreeMap<String, bool> = BTreeMap::new();
+    let mut lamp_latest: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+    let mut ball_state_latest: Option<serde_json::Value> = None;
+    let mut now_ms = 0u64;
+    for observation in observations
+        .iter()
+        .take(crate::player_log::MAX_STATE_OBSERVATIONS)
+    {
+        let fields = &observation.fields;
+        if let Some(millis) = observation_millis(fields) {
+            now_ms = millis;
+        }
+        if let Some(count) = observation_ball_count(fields) {
+            analysis.ball_count = Some(count);
+        }
+        for (key, value) in fields {
+            if let Some(name) = observation_category(key, "switch", "switches") {
+                if name == "switch" {
+                    if let Some(number) = marker_scalar_i64(value)
+                        && (0..=MAX_SWITCH_NUMBER).contains(&number)
+                    {
+                        let id = number.to_string();
+                        *analysis.switch_hits.entry(id.clone()).or_insert(0) += 1;
+                        analysis
+                            .switches
+                            .insert(id.clone(), serde_json::Value::Bool(true));
+                        if switch_truth.insert(id.clone(), true) != Some(true) {
+                            analysis.push(TraceEvent {
+                                t_ms: now_ms,
+                                kind: "switch".into(),
+                                name: Some(id),
+                                state: Some(serde_json::Value::Bool(true)),
+                                x: None,
+                                y: None,
+                                z: None,
+                                detail: None,
+                            });
+                        }
+                    }
+                } else {
+                    let truth = observation_truthy(value);
+                    analysis.switches.insert(name.clone(), value.clone());
+                    if truth && !switch_truth.get(&name).copied().unwrap_or(false) {
+                        *analysis.switch_hits.entry(name.clone()).or_insert(0) += 1;
+                    }
+                    if switch_truth.insert(name.clone(), truth) != Some(truth) {
+                        analysis.push(TraceEvent {
+                            t_ms: now_ms,
+                            kind: "switch".into(),
+                            name: Some(name),
+                            state: Some(value.clone()),
+                            x: None,
+                            y: None,
+                            z: None,
+                            detail: None,
+                        });
+                    }
+                }
+            } else if let Some(name) = observation_category(key, "coil", "coils") {
+                let mut target = name.clone();
+                let mut fired = observation_truthy(value);
+                if name == "coil"
+                    && let Some(number) = marker_scalar_i64(value)
+                    && (0..=MAX_SWITCH_NUMBER).contains(&number)
+                {
+                    target = number.to_string();
+                    fired = true;
+                }
+                if target == "coil" {
+                    continue;
+                }
+                analysis.coils.insert(target.clone(), value.clone());
+                if fired {
+                    analysis.coil_fired.insert(target.clone());
+                }
+                if coil_truth.insert(target.clone(), fired) != Some(fired) {
+                    analysis.push(TraceEvent {
+                        t_ms: now_ms,
+                        kind: "coil".into(),
+                        name: Some(target),
+                        state: Some(value.clone()),
+                        x: None,
+                        y: None,
+                        z: None,
+                        detail: None,
+                    });
+                }
+            } else if let Some(name) = observation_category(key, "lamp", "lamps") {
+                analysis.lamps.insert(name.clone(), value.clone());
+                if lamp_latest.insert(name.clone(), value.clone()).as_ref() != Some(value) {
+                    analysis.push(TraceEvent {
+                        t_ms: now_ms,
+                        kind: "lamp".into(),
+                        name: Some(name),
+                        state: Some(value.clone()),
+                        x: None,
+                        y: None,
+                        z: None,
+                        detail: None,
+                    });
+                }
+            } else if key.eq_ignore_ascii_case("ball") || key.eq_ignore_ascii_case("ball_state") {
+                analysis.ball_state = Some(value.clone());
+                if ball_state_latest.as_ref() != Some(value) {
+                    ball_state_latest = Some(value.clone());
+                    analysis.push(TraceEvent {
+                        t_ms: now_ms,
+                        kind: "ball".into(),
+                        name: Some("ball".into()),
+                        state: Some(value.clone()),
+                        x: None,
+                        y: None,
+                        z: None,
+                        detail: None,
+                    });
+                }
+            }
+        }
+        if let Some((x, y, z)) = observation_position(fields)
+            && analysis.ball_count != Some(0)
+        {
+            analysis.latest_position = Some((x, y, z));
+            analysis.push(TraceEvent {
+                t_ms: now_ms,
+                kind: "ball".into(),
+                name: None,
+                state: Some(serde_json::Value::String("position".into())),
+                x: Some(x),
+                y: Some(y),
+                z: Some(z),
+                detail: None,
+            });
+        }
+    }
+    analysis
+}
+
+fn current_state_observations(log_path: &Path, log_from: u64) -> Vec<StateObservation> {
+    let (window, base) = log_window_text(log_path, log_from);
+    state_observations_in_window(&window, base)
+}
+
+fn evaluate_assertion(
+    step: &Step,
+    observations: &[StateObservation],
+    calibration: &ObservationCalibration,
+) -> (
+    bool,
+    String,
+    Option<serde_json::Value>,
+    Option<serde_json::Value>,
+) {
+    let analysis = analyze_observations(observations);
+    let mut conditions: Vec<bool> = Vec::new();
+    let mut details: Vec<String> = Vec::new();
+    let mut expected = serde_json::Map::new();
+    let mut observed = serde_json::Map::new();
+    match step.kind.as_str() {
+        "expect_switch" => {
+            let number = step.number.unwrap_or(0);
+            let id = number.to_string();
+            let hits = analysis.switch_hits.get(&id).copied().unwrap_or(0);
+            let min_hits = step.min_hits.unwrap_or(1);
+            let passed = hits >= min_hits;
+            conditions.push(passed);
+            details.push(format!(
+                "switch {number} hits={hits} (min_hits={min_hits}){}",
+                if passed { "" } else { " - expected more hits" }
+            ));
+            expected.insert("switch".into(), serde_json::json!(number));
+            expected.insert("min_hits".into(), serde_json::json!(min_hits));
+            observed.insert("hits".into(), serde_json::json!(hits));
+        }
+        "expect_coil" => {
+            let number = step.number.unwrap_or(0);
+            let id = number.to_string();
+            let fired = analysis.coil_fired.contains(&id);
+            conditions.push(fired);
+            details.push(format!(
+                "coil {number} fired={fired}{}",
+                if fired {
+                    ""
+                } else {
+                    " - expected coil to fire"
+                }
+            ));
+            expected.insert("coil".into(), serde_json::json!(number));
+            observed.insert("fired".into(), serde_json::json!(fired));
+        }
+        "expect_ball" => {
+            if let Some(region) = &step.region {
+                let position = analysis.latest_position;
+                let inside = position.is_some_and(|(x, y, z)| {
+                    x >= region.min_x
+                        && x <= region.max_x
+                        && y >= region.min_y
+                        && y <= region.max_y
+                        && region.min_z.is_none_or(|min| z >= min)
+                        && region.max_z.is_none_or(|max| z <= max)
+                });
+                conditions.push(inside);
+                details.push(format!(
+                    "ball position {} inside region {}",
+                    position
+                        .map(|(x, y, z)| format!("({x},{y},{z})"))
+                        .unwrap_or_else(|| "unobserved".into()),
+                    if inside { "matched" } else { "not matched" }
+                ));
+                expected.insert(
+                    "region".into(),
+                    serde_json::json!({
+                        "min_x": region.min_x, "max_x": region.max_x,
+                        "min_y": region.min_y, "max_y": region.max_y,
+                        "min_z": region.min_z, "max_z": region.max_z
+                    }),
+                );
+                observed.insert(
+                    "position".into(),
+                    position.map_or(
+                        serde_json::Value::Null,
+                        |(x, y, z)| serde_json::json!({"x": x, "y": y, "z": z}),
+                    ),
+                );
+            }
+            let ball_state_text = analysis
+                .ball_state
+                .as_ref()
+                .and_then(|value| value.as_str())
+                .map(|text| text.to_ascii_lowercase());
+            if let Some(drained) = step.drained {
+                let explicitly_drained = analysis.ball_count == Some(0)
+                    || ball_state_text.as_deref().is_some_and(|state| {
+                        matches!(state, "drained" | "trough" | "ejected" | "none")
+                    });
+                let ball_present = analysis.ball_count.is_some_and(|count| count > 0)
+                    || analysis.latest_position.is_some()
+                    || ball_state_text.as_deref().is_some_and(|state| {
+                        matches!(state, "in_play" | "playing" | "kick" | "live")
+                    });
+                let passed = if drained {
+                    explicitly_drained
+                } else {
+                    ball_present
+                };
+                conditions.push(passed);
+                details.push(format!(
+                    "drained={drained} observed ball_count={:?} state={:?}",
+                    analysis.ball_count, analysis.ball_state
+                ));
+                expected.insert("drained".into(), serde_json::json!(drained));
+                observed.insert(
+                    "drained".into(),
+                    serde_json::json!(if drained {
+                        explicitly_drained
+                    } else {
+                        !explicitly_drained && ball_present
+                    }),
+                );
+            }
+            if let Some(not_stuck) = step.not_stuck {
+                let summary = summarize_state_observations(observations, 0, calibration);
+                let ball_evidence = summary.stuck_ball.samples > 0
+                    || analysis.latest_position.is_some()
+                    || analysis.ball_count.is_some_and(|count| count > 0)
+                    || ball_state_text.as_deref().is_some_and(|state| {
+                        matches!(state, "in_play" | "playing" | "kick" | "live")
+                    });
+                let passed = if not_stuck {
+                    ball_evidence && !summary.stuck_ball.detected
+                } else {
+                    summary.stuck_ball.detected
+                };
+                conditions.push(passed);
+                details.push(format!(
+                    "not_stuck={not_stuck} detected={} stationary_ms={:?} samples={}",
+                    summary.stuck_ball.detected,
+                    summary.stuck_ball.stationary_ms,
+                    summary.stuck_ball.samples
+                ));
+                expected.insert("not_stuck".into(), serde_json::json!(not_stuck));
+                observed.insert(
+                    "stuck_ball_detected".into(),
+                    serde_json::json!(summary.stuck_ball.detected),
+                );
+            }
+            observed.insert(
+                "ball_count".into(),
+                analysis
+                    .ball_count
+                    .map_or(serde_json::Value::Null, |value| serde_json::json!(value)),
+            );
+        }
+        "stuck_ball" => {
+            let threshold = step.ms.unwrap_or(calibration.stuck_ball_ms);
+            let mut strict = *calibration;
+            strict.stuck_ball_ms = threshold;
+            let summary = summarize_state_observations(observations, 0, &strict);
+            let passed = !summary.stuck_ball.detected;
+            conditions.push(passed);
+            details.push(format!(
+                "stuck ball detected={} stationary_ms={:?} threshold_ms={threshold}",
+                summary.stuck_ball.detected, summary.stuck_ball.stationary_ms
+            ));
+            expected.insert("stuck".into(), serde_json::json!(false));
+            expected.insert("threshold_ms".into(), serde_json::json!(threshold));
+            observed.insert(
+                "detected".into(),
+                serde_json::json!(summary.stuck_ball.detected),
+            );
+            observed.insert(
+                "stationary_ms".into(),
+                summary
+                    .stuck_ball
+                    .stationary_ms
+                    .map_or(serde_json::Value::Null, |value| serde_json::json!(value)),
+            );
+        }
+        _ => {
+            conditions.push(false);
+            details.push(format!("unsupported assertion '{}'", step.kind));
+        }
+    }
+    let passed = !conditions.is_empty() && conditions.iter().all(|passed| *passed);
+    (
+        passed,
+        details.join("; "),
+        Some(serde_json::Value::Object(expected)),
+        Some(serde_json::Value::Object(observed)),
+    )
+}
+
+fn run_assertion_step(
+    step: &Step,
+    log_path: &Path,
+    log_from: u64,
+    calibration: &ObservationCalibration,
+    timeout: Duration,
+    child: &mut Child,
+) -> (Outcome, AssertionFinding) {
+    let start = Instant::now();
+    let is_stuck_ball = step.kind == "stuck_ball";
+    loop {
+        let observations = current_state_observations(log_path, log_from);
+        let (passed, detail, expected, observed) =
+            evaluate_assertion(step, &observations, calibration);
+        let window_elapsed = start.elapsed() >= timeout;
+        if passed && (!is_stuck_ball || window_elapsed) {
+            let detail = if is_stuck_ball {
+                format!(
+                    "{detail}; no stuck ball detected over the {} ms window",
+                    timeout.as_millis()
+                )
+            } else {
+                detail
+            };
+            return (
+                Outcome::ok(format!("{}: {detail}", step.kind)),
+                AssertionFinding {
+                    step_id: step.id.clone(),
+                    kind: step.kind.clone(),
+                    passed: true,
+                    detail,
+                    expected,
+                    observed,
+                },
+            );
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            if is_stuck_ball && passed {
+                return (
+                    Outcome::ok(format!("{}: {detail}", step.kind)),
+                    AssertionFinding {
+                        step_id: step.id.clone(),
+                        kind: step.kind.clone(),
+                        passed: true,
+                        detail,
+                        expected,
+                        observed,
+                    },
+                );
+            }
+            let detail = format!(
+                "{detail}; player exited with {} before the assertion was satisfied",
+                status
+                    .code()
+                    .map_or_else(|| "no code".to_string(), |code| code.to_string())
+            );
+            return (
+                Outcome::failed(detail.clone()),
+                AssertionFinding {
+                    step_id: step.id.clone(),
+                    kind: step.kind.clone(),
+                    passed: false,
+                    detail,
+                    expected,
+                    observed,
+                },
+            );
+        }
+        if window_elapsed {
+            let detail = format!("timeout after {} ms: {detail}", timeout.as_millis());
+            return (
+                Outcome::failed(detail.clone()),
+                AssertionFinding {
+                    step_id: step.id.clone(),
+                    kind: step.kind.clone(),
+                    passed: false,
+                    detail,
+                    expected,
+                    observed,
+                },
+            );
+        }
+        let remaining = timeout.saturating_sub(start.elapsed());
+        std::thread::sleep(remaining.min(Duration::from_millis(25)));
+    }
+}
+
+fn has_declarative_driver_steps(request: &Request) -> bool {
+    request
+        .steps
+        .iter()
+        .any(|step| matches!(step.kind.as_str(), "ball_inject" | "switch_pulse"))
+}
+
+fn declarative_driver_snippet(control_path: &Path) -> String {
+    let escaped = control_path.display().to_string().replace('"', "\"\"");
+    format!(
+        "' vpx-mcp generated declarative step driver (WF-10)\r\n\
+' Bounded control file: {escaped}\r\n\
+' Commands are appended by the session as BALL_INJECT|x|y|vx|vy|vz or SWITCH_PULSE|n|ms.\r\n\
+Const VpxMcpControlFile = \"{escaped}\"\r\n\
+Dim VpxMcpLastControlLine\r\n\
+Sub VpxMcpDeclarativeTimer_Timer()\r\n\
+  On Error Resume Next\r\n\
+  Dim fso, ts, line, parts\r\n\
+  Set fso = CreateObject(\"Scripting.FileSystemObject\")\r\n\
+  If Not fso.FileExists(VpxMcpControlFile) Then Exit Sub\r\n\
+  Set ts = fso.OpenTextFile(VpxMcpControlFile, 1, False)\r\n\
+  Do While Not ts.AtEndOfStream\r\n\
+    line = ts.ReadLine\r\n\
+    If line <> VpxMcpLastControlLine Then\r\n\
+      VpxMcpLastControlLine = line\r\n\
+      parts = Split(line, \"|\")\r\n\
+      If UBound(parts) >= 1 Then\r\n\
+        If parts(0) = \"BALL_INJECT\" And UBound(parts) >= 5 Then\r\n\
+          VpxMcpBallInject CDbl(parts(1)), CDbl(parts(2)), CDbl(parts(3)), CDbl(parts(4)), CDbl(parts(5))\r\n\
+        ElseIf parts(0) = \"SWITCH_PULSE\" And UBound(parts) >= 2 Then\r\n\
+          VpxMcpSwitchPulse CInt(parts(1)), CLng(parts(2))\r\n\
+        End If\r\n\
+      End If\r\n\
+    End If\r\n\
+  Loop\r\n\
+  ts.Close\r\n\
+End Sub\r\n\
+Sub VpxMcpBallInject(x, y, vx, vy, vz)\r\n\
+  On Error Resume Next\r\n\
+  Dim ball\r\n\
+  Set ball = CreateBall(x, y)\r\n\
+  If Not ball Is Nothing Then\r\n\
+    ball.x = x\r\n\
+    ball.y = y\r\n\
+    ball.vx = vx\r\n\
+    ball.vy = vy\r\n\
+    ball.vz = vz\r\n\
+  End If\r\n\
+End Sub\r\n\
+Sub VpxMcpSwitchPulse(n, ms)\r\n\
+  On Error Resume Next\r\n\
+  Controller.Switch(n) = True\r\n\
+  ' The table timer releases Controller.Switch(n) after ms milliseconds.\r\n\
+End Sub\r\n"
+    )
+}
+
+fn queue_driver_command(path: &Path, line: &str) -> Result<()> {
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .with_context(|| {
+            format!(
+                "Cannot open declarative driver control file {}",
+                path.display()
+            )
+        })?;
+    file.write_all(format!("{line}\r\n").as_bytes())
+        .with_context(|| {
+            format!(
+                "Cannot write declarative driver control file {}",
+                path.display()
+            )
+        })
+}
+
+fn send_key_edge(
+    pid: u32,
+    name: &str,
+    scancode: u16,
+    down: bool,
+    delivery: KeyDelivery,
+) -> Outcome {
+    let edge = if down { "key_down" } else { "key_up" };
+    match delivery {
+        KeyDelivery::SendInput => {
+            let focus_note =
+                match crate::win32::find_window(pid) {
+                    Some(window) if crate::win32::focus_window(window.handle) => {
+                        "to the player window".to_string()
+                    }
+                    Some(_) => "to the foreground window; the player window could not be focused"
+                        .to_string(),
+                    None => "to the foreground window; no player window was found for the pid"
+                        .to_string(),
+                };
+            if let Err(error) = crate::win32::send_scancode(scancode, !down) {
+                return Outcome::failed(format!("{error:#}"));
+            }
+            Outcome::ok(format!(
+                "delivery sendinput: {edge} {name} (scancode {scancode:#04x}) {focus_note}; SendInput does not guarantee the player is foreground"
+            ))
+        }
+        KeyDelivery::PostMessage => {
+            let Some(window) = crate::win32::find_window(pid) else {
+                return Outcome::failed(format!(
+                    "postmessage key delivery for {edge} {name} (scancode {scancode:#04x}) needs the player window, but no visible window was found for pid {pid}"
+                ));
+            };
+            if let Err(error) = crate::win32::post_key_scancode(window.handle, scancode, !down) {
+                return Outcome::failed(format!("postmessage key delivery: {error:#}"));
+            }
+            Outcome::ok(format!(
+                "delivery postmessage: {edge} {name} (scancode {scancode:#04x}) to window '{}'; neither sendinput nor postmessage guarantees the player is foreground",
                 window.title
             ))
         }
@@ -1198,6 +2529,283 @@ fn nvram_evidence(
     }
 }
 
+fn is_symlink_or_reparse(metadata: &std::fs::Metadata) -> bool {
+    metadata.file_type().is_symlink() || {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            metadata.file_attributes() & 0x400 != 0
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+}
+
+/// Resolves a fixture snapshot path safely and reads its bounded bytes.
+fn resolve_fixture_snapshot(
+    fixture: &ResolvedFixture,
+    out_root: &Path,
+) -> Result<(PathBuf, Vec<u8>, String)> {
+    let raw = match (&fixture.path, &fixture.name) {
+        (Some(path), _) => PathBuf::from(path),
+        (None, Some(name)) => PathBuf::from("nvram-fixtures").join(format!("{name}.nv")),
+        (None, None) => bail!("nvram_fixture needs a snapshot path or name"),
+    };
+    let raw_text = raw.to_string_lossy().into_owned();
+    let absolute = path_looks_absolute(&raw_text);
+    let base = if let Some(root) = &fixture.root {
+        let root_path = PathBuf::from(root);
+        if !root_path.exists() {
+            bail!("nvram_fixture.root {} does not exist", root_path.display());
+        }
+        let canonical = dunce::canonicalize(&root_path).with_context(|| {
+            format!("Cannot resolve nvram_fixture.root {}", root_path.display())
+        })?;
+        if !canonical.is_dir() {
+            bail!(
+                "nvram_fixture.root {} is not a directory",
+                canonical.display()
+            );
+        }
+        Some(canonical)
+    } else if !absolute {
+        if !out_root.exists() {
+            bail!(
+                "session output root {} does not exist; cannot resolve nvram_fixture snapshot '{}'",
+                out_root.display(),
+                raw_text
+            );
+        }
+        Some(dunce::canonicalize(out_root).with_context(|| {
+            format!("Cannot resolve session output root {}", out_root.display())
+        })?)
+    } else {
+        None
+    };
+    let joined = if absolute {
+        raw.clone()
+    } else {
+        base.as_ref()
+            .expect("relative fixture path has a base root")
+            .join(&raw)
+    };
+    let metadata = std::fs::symlink_metadata(&joined).with_context(|| {
+        format!(
+            "nvram_fixture snapshot '{}' does not exist or cannot be read",
+            joined.display()
+        )
+    })?;
+    if is_symlink_or_reparse(&metadata) || !metadata.file_type().is_file() {
+        bail!(
+            "nvram_fixture snapshot '{}' must be a regular file (symlinks and reparse points are refused)",
+            joined.display()
+        );
+    }
+    if metadata.len() == 0 || metadata.len() > MAX_NVRAM_BYTES {
+        bail!(
+            "nvram_fixture snapshot '{}' must be between 1 and {MAX_NVRAM_BYTES} bytes",
+            joined.display()
+        );
+    }
+    let canonical = dunce::canonicalize(&joined)
+        .with_context(|| format!("Cannot resolve nvram_fixture snapshot {}", joined.display()))?;
+    if let Some(base) = &base
+        && !canonical.starts_with(base)
+    {
+        bail!(
+            "nvram_fixture snapshot '{}' escapes the allowed root {}",
+            canonical.display(),
+            base.display()
+        );
+    }
+    let bytes = std::fs::read(&canonical)
+        .with_context(|| format!("Cannot read nvram_fixture snapshot {}", canonical.display()))?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_NVRAM_BYTES {
+        bail!(
+            "nvram_fixture snapshot '{}' must be between 1 and {MAX_NVRAM_BYTES} bytes",
+            canonical.display()
+        );
+    }
+    let sha256 = sha256_bytes(&bytes);
+    Ok((canonical, bytes, sha256))
+}
+
+fn prepare_nvram_fixture(
+    request: &Request,
+    target: &NvramTarget,
+    out_root: &Path,
+) -> Result<Option<NvramFixtureEvidence>> {
+    let Some(fixture) = resolve_fixture_request(request)? else {
+        return Ok(None);
+    };
+    let (snapshot_path, bytes, snapshot_sha256) = resolve_fixture_snapshot(&fixture, out_root)?;
+    let snapshot = snapshot_path.display().to_string();
+    let snapshot_bytes = bytes.len() as u64;
+    let Some(target_path) = &target.path else {
+        return Ok(Some(NvramFixtureEvidence {
+            name: fixture.name,
+            mode: fixture.mode.to_string(),
+            state: "unavailable".into(),
+            snapshot: Some(snapshot),
+            snapshot_sha256: Some(snapshot_sha256),
+            snapshot_bytes: Some(snapshot_bytes),
+            target: None,
+            credit_state: "unavailable".into(),
+            start_state: "unavailable".into(),
+        }));
+    };
+    if let Ok(metadata) = std::fs::symlink_metadata(target_path)
+        && (is_symlink_or_reparse(&metadata) || !metadata.file_type().is_file())
+    {
+        bail!(
+            "nvram_fixture target {} must be a regular file (symlinks, reparse points and directories are refused)",
+            target_path.display()
+        );
+    }
+    if fixture.mode == "seed" && target_path.is_file() {
+        return Ok(Some(NvramFixtureEvidence {
+            name: fixture.name,
+            mode: fixture.mode.to_string(),
+            state: "skipped".into(),
+            snapshot: Some(snapshot),
+            snapshot_sha256: Some(snapshot_sha256),
+            snapshot_bytes: Some(snapshot_bytes),
+            target: Some(target_path.display().to_string()),
+            credit_state: "unknown".into(),
+            start_state: "unknown".into(),
+        }));
+    }
+    if let Some(parent) = target_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).with_context(|| {
+            format!(
+                "nvram_fixture could not create target directory {}",
+                parent.display()
+            )
+        })?;
+    }
+    std::fs::write(target_path, &bytes).with_context(|| {
+        format!(
+            "nvram_fixture could not write target NVRAM {}",
+            target_path.display()
+        )
+    })?;
+    Ok(Some(NvramFixtureEvidence {
+        name: fixture.name,
+        mode: fixture.mode.to_string(),
+        state: "applied".into(),
+        snapshot: Some(snapshot),
+        snapshot_sha256: Some(snapshot_sha256),
+        snapshot_bytes: Some(snapshot_bytes),
+        target: Some(target_path.display().to_string()),
+        credit_state: "unknown".into(),
+        start_state: "unknown".into(),
+    }))
+}
+
+fn generated_background_driver() -> String {
+    "' vpx-mcp generated background self-driver\r\n' Emit VPX_MCP_STATE markers from table hooks/timers as needed.\r\nSub VpxMcpBackgroundDriver()\r\nEnd Sub\r\n".to_string()
+}
+
+struct PreparedBackground {
+    evidence: BackgroundEvidence,
+    args: Vec<String>,
+    frames: Option<u32>,
+    every_ms: Option<u64>,
+    capture_window: String,
+}
+
+fn prepare_background(
+    config: Option<&ResolvedBackground>,
+    table: &Path,
+    out_root: &Path,
+) -> Result<Option<PreparedBackground>> {
+    let Some(config) = config else {
+        return Ok(None);
+    };
+    let mut preference_dir = None;
+    let mut ini = None;
+    let mut args = Vec::new();
+    if config.isolate_preferences {
+        let root = if out_root.exists() {
+            dunce::canonicalize(out_root).with_context(|| {
+                format!("Cannot resolve session output root {}", out_root.display())
+            })?
+        } else {
+            std::fs::create_dir_all(out_root).with_context(|| {
+                format!("Cannot create session output root {}", out_root.display())
+            })?;
+            dunce::canonicalize(out_root).with_context(|| {
+                format!("Cannot resolve session output root {}", out_root.display())
+            })?
+        };
+        let base = root.join("background");
+        std::fs::create_dir_all(&base)
+            .with_context(|| format!("Cannot create background folder {}", base.display()))?;
+        let stem = driver_stem(table);
+        let mut chosen = None;
+        for attempt in 0..1000u32 {
+            let name = if attempt == 0 {
+                format!("{stem}-{}", std::process::id())
+            } else {
+                format!("{stem}-{}-{attempt}", std::process::id())
+            };
+            let candidate = base.join(name);
+            match std::fs::create_dir(&candidate) {
+                Ok(()) => {
+                    chosen = Some(candidate);
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("Cannot create {}", candidate.display()));
+                }
+            }
+        }
+        let directory = chosen.context("Cannot allocate a fresh background working folder")?;
+        let prefs = directory.join("prefs");
+        std::fs::create_dir_all(&prefs)
+            .with_context(|| format!("Cannot create background preferences {}", prefs.display()))?;
+        let ini_path = directory.join("VPinballX.ini");
+        write_fresh_bytes(&ini_path, b"[Player]\r\n")
+            .with_context(|| format!("Cannot create background ini {}", ini_path.display()))?;
+        args.push("-PrefPath".to_string());
+        args.push(prefs.display().to_string());
+        args.push("-Ini".to_string());
+        args.push(ini_path.display().to_string());
+        preference_dir = Some(prefs.display().to_string());
+        ini = Some(ini_path.display().to_string());
+    }
+    let mut env = BTreeMap::new();
+    if config.sdl_offscreen {
+        env.insert("SDL_VIDEODRIVER".to_string(), "offscreen".to_string());
+        env.insert("SDL_RENDER_DRIVER".to_string(), "software".to_string());
+    }
+    let evidence = BackgroundEvidence {
+        mode: config.mode.to_string(),
+        isolated_preferences: config.isolate_preferences,
+        preference_dir,
+        ini,
+        window_hidden: config.window_hidden,
+        sdl_offscreen: config.sdl_offscreen,
+        self_driver_required: config.require_self_driver,
+        foreground_key_injection: false,
+        compatibility: "unverified".to_string(),
+        env,
+    };
+    Ok(Some(PreparedBackground {
+        evidence,
+        args,
+        frames: config.frames,
+        every_ms: config.every_ms,
+        capture_window: config.window.clone(),
+    }))
+}
+
 fn classify_result(
     timed_out: bool,
     player_gone: bool,
@@ -1237,18 +2845,36 @@ fn wait_for_exit(child: &mut Child, timeout: Duration, exit_code: &mut Option<i3
 
 /// Worst-case milliseconds one step may take, from its own declared times.
 fn step_budget(step: &Step) -> u64 {
-    match step.kind.as_str() {
+    let base = match step.kind.as_str() {
         "wait_log" | "wait_window" => step.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS),
-        "key" => step.hold_ms.unwrap_or(DEFAULT_HOLD_MS),
+        "key" | "key_down" | "key_up" => step.hold_ms.unwrap_or(DEFAULT_HOLD_MS),
         "wait" => step.ms.unwrap_or(0),
-        "switch" => step.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS),
+        "switch" | "switch_pulse" => step
+            .ms
+            .unwrap_or(DEFAULT_PULSE_MS)
+            .max(step.timeout_ms.unwrap_or(0)),
+        "ball_inject" => 1_000,
+        "expect_switch" | "expect_coil" | "expect_ball" => {
+            step.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS)
+        }
+        "stuck_ball" => step.ms.unwrap_or(0),
         "capture" => {
             let frames = u64::from(step.frames.unwrap_or(1));
             let every = step.every_ms.unwrap_or(DEFAULT_EVERY_MS);
             frames.saturating_mul(every)
         }
         _ => 0,
-    }
+    };
+    let capture = step
+        .capture
+        .as_ref()
+        .map(|capture| {
+            let frames = u64::from(capture.frames.unwrap_or(1));
+            let every = capture.every_ms.unwrap_or(DEFAULT_EVERY_MS);
+            frames.saturating_mul(every)
+        })
+        .unwrap_or(0);
+    base.saturating_add(capture)
 }
 
 /// The scenario a runtime receipt is checked against: the steps the request
@@ -1273,7 +2899,7 @@ pub fn scenario(request: &Request) -> Result<crate::runtime_receipt::Scenario> {
     for step in &request.steps {
         deadline_ms = deadline_ms.saturating_add(step_budget(step));
         let (kind, name, value) = match step.kind.as_str() {
-            "key" => ("input", step.name.clone().unwrap_or_default(), None),
+            "key" | "key_down" | "key_up" => ("input", step.name.clone().unwrap_or_default(), None),
             "wait_log" | "wait_window" | "wait" => ("observation", step.id.clone(), Some(1)),
             "capture" => (
                 "observation",
@@ -1290,6 +2916,16 @@ pub fn scenario(request: &Request) -> Result<crate::runtime_receipt::Scenario> {
                     format!("switch.{number}"),
                     Some(if state { 1 } else { 0 }),
                 )
+            }
+            "ball_inject" => ("input", "ball_inject".to_string(), None),
+            "switch_pulse" => {
+                let number = step
+                    .number
+                    .with_context(|| format!("switch_pulse step '{}' needs n", step.id))?;
+                ("input", format!("switch.{number}"), Some(1))
+            }
+            "expect_switch" | "expect_coil" | "expect_ball" | "stuck_ball" => {
+                ("observation", step.id.clone(), Some(1))
             }
             other => bail!("unsupported step kind '{other}'"),
         };
@@ -1319,12 +2955,16 @@ fn quote_arg(value: &str) -> String {
     }
 }
 
-fn command_line(exe: &Path, table: &Path) -> String {
-    format!(
-        "{} -Play {}",
+fn command_line(exe: &Path, table: &Path, extra_args: &[String]) -> String {
+    let mut parts = vec![
         quote_arg(&exe.display().to_string()),
-        quote_arg(&table.display().to_string())
-    )
+        "-Play".to_string(),
+        quote_arg(&table.display().to_string()),
+    ];
+    for arg in extra_args {
+        parts.push(quote_arg(arg));
+    }
+    parts.join(" ")
 }
 
 /// Last bytes of a child's redirected stdout/stderr file as non-empty lines.
@@ -1432,6 +3072,7 @@ struct PreparedSelfDriver {
     launch_table: PathBuf,
     evidence: SelfDriverEvidence,
     notes: Vec<String>,
+    control_file: Option<PathBuf>,
 }
 
 /// Prepares a fresh working copy of `table` under `out_root/self-driver/`
@@ -1442,8 +3083,23 @@ fn prepare_self_driver(
     table: &Path,
     out_root: &Path,
 ) -> Result<Option<PreparedSelfDriver>> {
-    let (mode, snippet) = match (&request.self_driver, &request.self_driver_file) {
-        (None, None) => return Ok(None),
+    let background = resolve_background(request)?;
+    let declarative_steps = has_declarative_driver_steps(request);
+    let (mode, mut snippet) = match (&request.self_driver, &request.self_driver_file) {
+        (None, None) => {
+            if let Some(config) = background.as_ref() {
+                if config.require_self_driver {
+                    bail!(
+                        "background.require_self_driver requires self_driver or self_driver_file; provide a bounded VBScript driver snippet"
+                    );
+                }
+                ("generated", generated_background_driver())
+            } else if declarative_steps {
+                ("generated", String::new())
+            } else {
+                return Ok(None);
+            }
+        }
         (Some(text), None) => ("inline", text.clone()),
         (None, Some(relative)) => {
             let root = if out_root.exists() {
@@ -1484,7 +3140,7 @@ fn prepare_self_driver(
         }
         (Some(_), Some(_)) => bail!("self_driver and self_driver_file cannot be combined"),
     };
-    if snippet.trim().is_empty() {
+    if !declarative_steps && snippet.trim().is_empty() {
         bail!("self_driver must contain a VBScript snippet");
     }
     if snippet.len() > MAX_DRIVER_BYTES {
@@ -1621,6 +3277,36 @@ fn prepare_self_driver(
             source.display()
         ));
     }
+    let mut control_file = None;
+    if declarative_steps {
+        let control_path = directory.join("vpx_mcp_control.txt");
+        write_fresh_bytes(&control_path, b"").with_context(|| {
+            format!(
+                "Cannot create declarative driver control file {}",
+                control_path.display()
+            )
+        })?;
+        let extra = declarative_driver_snippet(&control_path);
+        if snippet.trim().is_empty() {
+            snippet = extra;
+        } else {
+            if !snippet.ends_with('\n') {
+                snippet.push_str("\r\n");
+            }
+            snippet.push_str(&extra);
+        }
+        control_file = Some(control_path);
+        notes.push(
+            "attached the generated declarative step driver for ball_inject/switch_pulse; the source table was not modified"
+                .into(),
+        );
+    }
+    if snippet.trim().is_empty() {
+        bail!("self_driver must contain a VBScript snippet");
+    }
+    if snippet.len() > MAX_DRIVER_BYTES {
+        bail!("self_driver exceeds the {MAX_DRIVER_BYTES}-byte limit");
+    }
     let sidecar_path = working_copy.with_extension("vbs");
     let mut sidecar = original;
     if !sidecar.ends_with('\n') {
@@ -1652,12 +3338,13 @@ fn prepare_self_driver(
         launch_table: working_copy,
         evidence,
         notes,
+        control_file,
     }))
 }
 
 /// Runs one session. `out_root` receives the capture folders.
 pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
-    validate(request)?;
+    validate_request(request)?;
     let table = crate::cli_path::resolve_table_file(Path::new(&request.table))
         .with_context(|| format!("Cannot resolve table '{}'", request.table))?;
     let exe = PathBuf::from(&request.player.exe);
@@ -1673,8 +3360,15 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         .map(|meta| meta.len())
         .unwrap_or(0);
     let mut log_cursor = log_from;
+    let background_config = resolve_background(request)?;
+    if !out_root.exists() {
+        std::fs::create_dir_all(out_root)
+            .with_context(|| format!("Cannot create session output root {}", out_root.display()))?;
+    }
     let nvram_target = resolve_nvram(request, &table);
+    let nvram_fixture = prepare_nvram_fixture(request, &nvram_target, out_root)?;
     let nvram_before = nvram_snapshot(nvram_target.path.as_deref());
+    let prepared_background = prepare_background(background_config.as_ref(), &table, out_root)?;
     let prepared_driver = prepare_self_driver(request, &table, out_root)?;
     let self_driver_evidence = prepared_driver
         .as_ref()
@@ -1684,13 +3378,66 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         .map(|driver| driver.launch_table.clone())
         .unwrap_or_else(|| table.clone());
     let has_switch_steps = request.steps.iter().any(|step| step.kind == "switch");
+    let has_declarative_steps = has_declarative_driver_steps(request);
+    let control_file = prepared_driver
+        .as_ref()
+        .and_then(|driver| driver.control_file.clone());
+    let calibration = resolve_observation_calibration(request)?;
     let start = Instant::now();
     let deadline = start + Duration::from_secs(request.stop.max_seconds);
     let mut notes: Vec<String> = Vec::new();
+    if let Some(fixture) = &nvram_fixture {
+        match fixture.state.as_str() {
+            "applied" => notes.push(format!(
+                "nvram_fixture {} applied from {} to {} (snapshot_sha256={}, snapshot_bytes={}); credit_state={} start_state={}",
+                fixture.mode,
+                fixture.snapshot.as_deref().unwrap_or("(unknown)"),
+                fixture.target.as_deref().unwrap_or("(unknown)"),
+                fixture.snapshot_sha256.as_deref().unwrap_or("(unknown)"),
+                fixture.snapshot_bytes.unwrap_or(0),
+                fixture.credit_state,
+                fixture.start_state
+            )),
+            "skipped" => notes.push(format!(
+                "nvram_fixture seed skipped because target {} already exists; credit_state={} start_state={}",
+                fixture.target.as_deref().unwrap_or("(unknown)"),
+                fixture.credit_state,
+                fixture.start_state
+            )),
+            _ => notes.push(format!(
+                "nvram_fixture unavailable: no NVRAM target was resolved; credit_state={} start_state={}",
+                fixture.credit_state, fixture.start_state
+            )),
+        }
+    }
+    if let Some(background) = &prepared_background {
+        notes.push(format!(
+            "background gameplay mode={} hidden={} sdl_offscreen={} isolated_preferences={} foreground_key_injection=false compatibility=unverified; if hidden/offscreen play does not advance physics or render on this host, run on a separate desktop/session instead",
+            background.evidence.mode,
+            background.evidence.window_hidden,
+            background.evidence.sdl_offscreen,
+            background.evidence.isolated_preferences
+        ));
+    }
     if let Some(driver) = &prepared_driver {
         notes.extend(driver.notes.iter().cloned());
     }
     if let Some(evidence) = &self_driver_evidence {
+        if evidence.mode == "generated" {
+            if has_declarative_steps && prepared_background.is_none() {
+                notes.push(
+                    "generated a declarative sidecar driver for ball_inject/switch_pulse because the request named none; the source table was not modified".into(),
+                );
+            } else if prepared_background.is_some() && !has_declarative_steps {
+                notes.push(
+                    "generated a background self-driver snippet because the request named none; attach self_driver/self_driver_file when a table-specific observation or switch driver is needed".into(),
+                );
+            } else if has_declarative_steps {
+                notes.push(
+                    "generated and attached the declarative sidecar driver for ball_inject/switch_pulse; the source table was not modified".into(),
+                );
+            }
+        }
         notes.push(format!(
             "self-driver attached (mode={}, driver_sha256={}, sidecar_sha256={}, driver_bytes={}): launched working copy {} with sidecar {}; retained={}",
             evidence.mode,
@@ -1714,7 +3461,17 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         }
     }
     let working_directory = exe.parent().map(Path::to_path_buf);
-    let launch_line = command_line(&exe, &launch_table);
+    let launch_args = launch_args(
+        &launch_table,
+        prepared_background
+            .as_ref()
+            .map(|background| &background.evidence),
+    );
+    let background_args: &[String] = prepared_background
+        .as_ref()
+        .map(|background| background.args.as_slice())
+        .unwrap_or(&[]);
+    let launch_line = command_line(&exe, &launch_table, background_args);
     let working_directory_text = working_directory
         .as_ref()
         .map(|directory| directory.display().to_string());
@@ -1724,8 +3481,7 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         tempfile::tempfile().context("Cannot create player stderr capture file")?;
     let mut command = Command::new(&exe);
     command
-        .arg("-Play")
-        .arg(&launch_table)
+        .args(&launch_args)
         .stdin(Stdio::null())
         .stdout(Stdio::from(
             stdout_file
@@ -1737,6 +3493,18 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                 .try_clone()
                 .context("Cannot redirect player stderr")?,
         ));
+    if let Some(background) = &prepared_background {
+        for (key, value) in &background.evidence.env {
+            command.env(key, value);
+        }
+        #[cfg(windows)]
+        if background.evidence.window_hidden {
+            use std::os::windows::process::CommandExt;
+            // CREATE_NO_WINDOW: hidden equivalent for direct exe launches;
+            // -WindowStyle Hidden is only available through a shell wrapper.
+            command.creation_flags(0x0800_0000);
+        }
+    }
     if let Some(directory) = &working_directory {
         command.current_dir(directory);
     }
@@ -1751,6 +3519,7 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     let mut timed_out = false;
     let mut player_gone = false;
     let mut hard_failure: Option<(String, String)> = None;
+    let mut findings: Vec<AssertionFinding> = Vec::new();
     for step in &request.steps {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
@@ -1775,7 +3544,8 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         let mut recorded: Vec<Capture> = Vec::new();
         let mut key_info: Option<KeyStepInfo> = None;
         let mut switch_info: Option<SwitchStepInfo> = None;
-        let outcome = match step.kind.as_str() {
+        let mut new_finding: Option<AssertionFinding> = None;
+        let mut outcome = match step.kind.as_str() {
             "wait_log" => wait_log(
                 &log_path,
                 &mut log_cursor,
@@ -1783,7 +3553,7 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                 timeout,
                 &mut child,
             ),
-            "wait_window" => wait_window(pid, timeout, &mut child),
+            "wait_window" => wait_window(pid, timeout, &mut child, prepared_background.is_none()),
             "wait" => {
                 let requested = step.ms.unwrap_or(0);
                 let remaining_ms = u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX);
@@ -1850,6 +3620,122 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                     ))
                 }
             }
+            "key_down" | "key_up" => {
+                let name = step.name.as_deref().unwrap_or_default();
+                let scancode = request.keys.get(name).copied().unwrap_or(0);
+                let delivery = step
+                    .delivery
+                    .as_deref()
+                    .or(request.key_delivery.as_deref())
+                    .and_then(parse_key_delivery)
+                    .unwrap_or(KeyDelivery::SendInput);
+                key_info = Some(KeyStepInfo {
+                    name: name.to_string(),
+                    scancode,
+                    delivery: match delivery {
+                        KeyDelivery::SendInput => "sendinput",
+                        KeyDelivery::PostMessage => "postmessage",
+                    }
+                    .to_string(),
+                });
+                if let Ok(Some(status)) = child.try_wait() {
+                    Outcome::gone(format!(
+                        "player exited with {} before {} {name} could be sent",
+                        status
+                            .code()
+                            .map_or_else(|| "no code".to_string(), |code| code.to_string()),
+                        step.kind
+                    ))
+                } else {
+                    send_key_edge(pid, name, scancode, step.kind == "key_down", delivery)
+                }
+            }
+            "ball_inject" => {
+                let x = step.x.unwrap_or(0.0);
+                let y = step.y.unwrap_or(0.0);
+                let vx = step.vx.unwrap_or(0.0);
+                let vy = step.vy.unwrap_or(0.0);
+                let vz = step.vz.unwrap_or(0.0);
+                if let Ok(Some(status)) = child.try_wait() {
+                    Outcome::gone(format!(
+                        "player exited with {} before declarative ball_inject could be queued",
+                        status
+                            .code()
+                            .map_or_else(|| "no code".to_string(), |code| code.to_string())
+                    ))
+                } else if let Some(control) = &control_file {
+                    match queue_driver_command(
+                        control,
+                        &format!("BALL_INJECT|{x}|{y}|{vx}|{vy}|{vz}"),
+                    ) {
+                        Ok(()) => Outcome::ok(format!(
+                            "planned ball_inject x={x} y={y} vx={vx} vy={vy} vz={vz} queued for the attached declarative sidecar driver; recorded as a planned input event, not an observation"
+                        )),
+                        Err(error) => Outcome::failed(format!("{error:#}")),
+                    }
+                } else {
+                    Outcome::failed(
+                        "declarative ball_inject needs the generated sidecar driver, but no control file was prepared"
+                            .into(),
+                    )
+                }
+            }
+            "switch_pulse" => {
+                let number = step.number.unwrap_or(0);
+                let ms = step.ms.unwrap_or(DEFAULT_PULSE_MS);
+                switch_info = Some(SwitchStepInfo {
+                    number: number as u32,
+                    state: true,
+                    planned: true,
+                    self_driver_attached: self_driver_evidence.is_some(),
+                });
+                if let Ok(Some(status)) = child.try_wait() {
+                    Outcome::gone(format!(
+                        "player exited with {} before declarative switch_pulse {number}/{ms} ms could be queued",
+                        status
+                            .code()
+                            .map_or_else(|| "no code".to_string(), |code| code.to_string())
+                    ))
+                } else if let Some(control) = &control_file {
+                    match queue_driver_command(control, &format!("SWITCH_PULSE|{number}|{ms}")) {
+                        Ok(()) => Outcome::ok(format!(
+                            "planned switch_pulse n={number} ms={ms} queued for the attached declarative sidecar driver; recorded as a planned input event, not an observation"
+                        )),
+                        Err(error) => Outcome::failed(format!("{error:#}")),
+                    }
+                } else {
+                    Outcome::failed(
+                        "declarative switch_pulse needs the generated sidecar driver, but no control file was prepared"
+                            .into(),
+                    )
+                }
+            }
+            "expect_switch" | "expect_coil" | "expect_ball" => {
+                let (outcome, finding) = run_assertion_step(
+                    step,
+                    &log_path,
+                    log_from,
+                    &calibration,
+                    timeout,
+                    &mut child,
+                );
+                new_finding = Some(finding);
+                outcome
+            }
+            "stuck_ball" => {
+                let ms = step.ms.unwrap_or(DEFAULT_STUCK_BALL_MS);
+                let assertion_timeout = Duration::from_millis(ms).min(remaining);
+                let (outcome, finding) = run_assertion_step(
+                    step,
+                    &log_path,
+                    log_from,
+                    &calibration,
+                    assertion_timeout,
+                    &mut child,
+                );
+                new_finding = Some(finding);
+                outcome
+            }
             "capture" => {
                 let (outcome, found, capture_notes) = capture_step(step, &table, pid, out_root);
                 recorded = found;
@@ -1862,10 +3748,66 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
             }
             other => Outcome::failed(format!("unsupported step kind '{other}'")),
         };
+        if let Some(finding) = new_finding {
+            if findings.len() < MAX_FINDINGS {
+                findings.push(finding);
+            } else if !notes.iter().any(|note| note.contains("findings truncated")) {
+                notes.push(format!(
+                    "assertion findings truncated at the {MAX_FINDINGS}-finding limit"
+                ));
+            }
+        }
+        if outcome.ok
+            && let Some(capture) = &step.capture
+        {
+            let capture_id = format!("{}-capture", step.id);
+            let capture_step_def = Step {
+                id: capture_id.clone(),
+                kind: "capture".to_string(),
+                pattern: None,
+                name: None,
+                window: Some(capture.window.clone()),
+                hold_ms: None,
+                delivery: None,
+                frames: capture.frames,
+                every_ms: capture.every_ms,
+                out: Some(capture.out.clone().unwrap_or_else(|| capture_id.clone())),
+                format: capture.format.clone(),
+                max_width: capture.max_width,
+                ms: None,
+                timeout_ms: None,
+                metadata: capture.metadata.clone(),
+                number: None,
+                state: None,
+                x: None,
+                y: None,
+                vx: None,
+                vy: None,
+                vz: None,
+                min_hits: None,
+                region: None,
+                drained: None,
+                not_stuck: None,
+                capture: None,
+            };
+            let (capture_outcome, found, capture_notes) =
+                capture_step(&capture_step_def, &table, pid, out_root);
+            recorded = found;
+            for note in capture_notes {
+                if !notes.contains(&note) {
+                    notes.push(note);
+                }
+            }
+            if capture_outcome.ok {
+                outcome.detail = format!("{}; {}", outcome.detail, capture_outcome.detail);
+            } else {
+                outcome = capture_outcome;
+            }
+        }
         let t_ms = elapsed(start);
         if outcome.ok {
             match step.kind.as_str() {
-                "key" => events.push(Event {
+                "key" | "key_down" | "key_up" => events.push(Event {
                     t_ms,
                     kind: "input".into(),
                     name: step.name.clone().unwrap_or_default(),
@@ -1879,7 +3821,22 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                     value: Some(if step.state.unwrap_or(true) { 1 } else { 0 }),
                     planned: Some(true),
                 }),
-                "wait_log" | "wait_window" | "wait" => events.push(Event {
+                "ball_inject" => events.push(Event {
+                    t_ms,
+                    kind: "input".into(),
+                    name: "ball_inject".into(),
+                    value: None,
+                    planned: Some(true),
+                }),
+                "switch_pulse" => events.push(Event {
+                    t_ms,
+                    kind: "input".into(),
+                    name: format!("switch.{}", step.number.unwrap_or(0)),
+                    value: Some(1),
+                    planned: Some(true),
+                }),
+                "wait_log" | "wait_window" | "wait" | "expect_switch" | "expect_coil"
+                | "expect_ball" | "stuck_ball" => events.push(Event {
                     t_ms,
                     kind: "observation".into(),
                     name: step.id.clone(),
@@ -1916,14 +3873,73 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
             switch: switch_info,
         });
         if !outcome.ok {
-            timed_out |= outcome.timed_out;
-            player_gone |= outcome.player_gone;
-            // A step that failed for neither reason (a capture or key error) is
-            // an execution failure, not an incomplete session.
-            if !outcome.timed_out && !outcome.player_gone {
-                hard_failure = Some((step.id.clone(), outcome.detail.clone()));
+            let is_assertion = matches!(
+                step.kind.as_str(),
+                "expect_switch" | "expect_coil" | "expect_ball" | "stuck_ball"
+            );
+            if !is_assertion {
+                timed_out |= outcome.timed_out;
+                player_gone |= outcome.player_gone;
+                // A step that failed for neither reason (a capture or key error) is
+                // an execution failure, not an incomplete session.
+                if !outcome.timed_out && !outcome.player_gone {
+                    hard_failure = Some((step.id.clone(), outcome.detail.clone()));
+                }
             }
             break;
+        }
+    }
+
+    if hard_failure.is_none()
+        && let Some(background) = &prepared_background
+        && let Some(frames) = background.frames
+    {
+        let step = Step {
+            id: "background-frames".to_string(),
+            kind: "capture".to_string(),
+            pattern: None,
+            name: None,
+            window: Some(background.capture_window.clone()),
+            hold_ms: None,
+            delivery: None,
+            frames: Some(frames),
+            every_ms: background.every_ms,
+            out: Some("background-frames".to_string()),
+            format: None,
+            max_width: None,
+            ms: None,
+            timeout_ms: None,
+            metadata: None,
+            number: None,
+            state: None,
+            x: None,
+            y: None,
+            vx: None,
+            vy: None,
+            vz: None,
+            min_hits: None,
+            region: None,
+            drained: None,
+            not_stuck: None,
+            capture: None,
+        };
+        let (outcome, found, capture_notes) = capture_step(&step, &table, pid, out_root);
+        for note in capture_notes {
+            if !notes.contains(&note) {
+                notes.push(note);
+            }
+        }
+        for capture in found {
+            includes.push(capture.file.clone());
+            captures.push(capture);
+        }
+        if outcome.ok {
+            notes.push(format!("background frames: {}", outcome.detail));
+        } else {
+            notes.push(format!(
+                "background frames were not captured: {}",
+                outcome.detail
+            ));
         }
     }
 
@@ -2081,6 +4097,40 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
             STATE_MARKER
         ));
     }
+    let observation_summary = if state_observations.is_empty() && runtime_errors.is_empty() {
+        None
+    } else {
+        Some(summarize_state_observations(
+            &state_observations,
+            runtime_errors.len(),
+            &calibration,
+        ))
+    };
+    if let Some(summary) = &observation_summary {
+        if !observation_summary_valid(summary) {
+            bail!("derived observation_summary is malformed or oversized");
+        }
+        if summary.stuck_ball.detected {
+            notes.push(format!(
+                "stuck ball detected: ball_count={} with no movement for {} ms (threshold {} ms)",
+                summary.stuck_ball.ball_count.unwrap_or(0),
+                summary.stuck_ball.stationary_ms.unwrap_or(0),
+                summary.stuck_ball.threshold_ms
+            ));
+        }
+    }
+    let analysis = analyze_observations(&state_observations);
+    let timeline = analysis.timeline;
+    let timeline_truncated = analysis.timeline_truncated;
+    for finding in findings.iter().filter(|finding| !finding.passed) {
+        notes.push(format!(
+            "assertion {} ({}) failed: {}",
+            finding.step_id, finding.kind, finding.detail
+        ));
+    }
+    let background_evidence = prepared_background
+        .as_ref()
+        .map(|background| background.evidence.clone());
     if let Some((id, detail)) = hard_failure {
         bail!("step '{id}' failed: {detail}");
     }
@@ -2108,7 +4158,9 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         result: result.to_string(),
         // A self-driver modifies the sidecar script and a switch step is a
         // scripted diagnostic input; both are recorded as a diagnostic replay.
-        injected_diagnostics: self_driver_evidence.is_some() || has_switch_steps,
+        injected_diagnostics: self_driver_evidence.is_some()
+            || has_switch_steps
+            || has_declarative_steps,
         includes,
         events,
         captures,
@@ -2117,6 +4169,12 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         runtime_errors: runtime_errors.clone(),
         state_observations: state_observations.clone(),
         self_driver: self_driver_evidence.clone(),
+        nvram_fixture: nvram_fixture.clone(),
+        observation_summary: observation_summary.clone(),
+        background: background_evidence.clone(),
+        timeline: timeline.clone(),
+        findings: findings.clone(),
+        timeline_truncated,
     };
     Ok(SessionReport {
         schema_version: SCHEMA_VERSION,
@@ -2140,10 +4198,16 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         script_file_io_failures: io_failures,
         runtime_errors,
         state_observations,
+        observation_summary,
         self_driver: self_driver_evidence,
+        background: background_evidence,
+        timeline,
+        findings,
+        timeline_truncated,
         captures: report_captures,
         stop,
         nvram,
+        nvram_fixture,
         receipt,
         notes,
         runtime_tested: false,
@@ -2153,6 +4217,15 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
 /// Set to `1` to allow a session to launch the player.
 pub const OPT_IN_ENV: &str = "VPX_ENABLE_PLAYER_SESSION";
 
+/// Help text for `--player-session --help`. Background play runs hidden or
+/// offscreen with isolated preferences/ini and a self-driver instead of
+/// foreground key injection; if the host does not advance play hidden or
+/// offscreen, run the player on a separate desktop/session instead.
+pub fn help_text() -> &'static str {
+    "--player-session options:\n  --request <session.json>       session request (schema_version 1)\n  --json <fresh report.json>     write the session report\n  --runtime-request <fresh.json> write the runtime receipt document\n  --out-root <folder>            output root for captures and drivers\n  --help                         show this help\n\nBackground gameplay is enabled with the request field `background` (true or an object with `mode`: `hidden` or `offscreen`). It launches `-Play` with isolated `-PrefPath`/`-Ini`, optional SDL offscreen environment variables, and a generated or attached self-driver instead of foreground key injection. Hidden/offscreen physics and rendering are host-dependent (compatibility is reported as unverified); if unsupported, fail closed and run on a separate desktop/session with the player window not stealing the interactive desktop.\nDeclarative bounded steps and assertions (WF-10): `ball_inject` {x,y,vx,vy,vz}, `switch_pulse` {n,ms}, `key_down`/`key_up`, `wait` {ms}, optional per-step `capture` object, and assertions `expect_switch` {n,min_hits}, `expect_coil` {n}, `expect_ball` (region/drained/not_stuck) and `stuck_ball` {ms}. Assertions return bounded timeline/findings without editing the source table; `expect_ball.region` uses inclusive `min_x`/`max_x`/`min_y`/`max_y` and optional `min_z`/`max_z`, `stuck_ball` fails when a ball is stationary for `ms`.
+Legal values: request `background` boolean or object; `nvram_fixture` path or object with snapshot/root/mode (`restore` or `seed`)."
+}
+
 /// Entry point for `--player-session --request <session.json> [--json <fresh>]`.
 pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
     if args.len() == 1
@@ -2161,6 +4234,14 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             .is_some_and(|value| matches!(value, "--keymap-example" | "--print-default-keymap"))
     {
         println!("{}", keymap_example_json());
+        return 0;
+    }
+    if args.len() == 1
+        && args[0]
+            .to_str()
+            .is_some_and(|value| matches!(value, "--help" | "-h"))
+    {
+        println!("{}", help_text());
         return 0;
     }
     if std::env::var_os(OPT_IN_ENV).as_deref() != Some(std::ffi::OsStr::new("1")) {
@@ -2254,6 +4335,11 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
                 || message.contains("APPDATA is not set")
                 || message.contains("self_driver")
                 || message.contains("self-driver")
+                || message.contains("nvram_fixture")
+                || message.contains("background")
+                || message.contains("observation")
+                || message.contains("snapshot")
+                || message.contains("preference")
             {
                 eprintln!("VPX_PLAYER_SESSION_INVALID_INPUT: {message}");
                 return 2;
@@ -2305,7 +4391,11 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
         }
     }
     println!("{text}");
-    if report.result == "completed" { 0 } else { 3 }
+    if report.result == "completed" && report.findings.iter().all(|finding| finding.passed) {
+        0
+    } else {
+        3
+    }
 }
 
 /// Creates a fresh output file without clobbering an existing file.

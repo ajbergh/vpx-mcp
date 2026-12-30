@@ -1,0 +1,642 @@
+//! WF-10 declarative bounded step/assertion DSL tests. Stub players only; no
+//! display or real Visual Pinball host is required.
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+fn binary() -> &'static str {
+    env!("CARGO_BIN_EXE_vpx-mcp")
+}
+
+fn digest(byte: &str) -> String {
+    byte.repeat(64)
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn scripted_stub(dir: &Path, log: &Path, name: &str, lines: &str) -> anyhow::Result<PathBuf> {
+    let path = dir.join(name);
+    let content = lines.replace("{{LOG}}", &log.display().to_string());
+    std::fs::write(
+        &path,
+        format!("@echo off\r\n{content}\r\nping -n 3 127.0.0.1 >nul\r\n"),
+    )?;
+    Ok(path)
+}
+
+fn session_request(stub: &Path, log: &Path, steps: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "schema_version": 1,
+        "table": "tables/Stub.vpx",
+        "candidate_sha256": digest("a"),
+        "effective_script_sha256": digest("b"),
+        "player": { "exe": stub.display().to_string(), "build": 7328 },
+        "keys": { "start": 2, "insert_coin": 6 },
+        "log": log.display().to_string(),
+        "steps": steps,
+        "stop": { "max_seconds": 30, "kill_on_exit": true }
+    })
+}
+
+fn ensure_table(dir: &Path) -> anyhow::Result<PathBuf> {
+    let tables = dir.join("tables");
+    std::fs::create_dir_all(&tables)?;
+    let table = tables.join("Stub.vpx");
+    if !table.is_file() {
+        vpin::vpx::new_minimal_vpx(&table)?;
+        let mut parsed = vpin::vpx::read(&table)?;
+        parsed.set_script("Option Explicit\r\n".to_string());
+        vpin::vpx::write(&table, &parsed)?;
+    }
+    Ok(table)
+}
+
+fn run_session(
+    request: &serde_json::Value,
+    dir: &Path,
+    opt_in: bool,
+) -> anyhow::Result<(i32, serde_json::Value, String)> {
+    ensure_table(dir)?;
+    let appdata = dir.join("appdata");
+    std::fs::create_dir_all(&appdata)?;
+    let request_path = dir.join("session.json");
+    std::fs::write(&request_path, serde_json::to_vec_pretty(request)?)?;
+    let report_path = dir.join("session.report.json");
+    let runtime_path = dir.join("session.runtime.json");
+    for path in [&report_path, &runtime_path] {
+        if path.exists() {
+            std::fs::remove_file(path)?;
+        }
+    }
+    let mut command = Command::new(binary());
+    command
+        .arg("--player-session")
+        .arg("--request")
+        .arg(&request_path)
+        .arg("--json")
+        .arg(&report_path)
+        .arg("--runtime-request")
+        .arg(&runtime_path)
+        .arg("--out-root")
+        .arg(dir)
+        .env("VPX_TABLES_ROOT", dir)
+        .env("APPDATA", &appdata)
+        .env_remove("VPX_NVRAM_DIR")
+        .env_remove("VPX_PLAYER_EXE")
+        .stdin(Stdio::null());
+    if opt_in {
+        command.env("VPX_ENABLE_PLAYER_SESSION", "1");
+    } else {
+        command.env_remove("VPX_ENABLE_PLAYER_SESSION");
+    }
+    let output = command.output()?;
+    let code = output.status.code().unwrap_or(-1);
+    let report = if matches!(code, 0 | 3) {
+        serde_json::from_slice(&output.stdout)?
+    } else {
+        serde_json::Value::Null
+    };
+    Ok((code, report, text(&output.stderr)))
+}
+
+fn validate_runtime_request(dir: &Path) -> anyhow::Result<(i32, serde_json::Value, String)> {
+    let runtime_request: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("session.runtime.json"))?)?;
+    validate_runtime_json(&runtime_request)
+}
+
+fn validate_runtime_json(
+    value: &serde_json::Value,
+) -> anyhow::Result<(i32, serde_json::Value, String)> {
+    let mut child = Command::new(binary())
+        .arg("--runtime-receipt")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(&serde_json::to_vec(value)?)?;
+    let output = child.wait_with_output()?;
+    let code = output.status.code().unwrap_or(-1);
+    let report = if code == 0 {
+        serde_json::from_slice(&output.stdout)?
+    } else {
+        serde_json::Value::Null
+    };
+    Ok((code, report, text(&output.stderr)))
+}
+
+#[test]
+fn declarative_steps_execute_without_editing_source_and_build_timeline_and_findings()
+-> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-declarative.cmd",
+        concat!(
+            "echo VPX_MCP_STATE switch.9=true t_ms=10 >>\"{{LOG}}\"\r\n",
+            "echo VPX_MCP_STATE switch.9=false t_ms=20 >>\"{{LOG}}\"\r\n",
+            "echo VPX_MCP_STATE switch.9=true t_ms=30 >>\"{{LOG}}\"\r\n",
+            "echo VPX_MCP_STATE coil.3=true t_ms=40 >>\"{{LOG}}\"\r\n",
+            "echo VPX_MCP_STATE lamp.5=on t_ms=50 >>\"{{LOG}}\"\r\n",
+            "echo VPX_MCP_STATE ball_count=1 ball_x=200 ball_y=300 ball_z=0 t_ms=60 >>\"{{LOG}}\"\r\n",
+            "echo VPX_MCP_STATE ball_count=0 ball=drained t_ms=70 >>\"{{LOG}}\"\r\n",
+            "echo declarative-done >>\"{{LOG}}\""
+        ),
+    )?;
+    let table = ensure_table(dir.path())?;
+    let source_before = std::fs::read(&table)?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "inject", "kind": "ball_inject", "x": 100.0, "y": 200.0, "vx": 1.0, "vy": 2.0, "vz": 0.0 },
+            { "id": "pulse", "kind": "switch_pulse", "n": 9, "ms": 50 },
+            { "id": "wait", "kind": "wait", "ms": 10 },
+            { "id": "sw", "kind": "expect_switch", "n": 9, "min_hits": 2, "timeout_ms": 2000 },
+            { "id": "coil", "kind": "expect_coil", "n": 3, "timeout_ms": 2000 },
+            { "id": "region", "kind": "expect_ball", "region": { "min_x": 100, "max_x": 300, "min_y": 200, "max_y": 400 }, "timeout_ms": 2000 },
+            { "id": "not_stuck", "kind": "expect_ball", "not_stuck": true, "timeout_ms": 2000 },
+            { "id": "drained", "kind": "expect_ball", "drained": true, "timeout_ms": 2000 },
+            { "id": "stuck", "kind": "stuck_ball", "ms": 100 }
+        ]),
+    );
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 0, "{stderr} {report}");
+    assert_eq!(report["result"], "completed");
+    assert_eq!(
+        std::fs::read(&table)?,
+        source_before,
+        "source table must not change"
+    );
+
+    let driver = &report["self_driver"];
+    assert_eq!(driver["mode"], "generated", "{driver}");
+    let sidecar_path = PathBuf::from(driver["sidecar"].as_str().unwrap());
+    let sidecar = std::fs::read_to_string(&sidecar_path)?;
+    assert!(sidecar.contains("VpxMcpBallInject"), "{sidecar}");
+    assert!(sidecar.contains("VpxMcpSwitchPulse"), "{sidecar}");
+    assert!(sidecar.contains("BALL_INJECT"), "{sidecar}");
+    assert!(sidecar.contains("SWITCH_PULSE"), "{sidecar}");
+    assert!(sidecar.contains("CreateBall"), "{sidecar}");
+    assert!(sidecar.contains("Controller.Switch"), "{sidecar}");
+    let control_path = sidecar_path.parent().unwrap().join("vpx_mcp_control.txt");
+    let control = std::fs::read_to_string(&control_path)?;
+    assert!(control.contains("BALL_INJECT|100|200|1|2|0"), "{control}");
+    assert!(control.contains("SWITCH_PULSE|9|50"), "{control}");
+
+    let findings = report["findings"].as_array().expect("findings");
+    assert_eq!(findings.len(), 6, "{findings:?}");
+    assert!(
+        findings
+            .iter()
+            .all(|finding| finding["passed"] == serde_json::json!(true)),
+        "{findings:?}"
+    );
+    let timeline = report["timeline"].as_array().expect("timeline");
+    assert!(
+        timeline
+            .iter()
+            .any(|event| event["kind"] == "switch" && event["name"] == "9"),
+        "{timeline:?}"
+    );
+    assert!(
+        timeline
+            .iter()
+            .any(|event| event["kind"] == "coil" && event["name"] == "3"),
+        "{timeline:?}"
+    );
+    assert!(
+        timeline
+            .iter()
+            .any(|event| event["kind"] == "lamp" && event["name"] == "5"),
+        "{timeline:?}"
+    );
+    assert!(
+        timeline
+            .iter()
+            .any(|event| event["kind"] == "ball" && event["x"] == serde_json::json!(200.0)),
+        "{timeline:?}"
+    );
+    let events = report["receipt"]["events"].as_array().expect("events");
+    assert!(
+        events
+            .iter()
+            .any(|event| event["name"] == "ball_inject" && event["planned"] == true),
+        "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| event["name"] == "switch.9" && event["planned"] == true),
+        "{events:?}"
+    );
+    assert_eq!(report["receipt"]["findings"], report["findings"].clone());
+    assert_eq!(report["receipt"]["timeline"], report["timeline"].clone());
+
+    let (code, validated, stderr) = validate_runtime_request(dir.path())?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(validated["verdict"], "diagnostic_replay", "{validated}");
+    assert_eq!(validated["findings"], report["findings"].clone());
+    assert_eq!(validated["timeline"], report["timeline"].clone());
+    Ok(())
+}
+
+#[test]
+fn assertion_failures_are_recorded_as_findings_and_rejected_by_runtime_receipt()
+-> anyhow::Result<()> {
+    // expect_switch failure with too few hits.
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-hits.cmd",
+        "echo VPX_MCP_STATE switch.8=true t_ms=10 >>\"{{LOG}}\"\r\necho ready >>\"{{LOG}}\"",
+    )?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "sw", "kind": "expect_switch", "n": 8, "min_hits": 2, "timeout_ms": 400 }
+        ]),
+    );
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 3, "{stderr} {report}");
+    let findings = report["findings"].as_array().expect("findings");
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["kind"], "expect_switch");
+    assert_eq!(findings[0]["passed"], false, "{findings:?}");
+    assert_eq!(findings[0]["observed"]["hits"], 1);
+    let (code, validated, stderr) = validate_runtime_request(dir.path())?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(validated["verdict"], "rejected", "{validated}");
+    let issues = validated["issues"].as_array().expect("issues");
+    assert!(
+        issues.iter().any(|issue| issue == "assertion_failed"),
+        "{issues:?}"
+    );
+
+    // expect_coil failure.
+    let log = dir.path().join("coil.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-coil.cmd",
+        "echo VPX_MCP_STATE coil.4=false t_ms=10 >>\"{{LOG}}\"\r\necho ready >>\"{{LOG}}\"",
+    )?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "coil", "kind": "expect_coil", "n": 4, "timeout_ms": 400 }
+        ]),
+    );
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 3, "{stderr} {report}");
+    assert_eq!(report["findings"][0]["kind"], "expect_coil");
+    assert_eq!(report["findings"][0]["passed"], false);
+
+    // expect_ball region and drained failures.
+    let log = dir.path().join("ball.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-ball.cmd",
+        "echo VPX_MCP_STATE ball_count=1 ball_x=10 ball_y=10 t_ms=10 >>\"{{LOG}}\"\r\necho ready >>\"{{LOG}}\"",
+    )?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "outside", "kind": "expect_ball", "region": { "min_x": 100, "max_x": 200, "min_y": 100, "max_y": 200 }, "timeout_ms": 400 }
+        ]),
+    );
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 3, "{stderr} {report}");
+    assert_eq!(report["findings"][0]["kind"], "expect_ball");
+    assert_eq!(report["findings"][0]["passed"], false);
+    let log = dir.path().join("drained.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-drained.cmd",
+        "echo VPX_MCP_STATE ball_count=1 ball_x=150 ball_y=150 t_ms=10 >>\"{{LOG}}\"\r\necho ready >>\"{{LOG}}\"",
+    )?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "drained", "kind": "expect_ball", "drained": true, "timeout_ms": 400 }
+        ]),
+    );
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 3, "{stderr} {report}");
+    assert_eq!(report["findings"][0]["passed"], false);
+
+    // stuck_ball failure when a ball is stationary past the threshold.
+    let log = dir.path().join("stuck.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-stuck.cmd",
+        concat!(
+            "echo VPX_MCP_STATE ball_count=1 t_ms=0 ball_x=100 ball_y=200 >>\"{{LOG}}\"\r\n",
+            "echo VPX_MCP_STATE ball_count=1 t_ms=500 ball_x=100 ball_y=200 >>\"{{LOG}}\"\r\n",
+            "echo ready >>\"{{LOG}}\""
+        ),
+    )?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "stuck", "kind": "stuck_ball", "ms": 200 }
+        ]),
+    );
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 3, "{stderr} {report}");
+    assert_eq!(report["findings"][0]["kind"], "stuck_ball");
+    assert_eq!(report["findings"][0]["passed"], false);
+    assert_eq!(report["findings"][0]["observed"]["detected"], true);
+    Ok(())
+}
+
+#[test]
+fn key_down_and_key_up_validate_and_fail_closed_without_a_player_window() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-key.cmd",
+        "echo VPX_MCP_STATE t_ms=1 >>\"{{LOG}}\"",
+    )?;
+    for kind in ["key_down", "key_up"] {
+        let request = session_request(
+            &stub,
+            &log,
+            serde_json::json!([
+                { "id": "k", "kind": kind, "name": "start", "delivery": "postmessage" }
+            ]),
+        );
+        let (code, _, stderr) = run_session(&request, dir.path(), true)?;
+        assert_eq!(code, 4, "{kind}: {stderr}");
+        assert!(
+            stderr.contains("VPX_PLAYER_SESSION_EXECUTION_ERROR"),
+            "{kind}: {stderr}"
+        );
+        assert!(stderr.contains("postmessage"), "{kind}: {stderr}");
+    }
+    Ok(())
+}
+
+#[test]
+fn declarative_request_validation_rejects_bad_fields_before_launch() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-invalid.cmd",
+        "echo should-not-run >>\"{{LOG}}\"",
+    )?;
+    let base_step = |kind: &str, extra: serde_json::Value| -> serde_json::Value {
+        let mut object = serde_json::Map::new();
+        object.insert("id".into(), serde_json::json!("s"));
+        object.insert("kind".into(), serde_json::json!(kind));
+        if let Some(extra) = extra.as_object() {
+            for (key, value) in extra {
+                object.insert(key.clone(), value.clone());
+            }
+        }
+        serde_json::Value::Object(object)
+    };
+    let cases: Vec<(serde_json::Value, &str)> = vec![
+        (
+            base_step("ball_inject", serde_json::json!({ "y": 1 })),
+            "ball_inject step 's' needs x",
+        ),
+        (
+            base_step("ball_inject", serde_json::json!({ "x": 999999, "y": 1 })),
+            "ball_inject step 's' x/y must be finite",
+        ),
+        (
+            base_step(
+                "ball_inject",
+                serde_json::json!({ "x": 1, "y": 1, "vx": 1e9 }),
+            ),
+            "ball_inject step 's' vx must be finite",
+        ),
+        (
+            base_step("switch_pulse", serde_json::json!({ "n": 1 })),
+            "switch_pulse step 's' needs ms",
+        ),
+        (
+            base_step("switch_pulse", serde_json::json!({ "n": 1, "ms": 0 })),
+            "switch_pulse step 's' ms must be between",
+        ),
+        (
+            base_step("switch_pulse", serde_json::json!({ "n": 2000, "ms": 10 })),
+            "switch_pulse step 's' n must be between",
+        ),
+        (
+            base_step("key_down", serde_json::json!({ "name": "nope" })),
+            "names 'nope'",
+        ),
+        (
+            base_step(
+                "key_up",
+                serde_json::json!({ "name": "start", "delivery": "raw" }),
+            ),
+            "delivery must be sendinput or postmessage",
+        ),
+        (
+            base_step(
+                "expect_switch",
+                serde_json::json!({ "n": 1, "min_hits": 0 }),
+            ),
+            "expect_switch step 's' min_hits must be between",
+        ),
+        (
+            base_step("expect_switch", serde_json::json!({ "min_hits": 1 })),
+            "expect_switch step 's' needs n",
+        ),
+        (
+            base_step("expect_coil", serde_json::json!({ "n": 1024 })),
+            "expect_coil step 's' n must be between",
+        ),
+        (
+            base_step("expect_ball", serde_json::json!({})),
+            "expect_ball step 's' needs region, drained or not_stuck",
+        ),
+        (
+            base_step(
+                "expect_ball",
+                serde_json::json!({
+                    "region": { "min_x": 10, "max_x": 5, "min_y": 0, "max_y": 10 }
+                }),
+            ),
+            "expect_ball step 's' region min bounds must not exceed max bounds",
+        ),
+        (
+            base_step(
+                "expect_ball",
+                serde_json::json!({ "region": { "min_x": 0, "max_x": 1, "min_y": 0 } }),
+            ),
+            "missing field `max_y`",
+        ),
+        (
+            base_step("stuck_ball", serde_json::json!({})),
+            "stuck_ball step 's' needs ms",
+        ),
+        (
+            base_step("stuck_ball", serde_json::json!({ "ms": 0 })),
+            "stuck_ball step 's' ms must be between",
+        ),
+        (
+            base_step(
+                "wait",
+                serde_json::json!({ "ms": 10, "capture": { "window": "bogus" } }),
+            ),
+            "capture.window names 'bogus'",
+        ),
+        (
+            base_step(
+                "ball_inject",
+                serde_json::json!({
+                    "x": 1, "y": 1,
+                    "capture": { "window": "playfield", "out": "../escape" }
+                }),
+            ),
+            "capture.out must be a plain relative folder name",
+        ),
+    ];
+    for (step, expected) in cases {
+        let mut request = session_request(&stub, &log, serde_json::json!([step]));
+        if expected.contains("key_down") {
+            request["keys"] = serde_json::json!({});
+        }
+        let (code, _, stderr) = run_session(&request, dir.path(), true)?;
+        assert_eq!(code, 2, "expected invalid input for {expected}: {stderr}");
+        assert!(
+            stderr.contains("VPX_PLAYER_SESSION_INVALID_INPUT"),
+            "{stderr}"
+        );
+        assert!(stderr.contains(expected), "expected '{expected}': {stderr}");
+        assert!(
+            !log.exists(),
+            "stub must not launch for invalid input: {stderr}"
+        );
+    }
+    // key_down/key_up are rejected in background gameplay.
+    for kind in ["key_down", "key_up"] {
+        let mut request = session_request(
+            &stub,
+            &log,
+            serde_json::json!([{ "id": "k", "kind": kind, "name": "start" }]),
+        );
+        request["background"] = serde_json::json!(true);
+        let (code, _, stderr) = run_session(&request, dir.path(), true)?;
+        assert_eq!(code, 2, "{stderr}");
+        assert!(
+            stderr.contains("background gameplay cannot run foreground key step"),
+            "{stderr}"
+        );
+    }
+    // Optional capture on a declarative step is accepted by validation; the
+    // failure is an execution failure only when the capture itself fails.
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            {
+                "id": "w",
+                "kind": "wait",
+                "ms": 10,
+                "capture": { "window": "playfield", "frames": 1 }
+            }
+        ]),
+    );
+    let (code, _, stderr) = run_session(&request, dir.path(), true)?;
+    assert_ne!(code, 2, "optional capture must pass validation: {stderr}");
+    assert!(
+        !stderr.contains("VPX_PLAYER_SESSION_INVALID_INPUT"),
+        "{stderr}"
+    );
+    Ok(())
+}
+
+#[test]
+fn runtime_receipt_validates_timeline_and_finding_fields() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-receipt.cmd",
+        "echo VPX_MCP_STATE switch.2=true coil.1=true lamp.3=on ball_count=1 ball_x=5 ball_y=6 t_ms=5 >>\"{{LOG}}\"\r\necho ready >>\"{{LOG}}\"",
+    )?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "sw", "kind": "expect_switch", "n": 2, "min_hits": 1, "timeout_ms": 1000 }
+        ]),
+    );
+    let (code, _, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 0, "{stderr}");
+    let runtime: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("session.runtime.json"))?)?;
+
+    let run_bad = |mut value: serde_json::Value, expected: &str| -> anyhow::Result<()> {
+        let dumped = serde_json::to_vec(&mut value)?;
+        let mut child = Command::new(binary())
+            .arg("--runtime-receipt")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        child.stdin.take().expect("stdin").write_all(&dumped)?;
+        let output = child.wait_with_output()?;
+        assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+        let stderr = text(&output.stderr);
+        assert!(
+            stderr.contains("VPX_RECEIPT_INVALID_INPUT") && stderr.contains(expected),
+            "expected '{expected}': {stderr}"
+        );
+        Ok(())
+    };
+
+    let mut bad_timeline_kind = runtime.clone();
+    bad_timeline_kind["receipt"]["timeline"][0]["kind"] = serde_json::json!("teleport");
+    run_bad(bad_timeline_kind, "unsupported timeline event kind")?;
+
+    let mut bad_timeline_state = runtime.clone();
+    bad_timeline_state["receipt"]["timeline"][0]["state"] = serde_json::json!({"nested": 1});
+    run_bad(bad_timeline_state, "timeline event state")?;
+
+    let mut bad_finding_kind = runtime.clone();
+    bad_finding_kind["receipt"]["findings"][0]["kind"] = serde_json::json!("guess");
+    run_bad(bad_finding_kind, "unsupported assertion finding kind")?;
+
+    let mut bad_finding_detail = runtime.clone();
+    bad_finding_detail["receipt"]["findings"][0]["detail"] = serde_json::json!("");
+    run_bad(bad_finding_detail, "assertion finding needs a detail")?;
+
+    let mut bad_finding_step = runtime.clone();
+    bad_finding_step["receipt"]["findings"][0]["step_id"] = serde_json::json!("x".repeat(200));
+    run_bad(bad_finding_step, "assertion finding needs a step_id")?;
+
+    let mut bad_finding_payload = runtime.clone();
+    bad_finding_payload["receipt"]["findings"][0]["observed"] =
+        serde_json::json!({ "pad": "x".repeat(2000) });
+    run_bad(bad_finding_payload, "exceeds the 1024-byte limit")?;
+    Ok(())
+}
