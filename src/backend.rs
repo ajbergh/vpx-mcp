@@ -18,6 +18,7 @@ use tokio::{
 
 const OUTPUT_LIMIT: usize = 512 * 1024;
 const TIMEOUT_SECS: u64 = 120;
+const SLOT_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy)]
 pub enum Operation {
@@ -130,10 +131,14 @@ impl Backend {
         if paths.len() != operation.expected_paths() {
             bail!("Internal operation argument mismatch");
         }
-        let _permit = self
-            .slots
-            .try_acquire()
-            .context("Server busy; retry after an active operation completes")?;
+        let _permit = match timeout(SLOT_WAIT, self.slots.acquire()).await {
+            Ok(Ok(permit)) => permit,
+            Ok(Err(_)) => bail!("Embedded VPXTool slots are unavailable"),
+            Err(_) => bail!(
+                "Server busy after waiting {}s for an active operation to finish; retry",
+                SLOT_WAIT.as_secs()
+            ),
+        };
         let mut cmd = Command::new(&self.exe);
         cmd.arg("--internal-vpxtool")
             .args(operation.cli_args(paths))

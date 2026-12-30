@@ -37,6 +37,7 @@ const MAX_REQUEST: usize = 64 * 1024;
 const MAX_RESPONSE: usize = 4 * 1024 * 1024;
 const MAX_STDERR: usize = 16 * 1024;
 const DEADLINE: Duration = Duration::from_secs(120);
+const SLOT_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "arguments", rename_all = "snake_case")]
@@ -315,10 +316,14 @@ impl Worker {
         if request.len() > MAX_REQUEST {
             bail!("Native worker request exceeds limit");
         }
-        let _permit = self
-            .slots
-            .try_acquire()
-            .context("Native inspection busy; retry later")?;
+        let _permit = match timeout(SLOT_WAIT, self.slots.acquire()).await {
+            Ok(Ok(permit)) => permit,
+            Ok(Err(_)) => bail!("Native worker slots are unavailable"),
+            Err(_) => bail!(
+                "Native inspection busy after waiting {}s for an active operation to finish; retry later",
+                SLOT_WAIT.as_secs()
+            ),
+        };
         let mut command = Command::new(&self.exe);
         command.arg("--native-worker");
         let deadline = if writing {

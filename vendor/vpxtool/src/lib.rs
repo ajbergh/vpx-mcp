@@ -16,6 +16,7 @@ mod term_progress;
 pub mod config;
 
 pub mod controller;
+pub mod expanded_warnings;
 pub mod gamedata_resilience;
 pub mod indexer;
 pub mod menu;

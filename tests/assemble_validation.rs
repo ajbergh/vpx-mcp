@@ -1,0 +1,737 @@
+//! CLI coverage for the bounded extracted-tree validator
+//! (`vpx-mcp --assemble-validate <dir> [--json <fresh file>]`).
+//!
+//! Every tree is generated in a temporary directory; no VPX host is launched.
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+fn binary() -> &'static str {
+    env!("CARGO_BIN_EXE_vpx-mcp")
+}
+
+fn run(args: &[&str]) -> Output {
+    Command::new(binary())
+        .args(args)
+        .output()
+        .expect("run vpx-mcp")
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn parse_report(output: &Output) -> Value {
+    serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("stdout is not JSON: {error}\n{}", text(&output.stdout)))
+}
+
+fn codes(report: &Value) -> Vec<String> {
+    report["findings"]
+        .as_array()
+        .map(|findings| {
+            findings
+                .iter()
+                .map(|finding| finding["code"].as_str().unwrap_or_default().to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn points(coords: &[(f64, f64)]) -> Value {
+    Value::Array(
+        coords
+            .iter()
+            .map(|(x, y)| json!({"x": x, "y": y, "z": 0.0}))
+            .collect(),
+    )
+}
+
+fn typed(kind: &str, payload: Value) -> Value {
+    let mut map = serde_json::Map::new();
+    map.insert(kind.to_string(), payload);
+    Value::Object(map)
+}
+
+fn write_json(path: &Path, value: &Value) -> anyhow::Result<()> {
+    fs::write(path, serde_json::to_vec_pretty(value)?)?;
+    Ok(())
+}
+
+fn write_item(dir: &Path, file: &str, kind: &str, payload: Value) -> anyhow::Result<()> {
+    let items_dir = dir.join("gameitems");
+    fs::create_dir_all(&items_dir)?;
+    write_json(&items_dir.join(file), &typed(kind, payload))?;
+    Ok(())
+}
+
+fn write_index(dir: &Path, file_names: &[&str]) -> anyhow::Result<()> {
+    let entries: Vec<Value> = file_names
+        .iter()
+        .map(|file_name| json!({"file_name": file_name}))
+        .collect();
+    write_json(&dir.join("gameitems.json"), &Value::Array(entries))?;
+    Ok(())
+}
+
+fn init_tree(dir: &Path, script: &str) -> anyhow::Result<()> {
+    fs::create_dir_all(dir.join("images"))?;
+    fs::create_dir_all(dir.join("sounds"))?;
+    write_json(&dir.join("gamedata.json"), &json!({}))?;
+    write_json(&dir.join("info.json"), &json!({}))?;
+    write_json(&dir.join("collections.json"), &json!([]))?;
+    write_json(&dir.join("materials.json"), &json!([]))?;
+    write_json(&dir.join("images.json"), &json!([]))?;
+    fs::write(dir.join("script.vbs"), script)?;
+    Ok(())
+}
+
+/// A clean minimal extracted tree: one of each geometry-bearing object type
+/// plus a timer and a kicker, a matching trigger handler and empty catalogs.
+fn valid_tree(dir: &Path) -> anyhow::Result<()> {
+    init_tree(
+        dir,
+        "Sub Trig1_Hit()\r\nEnd Sub\r\nSub Noop()\r\nEnd Sub\r\n",
+    )?;
+    write_item(
+        dir,
+        "wall.Wall1.json",
+        "Wall",
+        json!({
+            "name": "Wall1",
+            "hit_event": false,
+            "is_droppable": false,
+            "is_slingshot": false,
+            "image": "",
+            "side_image": "",
+            "top_material": "",
+            "side_material": "",
+            "slingshot_material": "",
+            "drag_points": points(&[(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)]),
+        }),
+    )?;
+    write_item(
+        dir,
+        "light.Light1.json",
+        "Light",
+        json!({
+            "name": "Light1",
+            "image": "",
+            "is_bulb_light": false,
+            "drag_points": points(&[(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0)]),
+        }),
+    )?;
+    write_item(
+        dir,
+        "ramp.Ramp1.json",
+        "Ramp",
+        json!({
+            "name": "Ramp1",
+            "image": "",
+            "material": "",
+            "drag_points": points(&[(10.0, 10.0), (200.0, 20.0)]),
+        }),
+    )?;
+    write_item(
+        dir,
+        "rubber.Rubber1.json",
+        "Rubber",
+        json!({
+            "name": "Rubber1",
+            "image": "",
+            "material": "",
+            "drag_points": points(&[(0.0, 0.0), (100.0, 0.0), (50.0, 60.0)]),
+        }),
+    )?;
+    write_item(
+        dir,
+        "flasher.Flasher1.json",
+        "Flasher",
+        json!({
+            "name": "Flasher1",
+            "image_a": "",
+            "image_b": "",
+            "drag_points": points(&[(0.0, 0.0), (100.0, 0.0), (100.0, 80.0)]),
+        }),
+    )?;
+    write_item(
+        dir,
+        "kicker.Kicker1.json",
+        "Kicker",
+        json!({
+            "name": "Kicker1",
+            "radius": 25.0,
+            "orientation": 0.0,
+            "hit_height": 35.0,
+            "is_enabled": true,
+        }),
+    )?;
+    write_item(
+        dir,
+        "timer.Timer1.json",
+        "Timer",
+        json!({
+            "name": "Timer1",
+            "timer_interval": 100,
+            "is_timer_enabled": false,
+        }),
+    )?;
+    write_item(
+        dir,
+        "trigger.Trig1.json",
+        "Trigger",
+        json!({
+            "name": "Trig1",
+            "radius": 25.0,
+            "shape": "wire_a",
+            "hit_height": 50.0,
+            "material": "",
+            "surface": "",
+            "drag_points": points(&[(0.0, 0.0), (50.0, 0.0), (25.0, 50.0)]),
+        }),
+    )?;
+    write_index(
+        dir,
+        &[
+            "wall.Wall1.json",
+            "light.Light1.json",
+            "ramp.Ramp1.json",
+            "rubber.Rubber1.json",
+            "flasher.Flasher1.json",
+            "kicker.Kicker1.json",
+            "timer.Timer1.json",
+            "trigger.Trig1.json",
+        ],
+    )
+}
+
+#[test]
+fn valid_minimal_tree_is_clean() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    valid_tree(temp.path())?;
+    let out = run(&["--assemble-validate", temp.path().to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let report = parse_report(&out);
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["status"], "clean");
+    assert_eq!(report["runtime_tested"], false);
+    assert_eq!(report["counts"]["game_items"], 8);
+    assert_eq!(report["counts"]["walls"], 1);
+    assert_eq!(report["counts"]["lights"], 1);
+    assert_eq!(report["counts"]["triggers"], 1);
+    assert_eq!(report["counts"]["ramps"], 1);
+    assert_eq!(report["counts"]["rubbers"], 1);
+    assert_eq!(report["counts"]["flashers"], 1);
+    assert_eq!(report["counts"]["kickers"], 1);
+    assert_eq!(report["counts"]["timers"], 1);
+    assert_eq!(report["counts"]["findings"], 0);
+    assert_eq!(report["findings"].as_array().map(Vec::len), Some(0));
+    assert_eq!(report["rules_not_run"].as_array().map(Vec::len), Some(0));
+    assert!(
+        report["rules_run"]
+            .as_array()
+            .expect("rules_run")
+            .iter()
+            .any(|rule| rule == "geometry.points")
+    );
+
+    let report_path = temp.path().join("report.json");
+    let out = run(&[
+        "--assemble-validate",
+        temp.path().to_str().unwrap(),
+        "--json",
+        report_path.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let written: Value = serde_json::from_slice(&fs::read(&report_path)?)?;
+    assert_eq!(written, parse_report(&out));
+    Ok(())
+}
+
+#[test]
+fn malformed_shapes_and_geometry_are_detected() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, "Sub Noop()\r\nEnd Sub\r\n")?;
+    write_item(
+        dir,
+        "wall.TooFew.json",
+        "Wall",
+        json!({"name": "TooFew", "drag_points": points(&[(0.0, 0.0)])}),
+    )?;
+    write_item(
+        dir,
+        "wall.Sling.json",
+        "Wall",
+        json!({
+            "name": "Sling",
+            "drag_points": [
+                {"x": 0.0, "y": 0.0, "z": 0.0, "is_slingshot": true},
+                {"x": 50.0, "y": 0.0, "z": 0.0, "is_slingshot": true}
+            ]
+        }),
+    )?;
+    write_item(
+        dir,
+        "light.NaN.json",
+        "Light",
+        json!({
+            "name": "NaNL",
+            "drag_points": [
+                {"x": "NaN|0000c07f", "y": 0.0, "z": 0.0},
+                {"x": 10.0, "y": 0.0, "z": 0.0},
+                {"x": 10.0, "y": 10.0, "z": 0.0}
+            ]
+        }),
+    )?;
+    write_item(
+        dir,
+        "light.Zero.json",
+        "Light",
+        json!({
+            "name": "ZeroL",
+            "drag_points": points(&[(5.0, 5.0), (5.0, 5.0), (5.0, 5.0)])
+        }),
+    )?;
+    write_item(
+        dir,
+        "wall.Malformed.json",
+        "Wall",
+        json!({
+            "name": "MalWall",
+            "drag_points": [
+                {"x": 0.0, "y": 0.0},
+                {"x": 10.0}
+            ]
+        }),
+    )?;
+    write_item(
+        dir,
+        "ramp.Short.json",
+        "Ramp",
+        json!({"name": "BadRamp", "drag_points": points(&[(0.0, 0.0)])}),
+    )?;
+    write_item(
+        dir,
+        "rubber.Short.json",
+        "Rubber",
+        json!({"name": "BadRubber", "drag_points": points(&[(0.0, 0.0), (10.0, 0.0)])}),
+    )?;
+    write_item(
+        dir,
+        "flasher.Short.json",
+        "Flasher",
+        json!({"name": "BadFlash", "drag_points": points(&[(0.0, 0.0), (10.0, 0.0)])}),
+    )?;
+    write_item(
+        dir,
+        "trigger.Bad.json",
+        "Trigger",
+        json!({
+            "name": "BadTrig",
+            "radius": 0.0,
+            "shape": "wire_a",
+            "hit_height": 50.0,
+            "drag_points": points(&[(0.0, 0.0), (10.0, 0.0)])
+        }),
+    )?;
+    write_index(
+        dir,
+        &[
+            "wall.TooFew.json",
+            "wall.Sling.json",
+            "light.NaN.json",
+            "light.Zero.json",
+            "wall.Malformed.json",
+            "ramp.Short.json",
+            "rubber.Short.json",
+            "flasher.Short.json",
+            "trigger.Bad.json",
+        ],
+    )?;
+
+    let out = run(&["--assemble-validate", dir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let report = parse_report(&out);
+    let found = codes(&report);
+    for code in [
+        "geometry.points-too-few",
+        "geometry.nonfinite-value",
+        "geometry.zero-size",
+        "geometry.malformed-point",
+        "geometry.radius-invalid",
+    ] {
+        assert!(
+            found.contains(&code.to_owned()),
+            "{code} missing from {report}"
+        );
+    }
+    let too_few: Vec<_> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["code"] == "geometry.points-too-few")
+        .collect();
+    // TooFew, Sling (slingshot needs 3), Malformed (1 valid point), BadRamp,
+    // BadRubber, BadFlash and BadTrig all report too few points.
+    assert!(too_few.len() >= 5, "{report}");
+    Ok(())
+}
+
+#[test]
+fn duplicate_and_invalid_names_are_detected() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, "Sub Noop()\r\nEnd Sub\r\n")?;
+    let wall = |name: &str| {
+        json!({
+            "name": name,
+            "drag_points": points(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)])
+        })
+    };
+    write_item(dir, "wall.a.json", "Wall", wall("DupName"))?;
+    write_item(dir, "wall.b.json", "Wall", wall("dupname"))?;
+    write_item(dir, "wall.empty.json", "Wall", wall(""))?;
+    write_item(dir, "wall.bad.json", "Wall", wall("1 bad name"))?;
+    write_index(
+        dir,
+        &[
+            "wall.a.json",
+            "wall.b.json",
+            "wall.empty.json",
+            "wall.bad.json",
+        ],
+    )?;
+
+    let out = run(&["--assemble-validate", dir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let report = parse_report(&out);
+    let found = codes(&report);
+    assert!(found.contains(&"name.duplicate".to_owned()), "{report}");
+    assert!(found.contains(&"name.empty".to_owned()), "{report}");
+    assert!(
+        found.contains(&"name.not-identifier".to_owned()),
+        "{report}"
+    );
+    Ok(())
+}
+
+#[test]
+fn timer_and_kicker_field_bounds_are_detected() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, "Sub Noop()\r\nEnd Sub\r\n")?;
+    write_item(
+        dir,
+        "timer.zero.json",
+        "Timer",
+        json!({"name": "TimerZero", "timer_interval": 0, "is_timer_enabled": true}),
+    )?;
+    write_item(
+        dir,
+        "timer.neg.json",
+        "Timer",
+        json!({"name": "TimerNeg", "timer_interval": -5, "is_timer_enabled": true}),
+    )?;
+    write_item(
+        dir,
+        "timer.frame.json",
+        "Timer",
+        json!({"name": "TimerFrame", "timer_interval": -1, "is_timer_enabled": true}),
+    )?;
+    write_item(
+        dir,
+        "kicker.bad.json",
+        "Kicker",
+        json!({
+            "name": "BadKicker",
+            "radius": 0.0,
+            "orientation": "Inf",
+            "hit_height": 0.0,
+            "is_enabled": true
+        }),
+    )?;
+    write_index(
+        dir,
+        &[
+            "timer.zero.json",
+            "timer.neg.json",
+            "timer.frame.json",
+            "kicker.bad.json",
+        ],
+    )?;
+
+    let out = run(&["--assemble-validate", dir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let report = parse_report(&out);
+    let found = codes(&report);
+    assert!(
+        found.contains(&"timer.interval-invalid".to_owned()),
+        "{report}"
+    );
+    assert!(
+        found.contains(&"kicker.radius-invalid".to_owned()),
+        "{report}"
+    );
+    assert!(
+        found.contains(&"geometry.nonfinite-value".to_owned()),
+        "{report}"
+    );
+    assert!(
+        found.contains(&"kicker.hit-height-invalid".to_owned()),
+        "{report}"
+    );
+    let invalid_timers: Vec<_> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["code"] == "timer.interval-invalid")
+        .collect();
+    assert!(
+        !invalid_timers
+            .iter()
+            .any(|finding| finding["object"] == "TimerFrame"),
+        "interval -1 (per frame) must stay valid: {report}"
+    );
+    Ok(())
+}
+
+#[test]
+fn stale_catalog_and_surface_references_are_detected() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, "Sub Noop()\r\nEnd Sub\r\n")?;
+    write_json(&dir.join("materials.json"), &json!([{"name": "KnownMat"}]))?;
+    write_json(&dir.join("images.json"), &json!([{"name": "KnownImg"}]))?;
+    write_item(
+        dir,
+        "wall.ref.json",
+        "Wall",
+        json!({
+            "name": "RefWall",
+            "image": "MissingImg",
+            "side_image": "KnownImg",
+            "top_material": "MissingMat",
+            "side_material": "KnownMat",
+            "drag_points": points(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)])
+        }),
+    )?;
+    write_item(
+        dir,
+        "trigger.ref.json",
+        "Trigger",
+        json!({
+            "name": "RefTrig",
+            "radius": 25.0,
+            "shape": "wire_a",
+            "hit_height": 50.0,
+            "surface": "GhostSurface",
+            "material": "KnownMat",
+            "drag_points": points(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)])
+        }),
+    )?;
+    write_index(dir, &["wall.ref.json", "trigger.ref.json"])?;
+
+    let out = run(&["--assemble-validate", dir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let report = parse_report(&out);
+    let found = codes(&report);
+    assert!(
+        found.contains(&"reference.missing-image".to_owned()),
+        "{report}"
+    );
+    assert!(
+        found.contains(&"reference.missing-material".to_owned()),
+        "{report}"
+    );
+    assert!(
+        found.contains(&"reference.missing-surface".to_owned()),
+        "{report}"
+    );
+    // Known references must not produce findings.
+    let refs: Vec<_> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["code"] == "reference.missing-image")
+        .collect();
+    assert_eq!(refs.len(), 1, "{report}");
+    Ok(())
+}
+
+#[test]
+fn absent_optional_catalogs_are_noted_and_skipped() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    fs::create_dir_all(dir)?;
+    write_json(&dir.join("gamedata.json"), &json!({}))?;
+    write_item(
+        dir,
+        "wall.only.json",
+        "Wall",
+        json!({
+            "name": "OnlyWall",
+            "drag_points": points(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)])
+        }),
+    )?;
+    write_index(dir, &["wall.only.json"])?;
+
+    let out = run(&["--assemble-validate", dir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let report = parse_report(&out);
+    let not_run: Vec<_> = report["rules_not_run"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["rule"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    for rule in [
+        "references.images",
+        "references.materials",
+        "script.handlers",
+    ] {
+        assert!(
+            not_run.contains(&rule.to_owned()),
+            "{rule} missing: {report}"
+        );
+    }
+    let notes = report["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|note| note.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(notes.contains("images catalog absent"), "{report}");
+    assert!(notes.contains("materials catalog absent"), "{report}");
+    assert!(notes.contains("script.vbs absent"), "{report}");
+    Ok(())
+}
+
+#[test]
+fn script_handler_consistency_is_checked() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, "Sub Ghost_Hit()\r\nEnd Sub\r\n")?;
+    write_item(
+        dir,
+        "wall.hit.json",
+        "Wall",
+        json!({
+            "name": "HitWall",
+            "hit_event": true,
+            "drag_points": points(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)])
+        }),
+    )?;
+    write_item(
+        dir,
+        "trigger.orphan.json",
+        "Trigger",
+        json!({
+            "name": "NoHandlerTrigger",
+            "radius": 25.0,
+            "shape": "wire_a",
+            "hit_height": 50.0,
+            "drag_points": points(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)])
+        }),
+    )?;
+    write_index(dir, &["wall.hit.json", "trigger.orphan.json"])?;
+
+    let out = run(&["--assemble-validate", dir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let report = parse_report(&out);
+    let findings = report["findings"].as_array().unwrap();
+    let stale: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding["code"] == "script.handler-without-object")
+        .collect();
+    assert_eq!(stale.len(), 1, "{report}");
+    assert_eq!(stale[0]["object"], "ghost_hit");
+    let missing: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding["code"] == "script.object-without-handler")
+        .map(|finding| finding["object"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert!(missing.contains(&"HitWall".to_owned()), "{report}");
+    assert!(missing.contains(&"NoHandlerTrigger".to_owned()), "{report}");
+    Ok(())
+}
+
+#[test]
+fn output_no_clobber_and_invalid_inputs() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path().join("tree");
+    fs::create_dir_all(&dir)?;
+    valid_tree(&dir)?;
+
+    let existing = temp.path().join("existing.json");
+    fs::write(&existing, b"keep")?;
+    let out = run(&[
+        "--assemble-validate",
+        dir.to_str().unwrap(),
+        "--json",
+        existing.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(4), "{}", text(&out.stderr));
+    assert_eq!(fs::read(&existing)?, b"keep");
+
+    let missing = temp.path().join("no-such-tree");
+    let out = run(&["--assemble-validate", missing.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+
+    let file = temp.path().join("not-a-dir");
+    fs::write(&file, b"x")?;
+    let out = run(&["--assemble-validate", file.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+
+    let out = run(&["--assemble-validate", dir.to_str().unwrap(), "--bogus"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+
+    let out = run(&["--assemble-validate"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    Ok(())
+}
+
+#[test]
+fn malformed_json_and_unsafe_index_paths_are_findings() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, "Sub Noop()\r\nEnd Sub\r\n")?;
+    write_item(
+        dir,
+        "wall.ok.json",
+        "Wall",
+        json!({
+            "name": "OkWall",
+            "drag_points": points(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)])
+        }),
+    )?;
+    fs::write(dir.join("gameitems.json"), b"{not json")?;
+    let out = run(&["--assemble-validate", dir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let report = parse_report(&out);
+    assert!(
+        codes(&report).contains(&"schema.invalid-json".to_owned()),
+        "{report}"
+    );
+
+    // Traversal in the index must be rejected, never followed.
+    write_json(
+        &dir.join("gameitems.json"),
+        &json!([
+            {"file_name": "wall.ok.json"},
+            {"file_name": "../escape.json"}
+        ]),
+    )?;
+    let out = run(&["--assemble-validate", dir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let report = parse_report(&out);
+    assert!(
+        codes(&report).contains(&"tree.path-unsafe".to_owned()),
+        "{report}"
+    );
+    Ok(())
+}

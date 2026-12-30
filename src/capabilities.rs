@@ -6,7 +6,7 @@
 //! enforces each variable and a task table; the MCP column is checked against
 //! the live tool registry so it cannot drift. The embedded VPXTool passthrough
 //! is explicitly ungated.
-use crate::server;
+use crate::{server, source_write};
 use anyhow::{Result, bail};
 use serde::Serialize;
 use std::ffi::OsString;
@@ -269,6 +269,8 @@ struct Capabilities {
     tasks: Vec<TaskRow>,
     /// Every tool the server registers in the full profile, sorted.
     mcp_tools: Vec<String>,
+    /// Configured versus unset VPX_* roots and their availability.
+    environment: source_write::EnvironmentReport,
 }
 
 fn registered_tool_names() -> Vec<String> {
@@ -326,6 +328,7 @@ fn capabilities() -> Capabilities {
         embedded_vpxtool_note: EMBEDDED_VPXTOOL_UNGATED,
         tasks,
         mcp_tools: registered,
+        environment: source_write::environment_report(),
     }
 }
 
@@ -395,6 +398,19 @@ pub fn cli(args: &[OsString]) -> Result<()> {
         "  {:<26} {}",
         "embedded VPXTool", data.embedded_vpxtool_note
     );
+    println!();
+    println!("Environment roots (configured vs unset)");
+    for root in &data.environment.roots {
+        println!(
+            "  {:<20} {:<11} configured={} available={}",
+            root.variable, root.status, root.configured, root.available
+        );
+        if !root.available
+            && let Some(remedy) = &root.remedy
+        {
+            println!("    {remedy}");
+        }
+    }
     println!();
     println!("Task -> surface");
     println!(

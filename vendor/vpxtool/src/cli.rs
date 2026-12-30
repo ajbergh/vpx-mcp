@@ -222,7 +222,13 @@ fn init_logging(verbose: bool) {
             builder.filter_level(LevelFilter::Warn);
         }
     };
-    builder.init();
+    let logger = builder.build();
+    let max_level = logger.filter();
+    log::set_boxed_logger(Box::new(crate::expanded_warnings::WarningLogger::new(
+        logger,
+    )))
+    .expect("Builder::init should not be called after logger initialized");
+    log::set_max_level(max_level);
 }
 
 fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
@@ -232,6 +238,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 let path = sub_matches.get_one::<String>("VPXPATH").map(|s| s.as_str());
                 let path = path.unwrap_or("");
                 let expanded_path = path_exists(path)?;
+                warn_sidecar_script(&expanded_path)?;
                 crate::println!("showing info for {}", expanded_path.display())?;
                 let info = info_gather(&expanded_path)?;
                 crate::println!("{}", info)?;
@@ -241,6 +248,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 let path = sub_matches.get_one::<String>("VPXPATH").map(|s| s.as_str());
                 let path = path.unwrap_or("");
                 let expanded_path = path_exists(path)?;
+                warn_sidecar_script(&expanded_path)?;
                 crate::println!("extracting info for {}", expanded_path.display())?;
                 info_extract(&expanded_path, sub_matches.get_flag(ARG_FORCE))
             }
@@ -404,6 +412,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                     .unwrap_or_default();
 
                 let expanded_path = path_exists(path)?;
+                warn_sidecar_script(&expanded_path)?;
                 let table = readable(&expanded_path)?;
                 let mut vpx_file = vpx::open(table.path())?;
                 let game_data = vpx_file.read_gamedata()?;
@@ -482,6 +491,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 return handle_ls_streams(path);
             }
             let expanded_path = path_exists(path)?;
+            warn_sidecar_script(&expanded_path)?;
             ls(readable(&expanded_path)?.path())?;
             Ok(ExitCode::SUCCESS)
         }
@@ -593,6 +603,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
             };
             match result {
                 Ok(_) => {
+                    warn_sidecar_script(&vpx_path)?;
                     crate::println!("Successfully assembled to {}", vpx_path.display())?;
                     Ok(ExitCode::SUCCESS)
                 }
@@ -773,8 +784,10 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
             let mut has_errors = false;
             for path in paths {
                 // keep going when one table fails to load, the others are still worth a report
-                let audited = path_exists(path)
-                    .and_then(|expanded_path| Ok((audit_table(&expanded_path)?, expanded_path)));
+                let audited = path_exists(path).and_then(|expanded_path| {
+                    warn_sidecar_script(&expanded_path)?;
+                    Ok((audit_table(&expanded_path)?, expanded_path))
+                });
                 match audited {
                     Ok((findings, expanded_path)) => {
                         crate::println!("{}", format_audit(&expanded_path, &findings))?;
@@ -969,6 +982,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                     .map(|s| s.as_str())
                     .unwrap_or_default();
                 let expanded_path = path_exists(path)?;
+                warn_sidecar_script(&expanded_path)?;
                 let table = readable(&expanded_path)?;
                 let mut vpx_file = vpx::open(table.path())?;
                 let game_data = vpx_file.read_gamedata()?;
@@ -998,6 +1012,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 .map(|s| s.as_str())
                 .unwrap_or_default();
             let expanded_path = path_exists(path)?;
+            warn_sidecar_script(&expanded_path)?;
             let json = sub_matches.get_flag("JSON");
             // The `cGameName` constant is reported for any controller, not only
             // for a VPinMAME-requiring script.
@@ -1575,7 +1590,7 @@ fn build_command() -> Command {
         .subcommand(
             Command::new(CMD_EXTRACT)
                 .about("Extracts a vpx file")
-                .long_about("Extracts the contents of a vpx file into a directory. Without -o/--output-dir it writes a folder named after the table next to the table, inside the tables folder, and warns with the resolved directory; pass -o to choose another location. -f/--force overwrites an existing directory without asking.")
+                .long_about("Extracts the contents of a vpx file into a directory. Without -o/--output-dir it writes a folder named after the table next to the table, inside the tables folder, and warns with the resolved directory; pass -o to choose another location. -f/--force overwrites an existing directory without asking. In the extracted tree, images.json and sounds.json `path` values are metadata: they record the original import path (often stale absolute Windows paths such as C:\\tools\\texture.png) and assemble matches extracted files by name under images/ and sounds/, not by `path`. Stale absolute paths therefore do not need rewriting and round-trip unchanged.")
                 .arg(
                     Arg::new("FORCE")
                         .short('f')
@@ -1809,6 +1824,7 @@ fn build_command() -> Command {
         .subcommand(
             Command::new(CMD_ASSEMBLE)
                 .about("Assembles a vpx file")
+                .long_about("Assembles a vpx file from an extracted directory. In images.json and sounds.json, `path` values are metadata only: assemble matches extracted files by name under images/ and sounds/ and never opens the original import path, so stale absolute Windows paths can stay as they are and round-trip unchanged. Unknown keys in extracted JSON files are reported on stderr with the source file, offending key/value, a fix hint and allowed-key guidance where available. A same-name <output>.vbs sidecar beside the assembled table triggers a VPX_SIDECAR_SCRIPT_WARNING on stderr.")
                 .arg(
                     Arg::new("FORCE")
                         .short('f')
@@ -2828,6 +2844,7 @@ fn handle_images_list(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         .map(|s| s.as_str())
         .unwrap_or_default();
     let expanded_path = path_exists(path)?;
+    warn_sidecar_script(&expanded_path)?;
     let table = readable(&expanded_path)?;
     let mut vpx_file = vpx::open(table.path())?;
     let images = vpx_file.read_images()?;
@@ -2876,6 +2893,7 @@ fn handle_sounds_list(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         .map(|s| s.as_str())
         .unwrap_or_default();
     let expanded_path = path_exists(path)?;
+    warn_sidecar_script(&expanded_path)?;
     let table = readable(&expanded_path)?;
     let mut vpx_file = vpx::open(table.path())?;
     let sounds = vpx_file.read_sounds()?;
@@ -2954,6 +2972,7 @@ fn handle_collections_list(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         .map(|s| s.as_str())
         .unwrap_or_default();
     let expanded_path = path_exists(path)?;
+    warn_sidecar_script(&expanded_path)?;
     let table = readable(&expanded_path)?;
     let mut vpx_file = vpx::open(table.path())?;
     let collections = vpx_file.read_collections()?;
@@ -2995,6 +3014,7 @@ fn handle_materials_list(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         .map(|s| s.as_str())
         .unwrap_or_default();
     let expanded_path = path_exists(path)?;
+    warn_sidecar_script(&expanded_path)?;
     let table = readable(&expanded_path)?;
     let mut vpx_file = vpx::open(table.path())?;
     let gamedata = vpx_file.read_gamedata()?;
@@ -3070,6 +3090,7 @@ fn handle_gameitems_list(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         .map(|s| s.as_str())
         .unwrap_or_default();
     let expanded_path = path_exists(path)?;
+    warn_sidecar_script(&expanded_path)?;
     let table = readable(&expanded_path)?;
     let mut vpx_file = vpx::open(table.path())?;
     let gameitems = vpx_file.read_gameitems()?;
@@ -3656,6 +3677,7 @@ fn handle_ls_streams(path: &str) -> io::Result<ExitCode> {
             return Ok(ExitCode::from(2));
         }
     };
+    warn_sidecar_script(&expanded_path)?;
     let inventory = match crate::streams::list_streams(&expanded_path) {
         Ok(inventory) => inventory,
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -3852,6 +3874,7 @@ pub fn extract(
     let mut root_dir = std::fs::DirBuilder::new();
     root_dir.recursive(true);
     root_dir.create(root_dir_path)?;
+    warn_sidecar_script(vpx_file_path)?;
     let result = {
         let table = readable(vpx_file_path)?;
         let vpx = vpx::read(table.path())?;

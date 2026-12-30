@@ -5,6 +5,7 @@ mod apply_item;
 mod apply_plan;
 mod apply_property;
 mod apply_table;
+mod assemble_validation;
 mod asset_audit;
 mod asset_create;
 mod asset_patch;
@@ -163,6 +164,13 @@ fn run() -> Result<std::process::ExitCode> {
             // Runs before the async runtime: the embedded VPXTool command tree
             // is built on this thread, which has the full main stack.
             return verify_table_cli(args.collect::<Vec<_>>());
+        }
+        if arg == "--assemble-validate" {
+            let code = assemble_validation::cli(args.collect());
+            if code != 0 {
+                std::process::exit(i32::from(code));
+            }
+            return Ok(std::process::ExitCode::SUCCESS);
         }
         if is_vpxtool_invocation(&arg) {
             if is_top_level_help(&arg, args.peek().is_some()) {

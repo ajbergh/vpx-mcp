@@ -1,13 +1,29 @@
 //! Opt-in player session worker (R1 of the conversion workflow).
 //!
 //! CLI only and never an MCP tool. The session launches `<player> -Play <table>`,
-//! resolves the player window by pid, runs `wait_log` / `wait_window` / `key` /
-//! `capture` steps and writes a receipt in the shape `--runtime-receipt`
-//! validates. It is opt-in through `VPX_ENABLE_PLAYER_SESSION=1`, keys may only
-//! be named actions from the request's own key map (no free-form scancodes) and
-//! its output is data: a receipt is not a certification.
-use crate::player_log::{FileIoFailure, file_io_failure};
-use crate::runtime_receipt::{Capture, Event, NvramEvidence, NvramSnapshot, Receipt, StopEvidence};
+//! resolves the player window by pid, runs `wait_log` / `wait_window` / `wait` /
+//! `key` / `switch` / `capture` steps and writes a receipt in the shape
+//! `--runtime-receipt` validates. It is opt-in through
+//! `VPX_ENABLE_PLAYER_SESSION=1`, keys may only be named actions from the
+//! request's own key map (no free-form scancodes) and its output is data: a
+//! receipt is not a certification.
+//!
+//! WW-14 observation hooks: an optional `self_driver` (inline VBScript snippet)
+//! or `self_driver_file` (relative to the session output root) is attached to a
+//! fresh working table copy under the output root as a `<copy>.vbs` sidecar
+//! containing the original embedded script followed by the driver snippet. The
+//! source table is never modified. The sidecar driver may emit explicit
+//! `VPX_MCP_STATE <json-or-key=value>` log markers and perform
+//! `Controller.Switch` injection; the session only parses marker lines and a
+//! bounded `runtime_errors` summary from the log window. A `switch` step records
+//! a clearly marked planned input event (`planned: true`), never an observation.
+use crate::player_log::{
+    FileIoFailure, RuntimeErrorSummary, STATE_MARKER, StateObservation, file_io_failure,
+    runtime_errors_in_window, state_observations_in_window,
+};
+use crate::runtime_receipt::{
+    Capture, Event, NvramEvidence, NvramSnapshot, Receipt, SelfDriverEvidence, StopEvidence,
+};
 use crate::visual_compare::CaptureMetadata;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -31,6 +47,16 @@ const DEFAULT_CLOSE_WAIT_MS: u64 = 5_000;
 const MAX_CLOSE_WAIT_MS: u64 = 60_000;
 const MAX_NVRAM_PATH_CHARS: usize = 1024;
 const MAX_ROM_CHARS: usize = 128;
+/// Largest inline or file-loaded self-driver snippet.
+const MAX_DRIVER_BYTES: usize = 64 * 1024;
+/// Largest embedded script copied into a self-driver sidecar.
+const MAX_EMBEDDED_SCRIPT_BYTES: usize = 4 * 1024 * 1024;
+/// Largest `self_driver_file` relative path.
+const MAX_SELF_DRIVER_PATH_CHARS: usize = 256;
+/// Largest VPM/VPX switch number accepted by a `switch` step.
+const MAX_SWITCH_NUMBER: i64 = 1023;
+/// Largest tail of a session log window parsed for summaries and markers.
+const MAX_LOG_WINDOW_BYTES: u64 = 8 * 1024 * 1024;
 /// Largest absolute wait/delay step in milliseconds.
 const MAX_WAIT_MS: u64 = 3_600_000;
 /// Last bytes of player stdout/stderr kept for early-exit diagnostics.
@@ -72,6 +98,19 @@ pub struct Request {
     /// Player log file; `%APPDATA%\VPinballX\10.9\vpinball.log` when absent.
     #[serde(default)]
     pub log: Option<String>,
+    /// Optional inline VBScript self-driver snippet (bounded to 64 KiB). When
+    /// present, the player is launched on a fresh working copy under the
+    /// output root with a `<copy>.vbs` sidecar holding the original embedded
+    /// script followed by this snippet. Mutually exclusive with
+    /// `self_driver_file`; the source table is never written.
+    #[serde(default)]
+    pub self_driver: Option<String>,
+    /// Optional self-driver snippet file, relative to the session output root
+    /// (for example `assets/switch-driver.vbs`). Traversal is refused and the
+    /// source table directory is never used. Mutually exclusive with
+    /// `self_driver`.
+    #[serde(default)]
+    pub self_driver_file: Option<String>,
     pub steps: Vec<Step>,
     #[serde(default)]
     pub stop: Stop,
@@ -219,6 +258,14 @@ pub struct Step {
     /// Capture metadata the screenshot comparison expects; null when absent.
     #[serde(default)]
     pub metadata: Option<CaptureMetadata>,
+    /// Switch number a `switch` step plans (0-1023). The planned event is
+    /// recorded as an input; actual `Controller.Switch` injection is performed
+    /// by the attached self-driver sidecar, not by external input.
+    #[serde(default)]
+    pub number: Option<i64>,
+    /// Planned switch state of a `switch` step (default `true`).
+    #[serde(default)]
+    pub state: Option<bool>,
 }
 
 /// Key information recorded for a `key` step.
@@ -228,6 +275,19 @@ pub struct KeyStepInfo {
     pub scancode: u16,
     /// `sendinput` or `postmessage`.
     pub delivery: String,
+}
+
+/// Switch information recorded for a planned `switch` step.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct SwitchStepInfo {
+    pub number: u32,
+    pub state: bool,
+    /// Always true: a `switch` step records a planned input event, not an
+    /// observation of table state. State observations come only from explicit
+    /// `VPX_MCP_STATE` marker lines.
+    pub planned: bool,
+    /// True when a self-driver sidecar was attached for this session.
+    pub self_driver_attached: bool,
 }
 
 /// Result of one step.
@@ -255,6 +315,9 @@ pub struct StepResult {
     /// Requested delay in milliseconds for a wait step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_ms: Option<u64>,
+    /// Switch number/state/planned flags for a `switch` step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch: Option<SwitchStepInfo>,
 }
 
 /// Who the session launched.
@@ -291,6 +354,18 @@ pub struct SessionReport {
     pub stderr_tail: Vec<String>,
     /// Table-side script file I/O failures parsed from the session log window.
     pub script_file_io_failures: Vec<FileIoFailure>,
+    /// Bounded script/runtime error summaries parsed from the session log
+    /// window (script/compile errors with line/column and missing timer/object
+    /// messages such as `This table has no timer named ...`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runtime_errors: Vec<RuntimeErrorSummary>,
+    /// Explicit `VPX_MCP_STATE` marker lines observed in the session log
+    /// window. Data only: no state is inferred beyond the marker fields.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub state_observations: Vec<StateObservation>,
+    /// Working copy, sidecar script and digests when a self-driver was attached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub self_driver: Option<SelfDriverEvidence>,
     /// Captures taken during the session, with basis, rect, size and digest.
     pub captures: Vec<Capture>,
     /// Which stop path the session took (`kill`, `close` or `leave` requested,
@@ -340,6 +415,17 @@ fn is_sha256(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn valid_self_driver_path(input: &str) -> bool {
+    let trimmed = input.trim();
+    !trimmed.is_empty()
+        && trimmed.chars().count() <= MAX_SELF_DRIVER_PATH_CHARS
+        && !trimmed.contains('\0')
+        && !trimmed.starts_with(['/', '\\'])
+        && trimmed
+            .split(['/', '\\'])
+            .all(|part| !part.is_empty() && part != "." && part != ".." && !part.contains(':'))
 }
 
 /// Validates a request before anything is launched.
@@ -404,6 +490,27 @@ fn validate(request: &Request) -> Result<()> {
         if !valid {
             bail!("rom must be 1-{MAX_ROM_CHARS} characters of a plain ROM name");
         }
+    }
+    if request.self_driver.is_some() && request.self_driver_file.is_some() {
+        bail!("self_driver and self_driver_file cannot be combined");
+    }
+    if let Some(driver) = &request.self_driver {
+        if driver.trim().is_empty() {
+            bail!("self_driver must contain a VBScript snippet");
+        }
+        if driver.len() > MAX_DRIVER_BYTES {
+            bail!("self_driver exceeds the {MAX_DRIVER_BYTES}-byte limit");
+        }
+        if driver.contains('\0') {
+            bail!("self_driver must not contain NUL bytes");
+        }
+    }
+    if let Some(file) = &request.self_driver_file
+        && !valid_self_driver_path(file)
+    {
+        bail!(
+            "self_driver_file must be a relative path under the session output root (for example assets/driver.vbs), 1-{MAX_SELF_DRIVER_PATH_CHARS} characters with no parent traversal"
+        );
     }
     for (name, scancode) in &request.keys {
         if *scancode == 0 || *scancode > 0xFF {
@@ -519,26 +626,60 @@ fn validate(request: &Request) -> Result<()> {
                     );
                 }
             }
+            "switch" => {
+                let number = step
+                    .number
+                    .with_context(|| format!("switch step '{}' needs a number", step.id))?;
+                if !(0..=MAX_SWITCH_NUMBER).contains(&number) {
+                    bail!(
+                        "switch step '{}' number must be between 0 and {MAX_SWITCH_NUMBER}",
+                        step.id
+                    );
+                }
+            }
             other => bail!("unsupported step kind '{other}'"),
         }
     }
     Ok(())
 }
 
-/// Last lines of the log window.
-fn log_tail(path: &Path, from: u64) -> Vec<String> {
-    let Ok(bytes) = std::fs::read(path) else {
-        return Vec::new();
+/// Reads the session log window starting at `from`, bounded to the last
+/// `MAX_LOG_WINDOW_BYTES` and dropping an incomplete first line when the
+/// window was truncated. Returns the decoded text and its starting offset.
+fn log_window_text(path: &Path, from: u64) -> (String, u64) {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return (String::new(), from);
     };
-    let start = usize::try_from(from).unwrap_or(0).min(bytes.len());
-    let text = String::from_utf8_lossy(&bytes[start..]).into_owned();
+    let len = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+    if len <= from {
+        return (String::new(), from);
+    }
+    let mut start = from.max(len.saturating_sub(MAX_LOG_WINDOW_BYTES));
+    if file.seek(SeekFrom::Start(start)).is_err() {
+        return (String::new(), start);
+    }
+    let mut bytes = Vec::new();
+    let _ = (&mut file)
+        .take(MAX_LOG_WINDOW_BYTES)
+        .read_to_end(&mut bytes);
+    if start > from
+        && let Some(position) = bytes.iter().position(|byte| *byte == b'\n')
+    {
+        bytes.drain(..=position);
+        start = start.saturating_add(position as u64 + 1);
+    }
+    (String::from_utf8_lossy(&bytes).into_owned(), start)
+}
+
+/// Last non-empty lines of a log window.
+fn tail_lines(text: &str, max_lines: usize) -> Vec<String> {
     let mut lines: Vec<String> = text
         .lines()
         .map(|line| line.trim_end_matches('\r').to_string())
         .filter(|line| !line.is_empty())
         .collect();
-    if lines.len() > LOG_TAIL_LINES {
-        lines.drain(..lines.len() - LOG_TAIL_LINES);
+    if lines.len() > max_lines {
+        lines.drain(..lines.len() - max_lines);
     }
     lines
 }
@@ -1100,6 +1241,7 @@ fn step_budget(step: &Step) -> u64 {
         "wait_log" | "wait_window" => step.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS),
         "key" => step.hold_ms.unwrap_or(DEFAULT_HOLD_MS),
         "wait" => step.ms.unwrap_or(0),
+        "switch" => 0,
         "capture" => {
             let frames = u64::from(step.frames.unwrap_or(1));
             let every = step.every_ms.unwrap_or(DEFAULT_EVERY_MS);
@@ -1138,6 +1280,17 @@ pub fn scenario(request: &Request) -> Result<crate::runtime_receipt::Scenario> {
                 step.id.clone(),
                 Some(i64::from(step.frames.unwrap_or(1))),
             ),
+            "switch" => {
+                let number = step
+                    .number
+                    .with_context(|| format!("switch step '{}' needs a number", step.id))?;
+                let state = step.state.unwrap_or(true);
+                (
+                    "input",
+                    format!("switch.{number}"),
+                    Some(if state { 1 } else { 0 }),
+                )
+            }
             other => bail!("unsupported step kind '{other}'"),
         };
         steps.push(crate::runtime_receipt::Step {
@@ -1203,14 +1356,9 @@ fn read_process_tail(file: &mut std::fs::File, max_bytes: usize) -> Vec<String> 
 }
 
 /// Table-side script file I/O failures found in the session's log window.
-fn script_io_failures(path: &Path, from: u64) -> Vec<FileIoFailure> {
-    let Ok(bytes) = std::fs::read(path) else {
-        return Vec::new();
-    };
-    let start = usize::try_from(from).unwrap_or(0).min(bytes.len());
-    let text = String::from_utf8_lossy(&bytes[start..]).into_owned();
+fn script_io_failures_in_window(text: &str, base_offset: u64) -> Vec<FileIoFailure> {
     let mut failures = Vec::new();
-    let mut offset = from;
+    let mut offset = base_offset;
     for line in text.split_inclusive('\n') {
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if let Some(mut failure) = file_io_failure(trimmed) {
@@ -1223,6 +1371,206 @@ fn script_io_failures(path: &Path, from: u64) -> Vec<FileIoFailure> {
         }
     }
     failures
+}
+
+fn sha256_bytes(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    format!("{:x}", hasher.finalize())
+}
+
+fn sha256_file(path: &Path) -> Result<String> {
+    let mut file =
+        std::fs::File::open(path).with_context(|| format!("Cannot open {}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .with_context(|| format!("Cannot read {}", path.display()))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn driver_stem(table: &Path) -> String {
+    let raw = table
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("table");
+    let mut stem: String = raw
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .take(48)
+        .collect();
+    if stem.is_empty() {
+        stem.push_str("table");
+    }
+    stem
+}
+
+fn write_fresh_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    file.write_all(bytes)
+}
+
+/// A prepared working table copy and its sidecar driver script.
+struct PreparedSelfDriver {
+    launch_table: PathBuf,
+    evidence: SelfDriverEvidence,
+}
+
+/// Prepares a fresh working copy of `table` under `out_root/self-driver/`
+/// with a `<copy>.vbs` sidecar containing the original embedded script
+/// followed by the requested driver snippet. The source table is only read.
+fn prepare_self_driver(
+    request: &Request,
+    table: &Path,
+    out_root: &Path,
+) -> Result<Option<PreparedSelfDriver>> {
+    let (mode, snippet) = match (&request.self_driver, &request.self_driver_file) {
+        (None, None) => return Ok(None),
+        (Some(text), None) => ("inline", text.clone()),
+        (None, Some(relative)) => {
+            let root = if out_root.exists() {
+                dunce::canonicalize(out_root).with_context(|| {
+                    format!("Cannot resolve session output root {}", out_root.display())
+                })?
+            } else {
+                bail!(
+                    "session output root {} does not exist; cannot resolve self_driver_file '{}'",
+                    out_root.display(),
+                    relative
+                )
+            };
+            let path = dunce::canonicalize(root.join(relative)).with_context(|| {
+                format!(
+                    "self_driver_file '{}' does not exist under {}",
+                    relative,
+                    root.display()
+                )
+            })?;
+            if !path.starts_with(&root) {
+                bail!("self_driver_file '{relative}' escapes the session output root");
+            }
+            let metadata = std::fs::metadata(&path)
+                .with_context(|| format!("Cannot inspect self_driver_file '{relative}'"))?;
+            if !metadata.is_file() {
+                bail!("self_driver_file '{relative}' is not a regular file");
+            }
+            if metadata.len() > MAX_DRIVER_BYTES as u64 {
+                bail!("self_driver_file '{relative}' exceeds the {MAX_DRIVER_BYTES}-byte limit");
+            }
+            let bytes = std::fs::read(&path)
+                .with_context(|| format!("Cannot read self_driver_file '{relative}'"))?;
+            let text = String::from_utf8(bytes).with_context(|| {
+                format!("self_driver_file '{relative}' must be UTF-8 VBScript text")
+            })?;
+            ("file", text)
+        }
+        (Some(_), Some(_)) => bail!("self_driver and self_driver_file cannot be combined"),
+    };
+    if snippet.trim().is_empty() {
+        bail!("self_driver must contain a VBScript snippet");
+    }
+    if snippet.len() > MAX_DRIVER_BYTES {
+        bail!("self_driver exceeds the {MAX_DRIVER_BYTES}-byte limit");
+    }
+    let (original, _) = crate::gamedata_resilience::read_script(table).with_context(|| {
+        format!(
+            "Cannot read the embedded script from {} for the self-driver sidecar",
+            table.display()
+        )
+    })?;
+    if original.len() > MAX_EMBEDDED_SCRIPT_BYTES {
+        bail!(
+            "embedded script from {} exceeds the {MAX_EMBEDDED_SCRIPT_BYTES}-byte self-driver sidecar limit",
+            table.display()
+        );
+    }
+    if !out_root.exists() {
+        std::fs::create_dir_all(out_root)
+            .with_context(|| format!("Cannot create session output root {}", out_root.display()))?;
+    }
+    let root = dunce::canonicalize(out_root)
+        .with_context(|| format!("Cannot resolve session output root {}", out_root.display()))?;
+    let base = root.join("self-driver");
+    std::fs::create_dir_all(&base)
+        .with_context(|| format!("Cannot create self-driver folder {}", base.display()))?;
+    let stem = driver_stem(table);
+    let mut chosen = None;
+    for attempt in 0..1000u32 {
+        let name = if attempt == 0 {
+            format!("{stem}-{}", std::process::id())
+        } else {
+            format!("{stem}-{}-{attempt}", std::process::id())
+        };
+        let candidate = base.join(name);
+        match std::fs::create_dir(&candidate) {
+            Ok(()) => {
+                chosen = Some(candidate);
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("Cannot create {}", candidate.display()));
+            }
+        }
+    }
+    let directory = chosen.context("Cannot allocate a fresh self-driver working folder")?;
+    let working_copy = directory.join(format!("{stem}.driver.vpx"));
+    std::fs::copy(table, &working_copy).with_context(|| {
+        format!(
+            "Cannot copy {} to self-driver working copy {}",
+            table.display(),
+            working_copy.display()
+        )
+    })?;
+    let sidecar_path = working_copy.with_extension("vbs");
+    let mut sidecar = original;
+    if !sidecar.ends_with('\n') {
+        sidecar.push_str("\r\n");
+    }
+    sidecar.push_str(&snippet);
+    if !sidecar.ends_with('\n') {
+        sidecar.push('\n');
+    }
+    let sidecar_bytes = sidecar.as_bytes();
+    let table_sha256 = sha256_file(&working_copy)?;
+    write_fresh_bytes(&sidecar_path, sidecar_bytes).with_context(|| {
+        format!(
+            "Cannot write self-driver sidecar {}",
+            sidecar_path.display()
+        )
+    })?;
+    let evidence = SelfDriverEvidence {
+        mode: mode.to_string(),
+        working_copy: working_copy.display().to_string(),
+        sidecar: sidecar_path.display().to_string(),
+        driver_sha256: sha256_bytes(snippet.as_bytes()),
+        driver_bytes: snippet.len() as u64,
+        sidecar_sha256: sha256_bytes(sidecar_bytes),
+        table_sha256,
+        retained: true,
+    };
+    Ok(Some(PreparedSelfDriver {
+        launch_table: working_copy,
+        evidence,
+    }))
 }
 
 /// Runs one session. `out_root` receives the capture folders.
@@ -1245,11 +1593,43 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     let mut log_cursor = log_from;
     let nvram_target = resolve_nvram(request, &table);
     let nvram_before = nvram_snapshot(nvram_target.path.as_deref());
+    let prepared_driver = prepare_self_driver(request, &table, out_root)?;
+    let self_driver_evidence = prepared_driver
+        .as_ref()
+        .map(|driver| driver.evidence.clone());
+    let launch_table = prepared_driver
+        .as_ref()
+        .map(|driver| driver.launch_table.clone())
+        .unwrap_or_else(|| table.clone());
+    let has_switch_steps = request.steps.iter().any(|step| step.kind == "switch");
     let start = Instant::now();
     let deadline = start + Duration::from_secs(request.stop.max_seconds);
     let mut notes: Vec<String> = Vec::new();
+    if let Some(evidence) = &self_driver_evidence {
+        notes.push(format!(
+            "self-driver attached (mode={}, driver_sha256={}, sidecar_sha256={}, driver_bytes={}): launched working copy {} with sidecar {}; retained={}",
+            evidence.mode,
+            evidence.driver_sha256,
+            evidence.sidecar_sha256,
+            evidence.driver_bytes,
+            evidence.working_copy,
+            evidence.sidecar,
+            evidence.retained
+        ));
+    }
+    if has_switch_steps {
+        if self_driver_evidence.is_some() {
+            notes.push(
+                "switch steps are planned input events; the attached self-driver performs Controller.Switch injection and state_observations only come from explicit VPX_MCP_STATE marker lines".into(),
+            );
+        } else {
+            notes.push(
+                "switch steps were recorded as planned input events only; attach self_driver or self_driver_file to have the sidecar driver perform Controller.Switch injection".into(),
+            );
+        }
+    }
     let working_directory = exe.parent().map(Path::to_path_buf);
-    let launch_line = command_line(&exe, &table);
+    let launch_line = command_line(&exe, &launch_table);
     let working_directory_text = working_directory
         .as_ref()
         .map(|directory| directory.display().to_string());
@@ -1260,7 +1640,7 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     let mut command = Command::new(&exe);
     command
         .arg("-Play")
-        .arg(&table)
+        .arg(&launch_table)
         .stdin(Stdio::null())
         .stdout(Stdio::from(
             stdout_file
@@ -1301,6 +1681,7 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                 log_consumed: None,
                 key: None,
                 wait_ms: None,
+                switch: None,
             });
             break;
         }
@@ -1308,6 +1689,7 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
             Duration::from_millis(step.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS)).min(remaining);
         let mut recorded: Vec<Capture> = Vec::new();
         let mut key_info: Option<KeyStepInfo> = None;
+        let mut switch_info: Option<SwitchStepInfo> = None;
         let outcome = match step.kind.as_str() {
             "wait_log" => wait_log(
                 &log_path,
@@ -1356,6 +1738,33 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                     delivery,
                 )
             }
+            "switch" => {
+                let number = step.number.unwrap_or(0) as u32;
+                let state = step.state.unwrap_or(true);
+                switch_info = Some(SwitchStepInfo {
+                    number,
+                    state,
+                    planned: true,
+                    self_driver_attached: self_driver_evidence.is_some(),
+                });
+                if let Ok(Some(status)) = child.try_wait() {
+                    Outcome::gone(format!(
+                        "player exited with {} before planned switch {number}={state} could be recorded",
+                        status
+                            .code()
+                            .map_or_else(|| "no code".to_string(), |c| c.to_string())
+                    ))
+                } else {
+                    let injection = if self_driver_evidence.is_some() {
+                        "the attached self-driver performs Controller.Switch injection"
+                    } else {
+                        "no self-driver was attached, so no Controller.Switch injection was performed"
+                    };
+                    Outcome::ok(format!(
+                        "planned switch {number}={state} recorded as an input event, not an observation; {injection}"
+                    ))
+                }
+            }
             "capture" => {
                 let (outcome, found, capture_notes) = capture_step(step, &table, pid, out_root);
                 recorded = found;
@@ -1376,12 +1785,21 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                     kind: "input".into(),
                     name: step.name.clone().unwrap_or_default(),
                     value: None,
+                    planned: None,
+                }),
+                "switch" => events.push(Event {
+                    t_ms,
+                    kind: "input".into(),
+                    name: format!("switch.{}", step.number.unwrap_or(0)),
+                    value: Some(if step.state.unwrap_or(true) { 1 } else { 0 }),
+                    planned: Some(true),
                 }),
                 "wait_log" | "wait_window" | "wait" => events.push(Event {
                     t_ms,
                     kind: "observation".into(),
                     name: step.id.clone(),
                     value: Some(1),
+                    planned: None,
                 }),
                 // A capture is observed as the number of frames it took, which
                 // is what the planned scenario checks it against.
@@ -1390,6 +1808,7 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                     kind: "observation".into(),
                     name: step.id.clone(),
                     value: Some(recorded.len() as i64),
+                    planned: None,
                 }),
                 _ => {}
             }
@@ -1409,6 +1828,7 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
             log_consumed: outcome.log_consumed,
             key: key_info,
             wait_ms: (step.kind == "wait").then_some(step.ms.unwrap_or(0)),
+            switch: switch_info,
         });
         if !outcome.ok {
             timed_out |= outcome.timed_out;
@@ -1531,7 +1951,8 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     }
     let stdout_tail = read_process_tail(&mut stdout_file, MAX_PROCESS_OUTPUT_BYTES);
     let stderr_tail = read_process_tail(&mut stderr_file, MAX_PROCESS_OUTPUT_BYTES);
-    let io_failures = script_io_failures(&log_path, log_from);
+    let (log_window, log_window_base) = log_window_text(&log_path, log_from);
+    let io_failures = script_io_failures_in_window(&log_window, log_window_base);
     if !io_failures.is_empty() {
         let summary: Vec<String> = io_failures
             .iter()
@@ -1547,6 +1968,34 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
             summary.join("; ")
         ));
     }
+    let runtime_errors = runtime_errors_in_window(&log_window, log_window_base);
+    if !runtime_errors.is_empty() {
+        let summary: Vec<String> = runtime_errors
+            .iter()
+            .take(3)
+            .map(|error| {
+                let location = match (error.line_number, error.column) {
+                    (Some(line), Some(column)) => format!(" line {line} col {column}"),
+                    (Some(line), None) => format!(" line {line}"),
+                    _ => String::new(),
+                };
+                format!("{} ({}{})", error.kind, error.text, location)
+            })
+            .collect();
+        notes.push(format!(
+            "{} runtime error(s) in the session log window: {}",
+            runtime_errors.len(),
+            summary.join("; ")
+        ));
+    }
+    let state_observations = state_observations_in_window(&log_window, log_window_base);
+    if !state_observations.is_empty() {
+        notes.push(format!(
+            "{} {} marker observation(s) parsed from the session log window",
+            state_observations.len(),
+            STATE_MARKER
+        ));
+    }
     if let Some((id, detail)) = hard_failure {
         bail!("step '{id}' failed: {detail}");
     }
@@ -1554,7 +2003,7 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     if player_gone || result == "crash" {
         let diagnostic = format!(
             "player early exit: exit_code={exit_code:?} resolved_table={} command=`{launch_line}` working_directory={} stdout_tail={stdout_tail:?} stderr_tail={stderr_tail:?}",
-            table.display(),
+            launch_table.display(),
             working_directory_text
                 .as_deref()
                 .unwrap_or("(current directory)")
@@ -1572,12 +2021,17 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         player_build: request.player.build,
         platform: platform().to_string(),
         result: result.to_string(),
-        injected_diagnostics: false,
+        // A self-driver modifies the sidecar script and a switch step is a
+        // scripted diagnostic input; both are recorded as a diagnostic replay.
+        injected_diagnostics: self_driver_evidence.is_some() || has_switch_steps,
         includes,
         events,
         captures,
         stop: Some(stop.clone()),
         nvram: Some(nvram.clone()),
+        runtime_errors: runtime_errors.clone(),
+        state_observations: state_observations.clone(),
+        self_driver: self_driver_evidence.clone(),
     };
     Ok(SessionReport {
         schema_version: SCHEMA_VERSION,
@@ -1595,10 +2049,13 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         exit_code,
         duration_ms: elapsed(start),
         steps: step_results,
-        log_tail: log_tail(&log_path, log_from),
+        log_tail: tail_lines(&log_window, LOG_TAIL_LINES),
         stdout_tail,
         stderr_tail,
         script_file_io_failures: io_failures,
+        runtime_errors,
+        state_observations,
+        self_driver: self_driver_evidence,
         captures: report_captures,
         stop,
         nvram,
@@ -1708,7 +2165,11 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
         Ok(report) => report,
         Err(error) => {
             let message = format!("{error:#}");
-            if message.contains("does not exist") || message.contains("APPDATA is not set") {
+            if message.contains("does not exist")
+                || message.contains("APPDATA is not set")
+                || message.contains("self_driver")
+                || message.contains("self-driver")
+            {
                 eprintln!("VPX_PLAYER_SESSION_INVALID_INPUT: {message}");
                 return 2;
             }
