@@ -496,6 +496,244 @@ pub fn default_tables_root(vpx_executable: &Path) -> PathBuf {
     }
 }
 
+/// Overrides and search hints for resolving a player/config without prompting.
+///
+/// Used by headless commands (notably `capture`) that must work in a plain
+/// shell where no `vpxtool.cfg` exists and stdin is not a terminal.
+#[derive(Debug, Clone, Default)]
+pub struct CaptureConfigOverrides {
+    pub vpx_executable: Option<PathBuf>,
+    pub vpx_config: Option<PathBuf>,
+    pub tables_folder: Option<PathBuf>,
+    pub search_dirs: Vec<PathBuf>,
+}
+
+#[derive(Debug)]
+pub struct CaptureConfig {
+    /// Where the player executable came from: `--vpinball`,
+    /// `VPX_PLAYER_EXE`, `vpxtool config`, or `auto-discovered`.
+    pub origin: String,
+    /// Existing config file that was loaded, if any. Headless resolution never
+    /// creates or rewrites a config file.
+    pub config_path: Option<PathBuf>,
+    pub config: ResolvedConfig,
+}
+
+/// Player executable names recognised during non-interactive discovery,
+/// newest/typical first.
+pub const DISCOVERABLE_VPINBALL_NAMES: &[&str] = &[
+    "VPinballX_BGFX64.exe",
+    "VPinballX64.exe",
+    "VPinballX.exe",
+    "VPinballX_BGFX.exe",
+    "VPinballX_GL.exe",
+    "VPinballX_BGFX",
+    "VPinballX_GL",
+    "vpinball",
+];
+
+/// Find a Visual Pinball executable in the given directories.
+///
+/// Search is deterministic: directories in order, then
+/// [`DISCOVERABLE_VPINBALL_NAMES`] in order. Returns the first existing file.
+pub fn discover_vpinball_executable(dirs: &[PathBuf]) -> Option<PathBuf> {
+    for dir in dirs {
+        if !dir.is_dir() {
+            continue;
+        }
+        for name in DISCOVERABLE_VPINBALL_NAMES {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Directories worth searching for a player executable when no config file
+/// exists: explicit hints first, then the current directory and the directory
+/// holding the running binary.
+pub fn capture_search_dirs(extra: &[PathBuf]) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut push = |path: PathBuf| {
+        if !path.as_os_str().is_empty() && !dirs.iter().any(|existing| existing == &path) {
+            dirs.push(path);
+        }
+    };
+    for dir in extra {
+        push(dir.clone());
+    }
+    if let Ok(cwd) = env::current_dir() {
+        push(cwd);
+    }
+    if let Ok(exe) = env::current_exe()
+        && let Some(parent) = exe.parent()
+    {
+        push(parent.to_path_buf());
+    }
+    dirs
+}
+
+fn missing_player_error(detail: &str, checked: &[PathBuf]) -> io::Error {
+    let mut message = format!(
+        "{detail}. Pass --vpinball <path> to the capture command, set VPX_PLAYER_EXE to the Visual Pinball executable, \
+         or place VPinballX_BGFX64.exe beside the table/vpx-mcp (or set vpx_executable in vpxtool.cfg)"
+    );
+    if !checked.is_empty() {
+        message.push_str("; searched: ");
+        message.push_str(
+            &checked
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+    }
+    io::Error::new(io::ErrorKind::InvalidInput, message)
+}
+
+/// Resolve the player/config for a non-interactive command such as `capture`.
+///
+/// Resolution order (never prompts and never writes a config file):
+/// 1. explicit override (`--vpinball` / `--vpinball-ini` / `--tables-folder`);
+/// 2. `VPX_PLAYER_EXE` environment variable;
+/// 3. an existing `vpxtool.cfg`;
+/// 4. auto-discovery beside the table, in the current directory, beside the
+///    running executable, or at the platform default location.
+///
+/// Missing inputs produce an actionable error naming the remedy instead of
+/// opening an interactive prompt.
+pub fn resolve_capture_config(overrides: &CaptureConfigOverrides) -> io::Result<CaptureConfig> {
+    let loaded = load_config()?;
+    let (config_path, existing) = match loaded {
+        Some((path, config)) => (Some(path), Some(config)),
+        None => (None, None),
+    };
+
+    let mut searched = Vec::new();
+    let (vpx_executable, origin) = if let Some(explicit) = &overrides.vpx_executable {
+        if !explicit.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "vpinball executable not found at {} (from --vpinball); pass an existing Visual Pinball executable",
+                    explicit.display()
+                ),
+            ));
+        }
+        (explicit.clone(), "--vpinball".to_string())
+    } else if let Some(env_player) = env::var_os("VPX_PLAYER_EXE").filter(|v| !v.is_empty()) {
+        let path = PathBuf::from(env_player);
+        if !path.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "VPX_PLAYER_EXE points to a missing file {}; set it to the Visual Pinball executable or pass --vpinball <path>",
+                    path.display()
+                ),
+            ));
+        }
+        (path, "VPX_PLAYER_EXE".to_string())
+    } else if let Some(configured) = existing
+        .as_ref()
+        .map(|config| config.vpx_executable.clone())
+        .filter(|path| path.is_file())
+    {
+        (configured, "vpxtool config".to_string())
+    } else {
+        let mut dirs = capture_search_dirs(&overrides.search_dirs);
+        if let Some(configured) = existing
+            .as_ref()
+            .map(|config| config.vpx_executable.clone())
+        {
+            if let Some(parent) = configured.parent() {
+                dirs.push(parent.to_path_buf());
+            }
+            searched.push(configured);
+        }
+        let default = default_vpinball_executable();
+        if let Some(parent) = default.parent() {
+            dirs.push(parent.to_path_buf());
+        }
+        searched.extend(dirs.iter().cloned());
+        match discover_vpinball_executable(&dirs) {
+            Some(found) => (found, "auto-discovered".to_string()),
+            None => {
+                if default.is_file() {
+                    (default, "default location".to_string())
+                } else {
+                    return Err(missing_player_error(
+                        "cannot find the Visual Pinball executable",
+                        &searched,
+                    ));
+                }
+            }
+        }
+    };
+
+    let vpx_config = if let Some(explicit_ini) = &overrides.vpx_config {
+        if !explicit_ini.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "vpinball ini not found at {} (from --vpinball-ini); pass an existing VPinballX.ini or omit the flag",
+                    explicit_ini.display()
+                ),
+            ));
+        }
+        explicit_ini.clone()
+    } else if let Some(configured_ini) = existing
+        .as_ref()
+        .map(|config| config.vpx_config.clone())
+        .filter(|path| path.is_file())
+    {
+        configured_ini
+    } else {
+        default_vpinball_ini_file(&vpx_executable)
+    };
+
+    let tables_folder = overrides
+        .tables_folder
+        .clone()
+        .or_else(|| existing.as_ref().map(|config| config.tables_folder.clone()))
+        .unwrap_or_else(|| default_tables_root(&vpx_executable));
+    let tables_index_path = tables_index_path(&tables_folder);
+
+    let config = if let Some(mut config) = existing {
+        config.vpx_executable = vpx_executable;
+        config.vpx_config = vpx_config;
+        config.tables_folder = tables_folder;
+        config.tables_index_path = tables_index_path;
+        config
+    } else {
+        let launch_templates = generate_default_launch_templates(&vpx_executable);
+        ResolvedConfig {
+            vpx_executable: vpx_executable.clone(),
+            launch_templates,
+            vpx_config,
+            tables_folder,
+            tables_index_path,
+            tables_scan_max_depth: None,
+            diff: None,
+            editor: None,
+            vpxz_excludes: default_vpxz_excludes(),
+            menu_keys: KeyMap::new(&MenuKeys::default()).map_err(|e| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("Invalid menu keys: {e}"),
+                )
+            })?,
+        }
+    };
+
+    Ok(CaptureConfig {
+        origin,
+        config_path,
+        config,
+    })
+}
+
 fn default_vpinball_executable() -> PathBuf {
     if cfg!(target_os = "windows") {
         // baller installer default
@@ -565,6 +803,75 @@ mod tests {
             env: None,
             vpinball_config,
         }
+    }
+
+    #[test]
+    fn test_discover_vpinball_executable_finds_bgfx_and_respects_order() -> io::Result<()> {
+        let root = testdir!();
+        let old_dir = root.join("old");
+        let bgfx_dir = root.join("bgfx");
+        let both_dir = root.join("both");
+        std::fs::create_dir_all(&old_dir)?;
+        std::fs::create_dir_all(&bgfx_dir)?;
+        std::fs::create_dir_all(&both_dir)?;
+        std::fs::write(old_dir.join("VPinballX.exe"), b"fixture")?;
+        std::fs::write(bgfx_dir.join("VPinballX_BGFX64.exe"), b"fixture")?;
+        std::fs::write(both_dir.join("VPinballX.exe"), b"fixture")?;
+        std::fs::write(both_dir.join("VPinballX_BGFX64.exe"), b"fixture")?;
+        // Directory order is honoured.
+        assert_eq!(
+            discover_vpinball_executable(&[old_dir.clone(), bgfx_dir.clone()]),
+            Some(old_dir.join("VPinballX.exe"))
+        );
+        // Within one directory the BGFX name wins over the older exe name.
+        assert_eq!(
+            discover_vpinball_executable(&[both_dir.clone()]),
+            Some(both_dir.join("VPinballX_BGFX64.exe"))
+        );
+        // Missing names are skipped.
+        assert_eq!(
+            discover_vpinball_executable(&[root.join("empty"), bgfx_dir.clone()]),
+            Some(bgfx_dir.join("VPinballX_BGFX64.exe"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_resolve_capture_config_uses_explicit_overrides() -> io::Result<()> {
+        let dir = testdir!();
+        let player = dir.join("VPinballX_BGFX64.cmd");
+        let ini = dir.join("VPinballX.ini");
+        let tables = dir.join("tables");
+        std::fs::create_dir_all(&tables)?;
+        std::fs::write(&player, b"stub")?;
+        std::fs::write(&ini, b"[Version]\n")?;
+        let resolved = resolve_capture_config(&CaptureConfigOverrides {
+            vpx_executable: Some(player.clone()),
+            vpx_config: Some(ini.clone()),
+            tables_folder: Some(tables.clone()),
+            search_dirs: vec![],
+        })?;
+        assert_eq!(resolved.origin, "--vpinball");
+        assert_eq!(resolved.config.vpx_executable, player);
+        assert_eq!(resolved.config.vpx_config, ini);
+        assert_eq!(resolved.config.tables_folder, tables);
+        Ok(())
+    }
+
+    #[test]
+    fn test_resolve_capture_config_missing_explicit_player_names_remedy() -> io::Result<()> {
+        let dir = testdir!();
+        let missing = dir.join("does-not-exist.exe");
+        let err = resolve_capture_config(&CaptureConfigOverrides {
+            vpx_executable: Some(missing.clone()),
+            ..CaptureConfigOverrides::default()
+        })
+        .unwrap_err();
+        let message = err.to_string();
+        assert!(message.contains("does-not-exist.exe"), "{message}");
+        assert!(message.contains("--vpinball"), "{message}");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        Ok(())
     }
 
     #[test]

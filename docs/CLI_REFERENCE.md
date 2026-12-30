@@ -52,7 +52,7 @@ Conventions shared by every command:
 | `VPX_ENABLE_PLAYER_SESSION` | `--player-session` | Exactly `1` to let a session launch the player. The only opt-in that starts a process; never read by the MCP server. |
 | `VPX_NVRAM_DIR` | `--doctor`, `--player-session` | Optional NVRAM folder override for the read-only before/after NVRAM digest. When unset, the player's PinMAME `nvram` folder, `PinMAMEPath` in `VPinballX.ini` and `%APPDATA%\VPinballX` candidates are tried. |
 | `VPX_VPW_RESOURCES_ROOT` | `--vpw-resources-doctor`, `--design-compile` | Unpacked VPW Example & Resource Table package used by `vpw-basic` and `vpw-modules` designs. |
-| `VPX_VPW_TABLES_ROOT`, `VPX_PLAYER_EXE` | `--vpw-resources-doctor` | Optional tables folder and player executable reported by the resource doctor. |
+| `VPX_VPW_TABLES_ROOT`, `VPX_PLAYER_EXE` | `--vpw-resources-doctor`, embedded `capture` | Optional tables folder and player executable reported by the resource doctor; embedded `capture` also uses `VPX_PLAYER_EXE` as its non-interactive player override after `--vpinball`. |
 | `VPX_BLENDER_EXE`, `BLENDER_EXECUTABLE` | `--blender-jobs` | Blender executable when `--blender` is not passed. |
 | `VPX_PHOTOCRAFT_EXE`, `PHOTOCRAFT_CLI` | `--photocraft-recipe` | PhotoCraft CLI executable when `--photocraft` is not passed. |
 | `VPX_TABLE_RELEASE_POLICY`, `VPX_TABLE_RELEASE_APPROVAL` | table-release workflow | External release gate for separate table repositories, not this server. |
@@ -144,6 +144,25 @@ surface that enforces it. The embedded VPXTool passthrough (`importvbs`,
 | `--design-plan --input <plan.json> --out-dir <fresh dir>` | Assemble a validated design directory (`machine.json` plus hardware/layout/mechanism/scenario sidecars) from one plan input; `anchors` resolves device x/y from layout landmarks; unresolved facts, conflicts or anchor failures withhold output. | [design-plan-v1.schema.json](../schemas/design-plan-v1.schema.json) · [example](../examples/design/plan.json) |
 | `--evidence-check` | stdin → stdout: check an evidence bundle against its requirements. | [Development](https://github.com/ajbergh/vpx-mcp/blob/main/internal/DEVELOPMENT.md#evidence-intake-phase-06) |
 | `--rules-compile --rules <rules.json> --out <fresh .vbs>` | Compile the typed rules IR (modes, combos, scoring, timers, multiball counters, locks, skill shot) into deterministic VBScript with one event owner per event. | [design-rules-v1.schema.json](../schemas/design-rules-v1.schema.json) · [example](../examples/design/rules.json) |
+
+## Embedded headless capture
+
+`vpx-mcp capture [OPTIONS] [VPXPATH]` renders a playfield screenshot with
+vpinball's `-CaptureAttract <spec.json>` mode and writes it to
+`<table dir>/media/table.<ext>` (`--format jpg|png|webp|qoi`, `--max-width`,
+`--force`, `--timeout`). It never prompts for a config file: the player is
+resolved non-interactively from `--vpinball <path>` (alias `--vpx-executable`),
+then `VPX_PLAYER_EXE`, then an existing `vpxtool.cfg`, then auto-discovery of
+`VPinballX_BGFX64.exe` / `VPinballX64.exe` / `VPinballX.exe` beside the table,
+the current directory or the running executable. `--vpinball-ini <path>`
+(alias `--vpx-config`) overrides the ini passed with `-Ini`; when the resolved
+ini does not exist the flag is omitted instead of failing. `--tables-folder`
+overrides the batch scan folder. The generated spec uses a hidden window and an
+explicit temporary playfield output, which is decoded and converted to the
+requested format (the table's `Capture/` folder is not used or left behind).
+Missing explicit player/ini paths or an unresolvable player return an error
+naming the path and the remedy (`--vpinball`, `VPX_PLAYER_EXE`, or
+`vpxtool.cfg`).
 
 ## Opt-in player commands (CLI only, never MCP tools)
 

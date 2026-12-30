@@ -70,7 +70,7 @@ re-added; see the coverage notes after the table.
 
 | ID | Report | Size | Issue | Acceptance | Status |
 | --- | --- | --- | --- | --- | --- |
-| WW-01 | §3.1, §5.3 | M | Embedded `capture` fails in a plain/headless shell with `Failed find a config file. not a terminal` | Non-interactive `capture` resolves player/config inputs without prompting (explicit flags or `--doctor`-discovered player/config), can generate the `-CaptureAttract` spec itself, writes the requested PNG/JPEG, and reports the missing config/player path with a remedy when it cannot run. Tests cover config discovery and a generated stub/headless invocation. | Planned |
+| WW-01 | §3.1, §5.3 | M | Embedded `capture` fails in a plain/headless shell with `Failed find a config file. not a terminal` | Non-interactive `capture` resolves player/config inputs without prompting (explicit flags or `--doctor`-discovered player/config), can generate the `-CaptureAttract` spec itself, writes the requested PNG/JPEG, and reports the missing config/player path with a remedy when it cannot run. Tests cover config discovery and a generated stub/headless invocation. | Done |
 | WW-02 | §3.2, §5.4, §5.9 | M | Project tools advertise capabilities that fail late when `VPX_PROJECTS_ROOT` is unset; agents lack one environment-aware "what can I call" report | `vpx_get_write_capabilities` (or a companion capability tool) reports configured/unset roots, effective write gates and available/blocked surfaces; unavailable project tools are hidden/annotated by profile or return an actionable preflight; docs contain one environment matrix including the ungated embedded CLI. Test covers a server started with no `VPX_*` roots. | Planned |
 | WW-03 | §3.3 | S | Parallel MCP reads fail immediately with `Server busy; retry after an active operation completes` | Independent read calls wait for a bounded slot instead of failing on the first `try_acquire`, or return a documented retryable busy result with bounded queueing; tool descriptions note concurrency limits. A parallel-read test on the generated fixture completes without a spurious busy failure. | Planned |
 | WW-04 | §3.5, §5.8 | S | Sidecar `.vbs` shadowing is still easy to miss on some embedded commands | Extend the shared `script_sidecar` warning/report to the remaining table commands that can be affected (`assemble`, `romname`, `script show` and any other table-open path), while keeping existing `verify`, `importvbs`, `--script-replace apply`, `--doctor` and `vpx_table_summary` coverage. Test asserts the warning and/or `sidecar_script` field on the newly covered commands. | Planned |
@@ -84,6 +84,22 @@ re-added; see the coverage notes after the table.
 | WW-12 | §5.5 | M | Missing static checks for common VPMU/VPX runtime failures | Add lint/audit rules for: timer objects referenced by the script or `vpmTimer`/core.vbs with no matching timer (`PulseTimer` case), `SolCallback` handler names colliding with `core.vbs` built-ins, `Sub X_Hit`/`_UnHit`/`_Slingshot`/`_Spin` handlers with no matching object (and geometry events with no handler), `UseLamps`/`UseSolenoids`/`UseVPMModSol` after `Controller.GameName`, and `Const` redefinitions after VPMU injection. Fixtures cover each rule and clean false-positive controls; `--rules` lists them. | Planned |
 | WW-13 | §5.7 | M | Unchanged extract → assemble changes the `.vpx` byte size with no explanation or deterministic-write option | Characterize the size difference (metadata normalization/ordering/compression), report it in round-trip diagnostics, and offer `--verify-identical`/normalized-write behavior or an explicit deterministic-equivalence report; tests assert either exact identity in the normalized mode or documented stream-level differences. | Planned |
 | WW-14 | §5.2 | L | No runtime observation surface for switch injection, ball/trough/lamp state and script runtime errors during play (extends AB-21 and NU player-session work) | Extend the opt-in CLI/player-session and the pending AB-21 runner with a generated/attached self-driver or documented injection hooks for switch numbers, timed runs, ball/trough/lamp state and log/runtime-error summaries, plus CLI workflow examples. Stub/static tests cover planned/observed events; real gameplay acceptance remains blocked on the external VPX host. | Planned |
+
+### Progress log — white-wood build follow-ups
+
+- Implemented WW-01 (`vendor/vpxtool/src/config.rs`, `vendor/vpxtool/src/capture.rs`,
+  `vendor/vpxtool/src/cli.rs`; `tests/capture_headless.rs`): headless `capture` resolves
+  the player/config without prompting (`--vpinball`/`--vpinball-ini`/`--tables-folder`,
+  then `VPX_PLAYER_EXE`, existing `vpxtool.cfg`, then auto-discovery of
+  `VPinballX_BGFX64.exe`/`VPinballX64.exe`/`VPinballX.exe` beside the table/current
+  dir/vpx-mcp; missing inputs return the checked paths and a remedy). Capture now writes
+  the `-CaptureAttract <spec.json>` still spec itself (hidden window, explicit playfield
+  output, temp cleanup, `-Ini` only when the resolved ini exists) and encodes
+  JPEG/PNG/WebP/QOI from the rendered frame. Unit tests cover discovery order, explicit
+  overrides, missing-player remedy and spec generation; `tests/capture_headless.rs`
+  covers a generated stub player with explicit `--vpinball` and `VPX_PLAYER_EXE`.
+  Verified against the real `VPinballX_BGFX64.exe` headless (6 s, no config file,
+  PNG written). Docs: `docs/CLI_REFERENCE.md`; `CHANGELOG.md`.
 
 ### Already covered — not re-added
 

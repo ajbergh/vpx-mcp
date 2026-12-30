@@ -9,7 +9,7 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::str::FromStr;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{fs, io, thread};
 
 /// JPEG quality (0-100) used when encoding to jpg.
@@ -122,12 +122,68 @@ pub fn capture_image_path(vpx_path: &Path, format: CaptureFormat) -> PathBuf {
         .join(format!("{PLAYFIELD_MEDIA_BASENAME}.{}", format.extension()))
 }
 
-/// Capture a single playfield screenshot for `vpx_path` using vpinball's
-/// `-CaptureAttract` mode and write it to `<table dir>/media/table.<ext>`.
+/// Seconds of attract mode simulated before the still frame is taken.
+const CAPTURE_STARTUP_WAIT_SECONDS: u32 = 4;
+
+/// Temporary directory guard so the generated spec and intermediate frame are
+/// always cleaned up, even when vpinball fails.
+struct TempCaptureDir(PathBuf);
+
+impl TempCaptureDir {
+    fn new() -> io::Result<Self> {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir =
+            std::env::temp_dir().join(format!("vpx-mcp-capture-{}-{nonce}", std::process::id()));
+        fs::create_dir_all(&dir)?;
+        Ok(Self(dir))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempCaptureDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Write the `-CaptureAttract` still-capture specification vpinball reads.
 ///
-/// vpinball renders the playfield into a `Capture/` folder next to the table as
-/// lossless `.qoi` frames, fast-forwarding ~30s of attract play before grabbing
-/// the frame. We convert the first frame to the requested format and clean up.
+/// The legacy positional form writes QOI frames into a `Capture/` folder next
+/// to the table; the spec form renders the playfield into the temp directory
+/// inside a hidden window, which is what headless/plain-shell capture needs.
+pub fn capture_spec_json(vpx_path: &Path, frame_path: &Path) -> io::Result<String> {
+    let table = std::path::absolute(vpx_path).unwrap_or_else(|_| vpx_path.to_path_buf());
+    let spec = serde_json::json!({
+        "version": 1,
+        "table": table.to_string_lossy(),
+        "mode": "still",
+        "startupWaitSeconds": CAPTURE_STARTUP_WAIT_SECONDS,
+        "playfieldViewMode": "desktop",
+        "hide": true,
+        "progressEvents": true,
+        "displays": [
+            {
+                "id": "playfield",
+                "file": frame_path.to_string_lossy(),
+            }
+        ],
+    });
+    serde_json::to_string_pretty(&spec).map_err(io::Error::other)
+}
+
+/// Capture a single playfield screenshot for `vpx_path` using vpinball's
+/// `-CaptureAttract <spec.json>` mode and write it to
+/// `<table dir>/media/table.<ext>`.
+///
+/// The capture specification is generated into a temporary directory (with a
+/// hidden window and an explicit output path), so no prompt or terminal is
+/// needed and no `Capture/` folder is left beside the table.
 pub fn capture_table(
     config: &ResolvedConfig,
     vpx_path: &Path,
@@ -138,17 +194,15 @@ pub fn capture_table(
         return Ok(CaptureOutcome::Skipped(output_path));
     }
 
-    let capture_dir = vpx_path
-        .parent()
-        .map(|p| p.join("Capture"))
-        .unwrap_or_else(|| PathBuf::from("Capture"));
-
-    // Start from a clean slate so we never pick up frames from a previous run.
-    remove_capture_dir(&capture_dir);
+    let temp_dir = TempCaptureDir::new()?;
+    let spec_path = temp_dir.path().join("capture-spec.json");
+    let frame_path = temp_dir.path().join("playfield.webp");
+    let spec = capture_spec_json(vpx_path, &frame_path)?;
+    fs::write(&spec_path, spec)?;
 
     crate::println!("Launching capture for {}", vpx_path.display())?;
     let started = Instant::now();
-    let run = run_capture(config, vpx_path, options)?;
+    let run = run_capture(config, &spec_path, options)?;
     let elapsed = started.elapsed();
     let timed_out = run.status.is_none();
 
@@ -157,7 +211,6 @@ pub fn capture_table(
     if let Some(status) = run.status
         && !status.success()
     {
-        remove_capture_dir(&capture_dir);
         return Err(io::Error::other(format!(
             "vpinball {} while capturing {}{}",
             describe_exit(status),
@@ -166,42 +219,33 @@ pub fn capture_table(
         )));
     }
 
-    // On timeout we still try to use the frame: many tables only hang on
-    // shutdown, after the playfield has already been written.
-    let frame = match first_playfield_frame(&capture_dir) {
-        Ok(frame) => frame,
-        Err(e) => {
-            remove_capture_dir(&capture_dir);
-            if timed_out {
-                let secs = options.timeout.map(|t| t.as_secs()).unwrap_or(0);
-                return Err(io::Error::other(format!(
-                    "vpinball did not finish within {secs}s and was terminated before \
-                     capturing a frame for {}{}",
-                    vpx_path.display(),
-                    log_tail(&run.log)
-                )));
-            }
-            return Err(e);
+    if !frame_path.is_file() {
+        if timed_out {
+            let secs = options.timeout.map(|t| t.as_secs()).unwrap_or(0);
+            return Err(io::Error::other(format!(
+                "vpinball did not finish within {secs}s and was terminated before                  capturing a frame for {}{}",
+                vpx_path.display(),
+                log_tail(&run.log)
+            )));
         }
-    };
+        return Err(io::Error::other(format!(
+            "vpinball exited without writing the capture output {} for {}{}",
+            frame_path.display(),
+            vpx_path.display(),
+            log_tail(&run.log)
+        )));
+    }
 
     // Ensure the media/ folder exists before writing the image into it.
-    if let Some(parent) = output_path.parent()
-        && let Err(e) = fs::create_dir_all(parent)
-    {
-        remove_capture_dir(&capture_dir);
-        return Err(e);
+    if let Some(parent) = output_path.parent() {
+        fs::create_dir_all(parent)?;
     }
 
     crate::println!(
         "Capture finished in {:.1}s, converting image",
         elapsed.as_secs_f32()
     )?;
-    let convert_result = convert_frame(&frame, &output_path, options.format, options.max_width);
-
-    // Always clean up the intermediate qoi frames, even on conversion errors.
-    remove_capture_dir(&capture_dir);
-    convert_result?;
+    convert_frame(&frame_path, &output_path, options.format, options.max_width)?;
 
     let table_file = vpx_path
         .file_name()
@@ -235,7 +279,7 @@ struct CaptureRun {
 /// caller can surface a tail on failure.
 fn run_capture(
     config: &ResolvedConfig,
-    vpx_path: &Path,
+    spec_path: &Path,
     options: &CaptureOptions,
 ) -> io::Result<CaptureRun> {
     let log_path = std::env::temp_dir().join(format!("vpxtool-capture-{}.log", std::process::id()));
@@ -244,20 +288,23 @@ fn run_capture(
 
     let mut cmd = Command::new(&config.vpx_executable);
     // Reuse the environment from the first launch template (e.g. SDL_VIDEO_DRIVER
-    // on Wayland) so capture behaves like a normal launch.
+    // on Wayland) so capture behaves like a normal launch. The default template
+    // stores empty values for variables it wants unset; do not export those.
     if let Some(env) = config.launch_templates.first().and_then(|t| t.env.as_ref()) {
         for (key, value) in env.iter() {
-            cmd.env(key, value);
+            if !value.is_empty() {
+                cmd.env(key, value);
+            }
         }
     }
-    cmd.arg("-Ini");
-    cmd.arg(&config.vpx_config);
-    // -CaptureAttract <frames> <fps> <table> noloop
+    // Only pass -Ini when the file exists; a missing default ini should let
+    // vpinball use its own settings rather than failing or warning.
+    if config.vpx_config.is_file() {
+        cmd.arg("-Ini");
+        cmd.arg(&config.vpx_config);
+    }
     cmd.arg("-CaptureAttract");
-    cmd.arg(options.frames.to_string());
-    cmd.arg(options.fps.to_string());
-    cmd.arg(vpx_path);
-    cmd.arg("noloop");
+    cmd.arg(spec_path);
     cmd.stdout(Stdio::from(log_file));
     cmd.stderr(Stdio::from(log_file_err));
 
@@ -302,57 +349,14 @@ fn log_tail(output: &str) -> String {
     format!("\n{}", lines[start..].join("\n"))
 }
 
-/// Find the lowest-indexed `Playfield_*.qoi` frame in the capture folder.
-fn first_playfield_frame(capture_dir: &Path) -> io::Result<PathBuf> {
-    if !capture_dir.is_dir() {
-        return Err(io::Error::other(format!(
-            "vpinball did not produce a capture folder at {}",
-            capture_dir.display()
-        )));
-    }
-    let mut frames: Vec<PathBuf> = fs::read_dir(capture_dir)?
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| is_playfield_frame(p))
-        .collect();
-    frames.sort();
-    frames.into_iter().next().ok_or_else(|| {
-        io::Error::other(format!(
-            "no playfield frame found in {}",
-            capture_dir.display()
-        ))
-    })
-}
-
-/// Whether the path is a `Playfield_*.qoi` frame written by vpinball. The
-/// `noloop` capture keeps a `_tmp` suffix, so match on the prefix and extension.
-fn is_playfield_frame(path: &Path) -> bool {
-    let is_qoi = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("qoi"));
-    let is_playfield = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.starts_with("Playfield_"));
-    is_qoi && is_playfield
-}
-
-/// Write the captured qoi frame to `output_path` in the requested format,
-/// optionally downscaling first.
+/// Decode the frame written by vpinball and write it to `output_path` in the
+/// requested format, optionally downscaling first.
 fn convert_frame(
     frame: &Path,
     output_path: &Path,
     format: CaptureFormat,
     max_width: Option<u32>,
 ) -> io::Result<()> {
-    // qoi: keep vpinball's native frame as-is, no decode/encode (max_width does
-    // not apply since we never decode it).
-    if format == CaptureFormat::Qoi {
-        fs::copy(frame, output_path)?;
-        return Ok(());
-    }
-
     let mut image = ImageReader::open(frame)?
         .with_guessed_format()?
         .decode()
@@ -384,15 +388,9 @@ fn convert_frame(
                 .encode_image(&rgb)
                 .map_err(write_err)
         }
-        CaptureFormat::Qoi => unreachable!("qoi handled above"),
-    }
-}
-
-fn remove_capture_dir(capture_dir: &Path) {
-    if capture_dir.exists() {
-        // Best effort: leftover frames are harmless and a failure here should
-        // not mask the capture result.
-        let _ = fs::remove_dir_all(capture_dir);
+        CaptureFormat::Qoi => image
+            .save_with_format(output_path, ImageFormat::Qoi)
+            .map_err(write_err),
     }
 }
 
@@ -437,10 +435,25 @@ mod tests {
     }
 
     #[test]
-    fn test_is_playfield_frame() {
-        assert!(is_playfield_frame(Path::new("/c/Playfield_00001_tmp.qoi")));
-        assert!(is_playfield_frame(Path::new("/c/Playfield_00001.qoi")));
-        assert!(!is_playfield_frame(Path::new("/c/Backglass_00001.qoi")));
-        assert!(!is_playfield_frame(Path::new("/c/Playfield_00001.png")));
+    fn test_capture_spec_json_is_headless_still_spec() {
+        let spec = capture_spec_json(
+            Path::new("/tables/Foo (Bar 1999)/Foo (Bar 1999).vpx"),
+            Path::new("/tmp/capture/playfield.webp"),
+        )
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&spec).unwrap();
+        assert_eq!(value["version"], 1);
+        assert_eq!(value["mode"], "still");
+        assert_eq!(value["hide"], true);
+        assert_eq!(value["playfieldViewMode"], "desktop");
+        assert_eq!(value["progressEvents"], true);
+        assert!(
+            value["table"]
+                .as_str()
+                .unwrap()
+                .ends_with("Foo (Bar 1999).vpx")
+        );
+        assert_eq!(value["displays"][0]["id"], "playfield");
+        assert_eq!(value["displays"][0]["file"], "/tmp/capture/playfield.webp");
     }
 }

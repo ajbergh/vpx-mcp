@@ -141,6 +141,9 @@ const ARG_FORCE: &str = "FORCE";
 const ARG_FORMAT: &str = "FORMAT";
 const ARG_MAX_WIDTH: &str = "MAX_WIDTH_PX";
 const ARG_TIMEOUT: &str = "TIMEOUT_SECS";
+const ARG_VPINBALL: &str = "VPINBALL";
+const ARG_VPINBALL_INI: &str = "VPINBALL_INI";
+const ARG_TABLES_FOLDER: &str = "TABLES_FOLDER";
 
 pub(crate) struct ProgressBarProgress {
     pb: ProgressBar,
@@ -1136,14 +1139,65 @@ fn handle_capture(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         ..CaptureOptions::default()
     };
 
-    let (config_path, config) = config::load_or_setup_config()?;
-    crate::println!("Using vpxtool config file {}", config_path.display())?;
+    let vpx_path_arg = sub_matches.get_one::<String>("VPXPATH");
+    let vpx_path_resolved = match vpx_path_arg {
+        Some(arg) => Some(path_exists(arg)?),
+        None => None,
+    };
+
+    // Search beside the table (and its parents) before falling back to the
+    // current directory / running executable so `capture <table>` works in a
+    // plain shell with no vpxtool.cfg.
+    let mut search_dirs: Vec<PathBuf> = Vec::new();
+    if let Some(table) = &vpx_path_resolved {
+        for ancestor in table.ancestors().take(5) {
+            if ancestor.is_dir() {
+                search_dirs.push(ancestor.to_path_buf());
+            }
+        }
+    }
+    let overrides = config::CaptureConfigOverrides {
+        vpx_executable: sub_matches
+            .get_one::<String>(ARG_VPINBALL)
+            .map(PathBuf::from),
+        vpx_config: sub_matches
+            .get_one::<String>(ARG_VPINBALL_INI)
+            .map(PathBuf::from),
+        tables_folder: sub_matches
+            .get_one::<String>(ARG_TABLES_FOLDER)
+            .map(PathBuf::from),
+        search_dirs,
+    };
+    let resolved = match config::resolve_capture_config(&overrides) {
+        Ok(resolved) => resolved,
+        Err(e) => {
+            crate::eprintln!("{}", format!("{NOK} Capture failed: {e}").red())?;
+            return Ok(ExitCode::FAILURE);
+        }
+    };
+    let config = resolved.config;
+    if let Some(config_path) = &resolved.config_path {
+        crate::println!(
+            "Using vpxtool config file {} (player from {})",
+            config_path.display(),
+            resolved.origin
+        )?;
+    } else {
+        crate::println!(
+            "Using vpinball executable {} ({})",
+            config.vpx_executable.display(),
+            resolved.origin
+        )?;
+    }
+    if config.vpx_config.is_file() {
+        crate::println!("Using vpinball config file {}", config.vpx_config.display())?;
+    }
 
     if !config.vpx_executable.is_file() {
         crate::eprintln!(
             "{}",
             format!(
-                "vpinball executable not found at {}",
+                "vpinball executable not found at {}; pass --vpinball <path>, set VPX_PLAYER_EXE, or configure vpxtool.cfg",
                 config.vpx_executable.display()
             )
             .red()
@@ -1152,8 +1206,7 @@ fn handle_capture(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
     }
 
     // Single table.
-    if let Some(vpx_path_arg) = sub_matches.get_one::<String>("VPXPATH") {
-        let vpx_path = path_exists(vpx_path_arg)?;
+    if let Some(vpx_path) = vpx_path_resolved {
         return match capture_table(&config, &vpx_path, &options) {
             Ok(CaptureOutcome::Captured(_)) => Ok(ExitCode::SUCCESS),
             Ok(CaptureOutcome::CapturedAfterHang(path)) => {
@@ -1438,6 +1491,26 @@ fn build_command() -> Command {
                         .value_parser(clap::value_parser!(u64))
                         .default_value("60")
                         .help("Kill vpinball and skip the table if a capture takes longer than this many seconds (0 disables the timeout). Prevents a hanging table from stalling a batch."),
+                )
+                .arg(
+                    Arg::new(ARG_VPINBALL)
+                        .long("vpinball")
+                        .visible_alias("vpx-executable")
+                        .value_name("PATH")
+                        .help("Visual Pinball executable to launch. Overrides VPX_PLAYER_EXE and vpxtool.cfg; without it, capture discovers VPinballX_BGFX64.exe/VPinballX64.exe/VPinballX.exe beside the table or executable and never prompts for a config file."),
+                )
+                .arg(
+                    Arg::new(ARG_VPINBALL_INI)
+                        .long("vpinball-ini")
+                        .visible_alias("vpx-config")
+                        .value_name("PATH")
+                        .help("VPinballX.ini passed to the player with -Ini. Overrides vpxtool.cfg; omitted from the command line when the resolved file does not exist."),
+                )
+                .arg(
+                    Arg::new(ARG_TABLES_FOLDER)
+                        .long("tables-folder")
+                        .value_name("PATH")
+                        .help("Tables folder to scan when no VPXPATH is given. Defaults to vpxtool.cfg or the tables folder next to the player executable."),
                 ),
         )
         .subcommand(
