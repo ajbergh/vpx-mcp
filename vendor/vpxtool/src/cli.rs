@@ -1172,11 +1172,13 @@ fn handle_capture(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         .map_err(io::Error::other)?
         .unwrap_or_default();
     let max_width = sub_matches.get_one::<u32>(ARG_MAX_WIDTH).copied();
-    let timeout = sub_matches
+    let mut timeout = sub_matches
         .get_one::<u64>(ARG_TIMEOUT)
         .copied()
         .filter(|&s| s > 0)
         .map(Duration::from_secs);
+    let timeout_is_default =
+        sub_matches.value_source(ARG_TIMEOUT) == Some(clap::parser::ValueSource::DefaultValue);
     let view = sub_matches
         .get_one::<String>(ARG_VIEW)
         .map(|s| s.parse::<CaptureView>())
@@ -1198,6 +1200,14 @@ fn handle_capture(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         .get_one::<u32>(ARG_STARTUP_WAIT)
         .copied()
         .unwrap_or(crate::capture::CAPTURE_DEFAULT_STARTUP_WAIT_SECONDS);
+    // A valid long startup wait should not be killed by the unchanged default
+    // 60-second timeout; raise only the default timeout, never an explicit one.
+    if timeout_is_default
+        && let Some(limit) = timeout
+        && u64::from(startup_wait_seconds) + 30 >= limit.as_secs()
+    {
+        timeout = Some(Duration::from_secs(u64::from(startup_wait_seconds) + 60));
+    }
     let during_play = sub_matches.get_flag(ARG_DURING_PLAY);
     let out = sub_matches.get_one::<String>(ARG_OUT).map(PathBuf::from);
     let legacy_media_name = sub_matches.get_flag(ARG_LEGACY_MEDIA_NAME);
@@ -1644,14 +1654,14 @@ fn build_command() -> Command {
                         .long("width")
                         .value_name("PIXELS")
                         .value_parser(clap::value_parser!(u32))
-                        .help("Playfield viewport width in pixels (64-16384). Defaults to 1080; if only --height is given, follows the 9:16 portrait aspect ratio."),
+                        .help("Playfield viewport width in pixels (64-8192). Defaults to 1080; if only --height is given, follows the 9:16 portrait aspect ratio."),
                 )
                 .arg(
                     Arg::new(ARG_HEIGHT)
                         .long("height")
                         .value_name("PIXELS")
                         .value_parser(clap::value_parser!(u32))
-                        .help("Playfield viewport height in pixels (64-16384). Defaults to 1920; if only --width is given, follows the 9:16 portrait aspect ratio."),
+                        .help("Playfield viewport height in pixels (64-8192). Defaults to 1920; if only --width is given, follows the 9:16 portrait aspect ratio."),
                 )
                 .arg(
                     Arg::new(ARG_CROP)

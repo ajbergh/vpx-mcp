@@ -167,8 +167,8 @@ image (the old fixed `media/table.<ext>` name collided for multiple tables in
 one folder).
 
 Viewport and timing controls: `--view desktop|cabinet|system` (default
-`desktop`), `--width <64..16384>` / `--height <64..16384>` (default portrait
-1080x1920; supplying one derives the other with a 9:16 aspect ratio), `--crop`
+`desktop`), `--width <64..8192>` / `--height <64..8192>` (default portrait
+1080x1920; supplying one derives the other with a 9:16 aspect ratio and validates the derived dimension too), `--crop`
 (default; crops uniform black borders after decode) / `--no-crop`, and
 `--wait-seconds <0..300>` (aliases `--after-seconds`, `--startup-wait`; seconds
 of attract mode before the frame, default 4). `--during-play` records a clearly

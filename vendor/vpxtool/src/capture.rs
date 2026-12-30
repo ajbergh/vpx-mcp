@@ -8,7 +8,7 @@ use std::fmt::{Display, Formatter};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::str::FromStr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{fs, io, thread};
@@ -27,7 +27,8 @@ pub const CAPTURE_MAX_STARTUP_WAIT_SECONDS: u32 = 300;
 /// Smallest accepted explicit viewport dimension.
 pub const MIN_CAPTURE_DIMENSION: u32 = 64;
 /// Largest accepted explicit viewport dimension.
-pub const MAX_CAPTURE_DIMENSION: u32 = 16384;
+/// Largest accepted viewport dimension, matching vpinball's capture-spec limit.
+pub const MAX_CAPTURE_DIMENSION: u32 = 8192;
 
 /// Output image format for a captured playfield screenshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -251,7 +252,7 @@ fn validate_dimension(flag: &str, value: u32) -> io::Result<()> {
 ///
 /// With neither option the default 1080x1920 portrait playfield is used. If
 /// only one dimension is supplied the other follows the 9:16 portrait aspect
-/// ratio. Both dimensions must be within 64..=16384.
+/// ratio. Both dimensions (including the derived one) must be within 64..=8192.
 pub fn resolve_capture_dimensions(
     width: Option<u32>,
     height: Option<u32>,
@@ -274,6 +275,8 @@ pub fn resolve_capture_dimensions(
         }
         (None, None) => (CAPTURE_DEFAULT_WIDTH, CAPTURE_DEFAULT_HEIGHT),
     };
+    validate_dimension("--width", width)?;
+    validate_dimension("--height", height)?;
     Ok((width, height))
 }
 
@@ -575,6 +578,20 @@ pub fn capture_table(
     validate_capture_options(options)?;
     let output_path = capture_output_path(vpx_path, options);
     if output_path.exists() && !options.force {
+        emit_progress(
+            "capture_skipped",
+            progress_fields(vec![
+                ("table", serde_json::json!(vpx_path.to_string_lossy())),
+                ("output", serde_json::json!(output_path.to_string_lossy())),
+                (
+                    "reason",
+                    serde_json::json!("output exists; pass --force to regenerate"),
+                ),
+                ("geometry", geometry_json(options, None)),
+                ("timing", timing_json(options, None)),
+                ("duringPlay", during_play_json(options)),
+            ]),
+        )?;
         return Ok(CaptureOutcome::Skipped(output_path));
     }
 
@@ -611,47 +628,72 @@ pub fn capture_table(
     let elapsed = started.elapsed();
     let timed_out = run.status.is_none();
 
-    forward_player_progress(&run.log)?;
-
     // A clean non-zero exit (e.g. a crash) means no usable frame; fail loudly,
     // reporting the signal when vpinball was killed rather than exiting normally.
     if let Some(status) = run.status
         && !status.success()
     {
-        return Err(io::Error::other(format!(
+        let message = format!(
             "vpinball {} while capturing {}{}",
             describe_exit(status),
+            vpx_path.display(),
+            log_tail(&run.log)
+        );
+        emit_progress(
+            "capture_error",
+            progress_fields(vec![
+                ("table", serde_json::json!(vpx_path.to_string_lossy())),
+                ("output", serde_json::json!(output_string)),
+                ("spec", serde_json::json!(spec_string)),
+                ("error", serde_json::json!(message)),
+                ("elapsedSeconds", serde_json::json!(elapsed.as_secs_f64())),
+                ("timing", timing_json(options, Some(elapsed))),
+                ("geometry", geometry_json(options, None)),
+            ]),
+        )?;
+        return Err(io::Error::other(message));
+    }
+
+    if timed_out {
+        let secs = options.timeout.map(|t| t.as_secs()).unwrap_or(0);
+        emit_progress(
+            "capture_timeout",
+            progress_fields(vec![
+                ("table", serde_json::json!(vpx_path.to_string_lossy())),
+                ("output", serde_json::json!(output_string)),
+                ("spec", serde_json::json!(spec_string)),
+                ("timeoutSeconds", serde_json::json!(secs)),
+                ("elapsedSeconds", serde_json::json!(elapsed.as_secs_f64())),
+                ("timing", timing_json(options, Some(elapsed))),
+            ]),
+        )?;
+        return Err(io::Error::other(format!(
+            "vpinball did not finish within {secs}s and was terminated before capturing a frame for {}{}",
             vpx_path.display(),
             log_tail(&run.log)
         )));
     }
 
     if !frame_path.is_file() {
-        if timed_out {
-            let secs = options.timeout.map(|t| t.as_secs()).unwrap_or(0);
-            emit_progress(
-                "capture_timeout",
-                progress_fields(vec![
-                    ("table", serde_json::json!(vpx_path.to_string_lossy())),
-                    ("output", serde_json::json!(output_string)),
-                    ("spec", serde_json::json!(spec_string)),
-                    ("timeoutSeconds", serde_json::json!(secs)),
-                    ("elapsedSeconds", serde_json::json!(elapsed.as_secs_f64())),
-                    ("timing", timing_json(options, Some(elapsed))),
-                ]),
-            )?;
-            return Err(io::Error::other(format!(
-                "vpinball did not finish within {secs}s and was terminated before                  capturing a frame for {}{}",
-                vpx_path.display(),
-                log_tail(&run.log)
-            )));
-        }
-        return Err(io::Error::other(format!(
+        let message = format!(
             "vpinball exited without writing the capture output {} for {}{}",
             frame_path.display(),
             vpx_path.display(),
             log_tail(&run.log)
-        )));
+        );
+        emit_progress(
+            "capture_error",
+            progress_fields(vec![
+                ("table", serde_json::json!(vpx_path.to_string_lossy())),
+                ("output", serde_json::json!(output_string)),
+                ("spec", serde_json::json!(spec_string)),
+                ("error", serde_json::json!(message)),
+                ("elapsedSeconds", serde_json::json!(elapsed.as_secs_f64())),
+                ("timing", timing_json(options, Some(elapsed))),
+                ("geometry", geometry_json(options, None)),
+            ]),
+        )?;
+        return Err(io::Error::other(message));
     }
 
     // Ensure the media/ folder (or the explicit --out parent) exists before
@@ -735,22 +777,20 @@ pub fn capture_table(
     }
 }
 
-/// Re-emit `VPXCAPTURE {json}` progress lines produced by vpinball in our
+/// Re-emit one `VPXCAPTURE {json}` progress line produced by vpinball in our
 /// structured progress stream.
-fn forward_player_progress(log: &str) -> io::Result<()> {
-    for line in log.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("VPXCAPTURE ") {
-            let data: serde_json::Value =
-                serde_json::from_str(rest).unwrap_or_else(|_| serde_json::json!(rest));
-            emit_progress(
-                "player_progress",
-                progress_fields(vec![
-                    ("progress", data),
-                    ("raw", serde_json::json!(trimmed)),
-                ]),
-            )?;
-        }
+fn forward_player_progress_line(line: &str) -> io::Result<()> {
+    let trimmed = line.trim();
+    if let Some(rest) = trimmed.strip_prefix("VPXCAPTURE ") {
+        let data: serde_json::Value =
+            serde_json::from_str(rest).unwrap_or_else(|_| serde_json::json!(rest));
+        emit_progress(
+            "player_progress",
+            progress_fields(vec![
+                ("progress", data),
+                ("raw", serde_json::json!(trimmed)),
+            ]),
+        )?;
     }
     Ok(())
 }
@@ -765,18 +805,14 @@ struct CaptureRun {
 }
 
 /// Spawn vpinball in capture mode and wait for it to exit (or be killed after
-/// the timeout). vpinball's verbose stdout/stderr is redirected to a temp file
-/// (avoiding pipe-buffer deadlocks if it stalls mid-output) and read back so the
-/// caller can surface a tail on failure.
+/// the timeout). stdout/stderr are read incrementally by reader threads so
+/// `VPXCAPTURE` progress lines are forwarded live, while the complete output is
+/// retained for failure diagnostics.
 fn run_capture(
     config: &ResolvedConfig,
     spec_path: &Path,
     options: &CaptureOptions,
 ) -> io::Result<CaptureRun> {
-    let log_path = std::env::temp_dir().join(format!("vpxtool-capture-{}.log", std::process::id()));
-    let log_file = File::create(&log_path)?;
-    let log_file_err = log_file.try_clone()?;
-
     let mut cmd = Command::new(&config.vpx_executable);
     // Reuse the environment from the first launch template (e.g. SDL_VIDEO_DRIVER
     // on Wayland) so capture behaves like a normal launch. The default template
@@ -799,37 +835,69 @@ fn run_capture(
     }
     cmd.arg("-CaptureAttract");
     cmd.arg(spec_path);
-    cmd.stdout(Stdio::from(log_file));
-    cmd.stderr(Stdio::from(log_file_err));
+    cmd.stdout(Stdio::piped());
+    cmd.stderr(Stdio::piped());
 
     let mut child = cmd.spawn()?;
-    let status = wait_with_timeout(&mut child, options.timeout)?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    fn spawn_reader<R: std::io::Read + Send + 'static>(
+        stream: R,
+        tx: std::sync::mpsc::Sender<String>,
+    ) -> thread::JoinHandle<()> {
+        thread::spawn(move || {
+            use std::io::BufRead;
+            let reader = std::io::BufReader::new(stream);
+            for line in reader.lines() {
+                let Ok(line) = line else { break };
+                let _ = tx.send(line);
+            }
+        })
+    }
+    let mut readers = Vec::new();
+    if let Some(stdout) = stdout {
+        readers.push(spawn_reader(stdout, tx.clone()));
+    }
+    if let Some(stderr) = stderr {
+        readers.push(spawn_reader(stderr, tx.clone()));
+    }
+    drop(tx);
 
-    let log = fs::read_to_string(&log_path).unwrap_or_default();
-    let _ = fs::remove_file(&log_path);
-    Ok(CaptureRun { status, log })
-}
-
-/// Wait for the child to exit, polling so we can kill it once `timeout` elapses.
-/// Returns `Ok(None)` if it was killed for exceeding the timeout.
-fn wait_with_timeout(
-    child: &mut Child,
-    timeout: Option<Duration>,
-) -> io::Result<Option<ExitStatus>> {
     let start = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(Some(status));
+    let mut log = String::new();
+    let status = loop {
+        while let Ok(line) = rx.try_recv() {
+            forward_player_progress_line(&line)?;
+            log.push_str(&line);
+            log.push('\n');
         }
-        if let Some(timeout) = timeout
+        if let Some(exit) = child.try_wait()? {
+            break Some(exit);
+        }
+        if let Some(timeout) = options.timeout
             && start.elapsed() >= timeout
         {
             let _ = child.kill();
             let _ = child.wait();
-            return Ok(None);
+            break None;
         }
-        thread::sleep(Duration::from_millis(200));
+        thread::sleep(Duration::from_millis(50));
+    };
+    // On timeout the child was killed; grandchild processes (e.g. the batch
+    // shim's PowerShell) may keep the pipes open, so do not block joining the
+    // reader threads. On a normal exit the pipes are closed and joining is safe.
+    if status.is_some() {
+        for reader in readers {
+            let _ = reader.join();
+        }
     }
+    while let Ok(line) = rx.try_recv() {
+        forward_player_progress_line(&line)?;
+        log.push_str(&line);
+        log.push('\n');
+    }
+    Ok(CaptureRun { status, log })
 }
 
 /// Keep only the last few lines of vpinball output for an error message,

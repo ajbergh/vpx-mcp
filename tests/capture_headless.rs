@@ -943,3 +943,201 @@ fn capture_batch_rejects_explicit_out() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+/// Capture reviewer fix: dimensions (including derived ones) are bounded by
+/// vpinball's 8192 limit, skip/failure paths emit terminal events, and player
+/// progress is forwarded live before a timeout kills the player.
+#[test]
+fn capture_viewport_boundary_terminal_events_and_live_progress() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let stub = stub_player(dir.path())?;
+    let table = make_table(dir.path(), "Events.vpx")?;
+    let stub_arg = stub.to_str().unwrap();
+    let table_arg = table.to_str().unwrap();
+
+    // 8193 is over vpinball's pinned 8192 limit.
+    let over = run_capture(
+        dir.path(),
+        &[
+            "--vpinball",
+            stub_arg,
+            "--format",
+            "png",
+            "--width",
+            "8193",
+            table_arg,
+        ],
+        &[],
+    )?;
+    assert_ne!(over.status.code(), Some(0));
+    assert!(
+        text(&over.stderr).contains("8192"),
+        "stderr={}",
+        text(&over.stderr)
+    );
+
+    // Derived dimension must also be validated: 8192x9/16 is too small and
+    // 8192x16/9 is too large.
+    for (flag, value, bad) in [
+        ("--width", "8192", "--height"),
+        ("--height", "64", "--width"),
+    ] {
+        let output = run_capture(
+            dir.path(),
+            &[
+                "--vpinball",
+                stub_arg,
+                "--format",
+                "png",
+                flag,
+                value,
+                table_arg,
+            ],
+            &[],
+        )?;
+        assert_ne!(output.status.code(), Some(0), "{flag} {value}");
+        assert!(
+            text(&output.stderr).contains(bad),
+            "flag={flag} value={value} stderr={}",
+            text(&output.stderr)
+        );
+    }
+
+    // First capture succeeds; second without --force emits capture_skipped.
+    let first = run_capture(
+        dir.path(),
+        &[
+            "--vpinball",
+            stub_arg,
+            "--format",
+            "png",
+            "--wait-seconds",
+            "0",
+            "--no-crop",
+            table_arg,
+        ],
+        &[],
+    )?;
+    assert_eq!(
+        first.status.code(),
+        Some(0),
+        "stderr={}",
+        text(&first.stderr)
+    );
+    let skipped = run_capture(
+        dir.path(),
+        &[
+            "--vpinball",
+            stub_arg,
+            "--format",
+            "png",
+            "--wait-seconds",
+            "0",
+            "--no-crop",
+            table_arg,
+        ],
+        &[],
+    )?;
+    assert_eq!(
+        skipped.status.code(),
+        Some(0),
+        "stderr={}",
+        text(&skipped.stderr)
+    );
+    let events = progress_events(&skipped);
+    let skip_event = event(&events, "capture_skipped");
+    assert_eq!(
+        skip_event["reason"],
+        "output exists; pass --force to regenerate"
+    );
+
+    // A non-zero player exit emits capture_error.
+    let missing_frame = dir.path().join("missing-frame.png");
+    let failed = run_capture(
+        dir.path(),
+        &[
+            "--vpinball",
+            stub_arg,
+            "--format",
+            "jpg",
+            "--wait-seconds",
+            "0",
+            "--no-crop",
+            "--out",
+            dir.path().join("failed.jpg").to_str().unwrap(),
+            table_arg,
+        ],
+        &[("STUB_FRAME_FILE", missing_frame.to_str().unwrap())],
+    )?;
+    assert_ne!(failed.status.code(), Some(0));
+    let events = progress_events(&failed);
+    let error_event = event(&events, "capture_error");
+    assert!(
+        error_event["error"].as_str().is_some_and(|e| !e.is_empty()),
+        "{error_event}"
+    );
+
+    // Live progress: the player prints VPXCAPTURE before sleeping, and the
+    // timeout kills it; player_progress must already have been forwarded.
+    let slow = make_table(dir.path(), "LiveProgress.vpx")?;
+    let timed = run_capture(
+        dir.path(),
+        &[
+            "--vpinball",
+            stub_arg,
+            "--format",
+            "png",
+            "--timeout",
+            "1",
+            "--wait-seconds",
+            "2",
+            slow.to_str().unwrap(),
+        ],
+        &[("STUB_SLEEP", "3"), ("STUB_EMIT_PROGRESS", "1")],
+    )?;
+    assert_ne!(timed.status.code(), Some(0));
+    let events = progress_events(&timed);
+    let player = event(&events, "player_progress");
+    assert_eq!(player["progress"]["phase"], "render", "{player}");
+    let timeout = event(&events, "capture_timeout");
+    assert_eq!(timeout["timeoutSeconds"], 1, "{timeout}");
+    Ok(())
+}
+
+/// Capture reviewer fix: the default 60s timeout is raised when a long valid
+/// startup wait would otherwise exceed it; explicit timeouts are never changed.
+#[test]
+fn capture_default_timeout_tracks_startup_wait() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let stub = stub_player(dir.path())?;
+    let table = make_table(dir.path(), "Startup.vpx")?;
+    let output = run_capture(
+        dir.path(),
+        &[
+            "--vpinball",
+            stub.to_str().unwrap(),
+            "--format",
+            "png",
+            "--startup-wait",
+            "300",
+            "--no-crop",
+            table.to_str().unwrap(),
+        ],
+        &[],
+    )?;
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        text(&output.stdout),
+        text(&output.stderr)
+    );
+    let events = progress_events(&output);
+    let start = event(&events, "capture_start");
+    assert_eq!(
+        start["timing"]["timeoutSeconds"].as_f64(),
+        Some(360.0),
+        "{start}"
+    );
+    Ok(())
+}
