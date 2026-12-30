@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "coordinates": {
+    "units": "vpu",
+    "origin": [
+      0,
+      0
+    ],
+    "orientation": "x-right/y-down",
+    "scale": [
+      1,
+      1
+    ],
+    "bounds": [
+      0,
+      0,
+      953,
+      1976
+    ],
+    "source": "original generated layout"
+  },
+  "change": {
+    "id": "PracticeRamp",
+    "point": 0,
+    "from": [
+      290,
+      1430
+    ],
+    "to": [
+      310,
+      1430
+    ]
+  },
+  "observations": [
+    "left_flipper_motion",
+    "right_flipper_motion",
+    "ramp_traversal",
+    "return_arrival"
+  ]
+}

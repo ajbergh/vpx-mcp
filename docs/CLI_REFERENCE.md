@@ -138,6 +138,7 @@ surface that enforces it. The embedded VPXTool passthrough (`importvbs`,
 | Command | Purpose | Example input |
 | --- | --- | --- |
 | `--design-compile --design <machine.json> --run-root <fresh dir> [--rules <rules.json>] [--json <fresh report>]` | Compile a typed machine design into a new 1072/1080 candidate with an ownership record; optional `--rules` appends the generated rules module after strip conflict auditing. | `examples/design/machine.json` |
+| `--studio snapshot --root <directory> [--manifest <relative-json>]` | Load a rooted Studio project's immutable inputs and print their normalized snapshot and revision digest. The default manifest is `studio.json`. | `fixtures/studio/practice/` |
 | `--layout-check --design <machine.json> [--svg <fresh.svg>]` | Static layout, clearance and shot-graph check. | same |
 | `--repair-plan --design <machine.json> --out <fresh.json> [--budget 1..3]` | Propose allowlisted layout repairs; never applies them. | design with findings |
 | `--controller-codegen --hardware <hardware.json> --out <fresh .vbs> [--adapter-out <fresh adapter.json>]` | Emit deterministic binding helpers; with `--adapter-out`, also write a derived controller-adapter manifest and validate it with mock replay. Reports `adapter_status`, `adapter_issues`, `adapter_trace` and `adapter_manifest`; exit `0` generated/pass, `2` invalid input, `3` adapter manifest blocked (both outputs written), `4` output error. | [design-hardware-v1.schema.json](../schemas/design-hardware-v1.schema.json) |

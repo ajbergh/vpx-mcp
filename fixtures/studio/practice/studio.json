@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "layout": "layout.json",
+  "components": {
+    "ramp": "components/ramp.json",
+    "flippers": "components/flippers.json",
+    "inserts": "components/inserts.json",
+    "gi": "components/gi.json"
+  },
+  "assets": {
+    "playfield": "playfield-texture.svg"
+  },
+  "scenarios": {
+    "practice": "scenarios/practice.json"
+  },
+  "run_root": "runs"
+}

@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "owns": [
+    "InsertLeft",
+    "InsertCenter",
+    "InsertRight"
+  ],
+  "reads": [
+    "layout",
+    "asset:playfield"
+  ],
+  "devices": [
+    {
+      "kind": "light",
+      "id": "InsertLeft",
+      "x": 385.0,
+      "y": 1510.0,
+      "radius": 18.0,
+      "color": [
+        35,
+        180,
+        255
+      ],
+      "intensity": 1.0,
+      "state_group": "PracticeInserts"
+    },
+    {
+      "kind": "light",
+      "id": "InsertCenter",
+      "x": 476.5,
+      "y": 1470.0,
+      "radius": 18.0,
+      "color": [
+        255,
+        205,
+        40
+      ],
+      "intensity": 1.0,
+      "state_group": "PracticeInserts"
+    },
+    {
+      "kind": "light",
+      "id": "InsertRight",
+      "x": 568.0,
+      "y": 1510.0,
+      "radius": 18.0,
+      "color": [
+        255,
+        85,
+        110
+      ],
+      "intensity": 1.0,
+      "state_group": "PracticeInserts"
+    }
+  ]
+}

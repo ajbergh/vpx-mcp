@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "owns": [
+    "PracticeRamp",
+    "RampReturn"
+  ],
+  "reads": [
+    "layout"
+  ],
+  "devices": [
+    {
+      "kind": "ramp",
+      "id": "PracticeRamp",
+      "points": [
+        [
+          290.0,
+          1430.0
+        ],
+        [
+          270.0,
+          1160.0
+        ],
+        [
+          350.0,
+          890.0
+        ],
+        [
+          520.0,
+          680.0
+        ]
+      ],
+      "width": 90.0,
+      "height_bottom": 0.0,
+      "height_top": 120.0,
+      "wire": true
+    },
+    {
+      "kind": "subway",
+      "id": "RampReturn",
+      "points": [
+        [
+          520.0,
+          680.0
+        ],
+        [
+          700.0,
+          820.0
+        ],
+        [
+          750.0,
+          1110.0
+        ],
+        [
+          650.0,
+          1320.0
+        ]
+      ],
+      "width": 70.0,
+      "height": 125.0,
+      "exit_angle": 250.0,
+      "exit_speed": 18.0,
+      "points_awarded": 0
+    }
+  ]
+}
