@@ -141,6 +141,9 @@ const ARG_FORCE: &str = "FORCE";
 const ARG_FORMAT: &str = "FORMAT";
 const ARG_MAX_WIDTH: &str = "MAX_WIDTH_PX";
 const ARG_TIMEOUT: &str = "TIMEOUT_SECS";
+const ARG_VPINBALL: &str = "VPINBALL";
+const ARG_VPINBALL_INI: &str = "VPINBALL_INI";
+const ARG_TABLES_FOLDER: &str = "TABLES_FOLDER";
 
 pub(crate) struct ProgressBarProgress {
     pb: ProgressBar,
@@ -219,7 +222,13 @@ fn init_logging(verbose: bool) {
             builder.filter_level(LevelFilter::Warn);
         }
     };
-    builder.init();
+    let logger = builder.build();
+    let max_level = logger.filter();
+    log::set_boxed_logger(Box::new(crate::expanded_warnings::WarningLogger::new(
+        logger,
+    )))
+    .expect("Builder::init should not be called after logger initialized");
+    log::set_max_level(max_level);
 }
 
 fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
@@ -229,6 +238,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 let path = sub_matches.get_one::<String>("VPXPATH").map(|s| s.as_str());
                 let path = path.unwrap_or("");
                 let expanded_path = path_exists(path)?;
+                warn_sidecar_script(&expanded_path)?;
                 crate::println!("showing info for {}", expanded_path.display())?;
                 let info = info_gather(&expanded_path)?;
                 crate::println!("{}", info)?;
@@ -238,6 +248,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 let path = sub_matches.get_one::<String>("VPXPATH").map(|s| s.as_str());
                 let path = path.unwrap_or("");
                 let expanded_path = path_exists(path)?;
+                warn_sidecar_script(&expanded_path)?;
                 crate::println!("extracting info for {}", expanded_path.display())?;
                 info_extract(&expanded_path, sub_matches.get_flag(ARG_FORCE))
             }
@@ -245,6 +256,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 let path = sub_matches.get_one::<String>("VPXPATH").map(|s| s.as_str());
                 let path = path.unwrap_or("");
                 let expanded_path = path_exists(path)?;
+                warn_sidecar_script(&expanded_path)?;
                 crate::println!("importing info for {}", expanded_path.display())?;
                 info_import(&expanded_path)
             }
@@ -252,6 +264,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 let path = sub_matches.get_one::<String>("VPXPATH").map(|s| s.as_str());
                 let path = path.unwrap_or("");
                 let expanded_path = path_exists(path)?;
+                warn_sidecar_script(&expanded_path)?;
                 let loaded_config = config::load_config()?;
                 let config = loaded_config.as_ref().map(|c| &c.1);
                 crate::println!("editing info for {}", expanded_path.display())?;
@@ -262,6 +275,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 let path = sub_matches.get_one::<String>("VPXPATH").map(|s| s.as_str());
                 let path = path.unwrap_or("");
                 let expanded_path = path_exists(path)?;
+                warn_sidecar_script(&expanded_path)?;
                 let loaded_config = config::load_config()?;
                 let config = loaded_config.as_ref().map(|c| &c.1);
                 crate::println!("diffing info for {}", expanded_path.display())?;
@@ -282,7 +296,9 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                     .map(|s| s.as_str())
                     .unwrap_or("");
                 let original_path = path_exists(original)?;
+                warn_sidecar_script(&original_path)?;
                 let modified_path = path_exists(modified)?;
+                warn_sidecar_script(&modified_path)?;
                 let with_script = sub_matches.get_flag("SCRIPT");
                 let loaded_config = config::load_config()?;
                 let config = loaded_config.as_ref().map(|c| &c.1);
@@ -304,6 +320,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
             let path = sub_matches.get_one::<String>("VPXPATH").map(|s| s.as_str());
             let path = path.unwrap_or("");
             let expanded_path = path_exists(path)?;
+            warn_sidecar_script(&expanded_path)?;
             let loaded_config = config::load_config()?;
             let config = loaded_config.as_ref().map(|c| &c.1);
             match script_diff(&expanded_path, config) {
@@ -401,6 +418,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                     .unwrap_or_default();
 
                 let expanded_path = path_exists(path)?;
+                warn_sidecar_script(&expanded_path)?;
                 let table = readable(&expanded_path)?;
                 let mut vpx_file = vpx::open(table.path())?;
                 let game_data = vpx_file.read_gamedata()?;
@@ -419,6 +437,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 let vbs_path_opt = sub_matches.get_one::<String>("VBSPATH").map(PathBuf::from);
 
                 let expanded_path = path_exists(path)?;
+                warn_sidecar_script(&expanded_path)?;
                 crate::eprintln!(
                     "{}",
                     "VPX_IMPORTVBS_WARNING: writes the table in place without a backup or a reviewed plan; prefer the reviewed script replacement when one is available".truecolor(255, 125, 0)
@@ -426,7 +445,6 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 match importvbs(&expanded_path, vbs_path_opt) {
                     Ok(vbs_path) => {
                         let result = report_imported_script(&vbs_path, &expanded_path)?;
-                        warn_sidecar_script(&expanded_path)?;
                         Ok(result)
                     }
                     Err(e) => {
@@ -443,6 +461,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                     .unwrap_or_default();
 
                 let expanded_vpx_path = path_exists(path)?;
+                warn_sidecar_script(&expanded_vpx_path)?;
 
                 let loaded_config = config::load_config()?;
                 let config = loaded_config.as_ref().map(|c| &c.1);
@@ -461,6 +480,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                     .unwrap_or_default();
 
                 let expanded_path = path_exists(path)?;
+                warn_sidecar_script(&expanded_path)?;
                 let loaded_config = config::load_config()?;
                 let config = loaded_config.as_ref().map(|c| &c.1);
                 let diff = script_diff(&expanded_path, config)?;
@@ -479,6 +499,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 return handle_ls_streams(path);
             }
             let expanded_path = path_exists(path)?;
+            warn_sidecar_script(&expanded_path)?;
             ls(readable(&expanded_path)?.path())?;
             Ok(ExitCode::SUCCESS)
         }
@@ -545,6 +566,12 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
             }
         }
         Some((CMD_ASSEMBLE, sub_matches)) => {
+            if sub_matches.get_flag("DRY_RUN") {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "assemble --dry-run is handled by the vpx-mcp wrapper; run `vpx-mcp assemble --dry-run ...`",
+                ));
+            }
             let force = sub_matches.get_flag("FORCE");
             let dir_path = sub_matches
                 .get_one::<String>("DIRPATH")
@@ -590,6 +617,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
             };
             match result {
                 Ok(_) => {
+                    warn_sidecar_script(&vpx_path)?;
                     crate::println!("Successfully assembled to {}", vpx_path.display())?;
                     Ok(ExitCode::SUCCESS)
                 }
@@ -604,6 +632,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
             let path: &str = sub_matches.get_one::<String>("VPXPATH").unwrap().as_str();
             let vbs_path_opt = sub_matches.get_one::<String>("VBSPATH").map(PathBuf::from);
             let expanded_path = path_exists(path)?;
+            warn_sidecar_script(&expanded_path)?;
             crate::eprintln!(
                 "{}",
                 "VPX_IMPORTVBS_WARNING: writes the table in place without a backup or a reviewed plan; prefer the reviewed script replacement when one is available".truecolor(255, 125, 0)
@@ -636,7 +665,6 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 match importvbs(&expanded_path, vbs_path_opt) {
                     Ok(vbs_path) => {
                         let result = report_imported_script(&vbs_path, &expanded_path)?;
-                        warn_sidecar_script(&expanded_path)?;
                         Ok(result)
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => Err(e),
@@ -657,17 +685,22 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 .get_one::<String>("PATCHPATH")
                 .map(|s| Path::new(OsStr::new(s)))
                 .expect("PATCHPATH is required");
+            let resolved_vpx_path = match path_exists(vpx_path) {
+                Ok(path) => path,
+                Err(_) if !vpx_path.exists() => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotFound,
+                        format!("VPXPATH not found: {}", vpx_path.display()),
+                    ));
+                }
+                Err(error) => return Err(error),
+            };
+            warn_sidecar_script(&resolved_vpx_path)?;
             let patched_vpx_path = sub_matches
                 .get_one::<String>("OUTVPXPATH")
                 .map(PathBuf::from)
-                .unwrap_or_else(|| vpx_path.with_extension("patched.vpx"));
+                .unwrap_or_else(|| resolved_vpx_path.with_extension("patched.vpx"));
 
-            if !vpx_path.exists() {
-                return Err(io::Error::new(
-                    io::ErrorKind::NotFound,
-                    format!("VPXPATH not found: {}", vpx_path.display()),
-                ));
-            }
             if !patch_path.exists() {
                 return Err(io::Error::new(
                     io::ErrorKind::NotFound,
@@ -680,9 +713,9 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                     format!("OUTVPXPATH already exists: {}", patched_vpx_path.display()),
                 ));
             }
-            let vpx_file = File::open(vpx_path)?;
+            let vpx_file = File::open(&resolved_vpx_path)?;
             let patch_file = File::open(patch_path)?;
-            let patched_vpx_file = File::create(patched_vpx_path)?;
+            let patched_vpx_file = File::create(&patched_vpx_path)?;
 
             let mut vpx_reader = BufReader::new(vpx_file);
             let mut patch_reader = BufReader::new(patch_file);
@@ -770,8 +803,10 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
             let mut has_errors = false;
             for path in paths {
                 // keep going when one table fails to load, the others are still worth a report
-                let audited = path_exists(path)
-                    .and_then(|expanded_path| Ok((audit_table(&expanded_path)?, expanded_path)));
+                let audited = path_exists(path).and_then(|expanded_path| {
+                    warn_sidecar_script(&expanded_path)?;
+                    Ok((audit_table(&expanded_path)?, expanded_path))
+                });
                 match audited {
                     Ok((findings, expanded_path)) => {
                         crate::println!("{}", format_audit(&expanded_path, &findings))?;
@@ -966,6 +1001,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                     .map(|s| s.as_str())
                     .unwrap_or_default();
                 let expanded_path = path_exists(path)?;
+                warn_sidecar_script(&expanded_path)?;
                 let table = readable(&expanded_path)?;
                 let mut vpx_file = vpx::open(table.path())?;
                 let game_data = vpx_file.read_gamedata()?;
@@ -995,6 +1031,7 @@ fn handle_command(matches: ArgMatches) -> io::Result<ExitCode> {
                 .map(|s| s.as_str())
                 .unwrap_or_default();
             let expanded_path = path_exists(path)?;
+            warn_sidecar_script(&expanded_path)?;
             let json = sub_matches.get_flag("JSON");
             // The `cGameName` constant is reported for any controller, not only
             // for a VPinMAME-requiring script.
@@ -1136,14 +1173,65 @@ fn handle_capture(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         ..CaptureOptions::default()
     };
 
-    let (config_path, config) = config::load_or_setup_config()?;
-    crate::println!("Using vpxtool config file {}", config_path.display())?;
+    let vpx_path_arg = sub_matches.get_one::<String>("VPXPATH");
+    let vpx_path_resolved = match vpx_path_arg {
+        Some(arg) => Some(path_exists(arg)?),
+        None => None,
+    };
+
+    // Search beside the table (and its parents) before falling back to the
+    // current directory / running executable so `capture <table>` works in a
+    // plain shell with no vpxtool.cfg.
+    let mut search_dirs: Vec<PathBuf> = Vec::new();
+    if let Some(table) = &vpx_path_resolved {
+        for ancestor in table.ancestors().take(5) {
+            if ancestor.is_dir() {
+                search_dirs.push(ancestor.to_path_buf());
+            }
+        }
+    }
+    let overrides = config::CaptureConfigOverrides {
+        vpx_executable: sub_matches
+            .get_one::<String>(ARG_VPINBALL)
+            .map(PathBuf::from),
+        vpx_config: sub_matches
+            .get_one::<String>(ARG_VPINBALL_INI)
+            .map(PathBuf::from),
+        tables_folder: sub_matches
+            .get_one::<String>(ARG_TABLES_FOLDER)
+            .map(PathBuf::from),
+        search_dirs,
+    };
+    let resolved = match config::resolve_capture_config(&overrides) {
+        Ok(resolved) => resolved,
+        Err(e) => {
+            crate::eprintln!("{}", format!("{NOK} Capture failed: {e}").red())?;
+            return Ok(ExitCode::FAILURE);
+        }
+    };
+    let config = resolved.config;
+    if let Some(config_path) = &resolved.config_path {
+        crate::println!(
+            "Using vpxtool config file {} (player from {})",
+            config_path.display(),
+            resolved.origin
+        )?;
+    } else {
+        crate::println!(
+            "Using vpinball executable {} ({})",
+            config.vpx_executable.display(),
+            resolved.origin
+        )?;
+    }
+    if config.vpx_config.is_file() {
+        crate::println!("Using vpinball config file {}", config.vpx_config.display())?;
+    }
 
     if !config.vpx_executable.is_file() {
         crate::eprintln!(
             "{}",
             format!(
-                "vpinball executable not found at {}",
+                "vpinball executable not found at {}; pass --vpinball <path>, set VPX_PLAYER_EXE, or configure vpxtool.cfg",
                 config.vpx_executable.display()
             )
             .red()
@@ -1152,8 +1240,7 @@ fn handle_capture(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
     }
 
     // Single table.
-    if let Some(vpx_path_arg) = sub_matches.get_one::<String>("VPXPATH") {
-        let vpx_path = path_exists(vpx_path_arg)?;
+    if let Some(vpx_path) = vpx_path_resolved {
         return match capture_table(&config, &vpx_path, &options) {
             Ok(CaptureOutcome::Captured(_)) => Ok(ExitCode::SUCCESS),
             Ok(CaptureOutcome::CapturedAfterHang(path)) => {
@@ -1438,6 +1525,26 @@ fn build_command() -> Command {
                         .value_parser(clap::value_parser!(u64))
                         .default_value("60")
                         .help("Kill vpinball and skip the table if a capture takes longer than this many seconds (0 disables the timeout). Prevents a hanging table from stalling a batch."),
+                )
+                .arg(
+                    Arg::new(ARG_VPINBALL)
+                        .long("vpinball")
+                        .visible_alias("vpx-executable")
+                        .value_name("PATH")
+                        .help("Visual Pinball executable to launch. Overrides VPX_PLAYER_EXE and vpxtool.cfg; without it, capture discovers VPinballX_BGFX64.exe/VPinballX64.exe/VPinballX.exe beside the table or executable and never prompts for a config file."),
+                )
+                .arg(
+                    Arg::new(ARG_VPINBALL_INI)
+                        .long("vpinball-ini")
+                        .visible_alias("vpx-config")
+                        .value_name("PATH")
+                        .help("VPinballX.ini passed to the player with -Ini. Overrides vpxtool.cfg. An explicitly supplied --vpinball-ini must exist (a missing path fails with a remedy); an auto-discovered or configured ini that does not exist is omitted from the command line so Visual Pinball uses its own settings."),
+                )
+                .arg(
+                    Arg::new(ARG_TABLES_FOLDER)
+                        .long("tables-folder")
+                        .value_name("PATH")
+                        .help("Tables folder to scan when no VPXPATH is given. Defaults to vpxtool.cfg or the tables folder next to the player executable."),
                 ),
         )
         .subcommand(
@@ -1502,7 +1609,7 @@ fn build_command() -> Command {
         .subcommand(
             Command::new(CMD_EXTRACT)
                 .about("Extracts a vpx file")
-                .long_about("Extracts the contents of a vpx file into a directory. Without -o/--output-dir it writes a folder named after the table next to the table, inside the tables folder, and warns with the resolved directory; pass -o to choose another location. -f/--force overwrites an existing directory without asking.")
+                .long_about("Extracts the contents of a vpx file into a directory. Without -o/--output-dir it writes a folder named after the table next to the table, inside the tables folder, and warns with the resolved directory; pass -o to choose another location. -f/--force overwrites an existing directory without asking. In the extracted tree, images.json and sounds.json `path` values are metadata: they record the original import path (often stale absolute Windows paths such as C:\\tools\\texture.png) and assemble matches extracted files by name under images/ and sounds/, not by `path`. Stale absolute paths therefore do not need rewriting and round-trip unchanged.")
                 .arg(
                     Arg::new("FORCE")
                         .short('f')
@@ -1736,12 +1843,26 @@ fn build_command() -> Command {
         .subcommand(
             Command::new(CMD_ASSEMBLE)
                 .about("Assembles a vpx file")
+                .long_about("Assembles a vpx file from an extracted directory. In images.json and sounds.json, `path` values are metadata only: assemble matches extracted files by name under images/ and sounds/ and never opens the original import path, so stale absolute Windows paths can stay as they are and round-trip unchanged. Unknown keys in extracted JSON files are reported on stderr with the source file, offending key/value, a fix hint and allowed-key guidance where available. A same-name <output>.vbs sidecar beside the assembled table triggers a VPX_SIDECAR_SCRIPT_WARNING on stderr. Pass --dry-run to validate the tree and report the planned output without writing a .vpx; add --json for one structured report.")
                 .arg(
                     Arg::new("FORCE")
                         .short('f')
                         .long("force")
                         .num_args(0)
                         .help("Do not ask for confirmation before overwriting existing files"),
+                )
+                .arg(
+                    Arg::new("DRY_RUN")
+                        .long("dry-run")
+                        .action(ArgAction::SetTrue)
+                        .help("Validate the extracted tree and report the planned output without writing a .vpx (handled by vpx-mcp)"),
+                )
+                .arg(
+                    Arg::new("JSON")
+                        .long("json")
+                        .action(ArgAction::SetTrue)
+                        .requires("DRY_RUN")
+                        .help("With --dry-run, print one structured JSON dry-run report"),
                 )
                 .arg(arg!(<DIRPATH> "The path to the extracted vpx structure").required(true))
                 .arg(arg!([VPXPATH] "Optional path of the VPX file to assemble to. Defaults to <DIRPATH>.vpx.")),
@@ -2755,6 +2876,7 @@ fn handle_images_list(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         .map(|s| s.as_str())
         .unwrap_or_default();
     let expanded_path = path_exists(path)?;
+    warn_sidecar_script(&expanded_path)?;
     let table = readable(&expanded_path)?;
     let mut vpx_file = vpx::open(table.path())?;
     let images = vpx_file.read_images()?;
@@ -2803,6 +2925,7 @@ fn handle_sounds_list(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         .map(|s| s.as_str())
         .unwrap_or_default();
     let expanded_path = path_exists(path)?;
+    warn_sidecar_script(&expanded_path)?;
     let table = readable(&expanded_path)?;
     let mut vpx_file = vpx::open(table.path())?;
     let sounds = vpx_file.read_sounds()?;
@@ -2881,6 +3004,7 @@ fn handle_collections_list(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         .map(|s| s.as_str())
         .unwrap_or_default();
     let expanded_path = path_exists(path)?;
+    warn_sidecar_script(&expanded_path)?;
     let table = readable(&expanded_path)?;
     let mut vpx_file = vpx::open(table.path())?;
     let collections = vpx_file.read_collections()?;
@@ -2922,6 +3046,7 @@ fn handle_materials_list(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         .map(|s| s.as_str())
         .unwrap_or_default();
     let expanded_path = path_exists(path)?;
+    warn_sidecar_script(&expanded_path)?;
     let table = readable(&expanded_path)?;
     let mut vpx_file = vpx::open(table.path())?;
     let gamedata = vpx_file.read_gamedata()?;
@@ -2997,6 +3122,7 @@ fn handle_gameitems_list(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         .map(|s| s.as_str())
         .unwrap_or_default();
     let expanded_path = path_exists(path)?;
+    warn_sidecar_script(&expanded_path)?;
     let table = readable(&expanded_path)?;
     let mut vpx_file = vpx::open(table.path())?;
     let gameitems = vpx_file.read_gameitems()?;
@@ -3583,6 +3709,7 @@ fn handle_ls_streams(path: &str) -> io::Result<ExitCode> {
             return Ok(ExitCode::from(2));
         }
     };
+    warn_sidecar_script(&expanded_path)?;
     let inventory = match crate::streams::list_streams(&expanded_path) {
         Ok(inventory) => inventory,
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -3746,6 +3873,8 @@ pub fn extract(
 ) -> io::Result<ExitCode> {
     // a bad glob should fail before anything is touched
     let options = filter.expand_options()?;
+    // Warn before any confirmation, removal or creation of the output folder.
+    warn_sidecar_script(vpx_file_path)?;
     let default_dir = vpx_file_path.with_extension("");
     let root_dir_path = output_dir.unwrap_or(default_dir.as_path());
 

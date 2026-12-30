@@ -42,8 +42,9 @@ findings get `baseline_state: "new"|"existing"`, `baseline` reports
 and the CLI exits `3` only when new findings exist. `--new-only` filters
 `findings` to the new ones. `script.globalplugin-collision` reports itself in
 `rules_not_run` when `VPX_SCRIPT_ROOTS` names no folder with a `globalplugin.vbs`;
-`script.core-vbs-collision` reports itself there when no configured folder has
-`core.vbs`, `spike2.vbs` or `VPMKeys.vbs`.
+`script.core-vbs-collision` and `script.solcallback-builtin-collision` report
+themselves there when no configured folder has `core.vbs`, `spike2.vbs` or
+`VPMKeys.vbs`.
 
 ## Rules
 
@@ -58,6 +59,12 @@ and the CLI exits `3` only when new findings exist. `--new-only` filters
 | `script.flasher-filter-case` | warning | `<flasher>.filter = "<value>"` whose value matches `Additive`, `Multiply`, `Overlay` or `Screen` case-insensitively but not exactly. Flasher filter strings are case-sensitive. | `vpw-wiki` `docs/guides/vbscript-patterns.md` |
 | `script.globalplugin-collision` | warning | A top-level (non-class) declaration that also exists in a `globalplugin.vbs` under `VPX_SCRIPT_ROOTS`. VPX loads the plugin into the table script's namespace, so the plugin's definition silently overrides the table's. | `vpw-wiki` `docs/guides/vbscript-patterns.md` |
 | `script.core-vbs-collision` | warning | A top-level (non-class) declaration that also exists in `core.vbs`, `spike2.vbs` or `VPMKeys.vbs` under `VPX_SCRIPT_ROOTS`; class members do not share the global namespace and are not flagged. | VPX loads these scripts into the table namespace. A differing parameter signature (for example the table's `Sub SolAutoPlunger(Enabled)` against `core.vbs`'s `(p, e)`) loads and then fails at the call site with *"Wrong number of arguments or invalid property assignment"*; a same-signature collision is reported too because the system definition can still replace the table's routine. Parameter names are ignored for the signature comparison; parameter count and optional/array shape are compared, an omitted direction defaults to ByRef, and a ByVal/ByRef-only difference is reported separately from an arity mismatch. `Property Get`/`Let`/`Set` accessors of one name coexist and are compared only with the same accessor kind. Configured scripts are decoded lossily for Windows-1252 bytes; unreadable, oversized or invalid script-root configurations leave the rule in `rules_not_run` with the reason. | VPX 10.9 `scripts/core.vbs` (`SolAutoPlunger(p, e)`) and the 2026-12-27 `tfmt_100h` conversion field report |
+| `script.timer-missing` | warning | A timer referenced by the script when no stored Timer game item has that name (case-insensitive): a top-level `Sub X_Timer` handler, an explicit `X.Interval` reference, or any `vpmTimer` use (which expects `PulseTimer`; the finding names the runtime failure *"This table has no timer named PulseTimer"*). The table's own `<Table>_Timer` is not treated as an object timer. Names are bounded in messages. | `Transformers LE/vpx-mcp_usage_report_whitewood.md` §5.5 (2026-12-30) and `vpxcompat` `missing-pulse-timer` (CI-12) |
+| `script.solcallback-builtin-collision` | warning | A handler registered by `SolCallback(n) = "Name"` (or `SolModCallback`/`SolMask`) that is also a built-in procedure in the configured `core.vbs`, `spike2.vbs` or `VPMKeys.vbs`. If the script itself declares that routine globally, only `script.core-vbs-collision` reports the declaration; the callback rule skips the duplicate. Needs `VPX_SCRIPT_ROOTS` system scripts, otherwise it is listed in `rules_not_run`. | `Transformers LE/vpx-mcp_usage_report_whitewood.md` §5.5 (2026-12-30) and VPX 10.9 `scripts/core.vbs` built-ins |
+| `script.handler-object-missing` | warning | A top-level `Sub X_Hit`, `X_UnHit`, `X_Slingshot` or `X_Spin` handler whose object `X` does not exist as a stored game item or collection (case-insensitive). The table's own name is ignored. | `Transformers LE/vpx-mcp_usage_report_whitewood.md` §5.5 (2026-12-30) and VPX 10.9 scripting event names |
+| `object.unreferenced-event-geometry` | info | A stored `Bumper`, `Kicker`, `HitTarget` or `Spinner` whose identifier-safe name appears nowhere as a word in the script and has no `_Hit`/`_UnHit`/`_Spin` handler, so its event is unwired. Scope is deliberately limited to these event-bearing types and whole-word script references; triggers (commonly wired by number or collections) are excluded, and objects used only through collections or dynamic lookup may still be reported as info. | `Transformers LE/vpx-mcp_usage_report_whitewood.md` §5.5 (2026-12-30) and VPX 10.9 scripting part events |
+| `script.vpm-option-order` | warning | An assignment (or `Const`) to `UseLamps`, `UseSolenoids` or `UseVPMModSol` after `Controller.GameName` initialization or `vpmInit` in the script; the VPM core scripts read those options during initialization, so a late assignment takes no effect. | VPX 10.9 `docs/scripting.md` (VPM core scripts header) and `Transformers LE/vpx-mcp_usage_report_whitewood.md` §5.5 (2026-12-30) |
+| `script.const-redefinition` | warning | A second `Const` of the same name (case-insensitive) in the same scope, typically after script injection or conversion appends duplicate header constants. Class and procedure scopes are checked separately, and duplicate `Dim`s remain under `script.duplicate-declaration`. | `Transformers LE/vpx-mcp_usage_report_whitewood.md` §5.5 (2026-12-30) |
 | `object.name-identifier` | warning | A table object whose name is longer than 31 characters (VPX truncates silently), starts with a digit (not a VBScript identifier), or contains a character outside letters, digits, underscore and space (quotes and slashes break the VBScript arrays VPX generates). Spaces are deliberately not flagged. | `vpw-wiki` `docs/guides/best-practices.md`, `docs/guides/vbscript-patterns.md` |
 
 ## What it does not do
@@ -71,6 +78,13 @@ and the CLI exits `3` only when new findings exist. `--new-only` filters
   configuration, which is not part of the table.
 * **No semantic analysis.** Expressions are not evaluated and includes are not
   followed; `vpx_analyze_script_dependencies` covers COM and include hints.
+  Object-binding rules (`script.timer-missing`, `script.handler-object-missing`,
+  `object.unreferenced-event-geometry`) compare the lexical script against the
+  table's stored game items and collections; dynamically created objects and
+  object names assembled at runtime are not resolved. Timer usage is limited to
+  `_Timer` handlers, `.Interval` references and `vpmTimer`; geometry absence is
+  an info finding only for Bumper, Kicker, HitTarget and Spinner objects whose
+  names never appear in the script.
 
 ## Provenance and licence
 

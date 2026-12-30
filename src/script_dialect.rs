@@ -120,6 +120,54 @@ pub const RULES: &[RuleSpec] = &[
         source: "VPX 10.9 scripts/core.vbs (SolAutoPlunger(p, e)) and the 2026-12-27 tfmt_100h conversion field report",
     },
     RuleSpec {
+        id: "script.timer-missing",
+        severity: "warning",
+        title: "timer referenced by the script with no matching Timer item",
+        why: "A `<Name>_Timer` handler, `<Name>.Interval` reference or `vpmTimer` use expects a stored Timer game item with that name. VPinMAME/core.vbs looks timers up by name and fails at runtime (for example \"This table has no timer named PulseTimer\"), while the table still loads.",
+        fix: "Add a Timer object with that exact name to the table, or correct/remove the stale timer reference. Match names case-insensitively against the stored Timer items.",
+        source: "Transformers LE/vpx-mcp_usage_report_whitewood.md §5.5 (2026-12-30) and vpxcompat missing-pulse-timer (CI-12)",
+    },
+    RuleSpec {
+        id: "script.solcallback-builtin-collision",
+        severity: "warning",
+        title: "`SolCallback` handler name collides with a system script built-in",
+        why: "A callback handler registered by `SolCallback(n) = \"Name\"` (or `SolModCallback`/`SolMask`) that is also a built-in procedure in the configured `core.vbs`, `spike2.vbs` or `VPMKeys.vbs` overrides or is shadowed by the system definition; calls can fail with \"Wrong number of arguments or invalid property assignment\" or silently run the wrong routine.",
+        fix: "Rename the registered handler routine and its definitions, unless the override is intentional and matches the system signature.",
+        source: "Transformers LE/vpx-mcp_usage_report_whitewood.md §5.5 (2026-12-30) and VPX 10.9 scripts/core.vbs built-ins",
+    },
+    RuleSpec {
+        id: "script.handler-object-missing",
+        severity: "warning",
+        title: "event handler whose object does not exist in the table",
+        why: "VPX invokes `Sub X_Hit`, `X_UnHit`, `X_Slingshot` and `X_Spin` for the table object named `X`. If no game item or collection has that name (case-insensitively), the handler is dead code and the event it was meant to drive never reaches it, often because an object was renamed or deleted.",
+        fix: "Create or rename the table object to match the handler prefix, or remove/rename the stale handler.",
+        source: "Transformers LE/vpx-mcp_usage_report_whitewood.md §5.5 (2026-12-30) and VPX 10.9 scripting event names",
+    },
+    RuleSpec {
+        id: "object.unreferenced-event-geometry",
+        severity: "info",
+        title: "event-bearing object never referenced by the script",
+        why: "Bumpers, kickers, hit targets and spinners normally drive a script event. A stored object whose name appears nowhere in the script has no handler or direct reference, so its event is unwired (common when objects are copied or renamed).",
+        fix: "Add the needed `<Object>_Hit` / `_UnHit` / `_Spin` handler or reference, or confirm the object is intentionally script-free.",
+        source: "Transformers LE/vpx-mcp_usage_report_whitewood.md §5.5 (2026-12-30) and VPX 10.9 scripting part events",
+    },
+    RuleSpec {
+        id: "script.vpm-option-order",
+        severity: "warning",
+        title: "VPM option flag assigned after controller initialization",
+        why: "`UseLamps`, `UseSolenoids` and `UseVPMModSol` are read by the VPM core/controller setup when the table initializes. Assigning them after `Controller.GameName` or `vpmInit` is too late, so the controller runs with the wrong lamp/solenoid configuration.",
+        fix: "Move the assignment or `Const` above the controller initialization (in the header with the other VPM option constants, before `LoadVPM`/`Controller.GameName`/`vpmInit`).",
+        source: "VPX 10.9 docs/scripting.md (VPM core scripts header) and Transformers LE/vpx-mcp_usage_report_whitewood.md §5.5 (2026-12-30)",
+    },
+    RuleSpec {
+        id: "script.const-redefinition",
+        severity: "warning",
+        title: "`Const` declared twice in the same scope",
+        why: "The second `Const` of the same name in one scope is rejected or silently overrides the first depending on the host, and converted/injected scripts frequently append duplicate header constants. Class and procedure scopes are separate.",
+        fix: "Remove or rename the later `Const`; keep one definition in the global scope.",
+        source: "Transformers LE/vpx-mcp_usage_report_whitewood.md §5.5 (2026-12-30)",
+    },
+    RuleSpec {
         id: "object.name-identifier",
         severity: "warning",
         title: "object name that breaks generated script identifiers",
@@ -656,18 +704,235 @@ fn colour_use<'a>(tokens: &[Token<'a>], colours: &BTreeSet<String>) -> Option<&'
     })
 }
 
+/// Table-object names the statement pass needs for object-binding rules.
+#[derive(Debug, Default)]
+struct TableContext {
+    /// Table name lowercased, so `<Table>_Timer` is not reported as a missing timer.
+    table_name: Option<String>,
+    /// Every game item and collection name, lowercased.
+    all_names: BTreeSet<String>,
+    /// Stored Timer game item names, lowercased.
+    timer_names: BTreeSet<String>,
+    /// Event-bearing game items as (type label, stored name).
+    geometry: Vec<(&'static str, String)>,
+}
+
+/// Bounded display name for messages and findings; keeps the end of a very
+/// long identifier from producing an unbounded report.
+fn bounded_label(name: &str) -> String {
+    const LIMIT: usize = 64;
+    let mut end = name.len().min(LIMIT);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    if end < name.len() {
+        format!("{}…", &name[..end])
+    } else {
+        name[..end].to_string()
+    }
+}
+
+/// A VBScript identifier safe for name matching (letters, digits, underscore,
+/// not starting with a digit).
+fn valid_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+/// `Sub Name_Event` split into owner and event when `event` is one of the
+/// supplied event suffixes (case-insensitive).
+fn split_event<'a>(name: &'a str, events: &[&str]) -> Option<(&'a str, &'a str)> {
+    let (owner, event) = name.rsplit_once('_')?;
+    if owner.is_empty() || event.is_empty() {
+        return None;
+    }
+    events
+        .iter()
+        .any(|expected| event.eq_ignore_ascii_case(expected))
+        .then_some((owner, event))
+}
+
+/// Names introduced by a `Const` statement (`Const a = 1, b = 2`).
+fn const_names<'a>(tokens: &[Token<'a>]) -> Vec<&'a str> {
+    let mut start = 0;
+    while ["public", "private", "global"]
+        .iter()
+        .any(|keyword| word_is(tokens.get(start), keyword))
+    {
+        start += 1;
+    }
+    if !word_is(tokens.get(start), "const") {
+        return Vec::new();
+    }
+    let mut names = Vec::new();
+    let mut expect_name = true;
+    let mut depth = 0usize;
+    for token in tokens.iter().skip(start + 1) {
+        match token {
+            Token::Symbol(b'(') => depth += 1,
+            Token::Symbol(b')') => depth = depth.saturating_sub(1),
+            Token::Symbol(b',') if depth == 0 => expect_name = true,
+            Token::Word(word) if depth == 0 && expect_name => {
+                names.push(*word);
+                expect_name = false;
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
+/// `UseLamps = …`, `UseSolenoids = …` or `UseVPMModSol = …` assignment (with
+/// optional `Const`/visibility prefix).
+fn option_assignment<'a>(tokens: &[Token<'a>]) -> Option<&'a str> {
+    let mut start = 0;
+    while ["const", "public", "private"]
+        .iter()
+        .any(|keyword| word_is(tokens.get(start), keyword))
+    {
+        start += 1;
+    }
+    let name = word(tokens.get(start))?;
+    if !["uselamps", "usesolenoids", "usevpmmodsol"]
+        .iter()
+        .any(|option| name.eq_ignore_ascii_case(option))
+    {
+        return None;
+    }
+    matches!(tokens.get(start + 1), Some(Token::Symbol(b'='))).then_some(name)
+}
+
+/// `Controller.GameName = …` or `.GameName = …` inside `With Controller`.
+fn assigns_gamename(tokens: &[Token<'_>]) -> bool {
+    let index = if word_is(tokens.first(), "controller")
+        && matches!(tokens.get(1), Some(Token::Symbol(b'.')))
+    {
+        2
+    } else if matches!(tokens.first(), Some(Token::Symbol(b'.'))) {
+        1
+    } else {
+        return false;
+    };
+    word_is(tokens.get(index), "gamename")
+        && matches!(tokens.get(index + 1), Some(Token::Symbol(b'=')))
+        && tokens.get(index + 2).is_some()
+}
+
+/// `vpmInit Me` call.
+fn calls_vpm_init(tokens: &[Token<'_>]) -> bool {
+    if word_is(tokens.first(), "dim")
+        || word_is(tokens.first(), "const")
+        || word_is(tokens.first(), "redim")
+    {
+        return false;
+    }
+    word_is(tokens.first(), "vpminit")
+}
+
+/// Any `vpmTimer` use that expects the core script's PulseTimer object.
+fn vpmtimer_reference(tokens: &[Token<'_>]) -> bool {
+    if ["dim", "const", "redim", "sub", "function", "property"]
+        .iter()
+        .any(|keyword| word_is(tokens.first(), keyword))
+    {
+        return false;
+    }
+    // `Set vpmTimer = New cvpmTimer` is an object assignment, not a use of the
+    // core script helper.
+    if word_is(tokens.first(), "set")
+        && word_is(tokens.get(1), "vpmtimer")
+        && matches!(tokens.get(2), Some(Token::Symbol(b'=')))
+    {
+        return false;
+    }
+    tokens.iter().any(|token| word_is(Some(token), "vpmtimer"))
+}
+
+/// Clear explicit timer reference `<name>.Interval`.
+fn timer_property_reference<'a>(tokens: &[Token<'a>]) -> Option<&'a str> {
+    tokens.windows(3).find_map(|window| {
+        let name = word(window.first())?;
+        if !matches!(window.get(1), Some(Token::Symbol(b'.'))) {
+            return None;
+        }
+        word_is(window.get(2), "interval").then_some(name)
+    })
+}
+
+/// Handler name registered by `SolCallback(n) = "Name"` (or the equivalent
+/// `SolModCallback`/`SolMask` assignment).
+fn callback_registration(tokens: &[Token<'_>]) -> Option<String> {
+    let method = word(tokens.first())?;
+    if !["solcallback", "solmodcallback", "solmask"]
+        .iter()
+        .any(|name| method.eq_ignore_ascii_case(name))
+    {
+        return None;
+    }
+    if !matches!(tokens.get(1), Some(Token::Symbol(b'('))) {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut close = None;
+    for (index, token) in tokens.iter().enumerate().skip(1) {
+        match token {
+            Token::Symbol(b'(') => depth += 1,
+            Token::Symbol(b')') => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    close = Some(index);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let close = close?;
+    if !matches!(tokens.get(close + 1), Some(Token::Symbol(b'='))) {
+        return None;
+    }
+    let Some(Token::Quoted(value)) = tokens.get(close + 2) else {
+        return None;
+    };
+    let name = value.trim();
+    if name.is_empty() || name.len() > 128 {
+        return None;
+    }
+    Some(name.to_string())
+}
+
 /// Findings of the statement pass: the script rules of [`RULES`].
-fn lint_script(
+#[allow(clippy::too_many_arguments)]
+fn lint_script_with(
     script: &str,
     plugin: Option<&BTreeSet<String>>,
     system: Option<&SystemDeclarations>,
+    table: Option<&TableContext>,
     findings: &mut Vec<Finding>,
 ) -> Result<()> {
     let mut procedures: BTreeMap<String, usize> = BTreeMap::new();
     let mut class_stack: Vec<String> = Vec::new();
+    let mut procedure: Option<String> = None;
     let mut dims: BTreeSet<String> = BTreeSet::new();
     let mut colours: BTreeSet<String> = BTreeSet::new();
+    let mut consts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut timer_refs: Vec<(usize, String, &'static str)> = Vec::new();
+    let mut callbacks: Vec<(usize, String)> = Vec::new();
+    let mut handler_candidates: Vec<(usize, String, String, String)> = Vec::new();
+    let mut handler_owners: BTreeSet<String> = BTreeSet::new();
+    let mut option_assignments: Vec<(usize, String)> = Vec::new();
+    let mut init_line: Option<usize> = None;
+    let mut script_words: BTreeSet<String> = BTreeSet::new();
     scan_statements(script, |line, tokens| {
+        for token in tokens {
+            if let Token::Word(word) = token {
+                script_words.insert(word.to_ascii_lowercase());
+            }
+        }
         // Class blocks scope their members: class methods are not global
         // procedures and do not share the table/system namespace.
         if word_is(tokens.first(), "end") && word_is(tokens.get(1), "class") {
@@ -704,6 +969,24 @@ fn lint_script(
             }
             dims.clear();
             colours.clear();
+            procedure = Some(lower.clone());
+            if scope.is_empty() && kind == "sub" {
+                if let Some((owner, _)) = split_event(name, &["timer"]) {
+                    timer_refs.push((line, owner.to_string(), "handler"));
+                    handler_owners.insert(owner.to_ascii_lowercase());
+                }
+                if let Some((owner, event)) =
+                    split_event(name, &["hit", "unhit", "slingshot", "spin"])
+                {
+                    handler_owners.insert(owner.to_ascii_lowercase());
+                    handler_candidates.push((
+                        line,
+                        name.to_string(),
+                        owner.to_string(),
+                        event.to_string(),
+                    ));
+                }
+            }
             if let Some(word) = reserved_parameter(tokens) {
                 push(
                     findings,
@@ -711,7 +994,7 @@ fn lint_script(
                     Some(line),
                     None,
                     format!(
-                        "'{name}' has a parameter named '{word}'; 'On' is reserved (On Error) and Windows fails at load with \"Expected '('\""
+                        "'{name}' has a parameter named '{word}'; 'On' is reserved (On Error) and Windows fails at load with \"Expected '('\"",
                     ),
                 );
             }
@@ -777,9 +1060,47 @@ fn lint_script(
             return;
         }
         if is_end_procedure(tokens) {
+            procedure = None;
             dims.clear();
             colours.clear();
             return;
+        }
+        let const_scope = format!(
+            "{}\0{}\0",
+            class_stack.join("."),
+            procedure.as_deref().unwrap_or("")
+        );
+        for name in const_names(tokens) {
+            let key = format!("{const_scope}{}", name.to_ascii_lowercase());
+            match consts.get(&key) {
+                Some(first) => push(
+                    findings,
+                    "script.const-redefinition",
+                    Some(line),
+                    None,
+                    format!(
+                        "'{name}' is already declared with Const on line {first}; the later declaration is a duplicate in the same scope"
+                    ),
+                ),
+                None => {
+                    consts.insert(key, line);
+                }
+            }
+        }
+        if let Some(name) = option_assignment(tokens) {
+            option_assignments.push((line, name.to_string()));
+        }
+        if assigns_gamename(tokens) || calls_vpm_init(tokens) {
+            init_line = Some(init_line.map_or(line, |existing| existing.min(line)));
+        }
+        if vpmtimer_reference(tokens) {
+            timer_refs.push((line, "PulseTimer".to_string(), "vpmTimer"));
+        }
+        if let Some(owner) = timer_property_reference(tokens) {
+            timer_refs.push((line, owner.to_string(), "property"));
+        }
+        if let Some(name) = callback_registration(tokens) {
+            callbacks.push((line, name));
         }
         if word_is(tokens.first(), "dim") {
             for name in dim_names(tokens) {
@@ -848,7 +1169,128 @@ fn lint_script(
             );
         }
     })?;
+    if let Some(table) = table {
+        let mut reported_timers: BTreeSet<String> = BTreeSet::new();
+        for (line, name, usage) in &timer_refs {
+            let lower = name.to_ascii_lowercase();
+            if table.table_name.as_deref() == Some(lower.as_str()) {
+                continue;
+            }
+            if table.timer_names.contains(&lower) {
+                continue;
+            }
+            if !reported_timers.insert(lower) {
+                continue;
+            }
+            let label = bounded_label(name);
+            let message = if name.eq_ignore_ascii_case("PulseTimer") {
+                format!(
+                    "vpmTimer is used on line {line} but the table has no Timer item named 'PulseTimer'; VPinMAME/core.vbs fails with \"This table has no timer named PulseTimer\""
+                )
+            } else {
+                format!(
+                    "'{label}' is used as a timer via {usage} on line {line}, but the table has no Timer item named '{label}'"
+                )
+            };
+            push(
+                findings,
+                "script.timer-missing",
+                Some(*line),
+                Some(&label),
+                message,
+            );
+        }
+        for (line, full, owner, event) in &handler_candidates {
+            let lower = owner.to_ascii_lowercase();
+            if table.table_name.as_deref() == Some(lower.as_str()) {
+                continue;
+            }
+            if table.all_names.contains(&lower) {
+                continue;
+            }
+            let label = bounded_label(owner);
+            push(
+                findings,
+                "script.handler-object-missing",
+                Some(*line),
+                Some(&label),
+                format!(
+                    "'{full}' handles {event} for '{label}', but the table has no game item or collection named '{label}'"
+                ),
+            );
+        }
+        for (kind, name) in &table.geometry {
+            if !valid_identifier(name) {
+                continue;
+            }
+            let lower = name.to_ascii_lowercase();
+            if script_words.contains(&lower) || handler_owners.contains(&lower) {
+                continue;
+            }
+            let label = bounded_label(name);
+            push(
+                findings,
+                "object.unreferenced-event-geometry",
+                None,
+                Some(&label),
+                format!(
+                    "{kind} '{label}' is stored in the table but never named in the script; its event is unwired"
+                ),
+            );
+        }
+    }
+    if let Some(system) = system {
+        for (line, name) in &callbacks {
+            let lower = name.to_ascii_lowercase();
+            if procedures.contains_key(&format!("\0{lower}")) {
+                continue;
+            }
+            let Some(declarations) = system.get(&lower) else {
+                continue;
+            };
+            let system_script = declarations
+                .first()
+                .map(|declaration| declaration.script)
+                .unwrap_or("a system script");
+            let label = bounded_label(name);
+            push(
+                findings,
+                "script.solcallback-builtin-collision",
+                Some(*line),
+                Some(&label),
+                format!(
+                    "SolCallback registers handler '{label}', which is already a built-in procedure in {system_script}; the callback can be overridden or collide with the system routine"
+                ),
+            );
+        }
+    }
+    if let Some(initialized) = init_line {
+        for (line, name) in &option_assignments {
+            if *line > initialized {
+                push(
+                    findings,
+                    "script.vpm-option-order",
+                    Some(*line),
+                    None,
+                    format!(
+                        "'{name}' is assigned on line {line}, after controller initialization on line {initialized}; the VPM core scripts read this option during initialization"
+                    ),
+                );
+            }
+        }
+    }
     Ok(())
+}
+
+/// Findings of the statement pass without table or system context.
+#[allow(dead_code)]
+fn lint_script(
+    script: &str,
+    plugin: Option<&BTreeSet<String>>,
+    system: Option<&SystemDeclarations>,
+    findings: &mut Vec<Finding>,
+) -> Result<()> {
+    lint_script_with(script, plugin, system, None, findings)
 }
 
 /// Object names that break the script identifiers VPX generates for them.
@@ -1173,17 +1615,79 @@ pub fn parse_baseline(bytes: &[u8]) -> Result<Vec<Finding>> {
 pub fn audit_with(table: &Path, options: &LintOptions) -> Result<ScriptDialect> {
     options.validate()?;
     let (script, _warnings) = crate::gamedata_resilience::read_script(table)?;
+    audit_script_with(table, &script, options)
+}
+
+/// Lints a supplied script text against the table's context without changing
+/// the table. Replacement planning uses it to lint the proposed script.
+pub fn audit_script_with(
+    table: &Path,
+    script: &str,
+    options: &LintOptions,
+) -> Result<ScriptDialect> {
+    options.validate()?;
     if script.len() > MAX_SCRIPT {
         bail!("Decoded script exceeds 8 MiB analysis limit");
     }
     let roots = scan_script_roots()?;
     let plugin = roots.plugin;
     let system = roots.system;
-    let mut findings: Vec<Finding> = Vec::new();
-    lint_script(&script, plugin.as_ref(), system.as_ref(), &mut findings)?;
-    let mut file = vpin::vpx::open(table).context("Cannot open VPX")?;
+    // A short CODE length is read through a temporary repaired copy without
+    // touching the source table; canonical tables use the original path.
+    let readable = crate::gamedata_resilience::readable_table(table)?;
+    let table_path = readable.path();
+    let mut file = vpin::vpx::open(table_path).context("Cannot open VPX")?;
     let items = file.read_gameitems().context("Cannot read game items")?;
-    let names: Vec<String> = items.iter().map(|item| item.name().to_string()).collect();
+    let collections = file.read_collections().context("Cannot read collections")?;
+    let (gamedata, _) =
+        crate::gamedata_resilience::read_gamedata(table_path).context("Cannot read game data")?;
+    let mut context = TableContext::default();
+    if !gamedata.name.is_empty() {
+        context.table_name = Some(gamedata.name.to_ascii_lowercase());
+    }
+    for collection in &collections {
+        if !collection.name.is_empty() {
+            context
+                .all_names
+                .insert(collection.name.to_ascii_lowercase());
+        }
+    }
+    let mut names: Vec<String> = Vec::with_capacity(items.len());
+    for item in &items {
+        let name = item.name();
+        if name.is_empty() {
+            continue;
+        }
+        names.push(name.to_string());
+        let lower = name.to_ascii_lowercase();
+        context.all_names.insert(lower.clone());
+        match item {
+            vpin::vpx::gameitem::GameItemEnum::Timer(_) => {
+                context.timer_names.insert(lower);
+            }
+            vpin::vpx::gameitem::GameItemEnum::Bumper(_) => {
+                context.geometry.push(("Bumper", name.to_string()));
+            }
+            vpin::vpx::gameitem::GameItemEnum::Kicker(_) => {
+                context.geometry.push(("Kicker", name.to_string()));
+            }
+            vpin::vpx::gameitem::GameItemEnum::HitTarget(_) => {
+                context.geometry.push(("HitTarget", name.to_string()));
+            }
+            vpin::vpx::gameitem::GameItemEnum::Spinner(_) => {
+                context.geometry.push(("Spinner", name.to_string()));
+            }
+            _ => {}
+        }
+    }
+    let mut findings: Vec<Finding> = Vec::new();
+    lint_script_with(
+        script,
+        plugin.as_ref(),
+        system.as_ref(),
+        Some(&context),
+        &mut findings,
+    )?;
     check_object_names(&names, &mut findings);
     let (findings, summary, baseline) = apply_options(findings, options)?;
     let mut rules_not_run = Vec::new();
@@ -1206,6 +1710,10 @@ pub fn audit_with(table: &Path, options: &LintOptions) -> Result<ScriptDialect> 
         });
         rules_not_run.push(NotRun {
             rule: "script.core-vbs-collision".to_string(),
+            reason: reason.clone(),
+        });
+        rules_not_run.push(NotRun {
+            rule: "script.solcallback-builtin-collision".to_string(),
             reason,
         });
     }
@@ -1518,6 +2026,103 @@ Sub Other(bOn)\r\n  Dim local\r\nEnd Sub\r\n";
         );
         assert!(
             rules("Sub A()\r\n  Dim x\r\nEnd Sub\r\nSub B()\r\n  Dim x\r\nEnd Sub\r\n")?.is_empty()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn const_redefinition_is_scoped_and_ignores_dim() -> Result<()> {
+        assert_eq!(
+            rules("Const X = 1\r\nConst x = 2\r\n")?,
+            ["script.const-redefinition"]
+        );
+        assert!(
+            rules(
+                "Class A\r\n  Const X = 1\r\nEnd Class\r\nClass B\r\n  Const X = 2\r\nEnd Class\r\nConst X = 3\r\n"
+            )?
+            .is_empty()
+        );
+        assert_eq!(
+            rules(
+                "Sub A()\r\n  Const X = 1\r\nEnd Sub\r\nSub B()\r\n  Const X = 2\r\nEnd Sub\r\n"
+            )?,
+            Vec::<String>::new()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn vpm_options_after_gamename_are_reported() -> Result<()> {
+        assert_eq!(
+            rules(
+                "Sub Init()\r\n  Controller.GameName = cGameName\r\n  UseLamps = True\r\nEnd Sub\r\n"
+            )?,
+            ["script.vpm-option-order"]
+        );
+        assert_eq!(
+            rules(
+                "Sub Init()\r\n  With Controller\r\n    .GameName = cGameName\r\n  End With\r\n  UseLamps = True\r\nEnd Sub\r\n"
+            )?,
+            ["script.vpm-option-order"]
+        );
+        assert!(
+            rules("Const UseLamps = True\r\nSub Init()\r\n  Controller.GameName = cGameName\r\nEnd Sub\r\n")?
+                .is_empty()
+        );
+        assert_eq!(
+            rules("Sub Init()\r\n  vpmInit Me\r\n  UseSolenoids = 2\r\nEnd Sub\r\n")?,
+            ["script.vpm-option-order"]
+        );
+        // Comparisons and unrelated bare GameName variables are not controller
+        // initialization and must not reorder later option assignments.
+        for script in [
+            "Sub Init()\r\n  If Controller.GameName = cGameName Then\r\n  End If\r\n  UseLamps = True\r\nEnd Sub\r\n",
+            "Sub Init()\r\n  If GameName = \"x\" Then\r\n  End If\r\n  UseLamps = True\r\nEnd Sub\r\n",
+            "GameName = \"x\"\r\nUseLamps = True\r\n",
+            "ElseIf Controller.GameName = cGameName Then\r\nUseLamps = True\r\n",
+            "While Controller.GameName = cGameName\r\nUseLamps = True\r\nWend\r\n",
+        ] {
+            let found = rules(script)?;
+            assert!(
+                !found.iter().any(|rule| rule == "script.vpm-option-order"),
+                "{script:?} produced {found:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn solcallback_comparisons_are_not_registrations() -> Result<()> {
+        let system = system_map("core.vbs", "Sub SolLFlipper(ByVal state)\r\nEnd Sub\r\n");
+        let script = "Sub Init()\r\n\
+  SolCallback(1) = \"SolLFlipper\"\r\n\
+  If SolCallback(2) = \"SolLFlipper\" Then\r\n\
+  ElseIf SolCallback(3) = \"SolLFlipper\" Then\r\n\
+  End If\r\n\
+End Sub\r\n";
+        let mut findings = Vec::new();
+        lint_script(script, None, Some(&system), &mut findings)?;
+        let collisions: Vec<&Finding> = findings
+            .iter()
+            .filter(|finding| finding.rule == "script.solcallback-builtin-collision")
+            .collect();
+        assert_eq!(collisions.len(), 1, "{findings:?}");
+        assert_eq!(collisions[0].line, Some(2));
+        assert_eq!(collisions[0].object.as_deref(), Some("SolLFlipper"));
+
+        // A comparison alone is not a registration.
+        let mut findings = Vec::new();
+        lint_script(
+            "Sub Init()\r\n  If SolCallback(1) = \"SolLFlipper\" Then\r\n  End If\r\nEnd Sub\r\n",
+            None,
+            Some(&system),
+            &mut findings,
+        )?;
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.rule == "script.solcallback-builtin-collision"),
+            "{findings:?}"
         );
         Ok(())
     }

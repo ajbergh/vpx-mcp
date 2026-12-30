@@ -6,9 +6,15 @@
 //! containing a `--since-last` session marker, extracts key lines whose
 //! patterns are a data table (`KEY_PATTERNS`) and lets `--filter` select lines
 //! the table does not know. `--follow` polls until a timeout or until the
-//! player process named by `--pid` has exited.
+//! player process named by `--pid` has exited. The same lexical parsers also
+//! produce bounded `RuntimeErrorSummary` items (script/compile errors with
+//! line/column and missing timer/object messages such as `This table has no
+//! timer named ...`) and `StateObservation` items from explicit
+//! `VPX_MCP_STATE <json-or-key=value>` self-driver marker lines; neither
+//! interprets table state beyond the observed log text.
 use anyhow::{Context, Result, bail};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -25,7 +31,16 @@ const MAX_FILTER_LEN: usize = 256;
 /// Largest accepted `--since-last` session marker.
 const MAX_MARKER_LEN: usize = 256;
 /// Longest line text kept; longer lines are cut and marked with `…`.
-const MAX_LINE_BYTES: usize = 2048;
+pub const MAX_LINE_BYTES: usize = 2048;
+/// Bounds on runtime observation summaries parsed from a log window.
+pub const MAX_RUNTIME_ERRORS: usize = 64;
+pub const MAX_STATE_OBSERVATIONS: usize = 64;
+pub const STATE_MARKER: &str = "VPX_MCP_STATE";
+pub const MAX_STATE_FIELDS: usize = 16;
+pub const MAX_STATE_KEY_CHARS: usize = 64;
+pub const MAX_STATE_STRING_CHARS: usize = 256;
+/// Longest marker line considered; longer lines are ignored, not parsed.
+const MAX_STATE_LINE_BYTES: usize = 4096;
 /// Defaults for `--follow`.
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 pub const DEFAULT_SETTLE_MS: u64 = 250;
@@ -57,6 +72,19 @@ pub const KEY_PATTERNS: &[KeyPattern] = &[
             "game script",
         ],
         note: "script or runtime error, usually carrying a line number and column",
+    },
+    KeyPattern {
+        kind: "runtime-error",
+        needles: &[
+            "this table has no timer named",
+            "no timer named",
+            "timer not found",
+            "cannot find timer",
+            "object not found",
+            "cannot find object",
+            "object does not exist",
+        ],
+        note: "missing timer or object named by the script or VPM (for example 'This table has no timer named ...')",
     },
     KeyPattern {
         kind: "controller-start",
@@ -195,6 +223,274 @@ pub fn file_io_failure(text: &str) -> Option<FileIoFailure> {
         error,
         text: text.to_string(),
     })
+}
+
+/// One script/runtime error parsed from a player log window.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeErrorSummary {
+    /// Byte offset of the line in the log, when known.
+    pub offset: u64,
+    /// `script-error` (script/runtime/compile error with line/column) or
+    /// `runtime-error` (missing timer/object message such as
+    /// `This table has no timer named ...`).
+    pub kind: String,
+    /// Line number parsed from the message, when it carries one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_number: Option<u32>,
+    /// Column parsed from `col <n>` / `column <n>`, when it carries one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<u32>,
+    pub text: String,
+}
+
+/// One explicit state marker line emitted by a table-side self-driver.
+///
+/// Protocol: a log line containing the exact prefix `VPX_MCP_STATE` followed
+/// by either a flat JSON object (`VPX_MCP_STATE {"ball":"in_play","trough":3}`)
+/// or whitespace/comma-separated `key=value` fields
+/// (`VPX_MCP_STATE ball=in_play trough=3 lamp=L1 switch=9`). Only scalar
+/// values are recorded; the parser never interprets or infers table state.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct StateObservation {
+    /// Byte offset of the marker line in the log window.
+    pub offset: u64,
+    /// The observed marker line, bounded and cut with `…` when long.
+    pub text: String,
+    /// Observed key/value fields, exactly as written in the marker line.
+    pub fields: BTreeMap<String, serde_json::Value>,
+}
+
+fn valid_state_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.chars().count() <= MAX_STATE_KEY_CHARS
+        && key
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
+}
+
+fn valid_state_scalar(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => true,
+        serde_json::Value::String(text) => text.chars().count() <= MAX_STATE_STRING_CHARS,
+        _ => false,
+    }
+}
+
+/// True when a parsed marker map has 1-`MAX_STATE_FIELDS` keys and scalar values.
+pub fn state_fields_valid(fields: &BTreeMap<String, serde_json::Value>) -> bool {
+    !fields.is_empty()
+        && fields.len() <= MAX_STATE_FIELDS
+        && fields
+            .iter()
+            .all(|(key, value)| valid_state_key(key) && valid_state_scalar(value))
+}
+
+/// Recognises a script/runtime error line and returns its summary kind.
+pub fn runtime_error_kind(text: &str) -> Option<&'static str> {
+    let keys = keys_for(text);
+    if keys.contains(&"script-error") {
+        Some("script-error")
+    } else if keys.contains(&"runtime-error") {
+        Some("runtime-error")
+    } else {
+        None
+    }
+}
+
+/// Parses one log line as a script/runtime error summary. Lexical only.
+pub fn runtime_error_summary(text: &str, offset: u64) -> Option<RuntimeErrorSummary> {
+    let kind = runtime_error_kind(text)?;
+    Some(RuntimeErrorSummary {
+        offset,
+        kind: kind.to_string(),
+        line_number: line_number(text),
+        column: column_number(text),
+        text: cut(text.to_string()),
+    })
+}
+
+fn split_state_tokens(input: &str) -> Option<Vec<String>> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    for ch in input.chars() {
+        match quote {
+            Some(open) => {
+                current.push(ch);
+                if ch == open {
+                    quote = None;
+                }
+            }
+            None => {
+                if ch == '\'' || ch == '"' {
+                    quote = Some(ch);
+                    current.push(ch);
+                } else if ch.is_whitespace() || matches!(ch, ',' | ';') {
+                    if !current.is_empty() {
+                        tokens.push(std::mem::take(&mut current));
+                    }
+                } else {
+                    current.push(ch);
+                }
+            }
+        }
+    }
+    if quote.is_some() {
+        return None;
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    Some(tokens)
+}
+
+fn parse_state_scalar(raw: &str) -> Option<serde_json::Value> {
+    let value = raw.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if (value.starts_with('"') && value.ends_with('"') && value.len() >= 2)
+        || (value.starts_with('\'') && value.ends_with('\'') && value.len() >= 2)
+    {
+        let inner = &value[1..value.len() - 1];
+        if inner.chars().count() > MAX_STATE_STRING_CHARS {
+            return None;
+        }
+        return Some(serde_json::Value::String(inner.to_string()));
+    }
+    let lower = value.to_ascii_lowercase();
+    if lower == "true" {
+        return Some(serde_json::Value::Bool(true));
+    }
+    if lower == "false" {
+        return Some(serde_json::Value::Bool(false));
+    }
+    if let Ok(number) = value.parse::<i64>() {
+        return Some(serde_json::Value::Number(number.into()));
+    }
+    if let Ok(number) = value.parse::<f64>()
+        && number.is_finite()
+        && let Some(number) = serde_json::Number::from_f64(number)
+    {
+        return Some(serde_json::Value::Number(number));
+    }
+    if value.chars().count() > MAX_STATE_STRING_CHARS {
+        return None;
+    }
+    Some(serde_json::Value::String(value.to_string()))
+}
+
+fn parse_state_fields(rest: &str) -> Option<BTreeMap<String, serde_json::Value>> {
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    let fields = if rest.starts_with('{') {
+        let value: serde_json::Value = serde_json::from_str(rest).ok()?;
+        let object = value.as_object()?;
+        if object.is_empty() || object.len() > MAX_STATE_FIELDS {
+            return None;
+        }
+        let mut fields = BTreeMap::new();
+        for (key, value) in object {
+            if !valid_state_key(key) || !valid_state_scalar(value) {
+                return None;
+            }
+            fields.insert(key.clone(), value.clone());
+        }
+        fields
+    } else {
+        let tokens = split_state_tokens(rest)?;
+        let mut fields = BTreeMap::new();
+        for token in tokens {
+            let (key, raw) = token.split_once('=')?;
+            let key = key.trim();
+            if !valid_state_key(key) || fields.contains_key(key) {
+                return None;
+            }
+            let value = parse_state_scalar(raw)?;
+            if !valid_state_scalar(&value) {
+                return None;
+            }
+            fields.insert(key.to_string(), value);
+        }
+        fields
+    };
+    state_fields_valid(&fields).then_some(fields)
+}
+
+/// Parses one explicit `VPX_MCP_STATE` marker line. Lines without the exact
+/// prefix, malformed markers, oversized lines and nested JSON values are
+/// ignored; no state is inferred beyond the marker itself.
+pub fn state_observation(line: &str, offset: u64) -> Option<StateObservation> {
+    if line.len() > MAX_STATE_LINE_BYTES {
+        return None;
+    }
+    let mut marker_end = None;
+    for (index, _) in line.match_indices(STATE_MARKER) {
+        let before_ok = line[..index]
+            .chars()
+            .next_back()
+            .is_none_or(|ch| !(ch.is_ascii_alphanumeric() || ch == '_'));
+        let end = index + STATE_MARKER.len();
+        let after_ok = line[end..]
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_whitespace() || ch == ':' || ch == '=');
+        if before_ok && after_ok {
+            marker_end = Some(end);
+            break;
+        }
+    }
+    let end = marker_end?;
+    let mut rest = line[end..].trim_start();
+    if let Some(stripped) = rest.strip_prefix(':').or_else(|| rest.strip_prefix('=')) {
+        rest = stripped.trim_start();
+    }
+    let fields = parse_state_fields(rest)?;
+    Some(StateObservation {
+        offset,
+        text: cut(line.to_string()),
+        fields,
+    })
+}
+
+/// Parses bounded runtime errors from complete log-window text starting at
+/// `base_offset`.
+pub fn runtime_errors_in_window(text: &str, base_offset: u64) -> Vec<RuntimeErrorSummary> {
+    let mut errors = Vec::new();
+    let mut offset = base_offset;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if let Some(error) = runtime_error_summary(trimmed, offset) {
+            errors.push(error);
+            if errors.len() >= MAX_RUNTIME_ERRORS {
+                break;
+            }
+        }
+        offset = offset.saturating_add(line.len() as u64);
+    }
+    errors
+}
+
+/// Parses bounded `VPX_MCP_STATE` observation markers from log-window text
+/// starting at `base_offset`.
+pub fn state_observations_in_window(text: &str, base_offset: u64) -> Vec<StateObservation> {
+    let mut observations = Vec::new();
+    let mut offset = base_offset;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if let Some(observation) = state_observation(trimmed, offset) {
+            observations.push(observation);
+            if observations.len() >= MAX_STATE_OBSERVATIONS {
+                break;
+            }
+        }
+        offset = offset.saturating_add(line.len() as u64);
+    }
+    observations
 }
 
 /// One line of the log window.
@@ -811,6 +1107,77 @@ mod tests {
         assert_eq!(column_number("no column here"), None);
         assert!(keys_for("Spike 3: node: 12 34").contains(&"node-frame"));
         assert!(keys_for("Spike 3: nvram: power down").contains(&"nvram"));
+    }
+
+    #[test]
+    fn runtime_errors_and_state_markers_are_parsed_and_bounded() {
+        assert!(
+            KEY_PATTERNS
+                .iter()
+                .any(|pattern| pattern.kind == "runtime-error")
+        );
+        let timer = runtime_error_summary("VPMU: This table has no timer named PulseTimer", 10)
+            .expect("timer error");
+        assert_eq!(timer.kind, "runtime-error");
+        assert_eq!(timer.line_number, None);
+        assert!(
+            timer
+                .text
+                .contains("This table has no timer named PulseTimer")
+        );
+        let script = runtime_error_summary("Runtime error on line 9, col 3: boom", 20)
+            .expect("script error");
+        assert_eq!(script.kind, "script-error");
+        assert_eq!(script.line_number, Some(9));
+        assert_eq!(script.column, Some(3));
+        assert!(runtime_error_summary("ordinary line", 0).is_none());
+
+        let json = state_observation(
+            "VPMU: VPX_MCP_STATE {\"ball\":\"in_play\",\"trough\":3,\"lamp\":\"L1\",\"switch\":9}",
+            5,
+        )
+        .expect("json marker");
+        assert_eq!(json.offset, 5);
+        assert_eq!(json.fields["ball"], serde_json::json!("in_play"));
+        assert_eq!(json.fields["trough"], serde_json::json!(3));
+        assert_eq!(json.fields["lamp"], serde_json::json!("L1"));
+        assert_eq!(json.fields["switch"], serde_json::json!(9));
+
+        let keyed = state_observation(
+            "VPX_MCP_STATE ball=in_play trough=3 lamp=L1 switch=9 flag=true label=\"left flipper\"",
+            7,
+        )
+        .expect("key=value marker");
+        assert_eq!(keyed.fields["ball"], serde_json::json!("in_play"));
+        assert_eq!(keyed.fields["trough"], serde_json::json!(3));
+        assert_eq!(keyed.fields["flag"], serde_json::json!(true));
+        assert_eq!(keyed.fields["label"], serde_json::json!("left flipper"));
+
+        assert!(state_observation("no marker here", 0).is_none());
+        assert!(state_observation("VPX_MCP_STATEball=in_play", 0).is_none());
+        assert!(state_observation("prefixVPX_MCP_STATE ball=in_play", 0).is_none());
+        assert!(state_observation("x_VPX_MCP_STATE ball=in_play", 0).is_none());
+        assert!(state_observation("[VPX_MCP_STATE: ball=in_play]", 0).is_some());
+        assert!(state_observation("VPX_MCP_STATE {not json", 0).is_none());
+        assert!(state_observation("VPX_MCP_STATE {\"nested\":{\"a\":1}}", 0).is_none());
+        assert!(state_observation("VPX_MCP_STATE =value", 0).is_none());
+        assert!(state_observation("VPX_MCP_STATE dup=1 dup=2", 0).is_none());
+        let too_many = (0..=MAX_STATE_FIELDS)
+            .map(|index| format!("k{index}={index}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(state_observation(&format!("VPX_MCP_STATE {too_many}"), 0).is_none());
+
+        let window = "line\nRuntime error on line 2, col 1: bad\nVPX_MCP_STATE ball=in_play\n";
+        let errors = runtime_errors_in_window(window, 100);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].offset, 105);
+        assert_eq!(errors[0].line_number, Some(2));
+        assert_eq!(errors[0].column, Some(1));
+        let observations = state_observations_in_window(window, 100);
+        assert_eq!(observations.len(), 1);
+        assert!(observations[0].offset > errors[0].offset);
+        assert_eq!(observations[0].fields["ball"], serde_json::json!("in_play"));
     }
 
     #[test]

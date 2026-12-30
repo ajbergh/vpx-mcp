@@ -53,7 +53,7 @@ EXPECTED = {
     'vpx_changeset_reverse', 'vpx_changeset_apply',
     'vpx_merge_analyze', 'vpx_merge_plan', 'vpx_merge_validate',
     'vpx_merge_apply', 'vpx_merge_validate_candidate',
-    'vpx_get_write_capabilities', 'vpx_apply_source_edit', 'vpx_compare_native',
+    'vpx_get_write_capabilities', 'vpx_apply_source_edit', 'vpx_apply_assemble_tree', 'vpx_compare_native',
     'vpx_list_backups', 'vpx_inspect_backup', 'vpx_restore_backup',
     'vpx_compare_objects', 'vpx_compare_assets', 'vpx_get_editable_properties',
     'vpx_compare_object_fields', 'vpx_compare_coverage',
@@ -2059,6 +2059,7 @@ def main():
                 'vpx_compare_player_versions',
                 'vpx_compare_compatibility_findings', 'vpx_analyze_compatibility', 'vpx_compare_table_compatibility', 'vpx_list_compatibility_rules',
                 'vpx_audit_cabinet_dependencies',
+                'vpx_verify_table', 'vpx_get_table_info', 'vpx_apply_assemble_tree',
             }
             for tool in sorted(EXPECTED - structured_tools):
                 if tool == 'vpx_get_rom_name':
@@ -2070,7 +2071,7 @@ def main():
                 report = client.call(tool, {'path': original.name})
                 assert not report['truncated'], report
                 # A fresh minimal table may lack a ROM and may contain audit findings.
-                if tool in {'vpx_audit_table', 'vpx_verify_table'}:
+                if tool == 'vpx_audit_table':
                     assert report['exit_code'] in {0, 1, 3}, report
                     assert 'unrecognized subcommand' not in report['stderr'].lower(), report
                     assert 'unexpected argument' not in report['stderr'].lower(), report
@@ -2079,6 +2080,18 @@ def main():
             summary = client.call('vpx_table_summary', {'path': original.name})
             assert summary['schema_version'] == 1 and 'stored_game_items' in summary, summary
             assert summary['warnings'] == [], summary
+            verify = client.call('vpx_verify_table', {'path': original.name})
+            assert verify['schema_version'] == 1, verify
+            assert verify['mac_state'] in {'valid', 'absent'}, verify
+            assert verify['runtime_tested'] is False, verify
+            assert verify['file_sha256'] == hashes[original], verify
+            assert verify['script_lint']['available'] is True, verify
+            assert verify['script_lint']['findings_count'] == 0, verify
+            table_info = client.call('vpx_get_table_info', {'path': original.name})
+            assert table_info['schema_version'] == 1, table_info
+            assert table_info['fingerprint']['sha256'] == hashes[original], table_info
+            assert table_info['stored_game_items'] == summary['stored_game_items'], table_info
+            assert table_info['format_version_number'] == 1072, table_info
             streams = client.call('vpx_list_streams', {'path': original.name})
             assert streams['schema_version'] == 1, streams
             assert not streams['truncated'] and streams['truncation_reason'] is None, streams
@@ -2106,7 +2119,8 @@ def main():
             assert dialect['schema_version'] == 1 and dialect['findings'] == [], dialect
             assert dialect['summary']['total'] == 0, dialect
             assert {item['rule'] for item in dialect['rules_not_run']} == {
-                'script.globalplugin-collision', 'script.core-vbs-collision'}, dialect
+                'script.globalplugin-collision', 'script.core-vbs-collision',
+                'script.solcallback-builtin-collision'}, dialect
             script_chunk = client.call('vpx_get_script', {'path': original.name})
             assert script_chunk['schema_version'] == 1 and script_chunk['complete'], script_chunk
             assert script_chunk['metadata']['decoded_sha256'] and script_chunk['metadata']['encoding'] == 'utf-8', script_chunk
@@ -2307,11 +2321,13 @@ def main():
             broken.write_bytes(b'not a compound VPX file')
             try:
                 verification = client.call('vpx_verify_table', {'path': broken.name})
-                # An unreadable table is exit 4; findings (MAC absent or
-                # mismatch) are exit 3 and reported as a review output.
-                assert verification['exit_code'] == 4, verification
-                assert verification['status'] == 'command_failed', verification
-                assert verification['json'][0]['valid'] is False, verification
+                # Structured unreadable-table result: invalid/unreadable fields,
+                # never a raw CommandReport.
+                assert verification['valid'] is False, verification
+                assert verification['mac_state'] == 'unreadable', verification
+                assert verification['error'], verification
+                assert verification['runtime_tested'] is False, verification
+                assert verification['script_lint']['available'] is False, verification
                 client.call('vpx_table_summary', {'path': broken.name}, expect_error=True)
                 client.call('vpx_list_streams', {'path': broken.name}, expect_error=True)
                 assert client.call('vpx_table_summary', {'path': original.name})['schema_version'] == 1

@@ -6,7 +6,7 @@
 //! enforces each variable and a task table; the MCP column is checked against
 //! the live tool registry so it cannot drift. The embedded VPXTool passthrough
 //! is explicitly ungated.
-use crate::server;
+use crate::{server, source_write};
 use anyhow::{Result, bail};
 use serde::Serialize;
 use std::ffi::OsString;
@@ -269,6 +269,14 @@ struct Capabilities {
     tasks: Vec<TaskRow>,
     /// Every tool the server registers in the full profile, sorted.
     mcp_tools: Vec<String>,
+    /// Configured versus unset VPX_* roots and their availability.
+    environment: source_write::EnvironmentReport,
+    /// Effective root/overlap-aware write gates (same shape as vpx_get_write_capabilities).
+    effective_write_gates: source_write::WriteGatesReport,
+    /// Available/blocked surfaces derived from the current environment.
+    availability: source_write::AvailabilityReport,
+    /// Large-script/asset root readiness.
+    large_script_replacement: source_write::LargeScriptReplacement,
 }
 
 fn registered_tool_names() -> Vec<String> {
@@ -300,6 +308,12 @@ fn capabilities() -> Capabilities {
             }
         })
         .collect();
+    let table_root = std::env::var_os("VPX_TABLES_ROOT")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+        .and_then(|root| dunce::canonicalize(&root).ok())
+        .filter(|root| root.is_dir());
+    let source_caps = source_write::capabilities(table_root.as_deref());
     Capabilities {
         schema_version: 1,
         vpx_mcp_version: env!("CARGO_PKG_VERSION"),
@@ -326,6 +340,10 @@ fn capabilities() -> Capabilities {
         embedded_vpxtool_note: EMBEDDED_VPXTOOL_UNGATED,
         tasks,
         mcp_tools: registered,
+        environment: source_caps.environment.clone(),
+        effective_write_gates: source_caps.write_gates,
+        availability: source_caps.availability,
+        large_script_replacement: source_caps.large_script_replacement,
     }
 }
 
@@ -395,6 +413,19 @@ pub fn cli(args: &[OsString]) -> Result<()> {
         "  {:<26} {}",
         "embedded VPXTool", data.embedded_vpxtool_note
     );
+    println!();
+    println!("Environment roots (configured vs unset)");
+    for root in &data.environment.roots {
+        println!(
+            "  {:<20} {:<11} configured={} available={}",
+            root.variable, root.status, root.configured, root.available
+        );
+        if !root.available
+            && let Some(remedy) = &root.remedy
+        {
+            println!("    {remedy}");
+        }
+    }
     println!();
     println!("Task -> surface");
     println!(

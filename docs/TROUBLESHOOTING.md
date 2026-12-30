@@ -24,7 +24,7 @@ checks, then find your symptom.
 | --- | --- | --- |
 | Server exits immediately | Missing or invalid `VPX_TABLES_ROOT`, wrong executable architecture, or invalid `VPX_TOOL_PROFILES` | Run `--doctor`; `first_failing_check` names the check, its code and its remedy. |
 | `--doctor` says `ready_for_server: false` with `TABLE_ROOT_UNSET` | The server needs `VPX_TABLES_ROOT`, but the embedded VPXTool CLI does not | Set `VPX_TABLES_ROOT` for the MCP server; for a plain shell run `vpx-mcp --help` or the embedded commands (`extractvbs`, `importvbs`, `verify`, `romname`, …) directly. `plain_shell_hint` in the report says the same. |
-| Client shows fewer tools than the documentation | An old executable is configured, or `VPX_TOOL_PROFILES` hides the rest | Compare `vpx-mcp --version` with the release you installed; unset `VPX_TOOL_PROFILES` or set it to `full`. The current tree registers 160 tools. |
+| Client shows fewer tools than the documentation | An old executable is configured, or `VPX_TOOL_PROFILES` hides the rest | Compare `vpx-mcp --version` with the release you installed; unset `VPX_TOOL_PROFILES` or set it to `full`. The current tree registers 161 tools. |
 | Tool list is empty | Client did not start the server (bad command path, shell wrapper, quoting) | Point the entry at the real executable with absolute paths; restart the client and check its MCP log. |
 | `~` or `%VAR%` in a configured path is not expanded | Client configuration is literal | Write absolute, expanded paths. |
 | A long tool call times out in the client | Client timeout shorter than the server's work | Raise the client's tool-call timeout; reduce page sizes; use a smaller trusted table. |

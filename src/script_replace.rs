@@ -31,6 +31,9 @@ pub struct Applied {
     /// the embedded script in Visual Pinball.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidecar_script: Option<SidecarScript>,
+    /// Bounded lexical lint of the applied script; never blocks apply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script_lint: Option<crate::structured_table::ScriptLintSummary>,
 }
 
 /// Entry point for `--script-replace plan|apply …`.
@@ -86,6 +89,49 @@ pub(crate) fn root_and_relative(table: &Path) -> Result<(PathBuf, String)> {
     }
 }
 
+fn plan_script_text(table: &Path, plan: &Plan) -> Result<String> {
+    if plan.script_file.is_some() {
+        return change_plan::script_file_text(plan);
+    }
+    let (script, _warnings) =
+        crate::gamedata_resilience::read_script(table).context("Cannot read table script")?;
+    let start = plan.match_byte_offset;
+    let end = start
+        .checked_add(plan.old_text.len())
+        .context("Plan match offset overflow")?;
+    if script.get(start..end) != Some(plan.old_text.as_str()) {
+        bail!("Table script no longer matches the planned fragment");
+    }
+    let mut proposed =
+        String::with_capacity(script.len() - plan.old_text.len() + plan.new_text.len());
+    proposed.push_str(&script[..start]);
+    proposed.push_str(&plan.new_text);
+    proposed.push_str(&script[end..]);
+    Ok(proposed)
+}
+
+/// Lints the script a plan would apply without changing the table; lint
+/// failure is reported as `available: false`, never as a plan/apply error.
+pub(crate) fn lint_plan_summary(
+    table: &Path,
+    plan: &Plan,
+) -> crate::structured_table::ScriptLintSummary {
+    match plan_script_text(table, plan) {
+        Ok(script) => crate::structured_table::script_lint_summary_for_script(table, &script),
+        Err(error) => crate::structured_table::lint_unavailable(error),
+    }
+}
+
+/// Emits a bounded stderr summary naming rule ids when lint findings exist.
+pub(crate) fn emit_lint_warning(
+    display_path: &str,
+    summary: &crate::structured_table::ScriptLintSummary,
+) {
+    if let Some(line) = crate::structured_table::lint_warning_line(display_path, summary) {
+        eprintln!("{line}");
+    }
+}
+
 struct PlanOptions {
     table: PathBuf,
     script_file: String,
@@ -117,6 +163,7 @@ fn plan_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
             return Ok(4);
         }
     };
+    let script_lint = lint_plan_summary(&table, &plan);
     let text = match serde_json::to_string_pretty(&plan) {
         Ok(text) => text,
         Err(error) => {
@@ -130,6 +177,7 @@ fn plan_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
             return Ok(4);
         }
     }
+    emit_lint_warning(&plan.source_path, &script_lint);
     println!("{text}");
     Ok(0)
 }
@@ -166,6 +214,9 @@ fn apply_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
         );
         return Ok(2);
     }
+    // Lint the proposed script against the pre-edit table so the summary and
+    // warning describe exactly what is about to be applied.
+    let script_lint = lint_plan_summary(&table, &plan);
     let request = source_write::Request {
         reviewed_plan_id: plan.plan_id.clone(),
         plan: ReviewedPlan::Script(plan.clone()),
@@ -182,6 +233,7 @@ fn apply_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
     if let Some(sidecar) = &sidecar_script {
         eprintln!("{}", sidecar_script::warning_line(&table, sidecar));
     }
+    emit_lint_warning(&plan.source_path, &script_lint);
     let applied = Applied {
         schema_version: 1,
         operation: receipt.operation,
@@ -194,6 +246,7 @@ fn apply_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
         source_replaced: receipt.source_replaced,
         runtime_tested: receipt.runtime_tested,
         sidecar_script,
+        script_lint: Some(script_lint),
     };
     println!("{}", serde_json::to_string_pretty(&applied)?);
     Ok(0)

@@ -1,5 +1,5 @@
 use crate::{
-    asset_create, asset_plan,
+    assemble_validation, asset_create, asset_plan,
     assets::{AssetPage, AssetQuery, ImageRow, MaterialRow, PhysicsRow, SoundRow, TableSettings},
     backend::{Backend, CommandReport, Operation},
     backup, batch_plan,
@@ -20,6 +20,7 @@ use crate::{
     script_sources::{PreviousScripts, Profile, ScriptReport, ScriptRoots},
     semantic_diff, source_write,
     structured_audit::{AuditPage, AuditQuery},
+    structured_table::{self, TableInfoReport, VerifyReport},
     table_create, table_plan, table_reference, table_review,
     tool_profiles::ToolProfiles,
     transaction, typed_property,
@@ -32,8 +33,21 @@ use rmcp::{
     schemars::JsonSchema, service::RequestContext, tool, tool_handler, tool_router,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{env, path::PathBuf, sync::Arc};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use sha2::{Digest, Sha256};
+use std::{
+    env,
+    fs::File,
+    io::{Read, Write},
+    path::{Component, Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore},
+    time::timeout,
+};
+
+const SLOT_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -670,6 +684,56 @@ struct SourceWriteRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct AssembleTreeRequest {
+    /// Extracted tree directory relative to the selected root, using forward slashes.
+    directory: String,
+    /// Fresh .vpx file name directly below VPX_OUTPUT_ROOT; must not already exist.
+    output_name: String,
+    /// Must be true to assemble and publish the reviewed tree.
+    confirm_apply: bool,
+    /// Permit warning/info validation findings (errors and truncated findings always block); default false blocks on any finding.
+    allow_warnings: Option<bool>,
+    /// Source root for `directory`: `projects` (default, VPX_PROJECTS_ROOT) or `assets` (VPX_ASSETS_ROOT).
+    root: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+struct AssembleValidationSummary {
+    errors: usize,
+    warnings: usize,
+    info: usize,
+    other: usize,
+    findings_total: usize,
+    findings_truncated: usize,
+    allow_warnings: bool,
+    blocked: bool,
+    policy: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+struct AssembleTreeReport {
+    schema_version: u32,
+    status: String,
+    assembled: bool,
+    root: String,
+    tree_path: String,
+    output_name: String,
+    output_path: String,
+    output_size: u64,
+    output_sha256: String,
+    validation: assemble_validation::Report,
+    validation_summary: AssembleValidationSummary,
+    table_verification: VerifyReport,
+    tree_unchanged: bool,
+    tree_sha256: String,
+    backup_created: bool,
+    staging_cleanup: String,
+    runtime_tested: bool,
+    notes: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct CompareNativeRequest {
     original: String,
     modified: String,
@@ -1109,17 +1173,22 @@ pub fn registered_tools() -> Vec<(String, String)> {
 
 #[derive(Clone)]
 pub struct VpxServer {
-    workspace: Workspace,
+    workspace: Option<Workspace>,
     backend: Backend,
     worker: Worker,
-    root: PathBuf,
+    root: Option<PathBuf>,
     project_slots: Arc<Semaphore>,
     tool_router: rmcp::handler::server::router::tool::ToolRouter<Self>,
 }
 
+const MISSING_TABLES_ROOT: &str = "VPX_TABLES_ROOT is not set; rooted table tools are unavailable. Set VPX_TABLES_ROOT to an existing readable table directory and restart the server, or call vpx_get_write_capabilities / run `vpx-mcp --doctor` for available and blocked surfaces. The embedded VPXTool passthrough and vpx_version work without roots.";
+const MISSING_PROJECTS_ROOT: &str = "VPX_PROJECTS_ROOT is not set; Project tools are unavailable until it points at an existing directory separate from VPX_TABLES_ROOT. Set VPX_PROJECTS_ROOT and restart the server, or call vpx_get_write_capabilities / run `vpx-mcp --doctor` for available and blocked surfaces. Table reads and the embedded VPXTool passthrough are available without it.";
+
 impl VpxServer {
     pub fn from_env() -> Result<Self> {
-        let root = PathBuf::from(env::var_os("VPX_TABLES_ROOT").context("Set VPX_TABLES_ROOT")?);
+        let root = env::var_os("VPX_TABLES_ROOT")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
         let profiles = ToolProfiles::from_env()?;
         let mut tool_router = Self::tool_routes();
         let hidden: Vec<_> = tool_router
@@ -1131,14 +1200,54 @@ impl VpxServer {
         for name in hidden {
             tool_router.disable_route(name);
         }
+        let workspace = root.as_deref().map(Workspace::new).transpose()?;
+        let root = root.as_deref().map(dunce::canonicalize).transpose()?;
         Ok(Self {
-            workspace: Workspace::new(&root)?,
+            workspace,
             backend: Backend::new()?,
             worker: Worker::new()?,
-            root: dunce::canonicalize(&root)?,
+            root,
             project_slots: Arc::new(Semaphore::new(2)),
             tool_router,
         })
+    }
+
+    fn tables_root(&self) -> Result<&Path, ErrorData> {
+        self.root
+            .as_deref()
+            .ok_or_else(|| invalid(anyhow::anyhow!(MISSING_TABLES_ROOT)))
+    }
+
+    fn workspace(&self) -> Result<&Workspace, ErrorData> {
+        self.workspace
+            .as_ref()
+            .ok_or_else(|| invalid(anyhow::anyhow!(MISSING_TABLES_ROOT)))
+    }
+
+    fn require_projects_root() -> Result<(), ErrorData> {
+        let configured = env::var_os("VPX_PROJECTS_ROOT")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        let Some(configured) = configured else {
+            return Err(invalid(anyhow::anyhow!(MISSING_PROJECTS_ROOT)));
+        };
+        if !configured.is_dir() {
+            return Err(invalid(anyhow::anyhow!(
+                "VPX_PROJECTS_ROOT is not an existing directory; set VPX_PROJECTS_ROOT to an existing directory separate from VPX_TABLES_ROOT, restart the server, or call vpx_get_write_capabilities / run `vpx-mcp --doctor` for available and blocked surfaces."
+            )));
+        }
+        Ok(())
+    }
+
+    fn project_table_root(&self) -> Result<&Path, ErrorData> {
+        let root = self.tables_root()?;
+        Self::require_projects_root()?;
+        Ok(root)
+    }
+
+    fn project_workspace(&self) -> Result<ProjectWorkspace, ErrorData> {
+        let root = self.project_table_root()?;
+        ProjectWorkspace::from_env(root).map_err(invalid)
     }
 
     async fn native_read<T: DeserializeOwned>(
@@ -1146,7 +1255,7 @@ impl VpxServer {
         path: String,
         op: NativeOp,
     ) -> Result<Json<T>, ErrorData> {
-        self.workspace.resolve(&path).map_err(invalid)?;
+        self.workspace()?.resolve(&path).map_err(invalid)?;
         self.worker.run(path, op).await.map(Json).map_err(internal)
     }
 
@@ -1155,7 +1264,7 @@ impl VpxServer {
         operation: Operation,
         path: String,
     ) -> Result<Json<CommandReport>, ErrorData> {
-        let path = self.workspace.resolve(&path).map_err(invalid)?;
+        let path = self.workspace()?.resolve(&path).map_err(invalid)?;
         self.backend
             .run(operation, &[path])
             .await
@@ -1215,12 +1324,17 @@ impl VpxServer {
         Ok(())
     }
 
-    fn project_slot(&self) -> Result<OwnedSemaphorePermit, ErrorData> {
-        self.project_slots
-            .clone()
-            .try_acquire_owned()
-            .context("Project workspace busy; retry after an active operation finishes")
-            .map_err(internal)
+    async fn project_slot(&self) -> Result<OwnedSemaphorePermit, ErrorData> {
+        match timeout(SLOT_WAIT, self.project_slots.clone().acquire_owned()).await {
+            Ok(Ok(permit)) => Ok(permit),
+            Ok(Err(_)) => Err(internal(anyhow::anyhow!(
+                "Project workspace slots are unavailable"
+            ))),
+            Err(_) => Err(internal(anyhow::anyhow!(
+                "Project workspace busy after waiting {}s; retry after an active operation finishes",
+                SLOT_WAIT.as_secs()
+            ))),
+        }
     }
 
     async fn roundtrip_candidate(
@@ -1284,6 +1398,232 @@ fn require_project_command_success(report: &CommandReport, operation: &str) -> R
     Ok(())
 }
 
+fn parse_assemble_root(value: Option<&str>) -> Result<(String, &'static str), ErrorData> {
+    let name = value.unwrap_or("projects").trim().to_ascii_lowercase();
+    match name.as_str() {
+        "projects" => Ok((name, "VPX_PROJECTS_ROOT")),
+        "assets" => Ok((name, "VPX_ASSETS_ROOT")),
+        _ => Err(invalid(anyhow::anyhow!(
+            "Assemble root must be 'projects' (VPX_PROJECTS_ROOT, default) or 'assets' (VPX_ASSETS_ROOT)"
+        ))),
+    }
+}
+
+fn required_available_root(
+    environment: &source_write::EnvironmentReport,
+    variable: &str,
+    role: &str,
+    mention_assets_alternative: bool,
+) -> Result<PathBuf, ErrorData> {
+    let Some(entry) = environment.root(variable) else {
+        return Err(invalid(anyhow::anyhow!(
+            "{role} requires {variable}, but its status is unavailable"
+        )));
+    };
+    if !entry.available {
+        let issue = entry
+            .issue
+            .clone()
+            .unwrap_or_else(|| format!("{variable} is unavailable"));
+        let remedy = entry.remedy.clone().unwrap_or_else(|| {
+            format!(
+                "Set {variable} to an existing directory separate from the other configured roots and restart the server."
+            )
+        });
+        let alternative = if mention_assets_alternative {
+            " If the tree lives under VPX_ASSETS_ROOT, configure that root and pass root=\"assets\"."
+        } else {
+            ""
+        };
+        return Err(invalid(anyhow::anyhow!(
+            "{role} requires an available {variable}: {issue}. {remedy}{alternative}"
+        )));
+    }
+    let configured = env::var_os(variable)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            invalid(anyhow::anyhow!(
+                "{role} requires {variable} to be set to an existing directory"
+            ))
+        })?;
+    let configured = PathBuf::from(configured);
+    let canonical = dunce::canonicalize(&configured).map_err(|error| {
+        invalid(anyhow::anyhow!(
+            "Cannot resolve {variable} ({}): {error}",
+            configured.display()
+        ))
+    })?;
+    if !canonical.is_dir() {
+        return Err(invalid(anyhow::anyhow!(
+            "{variable} ({}) is not a directory",
+            canonical.display()
+        )));
+    }
+    Ok(canonical)
+}
+
+fn assemble_is_reparse(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = metadata;
+        false
+    }
+}
+
+fn resolve_assemble_directory(root: &Path, input: &str) -> Result<PathBuf> {
+    let relative = project::safe_relative_path(input, "assemble directory")?;
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        let Component::Normal(part) = component else {
+            bail!("Use a relative assemble directory with no parent traversal");
+        };
+        current.push(part);
+        let metadata = std::fs::symlink_metadata(&current).with_context(|| {
+            format!(
+                "Extracted tree directory '{input}' was not found below {}",
+                root.display()
+            )
+        })?;
+        if metadata.file_type().is_symlink() || assemble_is_reparse(&metadata) {
+            bail!(
+                "Assemble directory must not traverse a symbolic link or reparse point: {}",
+                current.display()
+            );
+        }
+        if !metadata.is_dir() {
+            bail!("{} is not a directory", current.display());
+        }
+    }
+    let canonical = dunce::canonicalize(&current).with_context(|| {
+        format!(
+            "Cannot resolve extracted tree directory '{input}' below {}",
+            root.display()
+        )
+    })?;
+    if !canonical.starts_with(root) {
+        bail!("Assemble directory escaped its configured root");
+    }
+    Ok(canonical)
+}
+
+fn assemble_validation_summary(
+    report: &assemble_validation::Report,
+    allow_warnings: bool,
+) -> AssembleValidationSummary {
+    let mut errors = 0usize;
+    let mut warnings = 0usize;
+    let mut info = 0usize;
+    let mut other = 0usize;
+    for finding in &report.findings {
+        match finding.severity.as_str() {
+            "error" => errors += 1,
+            "warning" => warnings += 1,
+            "info" => info += 1,
+            _ => other += 1,
+        }
+    }
+    let hidden =
+        report.counts.findings_truncated > 0 || report.counts.findings > report.findings.len();
+    let blocked = errors > 0 || hidden || (!allow_warnings && report.counts.findings > 0);
+    AssembleValidationSummary {
+        errors,
+        warnings,
+        info,
+        other,
+        findings_total: report.counts.findings,
+        findings_truncated: report.counts.findings_truncated,
+        allow_warnings,
+        blocked,
+        policy: "errors always block; warning/info findings block unless allow_warnings=true; truncated finding lists always block".into(),
+    }
+}
+
+fn assemble_validation_block_reason(
+    report: &assemble_validation::Report,
+    summary: &AssembleValidationSummary,
+) -> Option<String> {
+    if !summary.blocked {
+        return None;
+    }
+    let mut reason = format!(
+        "Extracted tree validation blocked assembly: {} error(s), {} warning(s), {} info and {} other finding(s)",
+        summary.errors, summary.warnings, summary.info, summary.other
+    );
+    if summary.findings_truncated > 0 || summary.findings_total > report.findings.len() {
+        reason.push_str("; findings were truncated, so hidden errors cannot be excluded");
+    }
+    if summary.errors == 0 && summary.findings_total > 0 && !summary.allow_warnings {
+        reason.push_str(
+            "; set allow_warnings=true to permit warning/info findings (errors are never allowed)",
+        );
+    }
+    if let Some(finding) = report.findings.first() {
+        reason.push_str(&format!(
+            "; first finding: [{}] {} in {}: {}",
+            finding.severity,
+            finding.code,
+            finding.file.as_deref().unwrap_or("tree"),
+            finding.message
+        ));
+    }
+    Some(reason)
+}
+
+fn publish_assembled_noclobber(
+    candidate: &Path,
+    output_root: &Path,
+    target: &Path,
+    expected: &Fingerprint,
+) -> Result<()> {
+    match std::fs::symlink_metadata(target) {
+        Ok(_) => bail!("Output already exists"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error).context("Cannot inspect output path"),
+    }
+    let metadata =
+        std::fs::symlink_metadata(candidate).context("Assembled staging candidate is missing")?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() || assemble_is_reparse(&metadata) {
+        bail!("Assembled staging candidate must be a regular file without links");
+    }
+    let mut input = File::open(candidate).context("Assembled staging candidate is unreadable")?;
+    let mut temporary = tempfile::Builder::new()
+        .prefix(".vpx-assemble-publish-")
+        .tempfile_in(output_root)
+        .context("Cannot create publication stage under VPX_OUTPUT_ROOT")?;
+    let mut digest = Sha256::new();
+    let mut bytes = 0u64;
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let count = input.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        temporary.as_file_mut().write_all(&buffer[..count])?;
+        digest.update(&buffer[..count]);
+        bytes = bytes
+            .checked_add(count as u64)
+            .context("Assembled output size overflow")?;
+        if bytes > expected.bytes {
+            bail!("Assembled staging candidate changed before publication");
+        }
+    }
+    let sha256 = format!("{:x}", digest.finalize());
+    if bytes != expected.bytes || sha256 != expected.sha256 {
+        bail!("Assembled staging candidate changed before publication");
+    }
+    temporary.as_file().sync_all()?;
+    temporary
+        .persist_noclobber(target)
+        .map_err(|error| error.error)
+        .context("Cannot publish assembled table without overwrite")?;
+    Ok(())
+}
+
 fn project_relative_path(
     layout: &project::ProjectLayout,
     path: &std::path::Path,
@@ -1327,8 +1667,8 @@ impl VpxServer {
         &self,
         Parameters(req): Parameters<crate::compatibility::Pair>,
     ) -> Result<Json<crate::compatibility::Comparison>, ErrorData> {
-        self.workspace.resolve(&req.base_path).map_err(invalid)?;
-        self.workspace
+        self.workspace()?.resolve(&req.base_path).map_err(invalid)?;
+        self.workspace()?
             .resolve(&req.candidate.path)
             .map_err(invalid)?;
         crate::compatibility::compare(&self.worker, req)
@@ -1374,14 +1714,14 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Discover VPX files in the configured local table root; returns relative paths and file sizes.",
+        description = "Discover VPX files in the configured local table root; returns relative paths and file sizes. Requires VPX_TABLES_ROOT; when unset returns an actionable preflight naming vpx_get_write_capabilities and --doctor.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_list_tables(
         &self,
         Parameters(req): Parameters<ListRequest>,
     ) -> Result<Json<TableList>, ErrorData> {
-        let workspace = self.workspace.clone();
+        let workspace = self.workspace()?.clone();
         tokio::task::spawn_blocking(move || {
             workspace.list(req.max_depth.unwrap_or(5), req.limit.unwrap_or(200))
         })
@@ -1392,14 +1732,14 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Discover versioned VPX projects beneath VPX_PROJECTS_ROOT. Invalid manifests are reported separately; symlinks, reparse points and out-of-root paths are not followed.",
+        description = "Discover versioned VPX projects beneath VPX_PROJECTS_ROOT. Invalid manifests are reported separately; symlinks, reparse points and out-of-root paths are not followed. Requires VPX_PROJECTS_ROOT and VPX_TABLES_ROOT; unset roots return an actionable preflight naming vpx_get_write_capabilities and --doctor.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_project_discover(
         &self,
         Parameters(req): Parameters<ProjectListRequest>,
     ) -> Result<Json<ProjectList>, ErrorData> {
-        let table_root = self.root.clone();
+        let table_root = self.project_table_root()?.to_path_buf();
         tokio::task::spawn_blocking(move || {
             ProjectWorkspace::from_env(&table_root)?
                 .discover(req.max_depth.unwrap_or(4), req.limit.unwrap_or(100))
@@ -1411,14 +1751,14 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Validate and read a versioned vpx-project.toml from a project path relative to VPX_PROJECTS_ROOT. Enforces schema, source/build separation and path boundaries; never executes the manifest toolchain value.",
+        description = "Validate and read a versioned vpx-project.toml from a project path relative to VPX_PROJECTS_ROOT. Enforces schema, source/build separation and path boundaries; never executes the manifest toolchain value. Requires VPX_PROJECTS_ROOT; unset roots return an actionable preflight naming vpx_get_write_capabilities and --doctor.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_project_open(
         &self,
         Parameters(req): Parameters<ProjectPathRequest>,
     ) -> Result<Json<ProjectInfo>, ErrorData> {
-        let table_root = self.root.clone();
+        let table_root = self.project_table_root()?.to_path_buf();
         tokio::task::spawn_blocking(move || {
             ProjectWorkspace::from_env(&table_root)?.open(&req.path)
         })
@@ -1429,15 +1769,15 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Run read-only project-wide checks and return a schema-versioned JSON report with deterministic Markdown for CI. Checks the complete source inventory and, when present, parses and verifies the build's VPX MAC plus static reference and script diagnostics. Missing builds and incomplete diagnostic detail are explicit; no table scripts or runtime are executed.",
+        description = "Run read-only project-wide checks and return a schema-versioned JSON report with deterministic Markdown for CI. Checks the complete source inventory and, when present, parses and verifies the build's VPX MAC plus static reference and script diagnostics. Missing builds and incomplete diagnostic detail are explicit; no table scripts or runtime are executed. Requires VPX_PROJECTS_ROOT; concurrent project operations wait up to 30s for one of two bounded slots before a retryable busy error.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_project_check(
         &self,
         Parameters(req): Parameters<ProjectPathRequest>,
     ) -> Result<Json<ProjectCheckReport>, ErrorData> {
-        let slot = self.project_slot()?;
-        let table_root = self.root.clone();
+        let slot = self.project_slot().await?;
+        let table_root = self.project_table_root()?.to_path_buf();
         let executable = self.backend.executable().to_path_buf();
         let version = self.vpxtool_version().await.ok();
         tokio::task::spawn_blocking(move || {
@@ -1452,7 +1792,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Initialize a project manifest under VPX_PROJECTS_ROOT without creating the extraction destination. Requires project write opt-in and explicit confirmation. Existing files are preserved.",
+        description = "Initialize a project manifest under VPX_PROJECTS_ROOT without creating the extraction destination. Requires project write opt-in, explicit confirmation and VPX_PROJECTS_ROOT; unset roots return an actionable preflight naming vpx_get_write_capabilities and --doctor. Existing files are preserved.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -1464,13 +1804,13 @@ impl VpxServer {
         &self,
         Parameters(req): Parameters<ProjectInitRequest>,
     ) -> Result<Json<ProjectInfo>, ErrorData> {
+        let table_root = self.project_table_root()?.to_path_buf();
         Self::require_project_writes()?;
         if !req.confirm {
             return Err(invalid(anyhow::anyhow!(
                 "Project initialization requires confirm=true"
             )));
         }
-        let table_root = self.root.clone();
         tokio::task::spawn_blocking(move || {
             ProjectWorkspace::from_env(&table_root)?.init(
                 &req.path,
@@ -1493,7 +1833,8 @@ impl VpxServer {
         &self,
         Parameters(req): Parameters<ProjectDeploymentRequest>,
     ) -> Result<Json<crate::project_deployment::DeploymentStatus>, ErrorData> {
-        let slot = self.project_slot()?;
+        let slot = self.project_slot().await?;
+        let configured_table_root = self.project_table_root()?;
         let deployed_path = req
             .deployed_table
             .as_deref()
@@ -1509,11 +1850,11 @@ impl VpxServer {
                 {
                     bail!("Deployment table must be a .vpx file");
                 }
-                Ok(self.root.join(relative))
+                Ok(configured_table_root.join(relative))
             })
             .transpose()
             .map_err(invalid)?;
-        let table_root = self.root.clone();
+        let table_root = configured_table_root.to_path_buf();
         let executable = self.backend.executable().to_path_buf();
         let version = self.vpxtool_version().await.ok();
         tokio::task::spawn_blocking(move || {
@@ -1539,7 +1880,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Extract a table from VPX_TABLES_ROOT into the manifest source directory using the pinned VPXTool version and private staging. Requires VPX_ENABLE_PROJECT_WRITES=1; refuses existing destinations, validates the extracted tree and never modifies the table source.",
+        description = "Extract a table from VPX_TABLES_ROOT into the manifest source directory using the pinned VPXTool version and private staging. Requires VPX_PROJECTS_ROOT and VPX_ENABLE_PROJECT_WRITES=1; refuses existing destinations, validates the extracted tree and never modifies the table source.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -1552,11 +1893,11 @@ impl VpxServer {
         Parameters(req): Parameters<ProjectExtractRequest>,
         context: RequestContext<RoleServer>,
     ) -> Result<Json<ProjectArtifactReport>, ErrorData> {
-        let slot = self.project_slot()?;
+        let slot = self.project_slot().await?;
+        let project_workspace = self.project_workspace()?;
         let toolchain = self.project_write_tool().await?;
         let version = toolchain.vpxtool_version.clone();
-        let source = self.workspace.resolve(&req.table).map_err(invalid)?;
-        let project_workspace = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
+        let source = self.workspace()?.resolve(&req.table).map_err(invalid)?;
         let (layout, manifest, manifest_sha256) =
             project_workspace.snapshot(&req.project).map_err(invalid)?;
         if manifest.toolchain.vpxtool != version {
@@ -1640,7 +1981,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Assemble the manifest source directory into its configured build output using the pinned VPXTool version and private staging. Requires VPX_ENABLE_PROJECT_WRITES=1; validates the candidate and refuses to overwrite an existing build file.",
+        description = "Assemble the manifest source directory into its configured build output using the pinned VPXTool version and private staging. Requires VPX_PROJECTS_ROOT and VPX_ENABLE_PROJECT_WRITES=1; validates the candidate and refuses to overwrite an existing build file.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -1653,9 +1994,9 @@ impl VpxServer {
         Parameters(req): Parameters<ProjectAssembleRequest>,
         context: RequestContext<RoleServer>,
     ) -> Result<Json<ProjectArtifactReport>, ErrorData> {
-        let _slot = self.project_slot()?;
+        let _slot = self.project_slot().await?;
+        let project_workspace = self.project_workspace()?;
         let toolchain = self.project_write_tool().await?;
-        let project_workspace = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
         let (_, manifest, _) = project_workspace.snapshot(&req.project).map_err(invalid)?;
         let target = manifest.toolchain.vpx_target;
         let backend = self.backend.clone();
@@ -1681,18 +2022,18 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Compare a verified private build against a table base and source snapshot. Reports exact evidence, classified stored changes, verified narrow normalizations and unknowns. Optionally repeat assembly from the same snapshot. Uses embedded VPXTool 0.40.6 and publishes no files.",
+        description = "Compare a verified private build against a table base and source snapshot. Reports exact evidence, classified stored changes, verified narrow normalizations and unknowns. Optionally repeat assembly from the same snapshot. Requires VPX_PROJECTS_ROOT. Uses embedded VPXTool 0.40.6 and publishes no files.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_project_roundtrip(
         &self,
         Parameters(req): Parameters<ProjectRoundTripRequest>,
     ) -> Result<Json<ProjectRoundTripReport>, ErrorData> {
-        let _slot = self.project_slot()?;
+        let _slot = self.project_slot().await?;
+        let projects = self.project_workspace()?;
         let tool_before = change_plan::fingerprint(self.backend.executable()).map_err(internal)?;
         let version = self.project_tool_version().await?;
-        let source_table = self.workspace.resolve(&req.table).map_err(invalid)?;
-        let projects = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
+        let source_table = self.workspace()?.resolve(&req.table).map_err(invalid)?;
         let (layout, manifest, manifest_sha256) =
             projects.snapshot(&req.project).map_err(invalid)?;
         if manifest.toolchain.vpxtool != version {
@@ -1935,10 +2276,11 @@ impl VpxServer {
         &self,
         Parameters(req): Parameters<ProjectEditorReviewRequest>,
     ) -> Result<Json<ProjectEditorReviewResponse>, ErrorData> {
-        let project_workspace = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
+        let project_workspace = self.project_workspace()?;
         let layout = project_workspace.layout(&req.project).map_err(invalid)?;
-        let base = self.workspace.resolve(&req.base_table).map_err(invalid)?;
-        self.workspace.resolve(&req.edited_table).map_err(invalid)?;
+        let workspace = self.workspace()?;
+        let base = workspace.resolve(&req.base_table).map_err(invalid)?;
+        workspace.resolve(&req.edited_table).map_err(invalid)?;
         if req.expected_base_sha256.len() != 64
             || !req
                 .expected_base_sha256
@@ -1995,9 +2337,9 @@ impl VpxServer {
         Parameters(req): Parameters<ProjectWorkingCopyRequest>,
         context: RequestContext<RoleServer>,
     ) -> Result<Json<editor_import::WorkingCopyReport>, ErrorData> {
-        let _slot = self.project_slot()?;
+        let _slot = self.project_slot().await?;
+        let project_workspace = self.project_workspace()?;
         let toolchain = self.project_write_tool().await?;
-        let project_workspace = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
         let (_, manifest, _) = project_workspace.snapshot(&req.project).map_err(invalid)?;
         let output_root = env::var_os("VPX_OUTPUT_ROOT")
             .map(PathBuf::from)
@@ -2006,8 +2348,8 @@ impl VpxServer {
                     "Set VPX_OUTPUT_ROOT for disposable editor working copies"
                 ))
             })?;
-        let output_root =
-            crate::apply_plan::output_directory(&self.root, &output_root).map_err(invalid)?;
+        let output_root = crate::apply_plan::output_directory(self.tables_root()?, &output_root)
+            .map_err(invalid)?;
         let rel_dest = project::safe_relative_path(&req.destination, "working copy destination")
             .map_err(invalid)?;
         let wc_dir = output_root.join(rel_dest);
@@ -2046,19 +2388,20 @@ impl VpxServer {
         &self,
         Parameters(req): Parameters<ProjectPlanImportRequest>,
     ) -> Result<Json<editor_import::ImportPlanReport>, ErrorData> {
-        let slot = self.project_slot()?;
-        let table_root = self.root.clone();
+        let slot = self.project_slot().await?;
+        let table_root = self.project_table_root()?.to_path_buf();
+        let workspace = self.workspace()?;
         let edited_in_tables = req
             .edited_table
             .as_deref()
-            .map(|rel| self.workspace.resolve(rel))
+            .map(|rel| workspace.resolve(rel))
             .transpose()
             .map_err(invalid)?;
         let output_root = env::var_os("VPX_OUTPUT_ROOT")
             .map(PathBuf::from)
             .ok_or_else(|| invalid(anyhow::anyhow!("Set VPX_OUTPUT_ROOT")))?;
-        let output_root =
-            crate::apply_plan::output_directory(&self.root, &output_root).map_err(invalid)?;
+        let output_root = crate::apply_plan::output_directory(self.tables_root()?, &output_root)
+            .map_err(invalid)?;
         let rel_wc =
             project::safe_relative_path(&req.working_copy, "working copy").map_err(invalid)?;
         let wc_dir = output_root.join(rel_wc);
@@ -2092,19 +2435,20 @@ impl VpxServer {
         &self,
         Parameters(req): Parameters<ProjectSelectChangesRequest>,
     ) -> Result<Json<editor_import::SelectionReport>, ErrorData> {
-        let slot = self.project_slot()?;
-        let table_root = self.root.clone();
+        let slot = self.project_slot().await?;
+        let table_root = self.project_table_root()?.to_path_buf();
+        let workspace = self.workspace()?;
         let edited_in_tables = req
             .edited_table
             .as_deref()
-            .map(|rel| self.workspace.resolve(rel))
+            .map(|rel| workspace.resolve(rel))
             .transpose()
             .map_err(invalid)?;
         let output_root = env::var_os("VPX_OUTPUT_ROOT")
             .map(PathBuf::from)
             .ok_or_else(|| invalid(anyhow::anyhow!("Set VPX_OUTPUT_ROOT")))?;
-        let output_root =
-            crate::apply_plan::output_directory(&self.root, &output_root).map_err(invalid)?;
+        let output_root = crate::apply_plan::output_directory(self.tables_root()?, &output_root)
+            .map_err(invalid)?;
         let rel_wc =
             project::safe_relative_path(&req.working_copy, "working copy").map_err(invalid)?;
         let wc_dir = output_root.join(rel_wc);
@@ -2142,19 +2486,20 @@ impl VpxServer {
         &self,
         Parameters(req): Parameters<ProjectSelectChangesRequest>,
     ) -> Result<Json<editor_import::ImportChangeSet>, ErrorData> {
-        let slot = self.project_slot()?;
-        let table_root = self.root.clone();
+        let slot = self.project_slot().await?;
+        let table_root = self.project_table_root()?.to_path_buf();
+        let workspace = self.workspace()?;
         let edited_in_tables = req
             .edited_table
             .as_deref()
-            .map(|rel| self.workspace.resolve(rel))
+            .map(|rel| workspace.resolve(rel))
             .transpose()
             .map_err(invalid)?;
         let output_root = env::var_os("VPX_OUTPUT_ROOT")
             .map(PathBuf::from)
             .ok_or_else(|| invalid(anyhow::anyhow!("Set VPX_OUTPUT_ROOT")))?;
-        let output_root =
-            crate::apply_plan::output_directory(&self.root, &output_root).map_err(invalid)?;
+        let output_root = crate::apply_plan::output_directory(self.tables_root()?, &output_root)
+            .map_err(invalid)?;
         let rel_wc =
             project::safe_relative_path(&req.working_copy, "working copy").map_err(invalid)?;
         let wc_dir = output_root.join(rel_wc);
@@ -2199,13 +2544,13 @@ impl VpxServer {
         Parameters(req): Parameters<ProjectApplyImportRequest>,
         context: RequestContext<RoleServer>,
     ) -> Result<Json<editor_import::ApplyImportReport>, ErrorData> {
-        let _slot = self.project_slot()?;
+        let _slot = self.project_slot().await?;
+        let project_workspace = self.project_workspace()?;
         if env::var("VPX_ENABLE_WRITES").ok().as_deref() != Some("1") {
             return Err(invalid(anyhow::anyhow!(
                 "Editor import application requires explicit VPX_ENABLE_WRITES=1"
             )));
         }
-        let project_workspace = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
         let output_root = env::var_os("VPX_OUTPUT_ROOT")
             .map(PathBuf::from)
             .ok_or_else(|| {
@@ -2213,8 +2558,8 @@ impl VpxServer {
                     "Set VPX_OUTPUT_ROOT for reviewed import publication"
                 ))
             })?;
-        let output_root =
-            crate::apply_plan::output_directory(&self.root, &output_root).map_err(invalid)?;
+        let output_root = crate::apply_plan::output_directory(self.tables_root()?, &output_root)
+            .map_err(invalid)?;
         let output_vpx =
             crate::apply_plan::output_path(&output_root, &req.output_name).map_err(invalid)?;
         let rel_wc =
@@ -2273,13 +2618,13 @@ impl VpxServer {
         &self,
         Parameters(req): Parameters<ProjectVerifyImportRequest>,
     ) -> Result<Json<editor_import::VerifyImportReport>, ErrorData> {
-        let _slot = self.project_slot()?;
-        let project_workspace = ProjectWorkspace::from_env(&self.root).map_err(invalid)?;
+        let _slot = self.project_slot().await?;
+        let project_workspace = self.project_workspace()?;
         let output_root = env::var_os("VPX_OUTPUT_ROOT")
             .map(PathBuf::from)
             .ok_or_else(|| invalid(anyhow::anyhow!("Set VPX_OUTPUT_ROOT")))?;
-        let output_root =
-            crate::apply_plan::output_directory(&self.root, &output_root).map_err(invalid)?;
+        let output_root = crate::apply_plan::output_directory(self.tables_root()?, &output_root)
+            .map_err(invalid)?;
         let rel_wc =
             project::safe_relative_path(&req.working_copy, "working copy").map_err(invalid)?;
         let wc_dir = output_root.join(rel_wc);
@@ -2332,13 +2677,13 @@ impl VpxServer {
         &self,
         Parameters(req): Parameters<ProjectReverseImportRequest>,
     ) -> Result<Json<editor_import::ImportChangeSet>, ErrorData> {
-        let slot = self.project_slot()?;
-        let table_root = self.root.clone();
+        let slot = self.project_slot().await?;
+        let table_root = self.project_table_root()?.to_path_buf();
         let output_root = env::var_os("VPX_OUTPUT_ROOT")
             .map(PathBuf::from)
             .ok_or_else(|| invalid(anyhow::anyhow!("Set VPX_OUTPUT_ROOT")))?;
-        let output_root =
-            crate::apply_plan::output_directory(&self.root, &output_root).map_err(invalid)?;
+        let output_root = crate::apply_plan::output_directory(self.tables_root()?, &output_root)
+            .map_err(invalid)?;
         let rel_wc =
             project::safe_relative_path(&req.working_copy, "working copy").map_err(invalid)?;
         let wc_dir = output_root.join(rel_wc);
@@ -2366,7 +2711,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Structured native table summary: metadata, stored counts, lock state, script size and `sidecar_script` when a `<table>.vbs` beside the table overrides the embedded script. No media decoding.",
+        description = "Structured native table summary: metadata, stored counts, lock state, script size and `sidecar_script` when a `<table>.vbs` beside the table overrides the embedded script. No media decoding. Concurrent reads queue for one of two worker slots for up to 30s instead of failing immediately.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_table_summary(
@@ -2377,7 +2722,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Read embedded VBScript or opt in to a fully resolved effective script by player profile (1–2000 lines per call, default 50). Continue with next_line. Includes byte/SHA-256/encoding/line-ending metadata. Does not execute scripts.",
+        description = "Read embedded VBScript or opt in to a fully resolved effective script by player profile (1–2000 lines per call, default 50). Continue with next_line. Includes byte/SHA-256/encoding/line-ending metadata. Does not execute scripts. Concurrent reads queue for a bounded worker slot instead of failing immediately.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_read_script_page(
@@ -3159,7 +3504,7 @@ impl VpxServer {
                 ))
             })?;
         transaction::apply_changeset(
-            &self.root,
+            self.tables_root()?,
             &output_root,
             &req.path,
             &req.output_name,
@@ -3256,12 +3601,13 @@ impl VpxServer {
                     "Set VPX_OUTPUT_ROOT for reviewed merge application"
                 ))
             })?;
-        let base = Workspace::new(&self.root)
+        let table_root = self.tables_root()?;
+        let base = Workspace::new(table_root)
             .and_then(|workspace| workspace.resolve(&req.path))
             .map_err(invalid)?;
         merge_analysis::validate_merge_plan(&base, &req.path, &req.merge_plan).map_err(invalid)?;
         transaction::apply_changeset(
-            &self.root,
+            self.tables_root()?,
             &output_root,
             &req.path,
             &req.output_name,
@@ -3343,13 +3689,13 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Report whether opt-in MCP source writes are enabled and the required confirmation/backup policy. Does not modify files.",
+        description = "Report whether opt-in MCP source writes are enabled, the required confirmation/backup policy, configured versus unset VPX_TABLES_ROOT/VPX_PROJECTS_ROOT/VPX_ASSETS_ROOT/VPX_OUTPUT_ROOT, effective write gates and available/blocked surfaces including the ungated embedded VPXTool passthrough. Does not modify files.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_get_write_capabilities(
         &self,
     ) -> Result<Json<source_write::Capabilities>, ErrorData> {
-        Ok(Json(source_write::capabilities(&self.root)))
+        Ok(Json(source_write::capabilities(self.root.as_deref())))
     }
 
     #[tool(
@@ -3365,12 +3711,13 @@ impl VpxServer {
         &self,
         Parameters(req): Parameters<SourceWriteRequest>,
     ) -> Result<Json<source_write::Receipt>, ErrorData> {
-        if !source_write::capabilities(&self.root).source_writes_enabled {
+        if !source_write::capabilities(self.root.as_deref()).source_writes_enabled {
             return Err(invalid(anyhow::anyhow!(
                 "MCP source writes disabled or backup root invalid"
             )));
         }
-        self.workspace
+        self.tables_root()?;
+        self.workspace()?
             .resolve_for_write(&req.path)
             .map_err(invalid)?;
         self.worker
@@ -3381,6 +3728,170 @@ impl VpxServer {
     }
 
     #[tool(
+        description = "Validate an extracted VPX tree and assemble it into a fresh table under VPX_OUTPUT_ROOT without per-object plans. `directory` is a safe relative path under `root`: `projects` (default, VPX_PROJECTS_ROOT) or `assets` (VPX_ASSETS_ROOT). Requires confirm_apply=true, VPX_ENABLE_WRITES=1 and an available VPX_OUTPUT_ROOT disjoint from the selected source root; refuses existing output names. Bounded tree validation runs first: errors always block, warning/info findings block unless allow_warnings=true, and truncated findings always block. Assembles with embedded VPXTool in private staging under VPX_OUTPUT_ROOT, verifies MAC/fingerprint plus structured table fields (including bounded script lint), then publishes exact bytes no-clobber. Never modifies the source tree or creates a backup; private staging is removed. Queues on backend worker slots; runtime behavior is not tested.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn vpx_apply_assemble_tree(
+        &self,
+        Parameters(req): Parameters<AssembleTreeRequest>,
+    ) -> Result<Json<AssembleTreeReport>, ErrorData> {
+        if !req.confirm_apply {
+            return Err(invalid(anyhow::anyhow!(
+                "Assemble-tree apply requires confirm_apply=true"
+            )));
+        }
+        if env::var("VPX_ENABLE_WRITES").ok().as_deref() != Some("1") {
+            return Err(invalid(anyhow::anyhow!(
+                "Assemble-tree apply requires explicit VPX_ENABLE_WRITES=1"
+            )));
+        }
+        let (root_name, root_variable) = parse_assemble_root(req.root.as_deref())?;
+        let allow_warnings = req.allow_warnings.unwrap_or(false);
+        let environment = source_write::environment_report();
+        let source_root = required_available_root(
+            &environment,
+            root_variable,
+            "Assemble-tree apply",
+            root_name == "projects",
+        )?;
+        let output_root = required_available_root(
+            &environment,
+            "VPX_OUTPUT_ROOT",
+            "Assemble-tree apply",
+            false,
+        )?;
+        if source_root == output_root
+            || source_root.starts_with(&output_root)
+            || output_root.starts_with(&source_root)
+        {
+            return Err(invalid(anyhow::anyhow!(
+                "VPX_OUTPUT_ROOT ({}) must be disjoint from the selected assemble source root ({})",
+                output_root.display(),
+                source_root.display()
+            )));
+        }
+        let source_dir =
+            resolve_assemble_directory(&source_root, &req.directory).map_err(invalid)?;
+        let target =
+            crate::apply_plan::output_path(&output_root, &req.output_name).map_err(invalid)?;
+
+        let source_for_validation = source_dir.clone();
+        let (validation, tree_before, summary, block_reason) = tokio::task::spawn_blocking(
+            move || -> Result<(
+                assemble_validation::Report,
+                Option<project::DirectorySummary>,
+                AssembleValidationSummary,
+                Option<String>,
+            )> {
+                let tree_before = project::directory_summary(&source_for_validation)?;
+                let validation = assemble_validation::validate_directory(&source_for_validation)?;
+                let tree_after_validation = project::directory_summary(&source_for_validation)?;
+                if tree_after_validation != tree_before {
+                    bail!("Source tree changed during validation; refusing assembly");
+                }
+                let summary = assemble_validation_summary(&validation, allow_warnings);
+                let block_reason = assemble_validation_block_reason(&validation, &summary);
+                let tree_before = if block_reason.is_none() {
+                    Some(tree_before)
+                } else {
+                    None
+                };
+                Ok((validation, tree_before, summary, block_reason))
+            },
+        )
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map_err(invalid)?;
+        if let Some(reason) = block_reason {
+            return Err(invalid(anyhow::anyhow!(reason)));
+        }
+        let tree_before = tree_before
+            .context("Validated tree summary is missing")
+            .map_err(internal)?;
+
+        let staging = tempfile::Builder::new()
+            .prefix(".vpx-assemble-tree-")
+            .tempdir_in(&output_root)
+            .map_err(|error| internal(error.into()))?;
+        let candidate = staging.path().join("candidate.vpx");
+        let assembled = self
+            .backend
+            .run(
+                Operation::Assemble,
+                &[source_dir.clone(), candidate.clone()],
+            )
+            .await
+            .map_err(internal)?;
+        require_project_command_success(&assembled, "assemble").map_err(internal)?;
+
+        let tree_path = req.directory.replace('\\', "/");
+        let output_name = req.output_name.clone();
+        let target_for_publish = target.clone();
+        let output_root_for_publish = output_root.clone();
+        let source_for_publish = source_dir.clone();
+        let report = tokio::task::spawn_blocking(move || -> Result<AssembleTreeReport> {
+            let tree_after = project::directory_summary(&source_for_publish)?;
+            if tree_after != tree_before {
+                bail!("Source tree changed during assembly; refusing publication");
+            }
+            let fingerprint = change_plan::fingerprint(&candidate)?;
+            crate::apply_plan::require_mac(&candidate)?;
+            let table_verification = structured_table::verify(&candidate, &output_name)?;
+            if !table_verification.valid || table_verification.mac_state != "valid" {
+                bail!("Assembled candidate failed structured MAC verification");
+            }
+            let fresh_target =
+                crate::apply_plan::output_path(&output_root_for_publish, &output_name)?;
+            if fresh_target != target_for_publish {
+                bail!("Output path changed during assembly");
+            }
+            publish_assembled_noclobber(
+                &candidate,
+                &output_root_for_publish,
+                &target_for_publish,
+                &fingerprint,
+            )?;
+            Ok(AssembleTreeReport {
+                schema_version: 1,
+                status: "assembled".into(),
+                assembled: true,
+                root: root_name,
+                tree_path,
+                output_name,
+                output_path: target_for_publish
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+                output_size: fingerprint.bytes,
+                output_sha256: fingerprint.sha256.clone(),
+                validation,
+                validation_summary: summary,
+                table_verification,
+                tree_unchanged: true,
+                tree_sha256: tree_before.sha256.clone(),
+                backup_created: false,
+                staging_cleanup:
+                    "private staging directory under VPX_OUTPUT_ROOT removed after publication"
+                        .into(),
+                runtime_tested: false,
+                notes: vec![
+                    "No source tree files were modified; no backup was created because the output is a new file.".into(),
+                    "Structure and MAC verification passed; gameplay/runtime behavior was not tested.".into(),
+                ],
+            })
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map_err(internal)?;
+        drop(staging);
+        Ok(Json(report))
+    }
+
+    #[tool(
         description = "Compare two VPX files by exact non-MAC stream hashes, decoded script fingerprints/first differing line and selected stored table settings. Paginated changed stream slots, not stable object identity or a full semantic diff. Read-only.",
         annotations(read_only_hint = true)
     )]
@@ -3388,7 +3899,7 @@ impl VpxServer {
         &self,
         Parameters(req): Parameters<CompareNativeRequest>,
     ) -> Result<Json<semantic_diff::Comparison>, ErrorData> {
-        self.workspace.resolve(&req.modified).map_err(invalid)?;
+        self.workspace()?.resolve(&req.modified).map_err(invalid)?;
         self.native_read(
             req.original,
             NativeOp::CompareNative {
@@ -3444,12 +3955,13 @@ impl VpxServer {
         &self,
         Parameters(req): Parameters<RestoreBackupRequest>,
     ) -> Result<Json<backup::RestoreReceipt>, ErrorData> {
-        if !source_write::capabilities(&self.root).source_writes_enabled {
+        if !source_write::capabilities(self.root.as_deref()).source_writes_enabled {
             return Err(invalid(anyhow::anyhow!(
                 "MCP source writes disabled or backup root invalid"
             )));
         }
-        self.workspace
+        self.tables_root()?;
+        self.workspace()?
             .resolve_for_write(&req.path)
             .map_err(invalid)?;
         self.worker
@@ -3467,7 +3979,7 @@ impl VpxServer {
         &self,
         Parameters(req): Parameters<CompareNamedRequest>,
     ) -> Result<Json<named_diff::Page>, ErrorData> {
-        self.workspace.resolve(&req.modified).map_err(invalid)?;
+        self.workspace()?.resolve(&req.modified).map_err(invalid)?;
         self.native_read(
             req.original,
             NativeOp::CompareNamed {
@@ -3487,7 +3999,7 @@ impl VpxServer {
         &self,
         Parameters(req): Parameters<CompareNamedRequest>,
     ) -> Result<Json<named_diff::Page>, ErrorData> {
-        self.workspace.resolve(&req.modified).map_err(invalid)?;
+        self.workspace()?.resolve(&req.modified).map_err(invalid)?;
         self.native_read(
             req.original,
             NativeOp::CompareNamed {
@@ -3519,7 +4031,7 @@ impl VpxServer {
         &self,
         Parameters(req): Parameters<CompareFieldsRequest>,
     ) -> Result<Json<field_diff::Comparison>, ErrorData> {
-        self.workspace.resolve(&req.modified).map_err(invalid)?;
+        self.workspace()?.resolve(&req.modified).map_err(invalid)?;
         self.native_read(
             req.original,
             NativeOp::CompareFields {
@@ -3539,7 +4051,7 @@ impl VpxServer {
         &self,
         Parameters(req): Parameters<CompareCoverageRequest>,
     ) -> Result<Json<coverage_diff::Report>, ErrorData> {
-        self.workspace.resolve(&req.modified).map_err(invalid)?;
+        self.workspace()?.resolve(&req.modified).map_err(invalid)?;
         self.native_read(
             req.original,
             NativeOp::CompareCoverage {
@@ -3777,7 +4289,7 @@ impl VpxServer {
         &self,
         Parameters(req): Parameters<CreateTableRequest>,
     ) -> Result<Json<table_create::Receipt>, ErrorData> {
-        if !source_write::capabilities(&self.root).source_writes_enabled {
+        if !source_write::capabilities(self.root.as_deref()).source_writes_enabled {
             return Err(invalid(anyhow::anyhow!(
                 "MCP source writes disabled or backup root invalid"
             )));
@@ -3918,11 +4430,11 @@ impl VpxServer {
         Parameters(req): Parameters<ScriptDiffRequest>,
     ) -> Result<Json<crate::script_structure_diff::StructureDiff>, ErrorData> {
         let original = self
-            .workspace
+            .workspace()?
             .resolve(&req.original_path)
             .map_err(invalid)?;
         let modified = self
-            .workspace
+            .workspace()?
             .resolve(&req.modified_path)
             .map_err(invalid)?;
         tokio::task::spawn_blocking(move || {
@@ -4091,18 +4603,19 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Read embedded table metadata.",
+        description = "Read structured table metadata: relative path, SHA-256 fingerprint, format version and support flag, table/author/version names, stored item counts, script byte/line counts, editor lock, GameData warnings and sidecar script. Read-only; a short GameData CODE length is read tolerantly with warnings and never rewritten.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_get_table_info(
         &self,
         Parameters(req): Parameters<TableRequest>,
-    ) -> Result<Json<CommandReport>, ErrorData> {
-        self.inspect(Operation::Info, req.path).await
+    ) -> Result<Json<TableInfoReport>, ErrorData> {
+        self.native_read(req.path, NativeOp::StructuredTableInfo)
+            .await
     }
 
     #[tool(
-        description = "Read embedded VBScript as paged text with complete metadata: decoded/stored byte counts, line count, decoded/stored SHA-256, encoding (utf-8 or latin-1) and LF/CRLF line endings. Start at offset 0 and continue with next_offset until complete; never executes the script. Use vpx_extract_script to write the exact stored bytes in one call.",
+        description = "Read embedded VBScript as paged text with complete metadata: decoded/stored byte counts, line count, decoded/stored SHA-256, encoding (utf-8 or latin-1) and LF/CRLF line endings. Start at offset 0 and continue with next_offset until complete; never executes the script. Use vpx_extract_script to write the exact stored bytes in one call. Concurrent reads queue for a bounded worker slot instead of failing immediately.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_get_script(
@@ -4218,7 +4731,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Lexical lint of the embedded script for traps that fail on the Windows VBScript host but pass on Wine, and for script shapes that fail silently: one-line `If … Then <bare call> Else`, expressions on GetMaterial colour outputs, a parameter named `on`, duplicate Sub/Function names (class-scoped members are separate from globals), duplicate Dim in one scope, vpmTimer.Add, Flasher.filter case, declarations that collide with globalplugin.vbs or configured core.vbs/spike2.vbs/VPMKeys.vbs signatures, and object names that break generated identifiers. Optional exclude/severity_overrides/baseline (relative to VPX_ASSETS_ROOT) and new_only support CI no-new-findings checks; summary counts by severity. Each finding carries its fix and source citation; test structure and MAC with vpx_verify_table.",
+        description = "Lexical lint of the embedded script (sixteen rules; `--script-lint --rules` lists them with citations) for Windows VBScript-host traps and silent failures: one-line `If … Then <bare call> Else`, GetMaterial colour expressions, reserved parameter `on`, duplicate procedures/declarations (class-scoped members separate), vpmTimer.Add, Flasher.filter case, globalplugin/core.vbs/spike2.vbs/VPMKeys.vbs declaration and SolCallback collisions, missing Timer objects (e.g. PulseTimer), event handlers without matching objects, unreferenced event geometry (info), VPM option ordering after controller init, duplicate Const and object-name identifiers. Optional exclude/severity_overrides/baseline (relative to VPX_ASSETS_ROOT) and new_only support CI no-new-findings checks; summary counts by severity. Each finding carries its fix and source citation; test structure and MAC with vpx_verify_table.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_audit_script_dialect(
@@ -4332,14 +4845,14 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Identify the table ROM name and the controller its script talks to. Reads the cGameName constant for any controller, not only VPinMAME.",
+        description = "Identify the table ROM name and the controller its script talks to. Reads the cGameName constant for any controller, not only VPinMAME. Concurrent reads queue for a bounded backend slot instead of failing immediately.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_get_rom_name(
         &self,
         Parameters(req): Parameters<TableRequest>,
     ) -> Result<Json<RomNameReport>, ErrorData> {
-        let path = self.workspace.resolve(&req.path).map_err(invalid)?;
+        let path = self.workspace()?.resolve(&req.path).map_err(invalid)?;
         let report = self
             .backend
             .run(Operation::RomName, &[path])
@@ -4373,7 +4886,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "List every raw CFB stream in a VPX table with its stored size and SHA-256, sorted by path. Bounded to 4096 streams, 512-byte paths and 256 MiB hashed, with explicit limits and truncation flags. Read-only; reads stored bytes without GameData repair and refuses unreadable or non-VPX containers.",
+        description = "List every raw CFB stream in a VPX table with its stored size and SHA-256, sorted by path. Bounded to 4096 streams, 512-byte paths and 256 MiB hashed, with explicit limits and truncation flags. Read-only; reads stored bytes without GameData repair and refuses unreadable or non-VPX containers. Concurrent reads queue for a bounded worker slot instead of failing immediately.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn vpx_list_streams(
@@ -4384,14 +4897,14 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Check VPX signature or MAC integrity; the embedded JSON report carries `sidecar_script` when a `<table>.vbs` beside the table overrides the embedded script. Does not prove runtime compatibility.",
+        description = "Check VPX structure and MAC integrity and return structured fields: relative path, file SHA-256/bytes, valid, mac_state, mac, computed_mac, mac_basis, error, GameData warnings, sidecar_script and runtime_tested=false. `script_lint` adds a bounded lexical script-lint summary (available, findings_count, warning/info/other/total counts and at most 50 rule/severity/line/message findings) that never changes valid/MAC semantics and reports available=false with a note if lint fails. A `<table>.vbs` sidecar is reported but not linted here. Does not prove runtime compatibility; use --script-lint for full findings and fixes. Concurrent reads queue for a bounded worker slot instead of failing immediately.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_verify_table(
         &self,
         Parameters(req): Parameters<TableRequest>,
-    ) -> Result<Json<CommandReport>, ErrorData> {
-        self.inspect(Operation::Verify, req.path).await
+    ) -> Result<Json<VerifyReport>, ErrorData> {
+        self.native_read(req.path, NativeOp::StructuredVerify).await
     }
 
     #[tool(
@@ -4424,8 +4937,8 @@ impl VpxServer {
         &self,
         Parameters(req): Parameters<CompareRequest>,
     ) -> Result<Json<CommandReport>, ErrorData> {
-        let original = self.workspace.resolve(&req.original).map_err(invalid)?;
-        let modified = self.workspace.resolve(&req.modified).map_err(invalid)?;
+        let original = self.workspace()?.resolve(&req.original).map_err(invalid)?;
+        let modified = self.workspace()?.resolve(&req.modified).map_err(invalid)?;
         self.backend
             .run(Operation::Compare, &[original, modified])
             .await

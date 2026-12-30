@@ -34,15 +34,56 @@ Sub Shooter()\r\n\
 End Sub\r\n";
 
 fn table(name: &str, script: &str, light: Option<&str>) -> anyhow::Result<PathBuf> {
+    table_with_items(
+        name,
+        script,
+        &light.into_iter().collect::<Vec<_>>(),
+        &[],
+        &[],
+        &[],
+        &[],
+    )
+}
+
+fn table_with_items(
+    name: &str,
+    script: &str,
+    lights: &[&str],
+    timers: &[&str],
+    triggers: &[&str],
+    bumpers: &[&str],
+    spinners: &[&str],
+) -> anyhow::Result<PathBuf> {
+    use vpin::vpx::gameitem::GameItemEnum;
     let dir = tempfile::tempdir()?;
     let path = dir.keep().join(name);
     vpin::vpx::new_minimal_vpx(&path)?;
     let mut vpx = vpin::vpx::read(&path)?;
     vpx.set_script(script.to_string());
-    if let Some(light_name) = light {
+    for light_name in lights {
         let mut light = vpin::vpx::gameitem::light::Light::default();
-        light.name = light_name.to_string();
-        vpx.add_game_item(vpin::vpx::gameitem::GameItemEnum::Light(light));
+        light.name = (*light_name).to_string();
+        vpx.add_game_item(GameItemEnum::Light(light));
+    }
+    for timer_name in timers {
+        let mut timer = vpin::vpx::gameitem::timer::Timer::default();
+        timer.name = (*timer_name).to_string();
+        vpx.add_game_item(GameItemEnum::Timer(timer));
+    }
+    for trigger_name in triggers {
+        let mut trigger = vpin::vpx::gameitem::trigger::Trigger::default();
+        trigger.name = (*trigger_name).to_string();
+        vpx.add_game_item(GameItemEnum::Trigger(trigger));
+    }
+    for bumper_name in bumpers {
+        let mut bumper = vpin::vpx::gameitem::bumper::Bumper::default();
+        bumper.name = (*bumper_name).to_string();
+        vpx.add_game_item(GameItemEnum::Bumper(bumper));
+    }
+    for spinner_name in spinners {
+        let mut spinner = vpin::vpx::gameitem::spinner::Spinner::default();
+        spinner.name = (*spinner_name).to_string();
+        vpx.add_game_item(GameItemEnum::Spinner(spinner));
     }
     vpin::vpx::write(&path, &vpx)?;
     Ok(path)
@@ -125,13 +166,14 @@ fn script_lint_reports_the_dialect_traps_with_fix_and_source() -> anyhow::Result
     );
     // The configured-script rules could not be consulted without VPX_SCRIPT_ROOTS.
     let not_run = report["rules_not_run"].as_array().expect("not run");
-    assert_eq!(not_run.len(), 2, "{not_run:?}");
+    assert_eq!(not_run.len(), 3, "{not_run:?}");
     let not_run_rules: Vec<&str> = not_run
         .iter()
         .map(|entry| entry["rule"].as_str().unwrap_or_default())
         .collect();
     assert!(not_run_rules.contains(&"script.globalplugin-collision"));
     assert!(not_run_rules.contains(&"script.core-vbs-collision"));
+    assert!(not_run_rules.contains(&"script.solcallback-builtin-collision"));
     assert!(!report["rules_run"].as_array().unwrap().is_empty());
     Ok(())
 }
@@ -167,7 +209,7 @@ fn the_rule_table_can_be_listed() -> anyhow::Result<()> {
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     let table = json(&output);
     let rules = table["rules"].as_array().expect("rules");
-    assert_eq!(rules.len(), 10, "{rules:?}");
+    assert_eq!(rules.len(), 16, "{rules:?}");
     assert!(
         rules
             .iter()
@@ -431,7 +473,15 @@ fn script_lint_baseline_exclusions_and_severity_overrides_support_ci_checks() ->
     let dir = tempfile::tempdir()?;
     let base_script =
         "Sub Trap()\r\n  vpmTimer.Add 500, \"Late\"\r\nEnd Sub\r\nSub Trap()\r\nEnd Sub\r\n";
-    let path = table("Baseline.vpx", base_script, None)?;
+    let path = table_with_items(
+        "Baseline.vpx",
+        base_script,
+        &[],
+        &["PulseTimer"],
+        &[],
+        &[],
+        &[],
+    )?;
     let baseline_path = dir.path().join("lint.baseline.json");
     let first = run(&[
         "--script-lint",
@@ -476,7 +526,15 @@ fn script_lint_baseline_exclusions_and_severity_overrides_support_ci_checks() ->
 
     // A new trap fails the baseline gate and --new-only returns just it.
     let new_script = format!("{base_script}Flasher1.filter = \"additive\"\r\n");
-    let new_path = table("NewTrap.vpx", &new_script, None)?;
+    let new_path = table_with_items(
+        "NewTrap.vpx",
+        &new_script,
+        &[],
+        &["PulseTimer"],
+        &[],
+        &[],
+        &[],
+    )?;
     let failing = run(&[
         "--script-lint",
         new_path.to_str().unwrap(),
@@ -562,6 +620,318 @@ fn script_lint_baseline_exclusions_and_severity_overrides_support_ci_checks() ->
         Some(2),
         "{}",
         text(&bad_level.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+fn timer_references_require_matching_timer_items() -> anyhow::Result<()> {
+    let script = "Const cGameName = \"rom\"\r\n\
+Sub Foo_Timer()\r\nEnd Sub\r\n\
+Sub Init()\r\n  vpmTimer.PulseSw 1\r\n  Bar.Interval = 100\r\nEnd Sub\r\n";
+    let missing = table_with_items("NoTimers.vpx", script, &[], &[], &[], &[], &[])?;
+    let output = run(&["--script-lint", missing.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    let report = json(&output);
+    let timer_findings: Vec<&serde_json::Value> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["rule"] == "script.timer-missing")
+        .collect();
+    assert_eq!(timer_findings.len(), 3, "{report}");
+    assert!(
+        timer_findings
+            .iter()
+            .any(|finding| finding["object"] == "PulseTimer"
+                && finding["message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("This table has no timer named PulseTimer")),
+        "{timer_findings:?}"
+    );
+    assert!(
+        timer_findings
+            .iter()
+            .any(|finding| finding["object"] == "Foo" && finding["line"] == 2),
+        "{timer_findings:?}"
+    );
+    assert!(
+        timer_findings
+            .iter()
+            .any(|finding| finding["object"] == "Bar" && finding["line"] == 6),
+        "{timer_findings:?}"
+    );
+
+    // With the stored Timer items the same script is clean.
+    let complete = table_with_items(
+        "HasTimers.vpx",
+        script,
+        &[],
+        &["Foo", "PulseTimer", "Bar"],
+        &[],
+        &[],
+        &[],
+    )?;
+    let output = run(&["--script-lint", complete.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let report = json(&output);
+    assert_eq!(report["findings"].as_array().unwrap().len(), 0, "{report}");
+    Ok(())
+}
+
+#[test]
+fn solcallback_handlers_colliding_with_system_builtins_are_reported_without_duplicates()
+-> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("globalplugin.vbs"), "")?;
+    std::fs::write(
+        dir.path().join("core.vbs"),
+        "Sub SolLFlipper(ByVal state)\r\nEnd Sub\r\nSub OwnHelper(x)\r\nEnd Sub\r\n",
+    )?;
+    let script = "Sub Init()\r\n\
+  Set Controller = CreateObject(\"VPMU.Controller\")\r\n\
+  SolCallback(1) = \"SolLFlipper\"\r\n\
+  SolCallback(2) = \"TableOnly\"\r\n\
+End Sub\r\n";
+    let path = table_with_items("Callbacks.vpx", script, &[], &[], &[], &[], &[])?;
+    let roots = serde_json::json!({ "app": dir.path().display().to_string() });
+    let output = Command::new(binary())
+        .arg("--script-lint")
+        .arg(path.to_str().unwrap())
+        .env("VPX_SCRIPT_ROOTS", roots.to_string())
+        .output()?;
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    let report = json(&output);
+    let collisions: Vec<&serde_json::Value> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["rule"] == "script.solcallback-builtin-collision")
+        .collect();
+    assert_eq!(collisions.len(), 1, "{report}");
+    assert_eq!(collisions[0]["object"], "SolLFlipper", "{collisions:?}");
+    assert_eq!(collisions[0]["line"], 3, "{collisions:?}");
+    assert!(
+        collisions[0]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("core.vbs"),
+        "{collisions:?}"
+    );
+
+    // A table-declared routine is already handled by script.core-vbs-collision,
+    // so the callback rule does not duplicate it.
+    let declared = table_with_items(
+        "Declared.vpx",
+        "Sub SolLFlipper(state)\r\nEnd Sub\r\n\
+Sub Init()\r\n  SolCallback(1) = \"SolLFlipper\"\r\nEnd Sub\r\n",
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+    )?;
+    let output = Command::new(binary())
+        .arg("--script-lint")
+        .arg(declared.to_str().unwrap())
+        .env("VPX_SCRIPT_ROOTS", roots.to_string())
+        .output()?;
+    let report = json(&output);
+    let rules = rules_of(&report);
+    assert!(
+        !rules
+            .iter()
+            .any(|rule| rule == "script.solcallback-builtin-collision"),
+        "{report}"
+    );
+    assert!(
+        rules.iter().any(|rule| rule == "script.core-vbs-collision"),
+        "{report}"
+    );
+    Ok(())
+}
+
+#[test]
+fn handlers_must_match_table_objects_and_unreferenced_geometry_is_info() -> anyhow::Result<()> {
+    let script = "Sub sw1_Hit()\r\nEnd Sub\r\n\
+Sub Missing_Hit()\r\nEnd Sub\r\n\
+Sub Ghost_UnHit()\r\nEnd Sub\r\n\
+Sub Sling1_Slingshot()\r\nEnd Sub\r\n\
+Sub Spin1_Spin()\r\nEnd Sub\r\n";
+    let path = table_with_items(
+        "Handlers.vpx",
+        script,
+        &[],
+        &[],
+        &["Sw1"],
+        &["Bumper1"],
+        &[],
+    )?;
+    let output = run(&["--script-lint", path.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    let report = json(&output);
+    let missing: Vec<&serde_json::Value> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["rule"] == "script.handler-object-missing")
+        .collect();
+    assert_eq!(missing.len(), 4, "{report}");
+    assert!(
+        missing
+            .iter()
+            .any(|finding| finding["object"] == "Missing" && finding["line"] == 3),
+        "{missing:?}"
+    );
+    assert!(
+        missing.iter().all(|finding| finding["object"] != "sw1"),
+        "{missing:?}"
+    );
+    let unreferenced: Vec<&serde_json::Value> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["rule"] == "object.unreferenced-event-geometry")
+        .collect();
+    assert_eq!(unreferenced.len(), 1, "{report}");
+    assert_eq!(unreferenced[0]["object"], "Bumper1", "{unreferenced:?}");
+    assert_eq!(unreferenced[0]["severity"], "info");
+
+    // Matching objects and a referenced bumper make a clean control.
+    let clean_script = "Sub sw1_Hit()\r\nEnd Sub\r\n\
+Sub Sling1_Slingshot()\r\nEnd Sub\r\n\
+Sub Spin1_Spin()\r\nEnd Sub\r\n\
+Sub Init()\r\n  Bumper1.Visible = True\r\nEnd Sub\r\n";
+    let clean = table_with_items(
+        "CleanHandlers.vpx",
+        clean_script,
+        &[],
+        &[],
+        &["Sw1", "Sling1"],
+        &["Bumper1"],
+        &["Spin1"],
+    )?;
+    let output = run(&["--script-lint", clean.to_str().unwrap()]);
+    let report = json(&output);
+    let rules = rules_of(&report);
+    assert!(
+        !rules
+            .iter()
+            .any(|rule| rule == "script.handler-object-missing"),
+        "{report}"
+    );
+    assert!(
+        !rules
+            .iter()
+            .any(|rule| rule == "object.unreferenced-event-geometry"),
+        "{report}"
+    );
+    Ok(())
+}
+
+#[test]
+fn vpm_options_after_controller_initialization_are_reported() -> anyhow::Result<()> {
+    let late = "Option Explicit\r\n\
+Const cGameName = \"rom\"\r\n\
+Sub Init()\r\n\
+  Controller.GameName = cGameName\r\n\
+  UseLamps = True\r\n\
+  UseSolenoids = 2\r\n\
+End Sub\r\n";
+    let path = table_with_items("LateOptions.vpx", late, &[], &[], &[], &[], &[])?;
+    let output = run(&["--script-lint", path.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    let report = json(&output);
+    let ordering: Vec<&serde_json::Value> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["rule"] == "script.vpm-option-order")
+        .collect();
+    assert_eq!(ordering.len(), 2, "{report}");
+    assert!(
+        ordering
+            .iter()
+            .all(|finding| finding["line"] == 5 || finding["line"] == 6)
+    );
+
+    let clean = "Option Explicit\r\n\
+Const cGameName = \"rom\"\r\n\
+Const UseLamps = True\r\n\
+Const UseSolenoids = 2\r\n\
+Const UseVPMModSol = False\r\n\
+Sub Init()\r\n\
+  vpmInit Me\r\n\
+  Controller.GameName = cGameName\r\n\
+End Sub\r\n";
+    let path = table_with_items("OrderedOptions.vpx", clean, &[], &[], &[], &[], &[])?;
+    let output = run(&["--script-lint", path.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let report = json(&output);
+    assert_eq!(report["findings"].as_array().unwrap().len(), 0, "{report}");
+
+    let after_init = "Option Explicit\r\n\
+Sub Init()\r\n\
+  vpmInit Me\r\n\
+  UseVPMModSol = True\r\n\
+End Sub\r\n";
+    let path = table_with_items("AfterInit.vpx", after_init, &[], &[], &[], &[], &[])?;
+    let output = run(&["--script-lint", path.to_str().unwrap()]);
+    let report = json(&output);
+    let ordering: Vec<&serde_json::Value> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["rule"] == "script.vpm-option-order")
+        .collect();
+    assert_eq!(ordering.len(), 1, "{report}");
+    assert_eq!(ordering[0]["line"], 4);
+    Ok(())
+}
+
+#[test]
+fn duplicate_global_consts_are_reported_but_scopes_are_separate() -> anyhow::Result<()> {
+    let bad = "Option Explicit\r\nConst cGameName = \"rom\"\r\n\
+Const cGameName = \"rom2\"\r\n";
+    let path = table_with_items("Consts.vpx", bad, &[], &[], &[], &[], &[])?;
+    let output = run(&["--script-lint", path.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    let report = json(&output);
+    let redefinitions: Vec<&serde_json::Value> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["rule"] == "script.const-redefinition")
+        .collect();
+    assert_eq!(redefinitions.len(), 1, "{report}");
+    assert_eq!(redefinitions[0]["line"], 3, "{redefinitions:?}");
+    assert!(
+        redefinitions[0]["fix"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Remove or rename")
+    );
+
+    let scoped = "Const Shared = 1\r\n\
+Class First\r\n  Const Shared = 2\r\nEnd Class\r\n\
+Class Second\r\n  Const Shared = 3\r\nEnd Class\r\n\
+Sub A()\r\n  Const Local = 1\r\nEnd Sub\r\n\
+Sub B()\r\n  Const Local = 2\r\nEnd Sub\r\n\
+Dim Again\r\nDim Again\r\n";
+    let path = table_with_items("ScopedConsts.vpx", scoped, &[], &[], &[], &[], &[])?;
+    let output = run(&["--script-lint", path.to_str().unwrap()]);
+    let report = json(&output);
+    let rules = rules_of(&report);
+    assert!(
+        !rules.iter().any(|rule| rule == "script.const-redefinition"),
+        "{report}"
+    );
+    assert!(
+        rules
+            .iter()
+            .any(|rule| rule == "script.duplicate-declaration"),
+        "{report}"
     );
     Ok(())
 }

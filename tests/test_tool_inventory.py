@@ -19,6 +19,7 @@ class DocumentationCountTests(unittest.TestCase):
         module = load()
         self.assertEqual(module.word(8), 'eight')
         self.assertEqual(module.word(10), 'ten')
+        self.assertEqual(module.word(11), 'eleven')
         self.assertEqual(module.word(12), '12')
 
     def test_document_reader_extracts_every_published_count(self):

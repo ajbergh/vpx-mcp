@@ -3,6 +3,10 @@
 //! A separate worker captures the player session; this command only reads the
 //! receipt it produced and compares it with the scenario. Nothing here launches
 //! Visual Pinball, and a replay is never certified from injected diagnostics.
+use crate::player_log::{
+    MAX_LINE_BYTES, MAX_RUNTIME_ERRORS, MAX_STATE_OBSERVATIONS, RuntimeErrorSummary,
+    StateObservation, state_fields_valid,
+};
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
@@ -99,6 +103,30 @@ pub struct NvramEvidence {
     pub state: String,
 }
 
+/// Working table copy and sidecar script evidence when a request attached a
+/// self-driver. The worker writes the copy and `<copy>.vbs` only under its
+/// output root; the source table is never modified.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SelfDriverEvidence {
+    /// `inline` (`request.self_driver`) or `file` (`request.self_driver_file`).
+    pub mode: String,
+    /// Working table copy the player was launched on.
+    pub working_copy: String,
+    /// `<copy>.vbs` sidecar holding the embedded script plus the driver snippet.
+    pub sidecar: String,
+    /// SHA-256 of the attached driver snippet bytes.
+    pub driver_sha256: String,
+    /// Size of the attached driver snippet in bytes (bounded by the worker).
+    pub driver_bytes: u64,
+    /// SHA-256 of the complete sidecar script bytes.
+    pub sidecar_sha256: String,
+    /// SHA-256 of the working table copy bytes.
+    pub table_sha256: String,
+    /// True when the working copy and sidecar remain under the output root.
+    pub retained: bool,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Receipt {
@@ -130,6 +158,18 @@ pub struct Receipt {
     /// NVRAM size/SHA-256 before and after the session, when recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nvram: Option<NvramEvidence>,
+    /// Bounded script/runtime error summaries parsed from the session log
+    /// window (script/compile errors with line/column and missing timer/object
+    /// messages such as `This table has no timer named ...`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runtime_errors: Vec<RuntimeErrorSummary>,
+    /// Explicit `VPX_MCP_STATE` marker lines observed in the session log
+    /// window. Data only: no state is inferred beyond the marker fields.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub state_observations: Vec<StateObservation>,
+    /// Working copy, sidecar and hashes when the session attached a self-driver.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub self_driver: Option<SelfDriverEvidence>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -176,6 +216,11 @@ pub struct Event {
     pub name: String,
     #[serde(default)]
     pub value: Option<i64>,
+    /// True for a planned input event (for example a `switch` step) that is
+    /// not an observation of actual table state. Absent/false for ordinary
+    /// recorded events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned: Option<bool>,
 }
 
 /// Lowest Visual Pinball 10.9 build this project supports. Build 7328 is the
@@ -206,6 +251,15 @@ pub struct Report {
     /// NVRAM evidence recorded in the receipt, or omitted for a receipt without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nvram: Option<NvramEvidence>,
+    /// Runtime error summaries carried from the receipt, when present.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runtime_errors: Vec<RuntimeErrorSummary>,
+    /// State observation markers carried from the receipt, when present.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub state_observations: Vec<StateObservation>,
+    /// Self-driver working copy/sidecar evidence carried from the receipt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub self_driver: Option<SelfDriverEvidence>,
     pub minimum_player_build: u32,
     pub scenario_player_build: u32,
     pub receipt_player_build: u32,
@@ -308,6 +362,20 @@ fn validate(request: &Request) -> Result<()> {
         if !matches!(event.kind.as_str(), "input" | "observation" | "note") {
             bail!("unsupported event kind '{}'", event.kind);
         }
+        if event.planned == Some(true) && event.kind != "input" {
+            bail!("planned events must be input events");
+        }
+    }
+    if request
+        .receipt
+        .events
+        .iter()
+        .any(|event| event.planned == Some(true))
+        && !request.receipt.injected_diagnostics
+    {
+        bail!(
+            "receipt with planned input events requires injected_diagnostics=true; planned events are not verified observed inputs"
+        );
     }
     if let Some(stop) = &request.receipt.stop {
         if !matches!(stop.requested.as_str(), "kill" | "close" | "leave") {
@@ -476,6 +544,64 @@ fn validate(request: &Request) -> Result<()> {
             bail!("capture '{}' has an empty rect", capture.file);
         }
     }
+    if request.receipt.runtime_errors.len() > MAX_RUNTIME_ERRORS {
+        bail!("receipt exceeds the {MAX_RUNTIME_ERRORS}-runtime-error limit");
+    }
+    for error in &request.receipt.runtime_errors {
+        if !matches!(error.kind.as_str(), "script-error" | "runtime-error") {
+            bail!("unsupported runtime error kind '{}'", error.kind);
+        }
+        if error.text.trim().is_empty() || error.text.len() > MAX_LINE_BYTES + 8 {
+            bail!(
+                "a runtime error needs a text of 1-{} bytes",
+                MAX_LINE_BYTES + 8
+            );
+        }
+    }
+    if request.receipt.state_observations.len() > MAX_STATE_OBSERVATIONS {
+        bail!("receipt exceeds the {MAX_STATE_OBSERVATIONS}-state-observation limit");
+    }
+    for observation in &request.receipt.state_observations {
+        if observation.text.trim().is_empty() || observation.text.len() > MAX_LINE_BYTES + 8 {
+            bail!(
+                "a state observation needs a text of 1-{} bytes",
+                MAX_LINE_BYTES + 8
+            );
+        }
+        if !state_fields_valid(&observation.fields) {
+            bail!("a state observation has malformed or oversized fields");
+        }
+    }
+    if request.receipt.self_driver.is_some() && !request.receipt.injected_diagnostics {
+        bail!(
+            "receipt self_driver evidence requires injected_diagnostics=true; a self-driver modifies the effective script and cannot be a verified unmodified replay"
+        );
+    }
+    if let Some(self_driver) = &request.receipt.self_driver {
+        if !matches!(self_driver.mode.as_str(), "inline" | "file") {
+            bail!("unsupported self_driver.mode '{}'", self_driver.mode);
+        }
+        for (label, value) in [
+            ("self_driver.working_copy", &self_driver.working_copy),
+            ("self_driver.sidecar", &self_driver.sidecar),
+        ] {
+            if value.trim().is_empty() || value.chars().count() > 1024 || value.contains('\0') {
+                bail!("{label} must be 1-1024 characters");
+            }
+        }
+        if self_driver.driver_bytes == 0 || self_driver.driver_bytes > 64 * 1024 {
+            bail!("self_driver.driver_bytes must be between 1 and 65536");
+        }
+        for (label, digest) in [
+            ("self_driver.driver_sha256", &self_driver.driver_sha256),
+            ("self_driver.sidecar_sha256", &self_driver.sidecar_sha256),
+            ("self_driver.table_sha256", &self_driver.table_sha256),
+        ] {
+            if !is_sha256(digest) {
+                bail!("{label} must be a lowercase SHA-256");
+            }
+        }
+    }
     Ok(())
 }
 
@@ -488,7 +614,14 @@ fn matches(step: &Step, event: &Event) -> bool {
         return false;
     }
     if step.kind == "input" {
-        return event.kind == "input";
+        if event.kind != "input" {
+            return false;
+        }
+        return match (step.value, event.value) {
+            (Some(expected), Some(observed)) => expected == observed,
+            (None, _) => true,
+            (Some(_), None) => false,
+        };
     }
     match (step.value, event.value) {
         (Some(expected), Some(observed)) if event.kind == "observation" => {
@@ -608,6 +741,9 @@ pub fn evaluate(request: &Request) -> Result<Report> {
             .collect(),
         stop: receipt.stop.clone(),
         nvram: receipt.nvram.clone(),
+        runtime_errors: receipt.runtime_errors.clone(),
+        state_observations: receipt.state_observations.clone(),
+        self_driver: receipt.self_driver.clone(),
         minimum_player_build: MINIMUM_PLAYER_BUILD,
         scenario_player_build: scenario.player_build,
         receipt_player_build: receipt.player_build,
@@ -820,5 +956,152 @@ mod tests {
         assert_eq!(report.verdict, "replay_verified");
         assert!(report.stop.is_none());
         assert!(report.nvram.is_none());
+    }
+
+    #[test]
+    fn runtime_observations_self_driver_and_planned_events_are_validated_and_preserved() {
+        use std::collections::BTreeMap;
+        let mut valid_request = request();
+        valid_request.receipt.events.push(Event {
+            t_ms: 10,
+            kind: "input".into(),
+            name: "switch.9".into(),
+            value: Some(1),
+            planned: Some(true),
+        });
+        valid_request.receipt.runtime_errors = vec![RuntimeErrorSummary {
+            offset: 12,
+            kind: "runtime-error".into(),
+            line_number: None,
+            column: None,
+            text: "This table has no timer named PulseTimer".into(),
+        }];
+        valid_request.receipt.state_observations = vec![StateObservation {
+            offset: 40,
+            text: "VPX_MCP_STATE ball=in_play trough=3".into(),
+            fields: BTreeMap::from([
+                ("ball".into(), serde_json::json!("in_play")),
+                ("trough".into(), serde_json::json!(3)),
+            ]),
+        }];
+        valid_request.receipt.injected_diagnostics = true;
+        valid_request.receipt.self_driver = Some(SelfDriverEvidence {
+            mode: "inline".into(),
+            working_copy: "self-driver/Stub-1/Stub.driver.vpx".into(),
+            sidecar: "self-driver/Stub-1/Stub.driver.vbs".into(),
+            driver_sha256: "c".repeat(64),
+            driver_bytes: 42,
+            sidecar_sha256: "d".repeat(64),
+            table_sha256: "e".repeat(64),
+            retained: true,
+        });
+        let report = evaluate(&valid_request).unwrap();
+        assert_eq!(report.verdict, "diagnostic_replay", "{report:?}");
+        assert_eq!(report.runtime_errors, valid_request.receipt.runtime_errors);
+        assert_eq!(
+            report.state_observations,
+            valid_request.receipt.state_observations
+        );
+        assert_eq!(report.self_driver, valid_request.receipt.self_driver);
+
+        let mut undisclosed_driver = request();
+        undisclosed_driver.receipt.self_driver = Some(SelfDriverEvidence {
+            mode: "inline".into(),
+            working_copy: "self-driver/Stub-1/Stub.driver.vpx".into(),
+            sidecar: "self-driver/Stub-1/Stub.driver.vbs".into(),
+            driver_sha256: "c".repeat(64),
+            driver_bytes: 42,
+            sidecar_sha256: "d".repeat(64),
+            table_sha256: "e".repeat(64),
+            retained: true,
+        });
+        assert!(
+            validate(&undisclosed_driver)
+                .unwrap_err()
+                .to_string()
+                .contains("requires injected_diagnostics=true")
+        );
+
+        let mut bad_fields = request();
+        bad_fields.receipt.state_observations = vec![StateObservation {
+            offset: 1,
+            text: "VPX_MCP_STATE nested=1".into(),
+            fields: BTreeMap::from([("nested".into(), serde_json::json!({"a": 1}))]),
+        }];
+        assert!(
+            validate(&bad_fields)
+                .unwrap_err()
+                .to_string()
+                .contains("malformed or oversized fields")
+        );
+
+        let mut bad_driver = request();
+        bad_driver.receipt.injected_diagnostics = true;
+        bad_driver.receipt.self_driver = Some(SelfDriverEvidence {
+            mode: "shell".into(),
+            working_copy: "copy.vpx".into(),
+            sidecar: "copy.vbs".into(),
+            driver_sha256: "c".repeat(64),
+            driver_bytes: 1,
+            sidecar_sha256: "d".repeat(64),
+            table_sha256: "e".repeat(64),
+            retained: true,
+        });
+        assert!(
+            validate(&bad_driver)
+                .unwrap_err()
+                .to_string()
+                .contains("unsupported self_driver.mode")
+        );
+
+        let mut bad_planned = request();
+        bad_planned.receipt.events = vec![Event {
+            t_ms: 5,
+            kind: "observation".into(),
+            name: "ball_in_play".into(),
+            value: Some(1),
+            planned: Some(true),
+        }];
+        assert!(
+            validate(&bad_planned)
+                .unwrap_err()
+                .to_string()
+                .contains("planned events must be input events")
+        );
+
+        let mut undocumented_planned = request();
+        undocumented_planned.receipt.events = vec![Event {
+            t_ms: 5,
+            kind: "input".into(),
+            name: "switch.9".into(),
+            value: Some(1),
+            planned: Some(true),
+        }];
+        assert!(
+            validate(&undocumented_planned)
+                .unwrap_err()
+                .to_string()
+                .contains("planned input events requires injected_diagnostics=true")
+        );
+
+        let mut wrong_value = request();
+        wrong_value.scenario.steps = vec![Step {
+            id: "sw9".into(),
+            kind: "input".into(),
+            name: "switch.9".into(),
+            value: Some(1),
+            deadline_ms: 1000,
+        }];
+        wrong_value.receipt.injected_diagnostics = true;
+        wrong_value.receipt.events = vec![Event {
+            t_ms: 5,
+            kind: "input".into(),
+            name: "switch.9".into(),
+            value: Some(0),
+            planned: Some(true),
+        }];
+        let report = evaluate(&wrong_value).unwrap();
+        assert_eq!(report.verdict, "rejected", "{report:?}");
+        assert!(report.issues.contains(&"missing_input"), "{report:?}");
     }
 }

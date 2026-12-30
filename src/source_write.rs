@@ -32,6 +32,93 @@ pub struct LargeScriptReplacement {
     pub remedy: Option<String>,
 }
 
+/// One configured or unset environment root, reported without requiring the
+/// caller to probe several tools. `path` is omitted by doctor's redacted view.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct EnvironmentRoot {
+    pub variable: String,
+    pub configured: bool,
+    pub available: bool,
+    /// One of `available`, `unset`, `unavailable` or `overlap`.
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remedy: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct EnvironmentReport {
+    pub roots: Vec<EnvironmentRoot>,
+    pub configured: Vec<String>,
+    pub unset: Vec<String>,
+    pub unavailable: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+impl EnvironmentReport {
+    pub fn root(&self, variable: &str) -> Option<&EnvironmentRoot> {
+        self.roots.iter().find(|root| root.variable == variable)
+    }
+
+    /// Removes configured absolute paths for startup-independent doctor output.
+    pub fn redacted(mut self) -> Self {
+        for root in &mut self.roots {
+            root.path = None;
+        }
+        self
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct WriteGateEntry {
+    pub variable: String,
+    pub enabled: bool,
+    pub surface: String,
+    pub scope: String,
+    pub pairs_with: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct WriteGatesReport {
+    pub mcp_writes_enabled: bool,
+    pub source_writes_opt_in: bool,
+    pub effective_source_writes: bool,
+    pub local_writes_enabled: bool,
+    pub project_writes_enabled: bool,
+    pub embedded_vpxtool_ungated: bool,
+    pub embedded_vpxtool_note: String,
+    pub gates: Vec<WriteGateEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct AvailabilitySurface {
+    pub surface: String,
+    pub available: bool,
+    /// One of `available` or `blocked`.
+    pub status: String,
+    pub ungated: bool,
+    pub requires: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remedy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct AvailabilityReport {
+    pub surfaces: Vec<AvailabilitySurface>,
+    pub available: Vec<String>,
+    pub blocked: Vec<String>,
+    pub ungated: Vec<String>,
+}
+
+const EMBEDDED_VPXTOOL_UNGATED_NOTE: &str = "ungated: the embedded VPXTool passthrough (importvbs, extract, assemble, verify and other VPXTool commands) reads no VPX_ENABLE_* variable and works without VPX_* roots.";
+
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Capabilities {
     pub schema_version: u32,
@@ -44,6 +131,12 @@ pub struct Capabilities {
     /// Readiness of VPX_ASSETS_ROOT / VPX_OUTPUT_ROOT for large-script
     /// replacement planning and asset operations.
     pub large_script_replacement: LargeScriptReplacement,
+    /// Configured versus unset roots and their availability.
+    pub environment: EnvironmentReport,
+    /// Effective write gates per surface, including the ungated embedded CLI.
+    pub write_gates: WriteGatesReport,
+    /// Available and blocked tool surfaces derived from the current environment.
+    pub availability: AvailabilityReport,
 }
 
 pub(crate) fn enabled() -> bool {
@@ -145,8 +238,587 @@ pub fn large_script_replacement(root: Option<&Path>) -> LargeScriptReplacement {
     readiness
 }
 
-pub(crate) fn capabilities(root: &Path) -> Capabilities {
-    let active = enabled() && output_root(root).is_ok();
+fn configured_root(variable: &str) -> Option<PathBuf> {
+    env::var_os(variable)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+fn canonical_directory(path: &Path) -> Option<PathBuf> {
+    dunce::canonicalize(path).ok().filter(|path| path.is_dir())
+}
+
+fn roots_overlap(first: &Path, second: &Path) -> bool {
+    first == second || first.starts_with(second) || second.starts_with(first)
+}
+
+fn root_status(
+    variable: &str,
+    configured: Option<&Path>,
+    canonical: Option<&Path>,
+    unset_remedy: &str,
+    invalid_remedy: &str,
+) -> EnvironmentRoot {
+    let path = configured.map(|path| path.display().to_string());
+    match (configured, canonical) {
+        (None, _) => EnvironmentRoot {
+            variable: variable.into(),
+            configured: false,
+            available: false,
+            status: "unset".into(),
+            path: None,
+            issue: Some(format!("{variable} is not set")),
+            remedy: Some(unset_remedy.into()),
+        },
+        (Some(_), Some(_)) => EnvironmentRoot {
+            variable: variable.into(),
+            configured: true,
+            available: true,
+            status: "available".into(),
+            path,
+            issue: None,
+            remedy: None,
+        },
+        (Some(_), None) => EnvironmentRoot {
+            variable: variable.into(),
+            configured: true,
+            available: false,
+            status: "unavailable".into(),
+            path,
+            issue: Some(format!("{variable} is not an existing readable directory")),
+            remedy: Some(invalid_remedy.into()),
+        },
+    }
+}
+
+fn mark_unavailable(root: &mut EnvironmentRoot, status: &str, issue: &str, remedy: &str) {
+    root.available = false;
+    root.status = status.into();
+    root.issue = Some(issue.into());
+    root.remedy = Some(remedy.into());
+}
+
+/// Environment root report shared by `vpx_get_write_capabilities` and a
+/// redacted `--doctor` view.
+pub fn environment_report() -> EnvironmentReport {
+    let tables_env = configured_root("VPX_TABLES_ROOT");
+    let projects_env = configured_root("VPX_PROJECTS_ROOT");
+    let assets_env = configured_root("VPX_ASSETS_ROOT");
+    let output_env = configured_root("VPX_OUTPUT_ROOT");
+    let tables = tables_env.as_deref().and_then(canonical_directory);
+    let projects = projects_env.as_deref().and_then(canonical_directory);
+    let assets = assets_env.as_deref().and_then(canonical_directory);
+    let output = output_env.as_deref().and_then(canonical_directory);
+
+    let table_root = root_status(
+        "VPX_TABLES_ROOT",
+        tables_env.as_deref(),
+        tables.as_deref(),
+        "Set VPX_TABLES_ROOT to an existing readable table directory before starting the MCP server or calling rooted table tools.",
+        "Point VPX_TABLES_ROOT at an existing readable table directory.",
+    );
+    let mut projects_root = root_status(
+        "VPX_PROJECTS_ROOT",
+        projects_env.as_deref(),
+        projects.as_deref(),
+        "Set VPX_PROJECTS_ROOT to an existing directory separate from VPX_TABLES_ROOT to enable the Project tools; call vpx_get_write_capabilities or run --doctor after configuring it.",
+        "Point VPX_PROJECTS_ROOT at an existing directory separate from VPX_TABLES_ROOT.",
+    );
+    let mut assets_root = root_status(
+        "VPX_ASSETS_ROOT",
+        assets_env.as_deref(),
+        assets.as_deref(),
+        "Set VPX_ASSETS_ROOT to an existing directory disjoint from VPX_OUTPUT_ROOT (for example a sibling assets folder) to enable asset and large-script replacement planning.",
+        "Point VPX_ASSETS_ROOT at an existing directory disjoint from VPX_OUTPUT_ROOT.",
+    );
+    let mut output_root = root_status(
+        "VPX_OUTPUT_ROOT",
+        output_env.as_deref(),
+        output.as_deref(),
+        "Set VPX_OUTPUT_ROOT to an existing directory disjoint from VPX_TABLES_ROOT and VPX_ASSETS_ROOT for backups, reviewed outputs and asset operations.",
+        "Point VPX_OUTPUT_ROOT at an existing directory disjoint from VPX_TABLES_ROOT and VPX_ASSETS_ROOT.",
+    );
+
+    if projects_root.available
+        && table_root.available
+        && let (Some(projects), Some(tables)) = (projects.as_deref(), tables.as_deref())
+        && roots_overlap(projects, tables)
+    {
+        mark_unavailable(
+            &mut projects_root,
+            "overlap",
+            "VPX_PROJECTS_ROOT overlaps VPX_TABLES_ROOT",
+            "Move VPX_PROJECTS_ROOT to a separate directory outside VPX_TABLES_ROOT.",
+        );
+    }
+    if projects_root.available
+        && output_root.available
+        && let (Some(projects), Some(output)) = (projects.as_deref(), output.as_deref())
+        && roots_overlap(projects, output)
+    {
+        mark_unavailable(
+            &mut projects_root,
+            "overlap",
+            "VPX_PROJECTS_ROOT overlaps VPX_OUTPUT_ROOT",
+            "Move VPX_PROJECTS_ROOT to a separate directory outside VPX_OUTPUT_ROOT.",
+        );
+    }
+    if projects_root.available
+        && assets_root.available
+        && let (Some(projects), Some(assets)) = (projects.as_deref(), assets.as_deref())
+        && roots_overlap(projects, assets)
+    {
+        mark_unavailable(
+            &mut projects_root,
+            "overlap",
+            "VPX_PROJECTS_ROOT overlaps VPX_ASSETS_ROOT",
+            "Move VPX_PROJECTS_ROOT to a separate directory outside VPX_ASSETS_ROOT.",
+        );
+    }
+    if output_root.available
+        && table_root.available
+        && let (Some(output), Some(tables)) = (output.as_deref(), tables.as_deref())
+        && roots_overlap(output, tables)
+    {
+        mark_unavailable(
+            &mut output_root,
+            "overlap",
+            "VPX_OUTPUT_ROOT overlaps VPX_TABLES_ROOT",
+            "Move VPX_OUTPUT_ROOT to a separate directory outside VPX_TABLES_ROOT.",
+        );
+    }
+    if assets_root.available
+        && output_root.available
+        && let (Some(assets), Some(output)) = (assets.as_deref(), output.as_deref())
+        && roots_overlap(assets, output)
+    {
+        mark_unavailable(
+            &mut assets_root,
+            "overlap",
+            "VPX_ASSETS_ROOT overlaps VPX_OUTPUT_ROOT",
+            "Move VPX_ASSETS_ROOT and VPX_OUTPUT_ROOT so they do not overlap.",
+        );
+    }
+    let roots = vec![table_root, projects_root, assets_root, output_root];
+    let configured = roots
+        .iter()
+        .filter(|root| root.configured)
+        .map(|root| root.variable.clone())
+        .collect();
+    let unset = roots
+        .iter()
+        .filter(|root| !root.configured)
+        .map(|root| root.variable.clone())
+        .collect();
+    let unavailable = roots
+        .iter()
+        .filter(|root| root.configured && !root.available)
+        .map(|root| root.variable.clone())
+        .collect();
+    EnvironmentReport {
+        roots,
+        configured,
+        unset,
+        unavailable,
+        notes: vec![
+            "Rooted MCP table tools require an available VPX_TABLES_ROOT; the embedded VPXTool passthrough works with no roots set.".into(),
+        ],
+    }
+}
+
+fn gate_enabled(variable: &str) -> bool {
+    env::var(variable).ok().as_deref() == Some("1")
+}
+
+fn write_gates(active: bool) -> WriteGatesReport {
+    let mcp_writes = gate_enabled("VPX_ENABLE_MCP_WRITES");
+    let source_writes = gate_enabled("VPX_ENABLE_SOURCE_WRITES");
+    let local_writes = gate_enabled("VPX_ENABLE_WRITES");
+    let project_writes = gate_enabled("VPX_ENABLE_PROJECT_WRITES");
+    WriteGatesReport {
+        mcp_writes_enabled: mcp_writes,
+        source_writes_opt_in: source_writes,
+        effective_source_writes: active,
+        local_writes_enabled: local_writes,
+        project_writes_enabled: project_writes,
+        embedded_vpxtool_ungated: true,
+        embedded_vpxtool_note: EMBEDDED_VPXTOOL_UNGATED_NOTE.into(),
+        gates: vec![
+            WriteGateEntry {
+                variable: "VPX_ENABLE_MCP_WRITES".into(),
+                enabled: mcp_writes,
+                surface: "MCP server, --script-replace apply and --script-edit apply".into(),
+                scope: "Server-side in-place source replacement, restore and table creation; paired with VPX_ENABLE_SOURCE_WRITES and requires an available VPX_OUTPUT_ROOT.".into(),
+                pairs_with: vec!["VPX_ENABLE_SOURCE_WRITES".into()],
+            },
+            WriteGateEntry {
+                variable: "VPX_ENABLE_SOURCE_WRITES".into(),
+                enabled: source_writes,
+                surface: "MCP server, --script-replace apply and --script-edit apply".into(),
+                scope: "Source replacement opt-in paired with VPX_ENABLE_MCP_WRITES; both must be exactly 1.".into(),
+                pairs_with: vec!["VPX_ENABLE_MCP_WRITES".into()],
+            },
+            WriteGateEntry {
+                variable: "VPX_ENABLE_WRITES".into(),
+                enabled: local_writes,
+                surface: "vpx-mcp CLI and MCP copy-apply tools".into(),
+                scope: "Local approval, copy-apply and editor-import publication commands; not a substitute for the paired MCP source-write flags.".into(),
+                pairs_with: vec![],
+            },
+            WriteGateEntry {
+                variable: "VPX_ENABLE_PROJECT_WRITES".into(),
+                enabled: project_writes,
+                surface: "MCP server".into(),
+                scope: "Project initialization, extraction, assembly and working-copy creation; never enables source-table replacement.".into(),
+                pairs_with: vec![],
+            },
+        ],
+    }
+}
+
+fn surface(
+    name: &str,
+    available: bool,
+    ungated: bool,
+    requires: &[&str],
+    reason: Option<String>,
+    remedy: Option<String>,
+    note: Option<String>,
+) -> AvailabilitySurface {
+    AvailabilitySurface {
+        surface: name.into(),
+        available,
+        status: if available { "available" } else { "blocked" }.into(),
+        ungated,
+        requires: requires.iter().map(|item| (*item).into()).collect(),
+        reason,
+        remedy,
+        note,
+    }
+}
+
+fn availability(
+    environment: &EnvironmentReport,
+    large_script: &LargeScriptReplacement,
+    active: bool,
+    gates: &WriteGatesReport,
+) -> AvailabilityReport {
+    let table = environment.root("VPX_TABLES_ROOT").cloned();
+    let projects = environment.root("VPX_PROJECTS_ROOT").cloned();
+    let assets = environment.root("VPX_ASSETS_ROOT").cloned();
+    let output = environment.root("VPX_OUTPUT_ROOT").cloned();
+    let table_ok = table.as_ref().is_some_and(|root| root.available);
+    let projects_ok = projects.as_ref().is_some_and(|root| root.available);
+    let assets_ok = assets.as_ref().is_some_and(|root| root.available);
+    let output_ok = output.as_ref().is_some_and(|root| root.available);
+    let project_reads = table_ok && projects_ok;
+
+    let table_reason = table.as_ref().and_then(|root| root.issue.clone());
+    let table_remedy = table.as_ref().and_then(|root| root.remedy.clone());
+    let projects_reason = projects.as_ref().and_then(|root| root.issue.clone());
+    let output_reason = output.as_ref().and_then(|root| root.issue.clone());
+
+    let source_reason = if !gates.mcp_writes_enabled {
+        Some("VPX_ENABLE_MCP_WRITES is not set to 1".to_string())
+    } else if !gates.source_writes_opt_in {
+        Some("VPX_ENABLE_SOURCE_WRITES is not set to 1".to_string())
+    } else if !table_ok {
+        table_reason.clone()
+    } else if !output_ok {
+        output_reason.clone()
+    } else {
+        None
+    };
+    let source_remedy = if source_reason.is_some() {
+        Some("Set VPX_ENABLE_MCP_WRITES=1 and VPX_ENABLE_SOURCE_WRITES=1, configure an available VPX_TABLES_ROOT and a disjoint VPX_OUTPUT_ROOT, then use a reviewed plan with explicit confirmation.".into())
+    } else {
+        None
+    };
+    let project_reason = if !projects_ok {
+        projects_reason.clone()
+    } else if !table_ok {
+        table_reason.clone()
+    } else {
+        None
+    };
+    let project_remedy = if project_reason.is_some() {
+        Some("Configure VPX_TABLES_ROOT and an existing VPX_PROJECTS_ROOT separate from it, then restart the MCP server; call vpx_get_write_capabilities or run --doctor to recheck.".into())
+    } else {
+        None
+    };
+    let project_writes_reason = if !project_reads {
+        project_reason.clone()
+    } else if !gates.project_writes_enabled {
+        Some("VPX_ENABLE_PROJECT_WRITES is not set to 1".to_string())
+    } else {
+        None
+    };
+    let project_writes_remedy = if project_writes_reason.is_some() {
+        Some("Configure the Project roots and set VPX_ENABLE_PROJECT_WRITES=1 to enable Project initialization, extraction, assembly and working copies.".into())
+    } else {
+        None
+    };
+    let working_copy_reason = if !project_reads {
+        project_reason.clone()
+    } else if !gates.project_writes_enabled {
+        Some("VPX_ENABLE_PROJECT_WRITES is not set to 1".to_string())
+    } else if !output_ok {
+        output_reason.clone()
+    } else {
+        None
+    };
+    let working_copy_remedy = if working_copy_reason.is_some() {
+        Some("Configure the Project roots, set VPX_ENABLE_PROJECT_WRITES=1 and set VPX_OUTPUT_ROOT to an existing directory disjoint from the Table and Project roots.".into())
+    } else {
+        None
+    };
+    let assemble_projects_available = gates.local_writes_enabled && projects_ok && output_ok;
+    let assemble_projects_reason = if !gates.local_writes_enabled {
+        Some("VPX_ENABLE_WRITES is not set to 1".to_string())
+    } else if !projects_ok {
+        projects_reason
+            .clone()
+            .or_else(|| Some("VPX_PROJECTS_ROOT is not available".into()))
+    } else if !output_ok {
+        output_reason.clone()
+    } else {
+        None
+    };
+    let assemble_projects_remedy = if assemble_projects_reason.is_some() {
+        Some("Set VPX_ENABLE_WRITES=1 and configure an available VPX_PROJECTS_ROOT and disjoint VPX_OUTPUT_ROOT for vpx_apply_assemble_tree root=projects.".into())
+    } else {
+        None
+    };
+    let assets_reason = assets.as_ref().and_then(|root| root.issue.clone());
+    let assets_remedy = assets.as_ref().and_then(|root| root.remedy.clone());
+    let assemble_assets_available = gates.local_writes_enabled && assets_ok && output_ok;
+    let assemble_assets_reason = if !gates.local_writes_enabled {
+        Some("VPX_ENABLE_WRITES is not set to 1".to_string())
+    } else if !assets_ok {
+        assets_reason
+    } else if !output_ok {
+        output_reason.clone()
+    } else {
+        None
+    };
+    let assemble_assets_remedy = if assemble_assets_reason.is_some() {
+        Some(assets_remedy.unwrap_or_else(|| {
+            "Set VPX_ENABLE_WRITES=1 and configure an available VPX_ASSETS_ROOT and disjoint VPX_OUTPUT_ROOT for vpx_apply_assemble_tree root=assets.".into()
+        }))
+    } else {
+        None
+    };
+    let local_apply_available = gates.local_writes_enabled && table_ok && output_ok;
+    let local_reason = if !gates.local_writes_enabled {
+        Some("VPX_ENABLE_WRITES is not set to 1".to_string())
+    } else if !table_ok {
+        table_reason.clone()
+    } else if !output_ok {
+        output_reason.clone()
+    } else {
+        None
+    };
+    let local_remedy = if local_reason.is_some() {
+        Some("Set VPX_ENABLE_WRITES=1 and configure available VPX_TABLES_ROOT and VPX_OUTPUT_ROOT directories for local approval and copy-apply tools.".into())
+    } else {
+        None
+    };
+
+    let surfaces = vec![
+        surface(
+            "embedded_vpxtool_passthrough",
+            true,
+            true,
+            &[],
+            None,
+            None,
+            Some(EMBEDDED_VPXTOOL_UNGATED_NOTE.into()),
+        ),
+        surface(
+            "mcp_table_reads",
+            table_ok,
+            false,
+            &["VPX_TABLES_ROOT"],
+            if table_ok { None } else { table_reason.clone() },
+            if table_ok { None } else { table_remedy.clone() },
+            Some("Independent read calls queue for one of the bounded worker/backend slots instead of failing immediately.".into()),
+        ),
+        surface(
+            "mcp_source_writes",
+            active,
+            false,
+            &[
+                "VPX_ENABLE_MCP_WRITES=1",
+                "VPX_ENABLE_SOURCE_WRITES=1",
+                "VPX_TABLES_ROOT",
+                "VPX_OUTPUT_ROOT",
+            ],
+            source_reason,
+            source_remedy,
+            None,
+        ),
+        surface(
+            "mcp_asset_and_large_script_planning",
+            large_script.ready && table_ok,
+            false,
+            &["VPX_TABLES_ROOT", "VPX_ASSETS_ROOT", "VPX_OUTPUT_ROOT"],
+            if !table_ok {
+                table_reason.clone()
+            } else if large_script.ready {
+                None
+            } else {
+                large_script.issue.clone()
+            },
+            if !table_ok {
+                table_remedy.clone()
+            } else if large_script.ready {
+                None
+            } else {
+                large_script.remedy.clone()
+            },
+            None,
+        ),
+        surface(
+            "mcp_project_reads",
+            project_reads,
+            false,
+            &["VPX_TABLES_ROOT", "VPX_PROJECTS_ROOT"],
+            if project_reads {
+                None
+            } else {
+                project_reason.clone()
+            },
+            if project_reads {
+                None
+            } else {
+                project_remedy.clone()
+            },
+            None,
+        ),
+        surface(
+            "mcp_project_writes",
+            project_reads && gates.project_writes_enabled,
+            false,
+            &[
+                "VPX_TABLES_ROOT",
+                "VPX_PROJECTS_ROOT",
+                "VPX_ENABLE_PROJECT_WRITES=1",
+            ],
+            if project_reads && gates.project_writes_enabled {
+                None
+            } else {
+                project_writes_reason
+            },
+            if project_reads && gates.project_writes_enabled {
+                None
+            } else {
+                project_writes_remedy
+            },
+            None,
+        ),
+        surface(
+            "mcp_project_working_copies",
+            project_reads && gates.project_writes_enabled && output_ok,
+            false,
+            &[
+                "VPX_TABLES_ROOT",
+                "VPX_PROJECTS_ROOT",
+                "VPX_OUTPUT_ROOT",
+                "VPX_ENABLE_PROJECT_WRITES=1",
+            ],
+            if project_reads && gates.project_writes_enabled && output_ok {
+                None
+            } else {
+                working_copy_reason
+            },
+            if project_reads && gates.project_writes_enabled && output_ok {
+                None
+            } else {
+                working_copy_remedy
+            },
+            None,
+        ),
+        surface(
+            "mcp_assemble_tree_projects",
+            assemble_projects_available,
+            false,
+            &["VPX_ENABLE_WRITES=1", "VPX_PROJECTS_ROOT", "VPX_OUTPUT_ROOT"],
+            if assemble_projects_available {
+                None
+            } else {
+                assemble_projects_reason
+            },
+            if assemble_projects_available {
+                None
+            } else {
+                assemble_projects_remedy
+            },
+            Some("vpx_apply_assemble_tree with root=projects (default); does not require VPX_TABLES_ROOT.".into()),
+        ),
+        surface(
+            "mcp_assemble_tree_assets",
+            assemble_assets_available,
+            false,
+            &["VPX_ENABLE_WRITES=1", "VPX_ASSETS_ROOT", "VPX_OUTPUT_ROOT"],
+            if assemble_assets_available {
+                None
+            } else {
+                assemble_assets_reason
+            },
+            if assemble_assets_available {
+                None
+            } else {
+                assemble_assets_remedy
+            },
+            Some("vpx_apply_assemble_tree with root=assets; does not require VPX_TABLES_ROOT.".into()),
+        ),
+        surface(
+            "mcp_local_approval_and_copy_apply",
+            local_apply_available,
+            false,
+            &["VPX_ENABLE_WRITES=1", "VPX_TABLES_ROOT", "VPX_OUTPUT_ROOT"],
+            if local_apply_available {
+                None
+            } else {
+                local_reason
+            },
+            if local_apply_available {
+                None
+            } else {
+                local_remedy
+            },
+            None,
+        ),
+    ];
+    let available = surfaces
+        .iter()
+        .filter(|surface| surface.available)
+        .map(|surface| surface.surface.clone())
+        .collect();
+    let blocked = surfaces
+        .iter()
+        .filter(|surface| !surface.available)
+        .map(|surface| surface.surface.clone())
+        .collect();
+    let ungated = surfaces
+        .iter()
+        .filter(|surface| surface.ungated)
+        .map(|surface| surface.surface.clone())
+        .collect();
+    AvailabilityReport {
+        surfaces,
+        available,
+        blocked,
+        ungated,
+    }
+}
+
+pub(crate) fn capabilities(root: Option<&Path>) -> Capabilities {
+    let environment = environment_report();
+    let active = enabled() && root.is_some_and(|root| output_root(root).is_ok());
+    let large_script_replacement = large_script_replacement(root);
+    let gates = write_gates(active);
+    let availability = availability(&environment, &large_script_replacement, active, &gates);
     Capabilities {
         schema_version: 1,
         source_writes_enabled: active,
@@ -163,7 +835,10 @@ pub(crate) fn capabilities(root: &Path) -> Capabilities {
         } else {
             vec![]
         },
-        large_script_replacement: large_script_replacement(Some(root)),
+        large_script_replacement,
+        environment,
+        write_gates: gates,
+        availability,
     }
 }
 

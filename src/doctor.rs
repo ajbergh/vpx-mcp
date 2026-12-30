@@ -27,6 +27,8 @@ struct Diagnostic {
     /// What a conversion session needs to find by hand; read-only, no paths of
     /// table content.
     conversion_environment: ConversionEnvironment,
+    /// Configured/unset VPX_* roots with absolute paths redacted.
+    environment: source_write::EnvironmentReport,
 }
 
 #[derive(Serialize)]
@@ -36,7 +38,7 @@ struct FailingCheck {
     remedy: String,
 }
 
-const PLAIN_SHELL_HINT: &str = "The embedded VPXTool commands listed by --help (extractvbs, importvbs, verify, romname, ...) work in a plain shell without VPX_TABLES_ROOT; VPX_TABLES_ROOT is only needed to start the MCP server or use vpx-mcp's rooted --flags.";
+const PLAIN_SHELL_HINT: &str = "The embedded VPXTool commands listed by --help (extractvbs, importvbs, verify, romname, ...) work in a plain shell without VPX_TABLES_ROOT. The MCP server can start with no VPX_* roots to report vpx_get_write_capabilities and run vpx_version or embedded commands, but rooted table tools and vpx-mcp's rooted --flags need VPX_TABLES_ROOT.";
 
 #[derive(Serialize)]
 struct Check {
@@ -168,7 +170,7 @@ pub async fn cli(deep: bool) -> Result<()> {
         ));
         false
     } else if let Some(root) = root.as_deref() {
-        let capabilities = source_write::capabilities(root);
+        let capabilities = source_write::capabilities(Some(root));
         if capabilities.source_writes_enabled {
             checks.push(Check::passed("VPX_OUTPUT_ROOT", None));
             true
@@ -229,6 +231,7 @@ pub async fn cli(deep: bool) -> Result<()> {
             plain_shell_hint: (!ready_for_server).then_some(PLAIN_SHELL_HINT),
             large_script_replacement,
             conversion_environment: probe(root.as_deref(), deep),
+            environment: source_write::environment_report().redacted(),
         })?
     );
     Ok(())

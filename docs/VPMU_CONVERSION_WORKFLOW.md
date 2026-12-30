@@ -813,6 +813,23 @@ Behaviour:
   lines with the attempted path.
 * A missing/relative table is validated before launch; invalid relative paths
   fail with exit `2` naming the resolved path and the shared path rule.
+* Optional `self_driver` (inline VBScript ≤64 KiB) or `self_driver_file`
+  (relative to the session output root) runs a fresh working table copy under
+  `<out-root>/self-driver/` with a `<copy>.vbs` sidecar containing the effective
+  base script (existing sidecar if present, else embedded) plus the snippet;
+  table-local `.ini`/`.nix`/`.directb2s` siblings are copied and the source
+  table is never written. Report/receipt `self_driver` records paths, bytes and
+  digests, and self-driver/switch sessions are `diagnostic_replay` rather than
+  `replay_verified`. A `switch` step (`number` 0–1023, `state` bool) records a
+  planned input event (`switch.<n>`, `planned: true`); actual
+  `Controller.Switch` injection must be implemented by the attached driver
+  snippet.
+* Bounded `runtime_errors` summarize script/runtime/timer/object failures from
+  the session log window, and `state_observations` come only from explicit
+  self-driver markers `VPX_MCP_STATE {"ball":"in_play","trough":3}` or
+  `VPX_MCP_STATE ball=in_play trough=3`. `--player-log` also reports
+  `runtime-error` and `file-io-error` key lines (with attempted path for file
+  I/O failures).
 * Stop: `stop.mode` selects `kill` (default, legacy `kill_on_exit: true`),
   `close` or `leave` (`kill_on_exit: false` stays `leave`). `close` posts
   `WM_CLOSE` to the resolved player window and waits `close_wait_ms` (default

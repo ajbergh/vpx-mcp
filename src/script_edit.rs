@@ -8,7 +8,7 @@
 //! plan's SHA-256 bindings.
 use crate::{
     change_plan::{self, Edit, Plan},
-    script_replace::{Applied, root_and_relative},
+    script_replace::{Applied, emit_lint_warning, lint_plan_summary, root_and_relative},
     source_write,
     transaction::ReviewedPlan,
 };
@@ -71,6 +71,7 @@ fn plan_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
             return Ok(4);
         }
     };
+    let script_lint = lint_plan_summary(&table, &plan);
     let text = match serde_json::to_string_pretty(&plan) {
         Ok(text) => text,
         Err(error) => {
@@ -84,6 +85,7 @@ fn plan_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
             return Ok(4);
         }
     }
+    emit_lint_warning(&plan.source_path, &script_lint);
     println!("{text}");
     Ok(0)
 }
@@ -120,6 +122,9 @@ fn apply_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
         );
         return Ok(2);
     }
+    // Lint the proposed script against the pre-edit table so the summary and
+    // warning describe exactly what is about to be applied.
+    let script_lint = lint_plan_summary(&table, &plan);
     let request = source_write::Request {
         reviewed_plan_id: plan.plan_id.clone(),
         plan: ReviewedPlan::Script(plan.clone()),
@@ -136,6 +141,7 @@ fn apply_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
     if let Some(sidecar) = &sidecar_script {
         eprintln!("{}", crate::sidecar_script::warning_line(&table, sidecar));
     }
+    emit_lint_warning(&plan.source_path, &script_lint);
     let applied = Applied {
         schema_version: 1,
         operation: receipt.operation,
@@ -148,6 +154,7 @@ fn apply_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
         source_replaced: receipt.source_replaced,
         runtime_tested: receipt.runtime_tested,
         sidecar_script,
+        script_lint: Some(script_lint),
     };
     println!("{}", serde_json::to_string_pretty(&applied)?);
     Ok(0)
