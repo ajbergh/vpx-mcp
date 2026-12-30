@@ -651,8 +651,16 @@ fn validate(request: &Request) -> Result<()> {
         if capture.file.trim().is_empty() || capture.file.chars().count() > 300 {
             bail!("a capture needs a file name of 1–300 characters");
         }
-        if capture.file.split(['/', '\\']).any(|part| part == "..") || capture.file.contains(':') {
-            bail!("capture file '{}' must be relative", capture.file);
+        let capture_parts: Vec<&str> = capture.file.split(['/', '\\']).collect();
+        if capture.file.starts_with(['/', '\\'])
+            || capture.file.contains([':', '\0'])
+            || capture.file.chars().any(char::is_control)
+            || capture_parts
+                .iter()
+                .any(|part| part.is_empty() || matches!(*part, "." | ".."))
+            || capture.file.trim() != capture.file
+        {
+            bail!("capture file '{}' must be a plain relative path", capture.file);
         }
         if !CAPTURE_WINDOWS.contains(&capture.window.as_str()) {
             bail!(
@@ -881,6 +889,17 @@ fn validate(request: &Request) -> Result<()> {
     if let Some(background) = &request.receipt.background {
         if !matches!(background.mode.as_str(), "hidden" | "offscreen") {
             bail!("unsupported background.mode '{}'", background.mode);
+        }
+        if background.mode == "hidden" && !background.window_hidden {
+            bail!("background.mode 'hidden' requires window_hidden=true");
+        }
+        if background.mode == "offscreen"
+            && !background.window_hidden
+            && !background.sdl_offscreen
+        {
+            bail!(
+                "background.mode 'offscreen' requires window_hidden=true or sdl_offscreen=true"
+            );
         }
         if background.foreground_key_injection {
             bail!("background.foreground_key_injection must be false");

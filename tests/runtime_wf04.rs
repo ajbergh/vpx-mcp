@@ -665,6 +665,48 @@ fn runtime_receipt_validates_new_fixture_observation_and_background_fields() -> 
     let mut bad_env = runtime.clone();
     bad_env["receipt"]["background"]["env"] = serde_json::json!({ "A=B": "x" });
     run_bad(bad_env, "background.env")?;
+
+    // OI-18: mode/flags must agree.
+    let mut hidden_without_flag = runtime.clone();
+    hidden_without_flag["receipt"]["background"] = serde_json::json!({
+        "mode": "hidden",
+        "isolated_preferences": true,
+        "window_hidden": false,
+        "sdl_offscreen": false,
+        "self_driver_required": false,
+        "foreground_key_injection": false,
+        "compatibility": "unverified",
+        "env": {}
+    });
+    run_bad(hidden_without_flag, "background.mode 'hidden' requires window_hidden=true")?;
+
+    let mut offscreen_without_flags = runtime.clone();
+    offscreen_without_flags["receipt"]["background"] = serde_json::json!({
+        "mode": "offscreen",
+        "isolated_preferences": true,
+        "window_hidden": false,
+        "sdl_offscreen": false,
+        "self_driver_required": false,
+        "foreground_key_injection": false,
+        "compatibility": "unverified",
+        "env": {}
+    });
+    run_bad(
+        offscreen_without_flags,
+        "background.mode 'offscreen' requires window_hidden=true or sdl_offscreen=true",
+    )?;
+
+    // OI-02: capture file paths must stay plain and relative.
+    for bad_file in ["/tmp/a.png", "\\server\\share\\a.png", "a//b.png", "../a.png"] {
+        let mut bad_capture = runtime.clone();
+        bad_capture["receipt"]["captures"] = serde_json::json!([{
+            "file": bad_file,
+            "window": "playfield",
+            "step": "shot",
+            "sha256": digest("c")
+        }]);
+        run_bad(bad_capture, "capture file")?;
+    }
     Ok(())
 }
 
@@ -691,10 +733,138 @@ fn background_hidden_mode_fails_closed_when_no_window_is_found() -> anyhow::Resu
     );
     request["background"] = serde_json::json!({ "mode": "hidden" });
     let (code, _report, stderr) = run_session(&request, dir.path(), true)?;
-    assert_eq!(code, 2, "{stderr}");
+    assert_eq!(code, 4, "{stderr}");
+    assert!(
+        stderr.contains("VPX_PLAYER_SESSION_EXECUTION_ERROR"),
+        "stderr={stderr}"
+    );
     assert!(
         stderr.contains("could not locate the player window"),
         "stderr={stderr}"
     );
+    Ok(())
+}
+
+
+#[test]
+fn more_than_64_markers_keep_rolling_tail_and_report_truncation() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let mut body = String::new();
+    for index in 0..100 {
+        body.push_str(&format!(
+            "echo VPX_MCP_STATE switch.9={} ball_count=1 t_ms={} ball_x={} ball_y=20 marker={} >>\"{{{{LOG}}}}\"\r\n",
+            index % 2 == 0,
+            index * 50,
+            index,
+            index
+        ));
+    }
+    body.push_str("echo rolling-done >>\"{{LOG}}\"");
+    let stub = scripted_stub(dir.path(), &log, "stub-rolling.cmd", &body)?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "done", "kind": "wait_log", "pattern": "rolling-done", "timeout_ms": 30000 }
+        ]),
+    );
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 0, "{stderr} {report}");
+    assert_eq!(report["observation_summary"]["observation_count"], 64);
+    assert_eq!(report["observation_summary"]["truncated"], true);
+    assert_eq!(report["observation_summary"]["switches"]["9"], false);
+    assert_eq!(report["observation_summary"]["ball_count"], 1);
+    let observations = report["receipt"]["state_observations"]
+        .as_array()
+        .expect("observations");
+    assert_eq!(observations.len(), 64);
+    let last = observations.last().unwrap();
+    assert_eq!(last["fields"]["marker"], 99);
+    assert_eq!(last["fields"]["ball_x"], 99);
+    let timeline = report["timeline"].as_array().expect("timeline");
+    assert!(timeline.iter().any(|event| event["x"] == serde_json::json!(99.0)));
+    Ok(())
+}
+
+#[test]
+fn nvram_fixture_is_not_written_when_preparation_fails() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let fixture_dir = dir.path().join("fixtures");
+    std::fs::create_dir_all(&fixture_dir)?;
+    let snapshot = fixture_dir.join("fixture.nv");
+    std::fs::write(&snapshot, b"new-fixture-bytes")?;
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-nvram-prep.cmd",
+        "echo should-not-run>>\"{{LOG}}\"",
+    )?;
+    let target = dir.path().join("stub_rom.nv");
+    std::fs::write(&target, b"original-target-bytes")?;
+    let mut request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "boot", "kind": "wait_log", "pattern": "should-not-run", "timeout_ms": 500 }
+        ]),
+    );
+    request["nvram"] = serde_json::json!(target.display().to_string());
+    request["nvram_fixture"] = serde_json::json!({
+        "name": "fixture",
+        "path": snapshot.display().to_string(),
+        "mode": "restore"
+    });
+    request["self_driver_file"] = serde_json::json!("missing-driver.vbs");
+    let (code, _, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 2, "{stderr}");
+    assert!(
+        stderr.contains("self_driver_file"),
+        "stderr={stderr}"
+    );
+    assert_eq!(
+        std::fs::read(&target)?,
+        b"original-target-bytes",
+        "failed preparation must not overwrite the NVRAM target"
+    );
+    assert!(!log.exists(), "player must not launch: {}", log.display());
+    Ok(())
+}
+
+#[test]
+fn nvram_fixture_reports_observed_credit_and_start_state() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let snapshot = dir.path().join("fixture.nv");
+    std::fs::write(&snapshot, b"fixture-bytes")?;
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-credit.cmd",
+        "echo VPX_MCP_STATE credits=4 start=ready ball_count=1 t_ms=0 ball_x=1 ball_y=2 >>\"{{LOG}}\"\r\necho ready >>\"{{LOG}}\"",
+    )?;
+    let target = dir.path().join("credit.nv");
+    let mut request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "boot", "kind": "wait_log", "pattern": "ready", "timeout_ms": 15000 }
+        ]),
+    );
+    request["nvram"] = serde_json::json!(target.display().to_string());
+    request["nvram_fixture"] = serde_json::json!({
+        "path": snapshot.display().to_string(),
+        "mode": "restore"
+    });
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 0, "{stderr} {report}");
+    let fixture = &report["nvram_fixture"];
+    assert_eq!(fixture["state"], "applied", "{fixture}");
+    assert_eq!(fixture["credit_state"], "observed", "{fixture}");
+    assert_eq!(fixture["start_state"], "observed", "{fixture}");
+    let (code, validated, stderr) = validate_runtime_request(dir.path())?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(validated["nvram_fixture"], *fixture);
     Ok(())
 }

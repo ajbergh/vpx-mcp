@@ -162,9 +162,6 @@ fn declarative_steps_execute_without_editing_source_and_build_timeline_and_findi
             { "id": "wait", "kind": "wait", "ms": 10 },
             { "id": "sw", "kind": "expect_switch", "n": 9, "min_hits": 2, "timeout_ms": 2000 },
             { "id": "coil", "kind": "expect_coil", "n": 3, "timeout_ms": 2000 },
-            { "id": "region", "kind": "expect_ball", "region": { "min_x": 100, "max_x": 300, "min_y": 200, "max_y": 400 }, "timeout_ms": 2000 },
-            { "id": "not_stuck", "kind": "expect_ball", "not_stuck": true, "timeout_ms": 2000 },
-            { "id": "drained", "kind": "expect_ball", "drained": true, "timeout_ms": 2000 },
             { "id": "stuck", "kind": "stuck_ball", "ms": 100 }
         ]),
     );
@@ -219,6 +216,15 @@ fn declarative_steps_execute_without_editing_source_and_build_timeline_and_findi
         "{sidecar}"
     );
     assert!(sidecar.contains("Controller.Switch"), "{sidecar}");
+    assert!(sidecar.contains("Sub VpxMcpEmitState"), "{sidecar}");
+    assert!(sidecar.contains("Set balls = GetBalls"), "{sidecar}");
+    assert!(sidecar.contains("VPX_MCP_STATE ball_count="), "{sidecar}");
+    assert!(sidecar.contains("ball_x="), "{sidecar}");
+    assert!(sidecar.contains("ball_y="), "{sidecar}");
+    assert!(sidecar.contains("ball=drained"), "{sidecar}");
+    assert!(sidecar.contains("t_ms="), "{sidecar}");
+    assert!(sidecar.contains("VpxMcpMaxStateWrites"), "{sidecar}");
+    assert!(sidecar.contains("VpxMcpStateLog"), "{sidecar}");
     let capacity_check = sidecar
         .find("If VpxMcpPulseCount < VpxMcpMaxPulses Then")
         .expect("pulse capacity check");
@@ -240,7 +246,7 @@ fn declarative_steps_execute_without_editing_source_and_build_timeline_and_findi
     assert!(control.contains("SWITCH_PULSE|9|50"), "{control}");
 
     let findings = report["findings"].as_array().expect("findings");
-    assert_eq!(findings.len(), 6, "{findings:?}");
+    assert_eq!(findings.len(), 3, "{findings:?}");
     assert!(
         findings
             .iter()
@@ -312,6 +318,7 @@ fn assertion_failures_are_recorded_as_findings_and_rejected_by_runtime_receipt()
         &stub,
         &log,
         serde_json::json!([
+            { "id": "ready", "kind": "wait_log", "pattern": "ready", "timeout_ms": 5000 },
             { "id": "sw", "kind": "expect_switch", "n": 8, "min_hits": 2, "timeout_ms": 400 }
         ]),
     );
@@ -343,6 +350,7 @@ fn assertion_failures_are_recorded_as_findings_and_rejected_by_runtime_receipt()
         &stub,
         &log,
         serde_json::json!([
+            { "id": "ready", "kind": "wait_log", "pattern": "ready", "timeout_ms": 5000 },
             { "id": "coil", "kind": "expect_coil", "n": 4, "timeout_ms": 400 }
         ]),
     );
@@ -363,6 +371,7 @@ fn assertion_failures_are_recorded_as_findings_and_rejected_by_runtime_receipt()
         &stub,
         &log,
         serde_json::json!([
+            { "id": "ready", "kind": "wait_log", "pattern": "ready", "timeout_ms": 5000 },
             { "id": "outside", "kind": "expect_ball", "region": { "min_x": 100, "max_x": 200, "min_y": 100, "max_y": 200 }, "timeout_ms": 400 }
         ]),
     );
@@ -381,6 +390,7 @@ fn assertion_failures_are_recorded_as_findings_and_rejected_by_runtime_receipt()
         &stub,
         &log,
         serde_json::json!([
+            { "id": "ready", "kind": "wait_log", "pattern": "ready", "timeout_ms": 5000 },
             { "id": "drained", "kind": "expect_ball", "drained": true, "timeout_ms": 400 }
         ]),
     );
@@ -404,6 +414,7 @@ fn assertion_failures_are_recorded_as_findings_and_rejected_by_runtime_receipt()
         &stub,
         &log,
         serde_json::json!([
+            { "id": "ready", "kind": "wait_log", "pattern": "ready", "timeout_ms": 5000 },
             { "id": "stuck", "kind": "stuck_ball", "ms": 200 }
         ]),
     );
@@ -564,6 +575,44 @@ fn declarative_request_validation_rejects_bad_fields_before_launch() -> anyhow::
             ),
             "capture.out must be a plain relative folder name",
         ),
+        (
+            {
+                let mut step = base_step("wait", serde_json::json!({ "ms": 10 }));
+                step["id"] = serde_json::json!("../../escape");
+                step
+            },
+            "single plain relative path segment",
+        ),
+        (
+            base_step(
+                "ball_inject",
+                serde_json::json!({
+                    "x": 1, "y": 1,
+                    "capture": { "window": "playfield", "out": "/tmp" }
+                }),
+            ),
+            "capture.out must be a plain relative folder name",
+        ),
+        (
+            base_step(
+                "ball_inject",
+                serde_json::json!({
+                    "x": 1, "y": 1,
+                    "capture": { "window": "playfield", "out": "\\server\\share" }
+                }),
+            ),
+            "capture.out must be a plain relative folder name",
+        ),
+        (
+            base_step(
+                "ball_inject",
+                serde_json::json!({
+                    "x": 1, "y": 1,
+                    "capture": { "window": "playfield", "out": "a//b" }
+                }),
+            ),
+            "capture.out must be a plain relative folder name",
+        ),
     ];
     for (step, expected) in cases {
         let mut request = session_request(&stub, &log, serde_json::json!([step]));
@@ -685,5 +734,245 @@ fn runtime_receipt_validates_timeline_and_finding_fields() -> anyhow::Result<()>
     bad_finding_payload["receipt"]["findings"][0]["observed"] =
         serde_json::json!({ "pad": "x".repeat(2000) });
     run_bad(bad_finding_payload, "exceeds the 1024-byte limit")?;
+    Ok(())
+}
+
+
+#[test]
+fn assertions_continue_after_failure_and_record_failed_events() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-two-assertions.cmd",
+        "echo VPX_MCP_STATE switch.1=true t_ms=10 >>\"{{LOG}}\"\r\necho ready >>\"{{LOG}}\"",
+    )?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "ready", "kind": "wait_log", "pattern": "ready", "timeout_ms": 5000 },
+            { "id": "first", "kind": "expect_switch", "n": 1, "min_hits": 2, "timeout_ms": 200 },
+            { "id": "second", "kind": "expect_switch", "n": 1, "min_hits": 1, "timeout_ms": 200 }
+        ]),
+    );
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 3, "{stderr} {report}");
+    let findings = report["findings"].as_array().expect("findings");
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    assert_eq!(findings[0]["step_id"], "first");
+    assert_eq!(findings[0]["passed"], false);
+    assert_eq!(findings[1]["step_id"], "second");
+    assert_eq!(findings[1]["passed"], true);
+    let events = report["receipt"]["events"].as_array().expect("events");
+    assert!(
+        events
+            .iter()
+            .any(|event| event["kind"] == "observation" && event["name"] == "first"),
+        "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| event["kind"] == "observation" && event["name"] == "second"),
+        "{events:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn drained_ball_cannot_pass_region_or_not_stuck() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-drained-ball.cmd",
+        concat!(
+            "echo VPX_MCP_STATE ball_count=1 t_ms=10 ball_x=150 ball_y=150 >>\"{{LOG}}\"\r\n",
+            "echo VPX_MCP_STATE ball_count=0 ball=drained t_ms=20 >>\"{{LOG}}\"\r\n",
+            "echo ready >>\"{{LOG}}\""
+        ),
+    )?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "ready", "kind": "wait_log", "pattern": "ready", "timeout_ms": 5000 },
+            { "id": "region", "kind": "expect_ball", "region": { "min_x": 100, "max_x": 200, "min_y": 100, "max_y": 200 }, "timeout_ms": 200 },
+            { "id": "not_stuck", "kind": "expect_ball", "not_stuck": true, "timeout_ms": 200 }
+        ]),
+    );
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 3, "{stderr} {report}");
+    let findings = report["findings"].as_array().expect("findings");
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    for finding in findings {
+        assert_eq!(finding["passed"], false, "{finding:?}");
+    }
+    assert_eq!(
+        report["findings"][0]["observed"]["position"],
+        serde_json::Value::Null
+    );
+    Ok(())
+}
+
+#[test]
+fn stuck_ball_requires_timestamped_evidence_and_clears_when_moving() -> anyhow::Result<()> {
+    // No ball evidence fails instead of silently passing.
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-no-ball.cmd",
+        "echo VPX_MCP_STATE switch.1=true t_ms=1 >>\"{{LOG}}\"\r\necho ready >>\"{{LOG}}\"",
+    )?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "ready", "kind": "wait_log", "pattern": "ready", "timeout_ms": 5000 },
+            { "id": "stuck", "kind": "stuck_ball", "ms": 100 }
+        ]),
+    );
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 3, "{stderr} {report}");
+    assert_eq!(report["findings"][0]["passed"], false);
+    assert_eq!(report["findings"][0]["observed"]["ball_evidence"], false);
+    assert!(
+        report["findings"][0]["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("no timestamped ball position evidence"),
+        "{}",
+        report["findings"][0]
+    );
+
+    // Timestamp-less markers do not infer a stuck duration.
+    let log = dir.path().join("timestamp-less.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-timestamp-less.cmd",
+        concat!(
+            "echo VPX_MCP_STATE ball_count=1 ball_x=100 ball_y=200 >>\"{{LOG}}\"\r\n",
+            "echo VPX_MCP_STATE ball_count=1 ball_x=100 ball_y=200 >>\"{{LOG}}\"\r\n",
+            "echo ready >>\"{{LOG}}\""
+        ),
+    )?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "ready", "kind": "wait_log", "pattern": "ready", "timeout_ms": 5000 },
+            { "id": "stuck", "kind": "stuck_ball", "ms": 100 }
+        ]),
+    );
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 3, "{stderr} {report}");
+    assert_eq!(report["findings"][0]["observed"]["ball_evidence"], false);
+    assert_eq!(
+        report["observation_summary"]["stuck_ball"]["detected"],
+        false
+    );
+
+    // Stuck then moving/draining is not sticky: the assertion passes.
+    let log = dir.path().join("stuck-then-moving.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-stuck-moving.cmd",
+        concat!(
+            "echo VPX_MCP_STATE ball_count=1 t_ms=0 ball_x=100 ball_y=200 >>\"{{LOG}}\"\r\n",
+            "echo VPX_MCP_STATE ball_count=1 t_ms=500 ball_x=100 ball_y=200 >>\"{{LOG}}\"\r\n",
+            "echo VPX_MCP_STATE ball_count=1 t_ms=600 ball_x=180 ball_y=260 >>\"{{LOG}}\"\r\n",
+            "echo ready >>\"{{LOG}}\""
+        ),
+    )?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "ready", "kind": "wait_log", "pattern": "ready", "timeout_ms": 5000 },
+            { "id": "stuck", "kind": "stuck_ball", "ms": 200 }
+        ]),
+    );
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 0, "{stderr} {report}");
+    assert_eq!(report["findings"][0]["passed"], true);
+    assert_eq!(
+        report["observation_summary"]["stuck_ball"]["detected"],
+        false
+    );
+    Ok(())
+}
+
+#[test]
+fn generated_marker_contract_parses_into_summary_and_timeline() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-marker-contract.cmd",
+        concat!(
+            "echo VPX_MCP_STATE ball_count=1 t_ms=100 ball=in_play ball_x=12 ball_y=34 ball_z=0 switch.9=true >>\"{{LOG}}\"\r\n",
+            "echo ready >>\"{{LOG}}\""
+        ),
+    )?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "inject", "kind": "ball_inject", "x": 1.0, "y": 2.0 },
+            { "id": "wait", "kind": "wait", "ms": 10 },
+            { "id": "ready", "kind": "wait_log", "pattern": "ready", "timeout_ms": 5000 },
+            { "id": "region", "kind": "expect_ball", "region": { "min_x": 0, "max_x": 20, "min_y": 20, "max_y": 40 }, "timeout_ms": 1000 },
+        ]),
+    );
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 0, "{stderr} {report}");
+    assert_eq!(report["observation_summary"]["ball_count"], 1);
+    assert_eq!(report["observation_summary"]["ball"], "in_play");
+    assert_eq!(report["observation_summary"]["switches"]["9"], true);
+    assert_eq!(report["observation_summary"]["stuck_ball"]["samples"], 1);
+    let timeline = report["timeline"].as_array().expect("timeline");
+    assert!(timeline.iter().any(|event| event["x"] == serde_json::json!(12.0)
+        && event["y"] == serde_json::json!(34.0)));
+    Ok(())
+}
+
+#[test]
+fn background_short_step_deadline_excludes_launch_and_hide_setup() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-background-short.cmd",
+        "echo ready >>\"{{LOG}}\"",
+    )?;
+    let mut request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "short", "kind": "wait_log", "pattern": "ready", "timeout_ms": 50 }
+        ]),
+    );
+    request["background"] = serde_json::json!({ "mode": "offscreen" });
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 0, "{stderr} {report}");
+    let runtime: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("session.runtime.json"))?)?;
+    let (code, validated, stderr) = validate_runtime_json(&runtime)?;
+    assert_eq!(code, 0, "{stderr}");
+    let issues = validated["issues"].as_array().expect("issues");
+    assert!(
+        !issues.iter().any(|issue| issue == "observation_after_deadline"),
+        "{validated}"
+    );
+    assert_eq!(validated["verdict"], "diagnostic_replay", "{validated}");
     Ok(())
 }

@@ -21,7 +21,8 @@ use crate::player_log::{
     DEFAULT_STUCK_BALL_MS, FileIoFailure, MAX_STUCK_BALL_MS, MIN_STUCK_BALL_MS,
     ObservationCalibration, ObservationSummary, RuntimeErrorSummary, STATE_MARKER,
     StateObservation, file_io_failure, observation_summary_valid, runtime_errors_in_window,
-    state_observations_in_window, summarize_state_observations,
+    state_observations_in_window, state_observations_in_window_bounded,
+    summarize_state_observations,
 };
 use crate::runtime_receipt::{
     AssertionFinding, BackgroundEvidence, Capture, Event, MAX_FINDINGS, MAX_TIMELINE_EVENTS,
@@ -609,6 +610,18 @@ fn is_sha256(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+fn valid_plain_segment(input: &str, max_chars: usize) -> bool {
+    let trimmed = input.trim();
+    !trimmed.is_empty()
+        && trimmed == input
+        && input.chars().count() <= max_chars
+        && !input.contains('\0')
+        && input != "."
+        && input != ".."
+        && !input.contains(['/', '\\', ':'])
+        && !input.chars().any(char::is_control)
+}
+
 fn valid_self_driver_path(input: &str) -> bool {
     let trimmed = input.trim();
     !trimmed.is_empty()
@@ -918,8 +931,11 @@ fn validate(request: &Request) -> Result<()> {
     }
     let mut seen = std::collections::BTreeSet::new();
     for step in &request.steps {
-        if step.id.trim().is_empty() || step.id.chars().count() > 128 {
-            bail!("a step needs an id of 1–128 characters");
+        if !valid_plain_segment(&step.id, 128) {
+            bail!(
+                "a step id '{}' must be a single plain relative path segment of 1-128 characters without separators, '..' or ':'",
+                step.id
+            );
         }
         if !seen.insert(step.id.as_str()) {
             bail!("duplicate step id '{}'", step.id);
@@ -982,12 +998,7 @@ fn validate(request: &Request) -> Result<()> {
                     .as_deref()
                     .filter(|out| !out.trim().is_empty())
                     .with_context(|| format!("capture step '{}' needs an out folder", step.id))?;
-                if out
-                    .split(['/', '\\'])
-                    .any(|part| part == ".." || part == ":")
-                    || out.contains(':')
-                    || out.chars().count() > 128
-                {
+                if !valid_plain_segment(out, 128) {
                     bail!(
                         "capture step '{}' out must be a plain relative folder name",
                         step.id
@@ -1239,13 +1250,7 @@ fn validate_step_capture(step: &Step) -> Result<()> {
         );
     }
     if let Some(out) = &capture.out {
-        if out.trim().is_empty()
-            || out
-                .split(['/', '\\'])
-                .any(|part| part == ".." || part == ":")
-            || out.contains(':')
-            || out.chars().count() > 128
-        {
+        if !valid_plain_segment(out, 128) {
             bail!(
                 "step '{}' capture.out must be a plain relative folder name",
                 step.id
@@ -1360,22 +1365,49 @@ fn capture_step(
     let frames = step.frames.unwrap_or(1);
     let every = Duration::from_millis(step.every_ms.unwrap_or(DEFAULT_EVERY_MS).min(60_000));
     let folder = step.out.clone().unwrap_or_else(|| step.id.clone());
+    let mut captures = Vec::new();
+    let mut notes = Vec::new();
+    if !valid_plain_segment(&folder, 128) || !valid_plain_segment(&step.id, 128) {
+        return (
+            Outcome::failed(format!(
+                "capture folder '{}' or step id '{}' is not a plain relative path segment",
+                folder, step.id
+            )),
+            captures,
+            notes,
+        );
+    }
+    let root = dunce::canonicalize(out_root).unwrap_or_else(|_| out_root.to_path_buf());
     let format = step
         .format
         .as_deref()
         .and_then(crate::window_capture::CaptureFormat::parse)
         .unwrap_or(crate::window_capture::CaptureFormat::Png);
-    let mut captures = Vec::new();
-    let mut notes = Vec::new();
     let mut last_detail = String::new();
     for index in 0..frames {
         let file = format!("{folder}/{}-{index:02}.{}", step.id, format.extension());
+        let output_path = root.join(&folder).join(format!(
+            "{}-{index:02}.{}",
+            step.id,
+            format.extension()
+        ));
+        if !output_path.starts_with(&root) {
+            return (
+                Outcome::failed(format!(
+                    "capture output '{}' escapes the session output root {}",
+                    output_path.display(),
+                    root.display()
+                )),
+                captures,
+                notes,
+            );
+        }
         let options = crate::window_capture::Options {
             window,
             table: Some(table.to_path_buf()),
             pid: Some(pid),
             rect: None,
-            out: out_root.join(&file),
+            out: output_path,
             metadata: step.metadata.clone(),
             json: None,
             format,
@@ -1843,10 +1875,10 @@ fn analyze_observations(observations: &[StateObservation]) -> ObservationAnalysi
     let mut lamp_latest: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut ball_state_latest: Option<serde_json::Value> = None;
     let mut now_ms = 0u64;
-    for observation in observations
-        .iter()
-        .take(crate::player_log::MAX_STATE_OBSERVATIONS)
-    {
+    let tail_start = observations
+        .len()
+        .saturating_sub(crate::player_log::MAX_STATE_OBSERVATIONS);
+    for observation in &observations[tail_start..] {
         let fields = &observation.fields;
         if let Some(millis) = observation_millis(fields) {
             now_ms = millis;
@@ -1986,6 +2018,7 @@ fn analyze_observations(observations: &[StateObservation]) -> ObservationAnalysi
                 });
         if drained_state {
             analysis.latest_position = None;
+            analysis.last_observed_position = None;
         }
     }
     analysis
@@ -2045,7 +2078,7 @@ fn evaluate_assertion(
         }
         "expect_ball" => {
             if let Some(region) = &step.region {
-                let position = analysis.last_observed_position;
+                let position = analysis.latest_position;
                 let inside = position.is_some_and(|(x, y, z)| {
                     x >= region.min_x
                         && x <= region.max_x
@@ -2115,8 +2148,7 @@ fn evaluate_assertion(
             }
             if let Some(not_stuck) = step.not_stuck {
                 let summary = summarize_state_observations(observations, 0, calibration);
-                let ball_evidence = summary.stuck_ball.samples > 0
-                    || analysis.last_observed_position.is_some()
+                let ball_evidence = analysis.latest_position.is_some()
                     || analysis.ball_count.is_some_and(|count| count > 0)
                     || ball_state_text.as_deref().is_some_and(|state| {
                         matches!(state, "in_play" | "playing" | "kick" | "live")
@@ -2151,17 +2183,32 @@ fn evaluate_assertion(
             let mut strict = *calibration;
             strict.stuck_ball_ms = threshold;
             let summary = summarize_state_observations(observations, 0, &strict);
-            let passed = !summary.stuck_ball.detected;
+            let ball_evidence = summary.stuck_ball.samples > 0;
+            let passed = ball_evidence && !summary.stuck_ball.detected;
             conditions.push(passed);
-            details.push(format!(
-                "stuck ball detected={} stationary_ms={:?} threshold_ms={threshold}",
-                summary.stuck_ball.detected, summary.stuck_ball.stationary_ms
-            ));
+            if ball_evidence {
+                details.push(format!(
+                    "stuck ball detected={} stationary_ms={:?} threshold_ms={threshold}",
+                    summary.stuck_ball.detected, summary.stuck_ball.stationary_ms
+                ));
+            } else {
+                details.push(format!(
+                    "no timestamped ball position evidence for stuck_ball (need VPX_MCP_STATE markers with ball_count>0, ball_x/ball_y and t_ms); threshold_ms={threshold}"
+                ));
+            }
             expected.insert("stuck".into(), serde_json::json!(false));
             expected.insert("threshold_ms".into(), serde_json::json!(threshold));
             observed.insert(
                 "detected".into(),
                 serde_json::json!(summary.stuck_ball.detected),
+            );
+            observed.insert(
+                "ball_evidence".into(),
+                serde_json::json!(ball_evidence),
+            );
+            observed.insert(
+                "samples".into(),
+                serde_json::json!(summary.stuck_ball.samples),
             );
             observed.insert(
                 "stationary_ms".into(),
@@ -2279,20 +2326,25 @@ fn has_declarative_driver_steps(request: &Request) -> bool {
         .any(|step| matches!(step.kind.as_str(), "ball_inject" | "switch_pulse"))
 }
 
-fn declarative_driver_snippet(control_path: &Path) -> String {
+fn declarative_driver_snippet(control_path: &Path, log_path: &Path) -> String {
     let escaped = control_path.display().to_string().replace('"', "\"\"");
+    let log_escaped = log_path.display().to_string().replace('"', "\"\"");
     format!(
         r#"' vpx-mcp generated declarative step driver (WF-10)
 ' Bounded control file: {escaped}
+' Bounded state log: {log_escaped}
 ' Commands appended by the session: BALL_INJECT|x|y|vx|vy|vz or SWITCH_PULSE|n|ms.
 ' The self-driver working copy also contains the Timer VpxMcpDeclarativeTimer
 ' (50 ms) and invisible Kicker VpxMcpBallKicker added by vpx-mcp.
 Const VpxMcpControlFile = "{escaped}"
+Const VpxMcpStateLog = "{log_escaped}"
 Const VpxMcpMaxPulses = 64
-Dim VpxMcpProcessedLines, VpxMcpPulseCount
+Const VpxMcpMaxStateWrites = 200
+Dim VpxMcpProcessedLines, VpxMcpPulseCount, VpxMcpStateWrites
 Dim VpxMcpPulseSwitch(VpxMcpMaxPulses), VpxMcpPulseUntil(VpxMcpMaxPulses)
 VpxMcpProcessedLines = 0
 VpxMcpPulseCount = 0
+VpxMcpStateWrites = 0
 
 Sub VpxMcpDeclarativeTimer_Timer()
   On Error Resume Next
@@ -2312,25 +2364,66 @@ Sub VpxMcpDeclarativeTimer_Timer()
     i = i - 1
   Loop
   Set fso = CreateObject("Scripting.FileSystemObject")
-  If Not fso.FileExists(VpxMcpControlFile) Then Exit Sub
-  Set ts = fso.OpenTextFile(VpxMcpControlFile, 1, False)
-  idx = 0
-  Do While Not ts.AtEndOfStream
-    line = ts.ReadLine
-    idx = idx + 1
-    If idx > VpxMcpProcessedLines Then
-      VpxMcpProcessedLines = idx
-      parts = Split(line, "|")
-      If UBound(parts) >= 1 Then
-        If parts(0) = "BALL_INJECT" And UBound(parts) >= 5 Then
-          VpxMcpBallInject CDbl(parts(1)), CDbl(parts(2)), CDbl(parts(3)), CDbl(parts(4)), CDbl(parts(5))
-        ElseIf parts(0) = "SWITCH_PULSE" And UBound(parts) >= 2 Then
-          VpxMcpSwitchPulse CInt(parts(1)), CLng(parts(2))
+  If fso.FileExists(VpxMcpControlFile) Then
+    Set ts = fso.OpenTextFile(VpxMcpControlFile, 1, False)
+    idx = 0
+    Do While Not ts.AtEndOfStream
+      line = ts.ReadLine
+      idx = idx + 1
+      If idx > VpxMcpProcessedLines Then
+        VpxMcpProcessedLines = idx
+        parts = Split(line, "|")
+        If UBound(parts) >= 1 Then
+          If parts(0) = "BALL_INJECT" And UBound(parts) >= 5 Then
+            VpxMcpBallInject CDbl(parts(1)), CDbl(parts(2)), CDbl(parts(3)), CDbl(parts(4)), CDbl(parts(5))
+          ElseIf parts(0) = "SWITCH_PULSE" And UBound(parts) >= 2 Then
+            VpxMcpSwitchPulse CInt(parts(1)), CLng(parts(2))
+          End If
         End If
       End If
+    Loop
+    ts.Close
+  End If
+  VpxMcpEmitState
+End Sub
+
+Sub VpxMcpEmitState()
+  If VpxMcpStateWrites >= VpxMcpMaxStateWrites Then Exit Sub
+  On Error Resume Next
+  Dim balls, ball, count, bx, by, bz, ms, line, i
+  Dim fso, ts
+  count = 0
+  bx = 0
+  by = 0
+  bz = 0
+  Set balls = GetBalls
+  If Not balls Is Nothing Then
+    count = balls.Count
+    If count > 0 Then
+      Set ball = balls.Item(0)
+      If Not ball Is Nothing Then
+        bx = ball.X
+        by = ball.Y
+        bz = ball.Z
+      End If
     End If
-  Loop
+  End If
+  If count < 0 Then count = 0
+  ms = CLng(Timer * 1000)
+  line = "VPX_MCP_STATE ball_count=" & count & " t_ms=" & ms
+  If count > 0 Then
+    line = line & " ball=in_play ball_x=" & bx & " ball_y=" & by & " ball_z=" & bz
+  Else
+    line = line & " ball=drained"
+  End If
+  For i = 0 To VpxMcpPulseCount - 1
+    If i < 4 Then line = line & " switch." & VpxMcpPulseSwitch(i) & "=true"
+  Next
+  Set fso = CreateObject("Scripting.FileSystemObject")
+  Set ts = fso.OpenTextFile(VpxMcpStateLog, 8, True)
+  ts.WriteLine line
   ts.Close
+  VpxMcpStateWrites = VpxMcpStateWrites + 1
 End Sub
 
 Sub VpxMcpBallInject(x, y, vx, vy, vz)
@@ -2693,11 +2786,16 @@ fn resolve_fixture_snapshot(
     Ok((canonical, bytes, sha256))
 }
 
+struct PreparedNvramFixture {
+    evidence: NvramFixtureEvidence,
+    pending_write: Option<(PathBuf, Vec<u8>)>,
+}
+
 fn prepare_nvram_fixture(
     request: &Request,
     target: &NvramTarget,
     out_root: &Path,
-) -> Result<Option<NvramFixtureEvidence>> {
+) -> Result<Option<PreparedNvramFixture>> {
     let Some(fixture) = resolve_fixture_request(request)? else {
         return Ok(None);
     };
@@ -2705,16 +2803,19 @@ fn prepare_nvram_fixture(
     let snapshot = snapshot_path.display().to_string();
     let snapshot_bytes = bytes.len() as u64;
     let Some(target_path) = &target.path else {
-        return Ok(Some(NvramFixtureEvidence {
-            name: fixture.name,
-            mode: fixture.mode.to_string(),
-            state: "unavailable".into(),
-            snapshot: Some(snapshot),
-            snapshot_sha256: Some(snapshot_sha256),
-            snapshot_bytes: Some(snapshot_bytes),
-            target: None,
-            credit_state: "unavailable".into(),
-            start_state: "unavailable".into(),
+        return Ok(Some(PreparedNvramFixture {
+            evidence: NvramFixtureEvidence {
+                name: fixture.name,
+                mode: fixture.mode.to_string(),
+                state: "unavailable".into(),
+                snapshot: Some(snapshot),
+                snapshot_sha256: Some(snapshot_sha256),
+                snapshot_bytes: Some(snapshot_bytes),
+                target: None,
+                credit_state: "unavailable".into(),
+                start_state: "unavailable".into(),
+            },
+            pending_write: None,
         }));
     };
     if let Ok(metadata) = std::fs::symlink_metadata(target_path)
@@ -2726,18 +2827,53 @@ fn prepare_nvram_fixture(
         );
     }
     if fixture.mode == "seed" && target_path.is_file() {
-        return Ok(Some(NvramFixtureEvidence {
+        return Ok(Some(PreparedNvramFixture {
+            evidence: NvramFixtureEvidence {
+                name: fixture.name,
+                mode: fixture.mode.to_string(),
+                state: "skipped".into(),
+                snapshot: Some(snapshot),
+                snapshot_sha256: Some(snapshot_sha256),
+                snapshot_bytes: Some(snapshot_bytes),
+                target: Some(target_path.display().to_string()),
+                credit_state: "unknown".into(),
+                start_state: "unknown".into(),
+            },
+            pending_write: None,
+        }));
+    }
+    Ok(Some(PreparedNvramFixture {
+        evidence: NvramFixtureEvidence {
             name: fixture.name,
             mode: fixture.mode.to_string(),
-            state: "skipped".into(),
+            state: "applied".into(),
             snapshot: Some(snapshot),
             snapshot_sha256: Some(snapshot_sha256),
             snapshot_bytes: Some(snapshot_bytes),
             target: Some(target_path.display().to_string()),
             credit_state: "unknown".into(),
             start_state: "unknown".into(),
-        }));
-    }
+        },
+        pending_write: Some((target_path.clone(), bytes)),
+    }))
+}
+
+fn apply_nvram_fixture(
+    plan: &mut PreparedNvramFixture,
+) -> Result<Option<(PathBuf, Option<Vec<u8>>)>> {
+    let Some((target_path, bytes)) = plan.pending_write.take() else {
+        return Ok(None);
+    };
+    let original = if target_path.is_file() {
+        Some(std::fs::read(&target_path).with_context(|| {
+            format!(
+                "Cannot preserve existing NVRAM target {} before restore",
+                target_path.display()
+            )
+        })?)
+    } else {
+        None
+    };
     if let Some(parent) = target_path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -2748,23 +2884,27 @@ fn prepare_nvram_fixture(
             )
         })?;
     }
-    std::fs::write(target_path, &bytes).with_context(|| {
+    std::fs::write(&target_path, &bytes).with_context(|| {
         format!(
             "nvram_fixture could not write target NVRAM {}",
             target_path.display()
         )
     })?;
-    Ok(Some(NvramFixtureEvidence {
-        name: fixture.name,
-        mode: fixture.mode.to_string(),
-        state: "applied".into(),
-        snapshot: Some(snapshot),
-        snapshot_sha256: Some(snapshot_sha256),
-        snapshot_bytes: Some(snapshot_bytes),
-        target: Some(target_path.display().to_string()),
-        credit_state: "unknown".into(),
-        start_state: "unknown".into(),
-    }))
+    Ok(Some((target_path, original)))
+}
+
+fn restore_nvram_target(saved: &mut Option<(PathBuf, Option<Vec<u8>>)>) {
+    let Some((path, original)) = saved.take() else {
+        return;
+    };
+    match original {
+        Some(bytes) => {
+            let _ = std::fs::write(&path, bytes);
+        }
+        None => {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
 
 fn generated_background_driver() -> String {
@@ -3143,6 +3283,7 @@ fn prepare_self_driver(
     request: &Request,
     table: &Path,
     out_root: &Path,
+    log_path: &Path,
 ) -> Result<Option<PreparedSelfDriver>> {
     let background = resolve_background(request)?;
     let declarative_steps = has_declarative_driver_steps(request);
@@ -3401,7 +3542,7 @@ fn prepare_self_driver(
                 control_path.display()
             )
         })?;
-        let extra = declarative_driver_snippet(&control_path);
+        let extra = declarative_driver_snippet(&control_path, log_path);
         if snippet.trim().is_empty() {
             snippet = extra;
         } else {
@@ -3457,34 +3598,129 @@ fn prepare_self_driver(
     }))
 }
 
+#[derive(Debug)]
+struct InvalidInputError(anyhow::Error);
+
+impl std::fmt::Display for InvalidInputError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:#}", self.0)
+    }
+}
+
+impl std::error::Error for InvalidInputError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.0.as_ref())
+    }
+}
+
+fn invalid_input<T>(result: Result<T>) -> Result<T> {
+    result.map_err(|error| anyhow::Error::new(InvalidInputError(error)))
+}
+
+fn is_invalid_input(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .any(|cause| cause.is::<InvalidInputError>())
+}
+
+#[cfg(windows)]
+fn hide_visible_player_windows(pid: u32, mode: &str) -> Result<bool> {
+    let visible = crate::win32::find_windows(pid, false);
+    if visible.is_empty() {
+        return Ok(false);
+    }
+    for window in visible {
+        if !crate::win32::hide_window(window.handle) {
+            bail!(
+                "background {mode} mode could not hide the player window for pid {pid}; use a separate desktop or session, or run a player build that supports hidden/offscreen play"
+            );
+        }
+    }
+    if crate::win32::find_windows(pid, false).into_iter().next().is_some() {
+        bail!(
+            "background {mode} mode left a visible player window for pid {pid}; refusing to continue with a potentially visible window"
+        );
+    }
+    Ok(true)
+}
+
+#[cfg(windows)]
+fn hide_background_startup(
+    pid: u32,
+    background: &PreparedBackground,
+    child: &mut Child,
+) -> Result<()> {
+    let mode = background.evidence.mode.as_str();
+    let hide_start = Instant::now();
+    let mut saw_any_window = false;
+    let mut child_exited = false;
+    loop {
+        // Hidden-aware lookup finds an already-hidden player window too.
+        let all_windows = crate::win32::find_windows(pid, true);
+        if !all_windows.is_empty() {
+            saw_any_window = true;
+        }
+        for window in &all_windows {
+            if !crate::win32::hide_window(window.handle) {
+                bail!(
+                    "background {mode} mode could not hide the player window for pid {pid}; use a separate desktop or session, or run a player build that supports hidden/offscreen play"
+                );
+            }
+        }
+        let _ = hide_visible_player_windows(pid, mode)?;
+        if child.try_wait().ok().flatten().is_some() {
+            child_exited = true;
+            break;
+        }
+        if saw_any_window || hide_start.elapsed() >= Duration::from_millis(2000) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if !saw_any_window && !child_exited && background.evidence.window_hidden {
+        bail!(
+            "background hidden mode could not locate the player window for pid {pid} within 2s; refusing to continue with a potentially visible window (use mode offscreen or a separate desktop/session)"
+        );
+    }
+    Ok(())
+}
+
 /// Runs one session. `out_root` receives the capture folders.
 pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
-    validate_request(request)?;
-    let table = crate::cli_path::resolve_table_file(Path::new(&request.table))
-        .with_context(|| format!("Cannot resolve table '{}'", request.table))?;
+    invalid_input(validate_request(request))?;
+    let table = invalid_input(
+        crate::cli_path::resolve_table_file(Path::new(&request.table))
+            .with_context(|| format!("Cannot resolve table '{}'", request.table)),
+    )?;
     let exe = PathBuf::from(&request.player.exe);
     if !exe.is_file() {
-        bail!("player executable {} does not exist", exe.display());
+        return Err(anyhow::Error::new(InvalidInputError(anyhow::anyhow!(
+            "player executable {} does not exist",
+            exe.display()
+        ))));
     }
     let log_path = match &request.log {
         Some(path) => PathBuf::from(path),
-        None => crate::conversion_environment::default_log_path()
-            .context("APPDATA is not set; name the log file as `log` in the request")?,
+        None => invalid_input(crate::conversion_environment::default_log_path().context(
+            "APPDATA is not set; name the log file as `log` in the request",
+        ))?,
     };
     let log_from = std::fs::metadata(&log_path)
         .map(|meta| meta.len())
         .unwrap_or(0);
     let mut log_cursor = log_from;
-    let background_config = resolve_background(request)?;
+    let background_config = invalid_input(resolve_background(request))?;
     if !out_root.exists() {
         std::fs::create_dir_all(out_root)
             .with_context(|| format!("Cannot create session output root {}", out_root.display()))?;
     }
     let nvram_target = resolve_nvram(request, &table);
-    let nvram_fixture = prepare_nvram_fixture(request, &nvram_target, out_root)?;
-    let nvram_before = nvram_snapshot(nvram_target.path.as_deref());
-    let prepared_background = prepare_background(background_config.as_ref(), &table, out_root)?;
-    let prepared_driver = prepare_self_driver(request, &table, out_root)?;
+    let mut nvram_fixture =
+        invalid_input(prepare_nvram_fixture(request, &nvram_target, out_root))?;
+    let prepared_background =
+        invalid_input(prepare_background(background_config.as_ref(), &table, out_root))?;
+    let prepared_driver =
+        invalid_input(prepare_self_driver(request, &table, out_root, &log_path))?;
     let self_driver_evidence = prepared_driver
         .as_ref()
         .map(|driver| driver.evidence.clone());
@@ -3497,34 +3733,14 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     let control_file = prepared_driver
         .as_ref()
         .and_then(|driver| driver.control_file.clone());
-    let calibration = resolve_observation_calibration(request)?;
-    let start = Instant::now();
-    let deadline = start + Duration::from_secs(request.stop.max_seconds);
-    let mut notes: Vec<String> = Vec::new();
-    if let Some(fixture) = &nvram_fixture {
-        match fixture.state.as_str() {
-            "applied" => notes.push(format!(
-                "nvram_fixture {} applied from {} to {} (snapshot_sha256={}, snapshot_bytes={}); credit_state={} start_state={}",
-                fixture.mode,
-                fixture.snapshot.as_deref().unwrap_or("(unknown)"),
-                fixture.target.as_deref().unwrap_or("(unknown)"),
-                fixture.snapshot_sha256.as_deref().unwrap_or("(unknown)"),
-                fixture.snapshot_bytes.unwrap_or(0),
-                fixture.credit_state,
-                fixture.start_state
-            )),
-            "skipped" => notes.push(format!(
-                "nvram_fixture seed skipped because target {} already exists; credit_state={} start_state={}",
-                fixture.target.as_deref().unwrap_or("(unknown)"),
-                fixture.credit_state,
-                fixture.start_state
-            )),
-            _ => notes.push(format!(
-                "nvram_fixture unavailable: no NVRAM target was resolved; credit_state={} start_state={}",
-                fixture.credit_state, fixture.start_state
-            )),
-        }
+    let calibration = invalid_input(resolve_observation_calibration(request))?;
+    if prepared_background.is_some() && !cfg!(windows) {
+        return Err(anyhow::Error::new(InvalidInputError(anyhow::anyhow!(
+            "background gameplay is unsupported on this platform because hidden-window fail-closed handling is only implemented on Windows; refusing to launch without hiding the player window"
+        ))));
     }
+    let start = Instant::now();
+    let mut notes: Vec<String> = Vec::new();
     if let Some(background) = &prepared_background {
         notes.push(format!(
             "background gameplay mode={} hidden={} sdl_offscreen={} isolated_preferences={} foreground_key_injection=false compatibility=unverified; if hidden/offscreen play does not advance physics or render on this host, run on a separate desktop/session instead",
@@ -3575,6 +3791,11 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
             );
         }
     }
+    let mut nvram_restore = match nvram_fixture.as_mut() {
+        Some(plan) => apply_nvram_fixture(plan)?,
+        None => None,
+    };
+    let nvram_before = nvram_snapshot(nvram_target.path.as_deref());
     let working_directory = exe.parent().map(Path::to_path_buf);
     let launch_args = launch_args(
         &launch_table,
@@ -3623,48 +3844,28 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     if let Some(directory) = &working_directory {
         command.current_dir(directory);
     }
-    let mut child = command
-        .spawn()
-        .with_context(|| format!("Cannot launch {}", exe.display()))?;
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            restore_nvram_target(&mut nvram_restore);
+            return Err(anyhow::Error::new(error)
+                .context(format!("Cannot launch {}", exe.display())));
+        }
+    };
     let pid = child.id();
     if let Some(background) = &prepared_background {
         #[cfg(windows)]
         if background.evidence.window_hidden || background.evidence.sdl_offscreen {
-            let hide_start = Instant::now();
-            let mut hide_failed = false;
-            let mut window_found = false;
-            let mut child_exited = false;
-            while hide_start.elapsed() < Duration::from_millis(2000) {
-                if let Some(window) = crate::win32::find_window(pid) {
-                    window_found = true;
-                    if !crate::win32::hide_window(window.handle) {
-                        hide_failed = true;
-                    }
-                    break;
-                }
-                if child.try_wait().ok().flatten().is_some() {
-                    child_exited = true;
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            if hide_failed {
+            if let Err(error) = hide_background_startup(pid, background, &mut child) {
                 let _ = child.kill();
                 let _ = child.wait();
-                bail!(
-                    "background {} mode could not hide the player window for pid {pid}; use a separate desktop or session, or run a player build that supports hidden/offscreen play",
-                    background.evidence.mode
-                );
-            }
-            if !window_found && !child_exited && background.evidence.window_hidden {
-                let _ = child.kill();
-                let _ = child.wait();
-                bail!(
-                    "background hidden mode could not locate the player window for pid {pid} within 2s; refusing to continue with a potentially visible window (use mode offscreen or a separate desktop/session)"
-                );
+                restore_nvram_target(&mut nvram_restore);
+                return Err(error);
             }
         }
     }
+    let step_start = Instant::now();
+    let deadline = step_start + Duration::from_secs(request.stop.max_seconds);
     let mut step_results: Vec<StepResult> = Vec::new();
     let mut events: Vec<Event> = Vec::new();
     let mut captures: Vec<Capture> = Vec::new();
@@ -3674,6 +3875,19 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     let mut hard_failure: Option<(String, String)> = None;
     let mut findings: Vec<AssertionFinding> = Vec::new();
     for step in &request.steps {
+        #[cfg(windows)]
+        if let Some(background) = &prepared_background
+            && (background.evidence.window_hidden || background.evidence.sdl_offscreen)
+        {
+            if let Err(error) =
+                hide_visible_player_windows(pid, &background.evidence.mode)
+            {
+                let _ = child.kill();
+                let _ = child.wait();
+                restore_nvram_target(&mut nvram_restore);
+                return Err(error);
+            }
+        }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             timed_out = true;
@@ -3681,7 +3895,7 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                 id: step.id.clone(),
                 kind: step.kind.clone(),
                 ok: false,
-                t_ms: elapsed(start),
+                t_ms: elapsed(step_start),
                 detail: "stop.max_seconds reached".into(),
                 log_offset: None,
                 log_line: None,
@@ -3957,8 +4171,12 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                 outcome = capture_outcome;
             }
         }
-        let t_ms = elapsed(start);
-        if outcome.ok {
+        let t_ms = elapsed(step_start);
+        let is_assertion = matches!(
+            step.kind.as_str(),
+            "expect_switch" | "expect_coil" | "expect_ball" | "stuck_ball"
+        );
+        if outcome.ok || is_assertion {
             match step.kind.as_str() {
                 "key" | "key_down" | "key_up" => events.push(Event {
                     t_ms,
@@ -4025,24 +4243,30 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
             wait_ms: (step.kind == "wait").then_some(step.ms.unwrap_or(0)),
             switch: switch_info,
         });
-        if !outcome.ok {
-            let is_assertion = matches!(
-                step.kind.as_str(),
-                "expect_switch" | "expect_coil" | "expect_ball" | "stuck_ball"
-            );
-            if !is_assertion {
-                timed_out |= outcome.timed_out;
-                player_gone |= outcome.player_gone;
-                // A step that failed for neither reason (a capture or key error) is
-                // an execution failure, not an incomplete session.
-                if !outcome.timed_out && !outcome.player_gone {
-                    hard_failure = Some((step.id.clone(), outcome.detail.clone()));
-                }
+        if !outcome.ok && !is_assertion {
+            timed_out |= outcome.timed_out;
+            player_gone |= outcome.player_gone;
+            // A step that failed for neither reason (a capture or key error) is
+            // an execution failure, not an incomplete session.
+            if !outcome.timed_out && !outcome.player_gone {
+                hard_failure = Some((step.id.clone(), outcome.detail.clone()));
             }
             break;
         }
     }
 
+    #[cfg(windows)]
+    if let Some(background) = &prepared_background
+        && (background.evidence.window_hidden || background.evidence.sdl_offscreen)
+        && hard_failure.is_none()
+    {
+        if let Err(error) = hide_visible_player_windows(pid, &background.evidence.mode) {
+            let _ = child.kill();
+            let _ = child.wait();
+            restore_nvram_target(&mut nvram_restore);
+            return Err(error);
+        }
+    }
     if hard_failure.is_none()
         && let Some(background) = &prepared_background
         && let Some(frames) = background.frames
@@ -4241,15 +4465,21 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
             summary.join("; ")
         ));
     }
-    let state_observations = state_observations_in_window(&log_window, log_window_base);
+    let (state_observations, state_truncated) =
+        state_observations_in_window_bounded(&log_window, log_window_base);
     if !state_observations.is_empty() {
         notes.push(format!(
-            "{} {} marker observation(s) parsed from the session log window",
+            "{} {} marker observation(s) parsed from the session log window{}",
             state_observations.len(),
-            STATE_MARKER
+            STATE_MARKER,
+            if state_truncated {
+                " (bounded rolling tail; older markers dropped)"
+            } else {
+                ""
+            }
         ));
     }
-    let observation_summary = if state_observations.is_empty() && runtime_errors.is_empty() {
+    let mut observation_summary = if state_observations.is_empty() && runtime_errors.is_empty() {
         None
     } else {
         Some(summarize_state_observations(
@@ -4258,7 +4488,8 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
             &calibration,
         ))
     };
-    if let Some(summary) = &observation_summary {
+    if let Some(summary) = &mut observation_summary {
+        summary.truncated |= state_truncated;
         if !observation_summary_valid(summary) {
             bail!("derived observation_summary is malformed or oversized");
         }
@@ -4269,6 +4500,51 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                 summary.stuck_ball.stationary_ms.unwrap_or(0),
                 summary.stuck_ball.threshold_ms
             ));
+        }
+    }
+    if let Some(plan) = &mut nvram_fixture {
+        let observed_credits = observation_summary
+            .as_ref()
+            .and_then(|summary| summary.credits)
+            .is_some();
+        let observed_start = observation_summary
+            .as_ref()
+            .and_then(|summary| summary.start.as_ref())
+            .is_some();
+        if observed_credits {
+            plan.evidence.credit_state = "observed".into();
+        } else if plan.evidence.state != "unavailable" {
+            plan.evidence.credit_state = "unknown".into();
+        }
+        if observed_start {
+            plan.evidence.start_state = "observed".into();
+        } else if plan.evidence.state != "unavailable" {
+            plan.evidence.start_state = "unknown".into();
+        }
+    }
+    let nvram_fixture = nvram_fixture.map(|plan| plan.evidence);
+    if let Some(fixture) = &nvram_fixture {
+        match fixture.state.as_str() {
+            "applied" => notes.push(format!(
+                "nvram_fixture {} applied from {} to {} (snapshot_sha256={}, snapshot_bytes={}); credit_state={} start_state={}",
+                fixture.mode,
+                fixture.snapshot.as_deref().unwrap_or("(unknown)"),
+                fixture.target.as_deref().unwrap_or("(unknown)"),
+                fixture.snapshot_sha256.as_deref().unwrap_or("(unknown)"),
+                fixture.snapshot_bytes.unwrap_or(0),
+                fixture.credit_state,
+                fixture.start_state
+            )),
+            "skipped" => notes.push(format!(
+                "nvram_fixture seed skipped because target {} already exists; credit_state={} start_state={}",
+                fixture.target.as_deref().unwrap_or("(unknown)"),
+                fixture.credit_state,
+                fixture.start_state
+            )),
+            _ => notes.push(format!(
+                "nvram_fixture unavailable: no NVRAM target was resolved; credit_state={} start_state={}",
+                fixture.credit_state, fixture.start_state
+            )),
         }
     }
     let analysis = analyze_observations(&state_observations);
@@ -4483,16 +4759,7 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
         Ok(report) => report,
         Err(error) => {
             let message = format!("{error:#}");
-            if message.contains("does not exist")
-                || message.contains("APPDATA is not set")
-                || message.contains("self_driver")
-                || message.contains("self-driver")
-                || message.contains("nvram_fixture")
-                || message.contains("background")
-                || message.contains("observation")
-                || message.contains("snapshot")
-                || message.contains("preference")
-            {
+            if is_invalid_input(&error) {
                 eprintln!("VPX_PLAYER_SESSION_INVALID_INPUT: {message}");
                 return 2;
             }

@@ -40,7 +40,17 @@ pub fn find_window(pid: u32) -> Option<WindowInfo> {
 /// (`wait_window`, window capture, WM_CLOSE) where the window was intentionally
 /// hidden by this process.
 pub fn find_window_any(pid: u32) -> Option<WindowInfo> {
-    find_window(pid).or_else(|| imp::find_window_including_hidden(pid))
+    find_window(pid).or_else(|| find_window_including_hidden(pid))
+}
+
+/// Finds the player's largest top-level window including hidden windows.
+pub fn find_window_including_hidden(pid: u32) -> Option<WindowInfo> {
+    imp::find_window_including_hidden(pid)
+}
+
+/// Lists top-level windows of a process, optionally including hidden ones.
+pub fn find_windows(pid: u32, include_hidden: bool) -> Vec<WindowInfo> {
+    imp::find_windows(pid, include_hidden)
 }
 
 /// Brings a window to the foreground.
@@ -298,9 +308,9 @@ mod imp {
         1
     }
 
-    fn find_window_filtered(pid: u32, include_hidden: bool) -> Option<super::WindowInfo> {
+    pub fn find_windows(pid: u32, include_hidden: bool) -> Vec<super::WindowInfo> {
         if pid == 0 {
-            return None;
+            return Vec::new();
         }
         let mut state = EnumState {
             pid,
@@ -310,9 +320,15 @@ mod imp {
         // SAFETY: the state pointer stays valid until `EnumWindows` returns and
         // the callback only writes into it.
         unsafe { EnumWindows(collect, &mut state as *mut EnumState as isize) };
-        state.windows.into_iter().max_by_key(|window| {
-            (window.rect[2] - window.rect[0]) * (window.rect[3] - window.rect[1])
-        })
+        state.windows
+    }
+
+    fn find_window_filtered(pid: u32, include_hidden: bool) -> Option<super::WindowInfo> {
+        find_windows(pid, include_hidden)
+            .into_iter()
+            .max_by_key(|window| {
+                (window.rect[2] - window.rect[0]) * (window.rect[3] - window.rect[1])
+            })
     }
 
     pub fn find_window(pid: u32) -> Option<super::WindowInfo> {
@@ -538,6 +554,10 @@ mod imp {
 
     pub fn find_window_including_hidden(_pid: u32) -> Option<super::WindowInfo> {
         None
+    }
+
+    pub fn find_windows(_pid: u32, _include_hidden: bool) -> Vec<super::WindowInfo> {
+        Vec::new()
     }
 
     pub fn focus_window(_handle: isize) -> bool {

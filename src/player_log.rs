@@ -323,7 +323,8 @@ pub struct StuckBallSummary {
     pub ball_count: Option<i64>,
     /// Longest observed stationary interval while a ball was in play.
     pub stationary_ms: Option<u64>,
-    /// Number of markers carrying an in-play ball position (bounded).
+    /// Number of timestamped markers carrying an in-play ball position
+    /// (bounded). Timestamp-less positions do not infer a stationary duration.
     pub samples: u32,
 }
 
@@ -333,8 +334,10 @@ pub struct StuckBallSummary {
 /// `trough`, `ball_count`, `credits`, `start` and `ball_x`/`ball_y` are
 /// summarized. A stuck ball is reported only when a marker gives a numeric
 /// ball count greater than zero, a ball position, and an explicit `t_ms` (or
-/// `time_ms` / `at_ms`) timestamp showing no movement beyond the tolerance for
-/// the calibrated window.
+/// `time_ms` / `at_ms` / `ms`) timestamp showing no movement beyond the
+/// tolerance for the calibrated window. Detection is current-window only:
+/// movement or a drained state clears it, and markers without a timestamp
+/// never infer a stationary duration.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ObservationSummary {
@@ -462,9 +465,11 @@ pub fn summarize_state_observations(
     let mut stationary_ms: Option<u64> = None;
     let mut detected = false;
     let mut samples = 0u32;
-    for observation in observations.iter().take(MAX_STATE_OBSERVATIONS) {
+    let tail_start = observations.len().saturating_sub(MAX_STATE_OBSERVATIONS);
+    for observation in &observations[tail_start..] {
         let fields = &observation.fields;
-        if let Some(millis) = marker_millis(fields) {
+        let marker_time = marker_millis(fields);
+        if let Some(millis) = marker_time {
             now_ms = millis;
         }
         if let Some(value) = marker_ball_count(fields) {
@@ -501,7 +506,9 @@ pub fn summarize_state_observations(
         let count = ball_count.unwrap_or(0);
         if let Some(position) = marker_position(fields) {
             if count > 0 {
-                samples = samples.saturating_add(1);
+                if marker_time.is_some() {
+                    samples = samples.saturating_add(1);
+                }
                 let moved = match last_pos {
                     Some(previous) => {
                         let dx = position.0 - previous.0;
@@ -512,24 +519,29 @@ pub fn summarize_state_observations(
                     None => true,
                 };
                 if last_pos.is_none() || moved {
+                    last_move_ms = marker_time.map(|_| now_ms);
+                    // Detection is current-window only: movement clears a
+                    // previously detected stuck ball.
+                    detected = false;
+                } else if last_move_ms.is_none() && marker_time.is_some() {
                     last_move_ms = Some(now_ms);
                 }
                 last_pos = Some(position);
-                if let Some(start_ms) = last_move_ms {
+                if let (Some(start_ms), Some(_)) = (last_move_ms, marker_time) {
                     let stationary = now_ms.saturating_sub(start_ms);
                     stationary_ms =
                         Some(stationary_ms.map_or(stationary, |max| max.max(stationary)));
-                    if stationary >= calibration.stuck_ball_ms {
-                        detected = true;
-                    }
+                    detected = stationary >= calibration.stuck_ball_ms;
                 }
             } else {
                 last_pos = None;
                 last_move_ms = None;
+                detected = false;
             }
         } else if count <= 0 {
             last_pos = None;
             last_move_ms = None;
+            detected = false;
         }
     }
     ObservationSummary {
@@ -777,21 +789,33 @@ pub fn runtime_errors_in_window(text: &str, base_offset: u64) -> Vec<RuntimeErro
 }
 
 /// Parses bounded `VPX_MCP_STATE` observation markers from log-window text
-/// starting at `base_offset`.
+/// starting at `base_offset`, retaining the most recent markers in a rolling
+/// tail so later state is never hidden by an earlier burst.
 pub fn state_observations_in_window(text: &str, base_offset: u64) -> Vec<StateObservation> {
-    let mut observations = Vec::new();
+    state_observations_in_window_bounded(text, base_offset).0
+}
+
+/// Parses the rolling tail of `VPX_MCP_STATE` markers and reports whether any
+/// older markers in the window were dropped.
+pub fn state_observations_in_window_bounded(
+    text: &str,
+    base_offset: u64,
+) -> (Vec<StateObservation>, bool) {
+    let mut observations: Vec<StateObservation> = Vec::new();
+    let mut truncated = false;
     let mut offset = base_offset;
     for line in text.split_inclusive('\n') {
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if let Some(observation) = state_observation(trimmed, offset) {
-            observations.push(observation);
             if observations.len() >= MAX_STATE_OBSERVATIONS {
-                break;
+                observations.remove(0);
+                truncated = true;
             }
+            observations.push(observation);
         }
         offset = offset.saturating_add(line.len() as u64);
     }
-    observations
+    (observations, truncated)
 }
 
 /// One line of the log window.
@@ -1487,14 +1511,13 @@ mod tests {
             "VPX_MCP_STATE switch.1=true coil.2=on lamp.3=off ball=in_play trough=4 ball_count=1 t_ms=0 ball_x=10 ball_y=20 credits=2 start=ready",
             "VPX_MCP_STATE ball_count=1 t_ms=500 ball_x=10 ball_y=20",
             "VPX_MCP_STATE ball_count=1 t_ms=1000 ball_x=10 ball_y=20",
-            "VPX_MCP_STATE ball_count=0 t_ms=1100 ball_x=10 ball_y=20",
         ];
         let observations: Vec<StateObservation> = lines
             .iter()
             .enumerate()
             .filter_map(|(index, line)| state_observation(line, index as u64))
             .collect();
-        assert_eq!(observations.len(), 4);
+        assert_eq!(observations.len(), 3);
         let calibration = ObservationCalibration {
             stuck_ball_ms: 900,
             movement_epsilon: 0.5,
@@ -1506,7 +1529,7 @@ mod tests {
         assert_eq!(summary.lamps["3"], serde_json::json!("off"));
         assert_eq!(summary.ball, Some(serde_json::json!("in_play")));
         assert_eq!(summary.trough, Some(serde_json::json!(4)));
-        assert_eq!(summary.ball_count, Some(0));
+        assert_eq!(summary.ball_count, Some(1));
         assert_eq!(summary.credits, Some(2));
         assert_eq!(summary.start, Some(serde_json::json!("ready")));
         assert_eq!(summary.runtime_error_count, 2);
@@ -1528,6 +1551,70 @@ mod tests {
             ..calibration
         };
         assert!(!stuck_ball_detected(&observations, &too_short));
+
+        // Stuck detection is not sticky: moving or draining clears it.
+        let moving_after_stuck = vec![
+            state_observation("VPX_MCP_STATE ball_count=1 t_ms=0 ball_x=10 ball_y=20", 0).unwrap(),
+            state_observation("VPX_MCP_STATE ball_count=1 t_ms=1000 ball_x=10 ball_y=20", 1).unwrap(),
+            state_observation("VPX_MCP_STATE ball_count=1 t_ms=1100 ball_x=40 ball_y=20", 2).unwrap(),
+        ];
+        assert!(!stuck_ball_detected(&moving_after_stuck, &calibration));
+        let drained_after_stuck = vec![
+            state_observation("VPX_MCP_STATE ball_count=1 t_ms=0 ball_x=10 ball_y=20", 0).unwrap(),
+            state_observation("VPX_MCP_STATE ball_count=1 t_ms=1000 ball_x=10 ball_y=20", 1).unwrap(),
+            state_observation("VPX_MCP_STATE ball_count=0 ball=drained t_ms=1100", 2).unwrap(),
+        ];
+        assert!(!stuck_ball_detected(&drained_after_stuck, &calibration));
+
+        // Without explicit timestamps no stationary duration is inferred.
+        let timestamp_less = vec![
+            state_observation("VPX_MCP_STATE ball_count=1 ball_x=10 ball_y=20", 0).unwrap(),
+            state_observation("VPX_MCP_STATE ball_count=1 ball_x=10 ball_y=20", 1).unwrap(),
+        ];
+        let summary = summarize_state_observations(&timestamp_less, 0, &calibration);
+        assert!(!summary.stuck_ball.detected);
+        assert_eq!(summary.stuck_ball.stationary_ms, None);
+    }
+
+    #[test]
+    fn state_observations_keep_a_rolling_tail_past_the_limit() {
+        let mut window = String::new();
+        for index in 0..(MAX_STATE_OBSERVATIONS * 3) {
+            window.push_str(&format!(
+                "VPX_MCP_STATE ball_count=1 t_ms={} ball_x={} ball_y=20 marker={}\n",
+                index * 50,
+                index,
+                index
+            ));
+        }
+        let (observations, truncated) =
+            state_observations_in_window_bounded(&window, 100);
+        assert!(truncated);
+        assert_eq!(observations.len(), MAX_STATE_OBSERVATIONS);
+        let first = observations.first().unwrap();
+        assert_eq!(
+            first.fields["marker"],
+            serde_json::json!(MAX_STATE_OBSERVATIONS * 2)
+        );
+        let last = observations.last().unwrap();
+        assert_eq!(
+            last.fields["marker"],
+            serde_json::json!(MAX_STATE_OBSERVATIONS * 3 - 1)
+        );
+        let calibration = ObservationCalibration::default();
+        // Summarizing a full list uses its tail and reports truncation.
+        let all: Vec<StateObservation> = window
+            .lines()
+            .enumerate()
+            .filter_map(|(index, line)| state_observation(line, index as u64))
+            .collect();
+        assert!(all.len() > MAX_STATE_OBSERVATIONS);
+        let summary = summarize_state_observations(&all, 0, &calibration);
+        assert_eq!(summary.ball_count, Some(1));
+        assert_eq!(summary.observation_count, MAX_STATE_OBSERVATIONS as u32);
+        assert!(summary.truncated);
+        let analysis_window = state_observations_in_window(&window, 100);
+        assert_eq!(analysis_window.len(), MAX_STATE_OBSERVATIONS);
     }
 
     #[test]
