@@ -116,4 +116,6 @@ Compare one, two and four workers on the same frozen brief and change request. R
 
 ## Completion record
 
+The generated MA-01 fixture, reproducible procedure and frozen trial criteria are in the [baseline](studio/BASELINE.md), [capability inventory](studio/CAPABILITIES.md) and [experiment contract](studio/EXPERIMENT.md).
+
 For each phase record the PR, tested SHA, checks, evidence paths or sanitized summaries, limitations and remaining operator gates. Track engineering completion separately from live validation. Never promote a simulated pass to a playable-table claim. See the [companion prompts](MULTI_AGENT_PROMPTS.md) for execution and recovery.

@@ -1,0 +1,178 @@
+{
+  "schema_version": 1,
+  "profile": "blank",
+  "format_version": 1080,
+  "table": {
+    "name": "Studio Practice",
+    "author": "VPX MCP",
+    "version": "0.1"
+  },
+  "bounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 953.0,
+    "bottom": 1976.0
+  },
+  "balls": 3,
+  "slope_degrees": 6.5,
+  "glass_top_height": 260.0,
+  "glass_bottom_height": 240.0,
+  "assumptions": [
+    "All geometry is an original generated practice fixture, not a measured table.",
+    "The ramp and enclosed return lane are static device recipes; no ball-path simulation is claimed.",
+    "playfield-texture.svg is an original texture source; current design compilation does not embed it in the VPX candidate."
+  ],
+  "devices": [
+    {
+      "kind": "flipper",
+      "id": "FlipperLeft",
+      "side": "left",
+      "x": 340.0,
+      "y": 1630.0,
+      "length": 105.0,
+      "strength": 2200.0
+    },
+    {
+      "kind": "flipper",
+      "id": "FlipperRight",
+      "side": "right",
+      "x": 613.0,
+      "y": 1630.0,
+      "length": 105.0,
+      "strength": 2200.0
+    },
+    {
+      "kind": "ramp",
+      "id": "PracticeRamp",
+      "points": [[290.0, 1430.0], [270.0, 1160.0], [350.0, 890.0], [520.0, 680.0]],
+      "width": 90.0,
+      "height_bottom": 0.0,
+      "height_top": 120.0,
+      "wire": true
+    },
+    {
+      "kind": "subway",
+      "id": "RampReturn",
+      "points": [[520.0, 680.0], [700.0, 820.0], [750.0, 1110.0], [650.0, 1320.0]],
+      "width": 70.0,
+      "height": 125.0,
+      "exit_angle": 250.0,
+      "exit_speed": 18.0,
+      "points_awarded": 0
+    },
+    {
+      "kind": "light",
+      "id": "InsertLeft",
+      "x": 385.0,
+      "y": 1510.0,
+      "radius": 18.0,
+      "color": [35, 180, 255],
+      "intensity": 1.0,
+      "state_group": "PracticeInserts"
+    },
+    {
+      "kind": "light",
+      "id": "InsertCenter",
+      "x": 476.5,
+      "y": 1470.0,
+      "radius": 18.0,
+      "color": [255, 205, 40],
+      "intensity": 1.0,
+      "state_group": "PracticeInserts"
+    },
+    {
+      "kind": "light",
+      "id": "InsertRight",
+      "x": 568.0,
+      "y": 1510.0,
+      "radius": 18.0,
+      "color": [255, 85, 110],
+      "intensity": 1.0,
+      "state_group": "PracticeInserts"
+    },
+    {
+      "kind": "gi_group",
+      "id": "GIUpper",
+      "x": 216.5,
+      "y": 510.0,
+      "color": [255, 228, 180],
+      "count": 5,
+      "spacing": 130.0,
+      "radius": 14.0,
+      "intensity": 0.6,
+      "state_group": "GIUpper"
+    },
+    {
+      "kind": "gi_group",
+      "id": "GILower",
+      "x": 216.5,
+      "y": 1740.0,
+      "color": [255, 228, 180],
+      "count": 5,
+      "spacing": 130.0,
+      "radius": 14.0,
+      "intensity": 0.6,
+      "state_group": "GILower"
+    },
+    {
+      "kind": "plunger",
+      "id": "PlungerMain",
+      "x": 890.0,
+      "y": 1780.0,
+      "stroke": 80.0
+    },
+    {
+      "kind": "gate",
+      "id": "ShooterExit",
+      "x": 860.0,
+      "y": 470.0,
+      "length": 45.0,
+      "height": 40.0,
+      "rotation": -90.0
+    },
+    {
+      "kind": "kicker",
+      "id": "BallRelease",
+      "role": "release",
+      "x": 890.0,
+      "y": 1690.0,
+      "radius": 20.0
+    },
+    {
+      "kind": "kicker",
+      "id": "BallDrain",
+      "role": "drain",
+      "x": 476.5,
+      "y": 1930.0,
+      "radius": 25.0
+    },
+    {
+      "kind": "trigger",
+      "id": "LaneTrigger",
+      "x": 890.0,
+      "y": 1510.0,
+      "radius": 24.0
+    },
+    {
+      "kind": "target",
+      "id": "PracticeTarget",
+      "x": 150.0,
+      "y": 680.0,
+      "width": 32.0,
+      "height": 72.0,
+      "points": 100
+    },
+    {
+      "kind": "rubber",
+      "id": "LowerRubber",
+      "points": [[545.0, 1390.0], [600.0, 1355.0], [655.0, 1390.0]],
+      "height": 22.0
+    },
+    {
+      "kind": "wall",
+      "id": "LeftPlayfieldEdge",
+      "points": [[25.0, 350.0], [25.0, 1200.0], [25.0, 1900.0]],
+      "height": 50.0
+    }
+  ]
+}
