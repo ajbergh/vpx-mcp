@@ -500,7 +500,8 @@ mod tests {
         assert_eq!(found.warning.code, CODE_LENGTH_RESIDUAL);
         assert_eq!(found.warning.residual, 1);
         assert_eq!(found.declared, 6);
-        assert_eq!(found.text_end, 8 + 4 + 4 + 6);
+        // NAME record is 14 bytes; CODE header/declared length is 12 more.
+        assert_eq!(found.text_end, 14 + 4 + 4 + 4 + 6);
         assert_eq!(found.warning.offset, found.text_end);
         let repaired = length_included(&data, &found);
         assert_eq!(code_length_residual(&repaired), None);
