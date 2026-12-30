@@ -94,9 +94,14 @@ pub fn capture_rect(rect: [i64; 4]) -> anyhow::Result<CapturedImage> {
     imp::capture_rect(rect)
 }
 
+/// Atomically replaces `target` with `source` on the same filesystem.
+pub fn replace_file(source: &std::path::Path, target: &std::path::Path) -> anyhow::Result<()> {
+    imp::replace_file(source, target)
+}
+
 #[cfg(windows)]
 mod imp {
-    use anyhow::{Result, bail};
+    use anyhow::{Context, Result, bail};
     use std::ffi::c_void;
 
     type Handle = *mut c_void;
@@ -184,6 +189,7 @@ mod imp {
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
         fn GetExitCodeProcess(process: Handle, code: *mut u32) -> i32;
         fn CloseHandle(handle: Handle) -> i32;
+        fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
     }
 
     #[link(name = "user32")]
@@ -350,6 +356,24 @@ mod imp {
             ShowWindow(handle, 0);
             IsWindowVisible(handle) == 0
         }
+    }
+
+    pub fn replace_file(source: &std::path::Path, target: &std::path::Path) -> Result<()> {
+        use std::os::windows::ffi::OsStrExt;
+        let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
+        let target: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
+        let result = unsafe {
+            MoveFileExW(
+                source.as_ptr(),
+                target.as_ptr(),
+                0x0000_0001 | 0x0000_0008,
+            )
+        };
+        if result == 0 {
+            return Err(std::io::Error::last_os_error())
+                .context("MoveFileExW failed to replace the target file");
+        }
+        Ok(())
     }
 
     pub fn send_scancode(scancode: u16, key_up: bool) -> Result<()> {
@@ -536,7 +560,7 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    use anyhow::{Result, bail};
+    use anyhow::{Context, Result, bail};
 
     /// Elsewhere the process check is not made; a follow loop then runs to its
     /// timeout instead of stopping on process exit.
@@ -582,5 +606,10 @@ mod imp {
 
     pub fn capture_rect(_rect: [i64; 4]) -> Result<super::CapturedImage> {
         bail!("screen capture is only implemented on Windows")
+    }
+
+    pub fn replace_file(source: &std::path::Path, target: &std::path::Path) -> Result<()> {
+        std::fs::rename(source, target)
+            .with_context(|| format!("Cannot replace {}", target.display()))
     }
 }

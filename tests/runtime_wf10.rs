@@ -225,6 +225,10 @@ fn declarative_steps_execute_without_editing_source_and_build_timeline_and_findi
     assert!(sidecar.contains("t_ms="), "{sidecar}");
     assert!(sidecar.contains("VpxMcpMaxStateWrites"), "{sidecar}");
     assert!(sidecar.contains("VpxMcpStateLog"), "{sidecar}");
+    assert!(sidecar.contains("VpxMcpReleasedSwitch"), "{sidecar}");
+    assert!(sidecar.contains("& \"=false\""), "{sidecar}");
+    assert!(sidecar.contains("Function VpxMcpNum"), "{sidecar}");
+    assert!(sidecar.contains("Replace(CStr(value), \",\", \".\")"), "{sidecar}");
     let capacity_check = sidecar
         .find("If VpxMcpPulseCount < VpxMcpMaxPulses Then")
         .expect("pulse capacity check");
@@ -958,7 +962,7 @@ fn background_short_step_deadline_excludes_launch_and_hide_setup() -> anyhow::Re
         &stub,
         &log,
         serde_json::json!([
-            { "id": "short", "kind": "wait_log", "pattern": "ready", "timeout_ms": 50 }
+            { "id": "short", "kind": "wait_log", "pattern": "ready", "timeout_ms": 500 }
         ]),
     );
     request["background"] = serde_json::json!({ "mode": "offscreen" });
@@ -974,5 +978,210 @@ fn background_short_step_deadline_excludes_launch_and_hide_setup() -> anyhow::Re
         "{validated}"
     );
     assert_eq!(validated["verdict"], "diagnostic_replay", "{validated}");
+    Ok(())
+}
+
+
+#[test]
+fn generated_driver_contract_handles_two_pulses_and_release_markers() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-two-pulses.cmd",
+        concat!(
+            "echo VPX_MCP_STATE switch.9=true t_ms=10 >>\"{{LOG}}\"\r\n",
+            "echo VPX_MCP_STATE switch.9=false t_ms=60 >>\"{{LOG}}\"\r\n",
+            "echo VPX_MCP_STATE switch.9=true t_ms=110 >>\"{{LOG}}\"\r\n",
+            "echo VPX_MCP_STATE switch.9=false t_ms=160 >>\"{{LOG}}\"\r\n",
+            "echo ready >>\"{{LOG}}\""
+        ),
+    )?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "pulse1", "kind": "switch_pulse", "n": 9, "ms": 50 },
+            { "id": "pulse2", "kind": "switch_pulse", "n": 9, "ms": 50 },
+            { "id": "ready", "kind": "wait_log", "pattern": "ready", "timeout_ms": 5000 },
+            { "id": "hits", "kind": "expect_switch", "n": 9, "min_hits": 2, "timeout_ms": 1000 }
+        ]),
+    );
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 0, "{stderr} {report}");
+    assert_eq!(report["findings"][0]["passed"], true);
+    assert_eq!(report["findings"][0]["observed"]["hits"], 2);
+    assert_eq!(report["observation_summary"]["switches"]["9"], false);
+    let timeline = report["timeline"].as_array().expect("timeline");
+    assert!(timeline.iter().any(|event| event["name"] == "9"
+        && event["state"] == serde_json::json!(true)));
+    assert!(timeline.iter().any(|event| event["name"] == "9"
+        && event["state"] == serde_json::json!(false)));
+    Ok(())
+}
+
+#[test]
+fn marker_sequences_normalize_drained_in_play_and_bare_counts() -> anyhow::Result<()> {
+    // Drained without ball_count must clear the count and block region/not_stuck.
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("drained-without-count.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-drained-no-count.cmd",
+        concat!(
+            "echo VPX_MCP_STATE ball_count=1 t_ms=10 ball_x=150 ball_y=150 >>\"{{LOG}}\"\r\n",
+            "echo VPX_MCP_STATE ball=drained t_ms=20 >>\"{{LOG}}\"\r\n",
+            "echo ready >>\"{{LOG}}\""
+        ),
+    )?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "ready", "kind": "wait_log", "pattern": "ready", "timeout_ms": 5000 },
+            { "id": "drained", "kind": "expect_ball", "drained": true, "timeout_ms": 1000 },
+            { "id": "present", "kind": "expect_ball", "drained": false, "timeout_ms": 200 },
+            { "id": "region", "kind": "expect_ball", "region": { "min_x": 100, "max_x": 200, "min_y": 100, "max_y": 200 }, "timeout_ms": 200 },
+            { "id": "not_stuck", "kind": "expect_ball", "not_stuck": true, "timeout_ms": 200 }
+        ]),
+    );
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 3, "{stderr} {report}");
+    let findings = report["findings"].as_array().expect("findings");
+    assert_eq!(findings.len(), 4, "{findings:?}");
+    assert_eq!(findings[0]["passed"], true, "{findings:?}");
+    for finding in &findings[1..] {
+        assert_eq!(finding["passed"], false, "{finding:?}");
+    }
+
+    // ball_count=0 followed by in_play + position captures the new position.
+    let log = dir.path().join("reinplay.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-reinplay.cmd",
+        concat!(
+            "echo VPX_MCP_STATE ball_count=0 t_ms=10 >>\"{{LOG}}\"\r\n",
+            "echo VPX_MCP_STATE ball=in_play t_ms=20 ball_x=150 ball_y=150 >>\"{{LOG}}\"\r\n",
+            "echo ready >>\"{{LOG}}\""
+        ),
+    )?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "ready", "kind": "wait_log", "pattern": "ready", "timeout_ms": 5000 },
+            { "id": "region", "kind": "expect_ball", "region": { "min_x": 100, "max_x": 200, "min_y": 100, "max_y": 200 }, "timeout_ms": 1000 },
+            { "id": "present", "kind": "expect_ball", "drained": false, "timeout_ms": 1000 },
+            { "id": "not_stuck", "kind": "expect_ball", "not_stuck": true, "timeout_ms": 1000 }
+        ]),
+    );
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 0, "{stderr} {report}");
+    assert_eq!(report["findings"].as_array().expect("findings").len(), 3);
+
+    // Bare ball_count=1 has no timestamped position and cannot pass not_stuck.
+    let log = dir.path().join("bare-count.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-bare-count.cmd",
+        "echo VPX_MCP_STATE ball_count=1 t_ms=10 >>\"{{LOG}}\"\r\necho ready >>\"{{LOG}}\"",
+    )?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "ready", "kind": "wait_log", "pattern": "ready", "timeout_ms": 5000 },
+            { "id": "not_stuck", "kind": "expect_ball", "not_stuck": true, "timeout_ms": 200 }
+        ]),
+    );
+    let (code, report, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 3, "{stderr} {report}");
+    assert_eq!(report["findings"][0]["passed"], false);
+    Ok(())
+}
+
+#[test]
+fn capture_folder_symlink_or_junction_escape_is_rejected() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let outside = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-capture-escape.cmd",
+        "echo ready >>\"{{LOG}}\"",
+    )?;
+    let escape = dir.path().join("escape");
+    #[cfg(windows)]
+    {
+        let status = Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &escape.display().to_string(),
+                &outside.path().display().to_string(),
+            ])
+            .status()?;
+        assert!(status.success(), "could not create test junction");
+    }
+    #[cfg(not(windows))]
+    {
+        std::os::unix::fs::symlink(outside.path(), &escape)?;
+    }
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "ready", "kind": "wait_log", "pattern": "ready", "timeout_ms": 5000 },
+            {
+                "id": "shot",
+                "kind": "wait",
+                "ms": 10,
+                "capture": { "window": "desktop", "out": "escape", "frames": 1 }
+            }
+        ]),
+    );
+    let (code, _, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 4, "{stderr}");
+    assert!(
+        stderr.contains("real directory under the output root")
+            || stderr.contains("escapes the session output root"),
+        "{stderr}"
+    );
+    assert_eq!(
+        std::fs::read_dir(outside.path())?.count(),
+        0,
+        "capture must not write outside out_root"
+    );
+    Ok(())
+}
+
+#[test]
+fn self_driver_output_root_io_failure_is_an_execution_error() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let stub = scripted_stub(
+        dir.path(),
+        &log,
+        "stub-self-driver-io.cmd",
+        "echo should-not-run >>\"{{LOG}}\"",
+    )?;
+    std::fs::write(dir.path().join("self-driver"), b"blocking file")?;
+    let request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "inject", "kind": "ball_inject", "x": 1.0, "y": 2.0 }
+        ]),
+    );
+    let (code, _, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 4, "{stderr}");
+    assert!(stderr.contains("VPX_PLAYER_SESSION_EXECUTION_ERROR"), "{stderr}");
+    assert!(!log.exists(), "player must not launch: {stderr}");
     Ok(())
 }

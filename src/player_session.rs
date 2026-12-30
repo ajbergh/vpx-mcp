@@ -1377,7 +1377,65 @@ fn capture_step(
             notes,
         );
     }
-    let root = dunce::canonicalize(out_root).unwrap_or_else(|_| out_root.to_path_buf());
+    let root = match dunce::canonicalize(out_root) {
+        Ok(root) => root,
+        Err(error) => {
+            return (
+                Outcome::failed(format!(
+                    "capture output root {} cannot be resolved: {error:#}",
+                    out_root.display()
+                )),
+                captures,
+                notes,
+            );
+        }
+    };
+    let folder_path = root.join(&folder);
+    if let Ok(metadata) = std::fs::symlink_metadata(&folder_path) {
+        if is_symlink_or_reparse(&metadata) || !metadata.file_type().is_dir() {
+            return (
+                Outcome::failed(format!(
+                    "capture folder {} must be a real directory under the output root",
+                    folder_path.display()
+                )),
+                captures,
+                notes,
+            );
+        }
+    } else if let Err(error) = std::fs::create_dir_all(&folder_path) {
+        return (
+            Outcome::failed(format!(
+                "Cannot create capture folder {}: {error}",
+                folder_path.display()
+            )),
+            captures,
+            notes,
+        );
+    }
+    let canonical_folder = match dunce::canonicalize(&folder_path) {
+        Ok(path) if path.starts_with(&root) => path,
+        Ok(path) => {
+            return (
+                Outcome::failed(format!(
+                    "capture folder {} escapes the session output root {}",
+                    path.display(),
+                    root.display()
+                )),
+                captures,
+                notes,
+            );
+        }
+        Err(error) => {
+            return (
+                Outcome::failed(format!(
+                    "capture folder {} cannot be resolved: {error:#}",
+                    folder_path.display()
+                )),
+                captures,
+                notes,
+            );
+        }
+    };
     let format = step
         .format
         .as_deref()
@@ -1386,7 +1444,7 @@ fn capture_step(
     let mut last_detail = String::new();
     for index in 0..frames {
         let file = format!("{folder}/{}-{index:02}.{}", step.id, format.extension());
-        let output_path = root.join(&folder).join(format!(
+        let output_path = canonical_folder.join(format!(
             "{}-{index:02}.{}",
             step.id,
             format.extension()
@@ -1844,6 +1902,8 @@ struct ObservationAnalysis {
     ball_state: Option<serde_json::Value>,
     latest_position: Option<(f64, f64, f64)>,
     last_observed_position: Option<(f64, f64, f64)>,
+    latest_position_timestamped: bool,
+    drained: bool,
 }
 
 impl ObservationAnalysis {
@@ -1869,6 +1929,8 @@ fn analyze_observations(observations: &[StateObservation]) -> ObservationAnalysi
         ball_state: None,
         latest_position: None,
         last_observed_position: None,
+        latest_position_timestamped: false,
+        drained: false,
     };
     let mut switch_truth: BTreeMap<String, bool> = BTreeMap::new();
     let mut coil_truth: BTreeMap<String, bool> = BTreeMap::new();
@@ -1883,7 +1945,8 @@ fn analyze_observations(observations: &[StateObservation]) -> ObservationAnalysi
         if let Some(millis) = observation_millis(fields) {
             now_ms = millis;
         }
-        if let Some(count) = observation_ball_count(fields) {
+        let explicit_count = observation_ball_count(fields);
+        if let Some(count) = explicit_count {
             analysis.ball_count = Some(count);
         }
         for (key, value) in fields {
@@ -1989,36 +2052,55 @@ fn analyze_observations(observations: &[StateObservation]) -> ObservationAnalysi
                 }
             }
         }
-        if let Some((x, y, z)) = observation_position(fields)
-            && analysis.ball_count != Some(0)
-        {
-            analysis.latest_position = Some((x, y, z));
-            analysis.last_observed_position = Some((x, y, z));
-            analysis.push(TraceEvent {
-                t_ms: now_ms,
-                kind: "ball".into(),
-                name: None,
-                state: Some(serde_json::Value::String("position".into())),
-                x: Some(x),
-                y: Some(y),
-                z: Some(z),
-                detail: None,
+        let marker_state = fields
+            .iter()
+            .find_map(|(key, value)| {
+                (key.eq_ignore_ascii_case("ball") || key.eq_ignore_ascii_case("ball_state"))
+                    .then(|| value.as_str().map(|text| text.to_ascii_lowercase()))
+                    .flatten()
             });
-        }
-        let drained_state = analysis.ball_count == Some(0)
-            || analysis
-                .ball_state
-                .as_ref()
-                .and_then(|value| value.as_str())
-                .is_some_and(|state| {
-                    matches!(
-                        state.to_ascii_lowercase().as_str(),
-                        "drained" | "trough" | "ejected" | "none"
-                    )
-                });
-        if drained_state {
+        let state_drained = marker_state.as_deref().is_some_and(|state| {
+            matches!(state, "drained" | "trough" | "ejected" | "none")
+        });
+        let state_in_play = marker_state.as_deref().is_some_and(|state| {
+            matches!(state, "in_play" | "playing" | "kick" | "live")
+        });
+        if state_drained || explicit_count == Some(0) {
+            analysis.ball_count = Some(0);
             analysis.latest_position = None;
             analysis.last_observed_position = None;
+            analysis.latest_position_timestamped = false;
+            analysis.drained = true;
+        } else {
+            if let Some(count) = explicit_count {
+                analysis.ball_count = Some(count);
+                analysis.drained = count <= 0;
+            }
+            if state_in_play {
+                if analysis.ball_count.is_none_or(|count| count <= 0) {
+                    analysis.ball_count = Some(1);
+                }
+                analysis.drained = false;
+            }
+            if let Some((x, y, z)) = observation_position(fields) {
+                analysis.latest_position = Some((x, y, z));
+                analysis.last_observed_position = Some((x, y, z));
+                analysis.latest_position_timestamped = observation_millis(fields).is_some();
+                if analysis.ball_count.is_none_or(|count| count <= 0) {
+                    analysis.ball_count = Some(1);
+                }
+                analysis.drained = false;
+                analysis.push(TraceEvent {
+                    t_ms: now_ms,
+                    kind: "ball".into(),
+                    name: None,
+                    state: Some(serde_json::Value::String("position".into())),
+                    x: Some(x),
+                    y: Some(y),
+                    z: Some(z),
+                    detail: None,
+                });
+            }
         }
     }
     analysis
@@ -2117,15 +2199,13 @@ fn evaluate_assertion(
                 .and_then(|value| value.as_str())
                 .map(|text| text.to_ascii_lowercase());
             if let Some(drained) = step.drained {
-                let explicitly_drained = analysis.ball_count == Some(0)
-                    || ball_state_text.as_deref().is_some_and(|state| {
-                        matches!(state, "drained" | "trough" | "ejected" | "none")
-                    });
-                let ball_present = analysis.ball_count.is_some_and(|count| count > 0)
-                    || analysis.latest_position.is_some()
-                    || ball_state_text.as_deref().is_some_and(|state| {
-                        matches!(state, "in_play" | "playing" | "kick" | "live")
-                    });
+                let explicitly_drained = analysis.drained;
+                let ball_present = !explicitly_drained
+                    && (analysis.ball_count.is_some_and(|count| count > 0)
+                        || analysis.latest_position.is_some()
+                        || ball_state_text.as_deref().is_some_and(|state| {
+                            matches!(state, "in_play" | "playing" | "kick" | "live")
+                        }));
                 let passed = if drained {
                     explicitly_drained
                 } else {
@@ -2148,11 +2228,9 @@ fn evaluate_assertion(
             }
             if let Some(not_stuck) = step.not_stuck {
                 let summary = summarize_state_observations(observations, 0, calibration);
-                let ball_evidence = analysis.latest_position.is_some()
-                    || analysis.ball_count.is_some_and(|count| count > 0)
-                    || ball_state_text.as_deref().is_some_and(|state| {
-                        matches!(state, "in_play" | "playing" | "kick" | "live")
-                    });
+                let ball_evidence = !analysis.drained
+                    && analysis.latest_position.is_some()
+                    && analysis.latest_position_timestamped;
                 let passed = if not_stuck {
                     ball_evidence && !summary.stuck_ball.detected
                 } else {
@@ -2340,11 +2418,13 @@ Const VpxMcpControlFile = "{escaped}"
 Const VpxMcpStateLog = "{log_escaped}"
 Const VpxMcpMaxPulses = 64
 Const VpxMcpMaxStateWrites = 200
-Dim VpxMcpProcessedLines, VpxMcpPulseCount, VpxMcpStateWrites
+Dim VpxMcpProcessedLines, VpxMcpPulseCount, VpxMcpStateWrites, VpxMcpReleasedCount
 Dim VpxMcpPulseSwitch(VpxMcpMaxPulses), VpxMcpPulseUntil(VpxMcpMaxPulses)
+Dim VpxMcpReleasedSwitch(VpxMcpMaxPulses)
 VpxMcpProcessedLines = 0
 VpxMcpPulseCount = 0
 VpxMcpStateWrites = 0
+VpxMcpReleasedCount = 0
 
 Sub VpxMcpDeclarativeTimer_Timer()
   On Error Resume Next
@@ -2353,6 +2433,10 @@ Sub VpxMcpDeclarativeTimer_Timer()
   Do While i >= 0
     If Timer >= VpxMcpPulseUntil(i) Then
       Controller.Switch(VpxMcpPulseSwitch(i)) = False
+      If VpxMcpReleasedCount < VpxMcpMaxPulses Then
+        VpxMcpReleasedSwitch(VpxMcpReleasedCount) = VpxMcpPulseSwitch(i)
+        VpxMcpReleasedCount = VpxMcpReleasedCount + 1
+      End If
       idx = i
       Do While idx < VpxMcpPulseCount - 1
         VpxMcpPulseSwitch(idx) = VpxMcpPulseSwitch(idx + 1)
@@ -2412,19 +2496,27 @@ Sub VpxMcpEmitState()
   ms = CLng(Timer * 1000)
   line = "VPX_MCP_STATE ball_count=" & count & " t_ms=" & ms
   If count > 0 Then
-    line = line & " ball=in_play ball_x=" & bx & " ball_y=" & by & " ball_z=" & bz
+    line = line & " ball=in_play ball_x=" & VpxMcpNum(bx) & " ball_y=" & VpxMcpNum(by) & " ball_z=" & VpxMcpNum(bz)
   Else
     line = line & " ball=drained"
   End If
   For i = 0 To VpxMcpPulseCount - 1
     If i < 4 Then line = line & " switch." & VpxMcpPulseSwitch(i) & "=true"
   Next
+  For i = 0 To VpxMcpReleasedCount - 1
+    If i < 4 Then line = line & " switch." & VpxMcpReleasedSwitch(i) & "=false"
+  Next
+  VpxMcpReleasedCount = 0
   Set fso = CreateObject("Scripting.FileSystemObject")
   Set ts = fso.OpenTextFile(VpxMcpStateLog, 8, True)
   ts.WriteLine line
   ts.Close
   VpxMcpStateWrites = VpxMcpStateWrites + 1
 End Sub
+
+Function VpxMcpNum(value)
+  VpxMcpNum = Replace(CStr(value), ",", ".")
+End Function
 
 Sub VpxMcpBallInject(x, y, vx, vy, vz)
   On Error Resume Next
@@ -2858,6 +2950,66 @@ fn prepare_nvram_fixture(
     }))
 }
 
+fn write_nvram_atomic(target_path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+    let parent = target_path.parent().unwrap_or_else(|| Path::new("."));
+    let file_name = target_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("nvram");
+    let mut temp_path = None;
+    let mut temp_file = None;
+    for attempt in 0..1000u64 {
+        let token = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(
+            ".{file_name}.vpx-mcp-{}-{token}-{attempt}.tmp",
+            std::process::id()
+        ));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => {
+                temp_path = Some(candidate);
+                temp_file = Some(file);
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!(
+                        "nvram_fixture could not create temporary NVRAM file in {}",
+                        parent.display()
+                    )
+                });
+            }
+        }
+    }
+    let temp_path = temp_path.context("nvram_fixture could not allocate a temporary NVRAM file")?;
+    let mut temp_file = temp_file.expect("temporary path has a file");
+    let write_result = (|| -> Result<()> {
+        temp_file
+            .write_all(bytes)
+            .with_context(|| format!("nvram_fixture could not write {}", temp_path.display()))?;
+        temp_file
+            .sync_all()
+            .with_context(|| format!("nvram_fixture could not sync {}", temp_path.display()))?;
+        drop(temp_file);
+        crate::win32::replace_file(&temp_path, target_path).with_context(|| {
+            format!(
+                "nvram_fixture could not atomically replace {}",
+                target_path.display()
+            )
+        })
+    })();
+    if write_result.is_err() {
+        let _ = std::fs::remove_file(&temp_path);
+    }
+    write_result
+}
+
 fn apply_nvram_fixture(
     plan: &mut PreparedNvramFixture,
 ) -> Result<Option<(PathBuf, Option<Vec<u8>>)>> {
@@ -2884,26 +3036,48 @@ fn apply_nvram_fixture(
             )
         })?;
     }
-    std::fs::write(&target_path, &bytes).with_context(|| {
-        format!(
-            "nvram_fixture could not write target NVRAM {}",
-            target_path.display()
-        )
-    })?;
+    if let Err(error) = write_nvram_atomic(&target_path, &bytes) {
+        // Best effort to restore the original if a replace/write partially touched it.
+        if let Some(original_bytes) = &original {
+            if let Err(restore_error) = write_nvram_atomic(&target_path, original_bytes) {
+                return Err(error).context(format!(
+                    "additionally could not restore original NVRAM {}: {restore_error:#}",
+                    target_path.display()
+                ));
+            }
+        } else {
+            let _ = std::fs::remove_file(&target_path);
+        }
+        return Err(error);
+    }
     Ok(Some((target_path, original)))
 }
 
-fn restore_nvram_target(saved: &mut Option<(PathBuf, Option<Vec<u8>>)>) {
+fn restore_nvram_target(saved: &mut Option<(PathBuf, Option<Vec<u8>>)>) -> Result<()> {
     let Some((path, original)) = saved.take() else {
-        return;
+        return Ok(());
     };
     match original {
-        Some(bytes) => {
-            let _ = std::fs::write(&path, bytes);
-        }
-        None => {
-            let _ = std::fs::remove_file(&path);
-        }
+        Some(bytes) => write_nvram_atomic(&path, &bytes)
+            .with_context(|| format!("Cannot restore original NVRAM target {}", path.display())),
+        None => match std::fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error)
+                .with_context(|| format!("Cannot remove fixture-created NVRAM {}", path.display())),
+        },
+    }
+}
+
+fn restore_after_failure(
+    saved: &mut Option<(PathBuf, Option<Vec<u8>>)>,
+    error: anyhow::Error,
+) -> anyhow::Error {
+    match restore_nvram_target(saved) {
+        Ok(()) => error,
+        Err(restore_error) => error.context(format!(
+            "additionally failed to restore the original NVRAM target: {restore_error:#}"
+        )),
     }
 }
 
@@ -3305,38 +3479,55 @@ fn prepare_self_driver(
         (Some(text), None) => ("inline", text.clone()),
         (None, Some(relative)) => {
             let root = if out_root.exists() {
-                dunce::canonicalize(out_root).with_context(|| {
-                    format!("Cannot resolve session output root {}", out_root.display())
+                dunce::canonicalize(out_root).map_err(|error| {
+                    invalid_error(format!(
+                        "Cannot resolve session output root {}: {error:#}",
+                        out_root.display()
+                    ))
                 })?
             } else {
-                bail!(
+                return Err(invalid_error(format!(
                     "session output root {} does not exist; cannot resolve self_driver_file '{}'",
                     out_root.display(),
                     relative
-                )
+                )));
             };
-            let path = dunce::canonicalize(root.join(relative)).with_context(|| {
-                format!(
-                    "self_driver_file '{}' does not exist under {}",
+            let path = dunce::canonicalize(root.join(relative)).map_err(|error| {
+                invalid_error(format!(
+                    "self_driver_file '{}' does not exist under {}: {error:#}",
                     relative,
                     root.display()
-                )
+                ))
             })?;
             if !path.starts_with(&root) {
-                bail!("self_driver_file '{relative}' escapes the session output root");
+                return Err(invalid_error(format!(
+                    "self_driver_file '{relative}' escapes the session output root"
+                )));
             }
-            let metadata = std::fs::metadata(&path)
-                .with_context(|| format!("Cannot inspect self_driver_file '{relative}'"))?;
+            let metadata = std::fs::metadata(&path).map_err(|error| {
+                invalid_error(format!(
+                    "Cannot inspect self_driver_file '{relative}': {error}"
+                ))
+            })?;
             if !metadata.is_file() {
-                bail!("self_driver_file '{relative}' is not a regular file");
+                return Err(invalid_error(format!(
+                    "self_driver_file '{relative}' is not a regular file"
+                )));
             }
             if metadata.len() > MAX_DRIVER_BYTES as u64 {
-                bail!("self_driver_file '{relative}' exceeds the {MAX_DRIVER_BYTES}-byte limit");
+                return Err(invalid_error(format!(
+                    "self_driver_file '{relative}' exceeds the {MAX_DRIVER_BYTES}-byte limit"
+                )));
             }
-            let bytes = std::fs::read(&path)
-                .with_context(|| format!("Cannot read self_driver_file '{relative}'"))?;
-            let text = String::from_utf8(bytes).with_context(|| {
-                format!("self_driver_file '{relative}' must be UTF-8 VBScript text")
+            let bytes = std::fs::read(&path).map_err(|error| {
+                invalid_error(format!(
+                    "Cannot read self_driver_file '{relative}': {error}"
+                ))
+            })?;
+            let text = String::from_utf8(bytes).map_err(|error| {
+                invalid_error(format!(
+                    "self_driver_file '{relative}' must be UTF-8 VBScript text: {error}"
+                ))
             })?;
             ("file", text)
         }
@@ -3617,6 +3808,10 @@ fn invalid_input<T>(result: Result<T>) -> Result<T> {
     result.map_err(|error| anyhow::Error::new(InvalidInputError(error)))
 }
 
+fn invalid_error(message: impl Into<String>) -> anyhow::Error {
+    anyhow::Error::new(InvalidInputError(anyhow::anyhow!(message.into())))
+}
+
 fn is_invalid_input(error: &anyhow::Error) -> bool {
     error
         .chain()
@@ -3717,10 +3912,8 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     let nvram_target = resolve_nvram(request, &table);
     let mut nvram_fixture =
         invalid_input(prepare_nvram_fixture(request, &nvram_target, out_root))?;
-    let prepared_background =
-        invalid_input(prepare_background(background_config.as_ref(), &table, out_root))?;
-    let prepared_driver =
-        invalid_input(prepare_self_driver(request, &table, out_root, &log_path))?;
+    let prepared_background = prepare_background(background_config.as_ref(), &table, out_root)?;
+    let prepared_driver = prepare_self_driver(request, &table, out_root, &log_path)?;
     let self_driver_evidence = prepared_driver
         .as_ref()
         .map(|driver| driver.evidence.clone());
@@ -3811,46 +4004,48 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     let working_directory_text = working_directory
         .as_ref()
         .map(|directory| directory.display().to_string());
-    let mut stdout_file =
-        tempfile::tempfile().context("Cannot create player stdout capture file")?;
-    let mut stderr_file =
-        tempfile::tempfile().context("Cannot create player stderr capture file")?;
-    let mut command = Command::new(&exe);
-    command
-        .args(&launch_args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(
-            stdout_file
-                .try_clone()
-                .context("Cannot redirect player stdout")?,
-        ))
-        .stderr(Stdio::from(
-            stderr_file
-                .try_clone()
-                .context("Cannot redirect player stderr")?,
-        ));
-    if let Some(background) = &prepared_background {
-        for (key, value) in &background.evidence.env {
-            command.env(key, value);
+    let setup_result: Result<(std::fs::File, std::fs::File, Child)> = (|| {
+        let stdout_file =
+            tempfile::tempfile().context("Cannot create player stdout capture file")?;
+        let stderr_file =
+            tempfile::tempfile().context("Cannot create player stderr capture file")?;
+        let mut command = Command::new(&exe);
+        command
+            .args(&launch_args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(
+                stdout_file
+                    .try_clone()
+                    .context("Cannot redirect player stdout")?,
+            ))
+            .stderr(Stdio::from(
+                stderr_file
+                    .try_clone()
+                    .context("Cannot redirect player stderr")?,
+            ));
+        if let Some(background) = &prepared_background {
+            for (key, value) in &background.evidence.env {
+                command.env(key, value);
+            }
+            #[cfg(windows)]
+            if background.evidence.window_hidden {
+                use std::os::windows::process::CommandExt;
+                // CREATE_NO_WINDOW: hidden equivalent for direct exe launches;
+                // -WindowStyle Hidden is only available through a shell wrapper.
+                command.creation_flags(0x0800_0000);
+            }
         }
-        #[cfg(windows)]
-        if background.evidence.window_hidden {
-            use std::os::windows::process::CommandExt;
-            // CREATE_NO_WINDOW: hidden equivalent for direct exe launches;
-            // -WindowStyle Hidden is only available through a shell wrapper.
-            command.creation_flags(0x0800_0000);
+        if let Some(directory) = &working_directory {
+            command.current_dir(directory);
         }
-    }
-    if let Some(directory) = &working_directory {
-        command.current_dir(directory);
-    }
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(error) => {
-            restore_nvram_target(&mut nvram_restore);
-            return Err(anyhow::Error::new(error)
-                .context(format!("Cannot launch {}", exe.display())));
-        }
+        let child = command
+            .spawn()
+            .with_context(|| format!("Cannot launch {}", exe.display()))?;
+        Ok((stdout_file, stderr_file, child))
+    })();
+    let (mut stdout_file, mut stderr_file, mut child) = match setup_result {
+        Ok(parts) => parts,
+        Err(error) => return Err(restore_after_failure(&mut nvram_restore, error)),
     };
     let pid = child.id();
     if let Some(background) = &prepared_background {
@@ -3859,13 +4054,13 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
             if let Err(error) = hide_background_startup(pid, background, &mut child) {
                 let _ = child.kill();
                 let _ = child.wait();
-                restore_nvram_target(&mut nvram_restore);
-                return Err(error);
+                return Err(restore_after_failure(&mut nvram_restore, error));
             }
         }
     }
     let step_start = Instant::now();
-    let deadline = step_start + Duration::from_secs(request.stop.max_seconds);
+    let step_deadline = step_start + Duration::from_secs(request.stop.max_seconds);
+    let overall_deadline = start + Duration::from_secs(request.stop.max_seconds);
     let mut step_results: Vec<StepResult> = Vec::new();
     let mut events: Vec<Event> = Vec::new();
     let mut captures: Vec<Capture> = Vec::new();
@@ -3884,11 +4079,12 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
             {
                 let _ = child.kill();
                 let _ = child.wait();
-                restore_nvram_target(&mut nvram_restore);
-                return Err(error);
+                return Err(restore_after_failure(&mut nvram_restore, error));
             }
         }
-        let remaining = deadline.saturating_duration_since(Instant::now());
+        let remaining = step_deadline
+            .saturating_duration_since(Instant::now())
+            .min(overall_deadline.saturating_duration_since(Instant::now()));
         if remaining.is_zero() {
             timed_out = true;
             step_results.push(StepResult {
@@ -4263,8 +4459,7 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         if let Err(error) = hide_visible_player_windows(pid, &background.evidence.mode) {
             let _ = child.kill();
             let _ = child.wait();
-            restore_nvram_target(&mut nvram_restore);
-            return Err(error);
+            return Err(restore_after_failure(&mut nvram_restore, error));
         }
     }
     if hard_failure.is_none()
@@ -4511,15 +4706,20 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
             .as_ref()
             .and_then(|summary| summary.start.as_ref())
             .is_some();
-        if observed_credits {
-            plan.evidence.credit_state = "observed".into();
-        } else if plan.evidence.state != "unavailable" {
-            plan.evidence.credit_state = "unknown".into();
-        }
-        if observed_start {
-            plan.evidence.start_state = "observed".into();
-        } else if plan.evidence.state != "unavailable" {
-            plan.evidence.start_state = "unknown".into();
+        if plan.evidence.state != "unavailable" {
+            if observed_credits {
+                plan.evidence.credit_state = "observed".into();
+            } else {
+                plan.evidence.credit_state = "unknown".into();
+            }
+            if observed_start {
+                plan.evidence.start_state = "observed".into();
+            } else {
+                plan.evidence.start_state = "unknown".into();
+            }
+        } else {
+            plan.evidence.credit_state = "unavailable".into();
+            plan.evidence.start_state = "unavailable".into();
         }
     }
     let nvram_fixture = nvram_fixture.map(|plan| plan.evidence);
@@ -5149,5 +5349,46 @@ mod tests {
         let directory = nvram_snapshot(Some(dir.path()));
         assert!(directory.exists);
         assert_eq!(directory.sha256, None);
+    }
+
+    #[test]
+    fn atomic_nvram_write_failure_leaves_existing_target_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        // A directory target cannot be atomically replaced; its contents stay intact.
+        let target_dir = dir.path().join("target-dir");
+        std::fs::create_dir_all(&target_dir).unwrap();
+        let marker = target_dir.join("keep.txt");
+        std::fs::write(&marker, b"keep").unwrap();
+        assert!(write_nvram_atomic(&target_dir, b"new-bytes").is_err());
+        assert_eq!(std::fs::read(&marker).unwrap(), b"keep");
+        assert!(
+            !std::fs::read_dir(dir.path())
+                .unwrap()
+                .filter_map(Result::ok)
+                .any(|entry| entry.file_name().to_string_lossy().ends_with(".tmp")),
+            "failed atomic write must remove its temporary file"
+        );
+
+        // Apply fails before touching a target whose parent path is a file.
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, b"blocker-bytes").unwrap();
+        let target = blocker.join("nested.nv");
+        let mut plan = PreparedNvramFixture {
+            evidence: NvramFixtureEvidence {
+                name: None,
+                mode: "restore".into(),
+                state: "applied".into(),
+                snapshot: None,
+                snapshot_sha256: None,
+                snapshot_bytes: None,
+                target: Some(target.display().to_string()),
+                credit_state: "unknown".into(),
+                start_state: "unknown".into(),
+            },
+            pending_write: Some((target.clone(), b"fixture-bytes".to_vec())),
+        };
+        assert!(apply_nvram_fixture(&mut plan).is_err());
+        assert_eq!(std::fs::read(&blocker).unwrap(), b"blocker-bytes");
+        assert!(!target.exists());
     }
 }

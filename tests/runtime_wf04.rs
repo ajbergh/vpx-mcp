@@ -707,6 +707,52 @@ fn runtime_receipt_validates_new_fixture_observation_and_background_fields() -> 
         }]);
         run_bad(bad_capture, "capture file")?;
     }
+
+    // OI-19: observed states require matching observation_summary fields and
+    // unavailable fixtures cannot claim observed state.
+    let mut observed_credit = runtime.clone();
+    observed_credit["receipt"]["nvram_fixture"]["credit_state"] = serde_json::json!("observed");
+    run_bad(
+        observed_credit,
+        "nvram_fixture.credit_state 'observed' requires observation_summary.credits",
+    )?;
+    let mut observed_start = runtime.clone();
+    observed_start["receipt"]["nvram_fixture"]["start_state"] = serde_json::json!("observed");
+    run_bad(
+        observed_start,
+        "nvram_fixture.start_state 'observed' requires observation_summary.start",
+    )?;
+    let mut unavailable_observed = runtime.clone();
+    unavailable_observed["receipt"]["nvram_fixture"]["state"] = serde_json::json!("unavailable");
+    unavailable_observed["receipt"]["nvram_fixture"]["credit_state"] =
+        serde_json::json!("observed");
+    run_bad(
+        unavailable_observed,
+        "nvram_fixture.state 'unavailable' requires credit_state and start_state to be 'unavailable'",
+    )?;
+
+    // OI-18: offscreen env and self-driver-required evidence must agree.
+    let mut missing_videodriver = runtime.clone();
+    missing_videodriver["receipt"]["background"]["env"] =
+        serde_json::json!({ "SDL_RENDER_DRIVER": "software" });
+    run_bad(
+        missing_videodriver,
+        "background.sdl_offscreen=true requires background.env.SDL_VIDEODRIVER=offscreen",
+    )?;
+    let mut missing_render = runtime.clone();
+    missing_render["receipt"]["background"]["env"] =
+        serde_json::json!({ "SDL_VIDEODRIVER": "offscreen" });
+    run_bad(
+        missing_render,
+        "background.sdl_offscreen=true requires background.env.SDL_RENDER_DRIVER",
+    )?;
+    let mut missing_driver = runtime.clone();
+    missing_driver["receipt"]["background"]["self_driver_required"] = serde_json::json!(true);
+    missing_driver["receipt"]["self_driver"] = serde_json::Value::Null;
+    run_bad(
+        missing_driver,
+        "background.self_driver_required=true requires receipt.self_driver evidence",
+    )?;
     Ok(())
 }
 
@@ -866,5 +912,104 @@ fn nvram_fixture_reports_observed_credit_and_start_state() -> anyhow::Result<()>
     let (code, validated, stderr) = validate_runtime_request(dir.path())?;
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(validated["nvram_fixture"], *fixture);
+    Ok(())
+}
+
+
+#[test]
+fn nvram_fixture_restores_existing_and_removes_new_target_on_spawn_failure() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let fixture_dir = dir.path().join("fixtures");
+    std::fs::create_dir_all(&fixture_dir)?;
+    let snapshot = fixture_dir.join("fixture.nv");
+    std::fs::write(&snapshot, b"new-fixture-bytes")?;
+    let invalid_player = dir.path().join("invalid-player.bin");
+    std::fs::write(&invalid_player, b"this is not an executable player")?;
+
+    let target = dir.path().join("existing.nv");
+    std::fs::write(&target, b"original-target-bytes")?;
+    let mut request = session_request(
+        &invalid_player,
+        &log,
+        serde_json::json!([
+            { "id": "boot", "kind": "wait", "ms": 10 }
+        ]),
+    );
+    request["nvram"] = serde_json::json!(target.display().to_string());
+    request["nvram_fixture"] = serde_json::json!({
+        "name": "fixture",
+        "path": snapshot.display().to_string(),
+        "mode": "restore"
+    });
+    let (code, _, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 4, "{stderr}");
+    assert!(stderr.contains("Cannot launch") || stderr.contains("EXECUTION_ERROR"), "{stderr}");
+    assert_eq!(
+        std::fs::read(&target)?,
+        b"original-target-bytes",
+        "spawn failure must restore the existing NVRAM target"
+    );
+
+    let new_target = dir.path().join("created-then-restored.nv");
+    let mut request = session_request(
+        &invalid_player,
+        &log,
+        serde_json::json!([
+            { "id": "boot", "kind": "wait", "ms": 10 }
+        ]),
+    );
+    request["nvram"] = serde_json::json!(new_target.display().to_string());
+    request["nvram_fixture"] = serde_json::json!({
+        "name": "fixture",
+        "path": snapshot.display().to_string(),
+        "mode": "restore"
+    });
+    let (code, _, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 4, "{stderr}");
+    assert!(
+        !new_target.exists(),
+        "spawn failure must remove a target created by the fixture"
+    );
+    Ok(())
+}
+
+#[test]
+#[cfg(windows)]
+fn nvram_fixture_restores_target_on_background_hide_failure() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("vpinball.log");
+    let snapshot = dir.path().join("fixture.nv");
+    std::fs::write(&snapshot, b"new-fixture-bytes")?;
+    let target = dir.path().join("hidden.nv");
+    std::fs::write(&target, b"original-hidden-bytes")?;
+    let stub = dir.path().join("hidden-no-window-fixture.cmd");
+    std::fs::write(
+        &stub,
+        "@echo off\r\necho started>>\"".to_string()
+            + &log.display().to_string()
+            + "\"\r\nping -n 6 127.0.0.1 >nul\r\n",
+    )?;
+    let mut request = session_request(
+        &stub,
+        &log,
+        serde_json::json!([
+            { "id": "boot", "kind": "wait_log", "pattern": "started", "timeout_ms": 15000 }
+        ]),
+    );
+    request["nvram"] = serde_json::json!(target.display().to_string());
+    request["nvram_fixture"] = serde_json::json!({
+        "path": snapshot.display().to_string(),
+        "mode": "restore"
+    });
+    request["background"] = serde_json::json!({ "mode": "hidden" });
+    let (code, _, stderr) = run_session(&request, dir.path(), true)?;
+    assert_eq!(code, 4, "{stderr}");
+    assert!(stderr.contains("could not locate the player window"), "{stderr}");
+    assert_eq!(
+        std::fs::read(&target)?,
+        b"original-hidden-bytes",
+        "hide failure must restore the existing NVRAM target"
+    );
     Ok(())
 }

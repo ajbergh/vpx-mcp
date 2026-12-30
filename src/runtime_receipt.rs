@@ -169,11 +169,13 @@ pub struct NvramFixtureEvidence {
     /// Target NVRAM path the fixture would write, when resolved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
-    /// Credit state: `unknown` for raw bytes that are not parsed, or
+    /// Credit state: `observed` when `observation_summary.credits` carries an
+    /// explicit marker value, `unknown` for raw bytes that are not parsed, or
     /// `unavailable` when no NVRAM target/fixture could be resolved.
     pub credit_state: String,
-    /// Start-button state: `unknown` or `unavailable`, never inferred from raw
-    /// NVRAM bytes.
+    /// Start-button state: `observed` when `observation_summary.start` carries
+    /// an explicit marker value, `unknown` or `unavailable`, never inferred
+    /// from raw NVRAM bytes.
     pub start_state: String,
 }
 
@@ -805,6 +807,38 @@ fn validate(request: &Request) -> Result<()> {
                 bail!("unsupported {label} '{value}'");
             }
         }
+        if fixture.state == "unavailable"
+            && (fixture.credit_state != "unavailable"
+                || fixture.start_state != "unavailable")
+        {
+            bail!(
+                "nvram_fixture.state 'unavailable' requires credit_state and start_state to be 'unavailable'"
+            );
+        }
+        if fixture.credit_state == "observed"
+            && request
+                .receipt
+                .observation_summary
+                .as_ref()
+                .and_then(|summary| summary.credits)
+                .is_none()
+        {
+            bail!(
+                "nvram_fixture.credit_state 'observed' requires observation_summary.credits"
+            );
+        }
+        if fixture.start_state == "observed"
+            && request
+                .receipt
+                .observation_summary
+                .as_ref()
+                .and_then(|summary| summary.start.as_ref())
+                .is_none()
+        {
+            bail!(
+                "nvram_fixture.start_state 'observed' requires observation_summary.start"
+            );
+        }
         if matches!(fixture.state.as_str(), "applied" | "skipped")
             && (fixture.snapshot_sha256.is_none()
                 || fixture.snapshot_bytes.is_none()
@@ -938,6 +972,40 @@ fn validate(request: &Request) -> Result<()> {
             {
                 bail!("background.env has a malformed or oversized entry");
             }
+        }
+        if background.self_driver_required && request.receipt.self_driver.is_none() {
+            bail!(
+                "background.self_driver_required=true requires receipt.self_driver evidence"
+            );
+        }
+        if background.sdl_offscreen {
+            if background
+                .env
+                .get("SDL_VIDEODRIVER")
+                .map(String::as_str)
+                != Some("offscreen")
+            {
+                bail!(
+                    "background.sdl_offscreen=true requires background.env.SDL_VIDEODRIVER=offscreen"
+                );
+            }
+            if background
+                .env
+                .get("SDL_RENDER_DRIVER")
+                .is_none_or(|value| value.trim().is_empty())
+            {
+                bail!(
+                    "background.sdl_offscreen=true requires background.env.SDL_RENDER_DRIVER"
+                );
+            }
+        } else if background
+            .env
+            .get("SDL_VIDEODRIVER")
+            .is_some_and(|value| value == "offscreen")
+        {
+            bail!(
+                "background.sdl_offscreen=false contradicts background.env.SDL_VIDEODRIVER=offscreen"
+            );
         }
     }
     Ok(())
