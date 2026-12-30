@@ -175,9 +175,13 @@ of attract mode before the frame, default 4). `--during-play` records a clearly
 marked planned during-play self-driver request in the spec/report (the
 embedded `-CaptureAttract` still executes attract mode). Capture prints
 structured `VPXCAPTURE {json}` progress events (`capture_start`,
-`player_progress`, `capture_geometry`, `capture_complete`, `capture_timeout`)
-reporting the effective spec/spec format, timing, geometry, output path and
-`duringPlay` state.
+`player_progress`, `capture_skipped`, `capture_geometry`, `capture_complete`,
+`capture_timeout`, `capture_error`) reporting the effective spec/spec format,
+timing, geometry, output path and `duringPlay` state. The default 60s timeout
+is raised to `wait+60s` when a long valid startup wait would exceed it (an
+explicit `--timeout` is never changed); a timeout emits `capture_timeout`
+unless a frame was already written, in which case it is salvaged and
+`capture_complete` reports `captured-after-hang`.
 
 It never prompts for a config file: the player is resolved non-interactively
 from `--vpinball <path>` (alias `--vpx-executable`), then `VPX_PLAYER_EXE`, then

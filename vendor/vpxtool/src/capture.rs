@@ -26,7 +26,6 @@ pub const CAPTURE_DEFAULT_STARTUP_WAIT_SECONDS: u32 = 4;
 pub const CAPTURE_MAX_STARTUP_WAIT_SECONDS: u32 = 300;
 /// Smallest accepted explicit viewport dimension.
 pub const MIN_CAPTURE_DIMENSION: u32 = 64;
-/// Largest accepted explicit viewport dimension.
 /// Largest accepted viewport dimension, matching vpinball's capture-spec limit.
 pub const MAX_CAPTURE_DIMENSION: u32 = 8192;
 
@@ -560,6 +559,28 @@ fn geometry_json(options: &CaptureOptions, converted: Option<&FrameGeometry>) ->
     })
 }
 
+fn emit_capture_error(
+    options: &CaptureOptions,
+    vpx_path: &Path,
+    output_string: &str,
+    spec_string: &str,
+    message: &str,
+    elapsed: Duration,
+) -> io::Result<()> {
+    emit_progress(
+        "capture_error",
+        progress_fields(vec![
+            ("table", serde_json::json!(vpx_path.to_string_lossy())),
+            ("output", serde_json::json!(output_string)),
+            ("spec", serde_json::json!(spec_string)),
+            ("error", serde_json::json!(message)),
+            ("elapsedSeconds", serde_json::json!(elapsed.as_secs_f64())),
+            ("timing", timing_json(options, Some(elapsed))),
+            ("geometry", geometry_json(options, None)),
+        ]),
+    )
+}
+
 /// Capture a single playfield screenshot for `vpx_path` using vpinball's
 /// `-CaptureAttract <spec.json>` mode and write it to the resolved output path
 /// (`<table dir>/media/<vpx-stem>.<ext>` by default, `--out` for an explicit
@@ -624,7 +645,22 @@ pub fn capture_table(
 
     crate::println!("Launching capture for {}", vpx_path.display())?;
     let started = Instant::now();
-    let run = run_capture(config, &spec_path, options)?;
+    let run = match run_capture(config, &spec_path, options) {
+        Ok(run) => run,
+        Err(error) => {
+            let elapsed = started.elapsed();
+            let message = format!("failed to launch or observe vpinball capture: {error}");
+            emit_capture_error(
+                options,
+                vpx_path,
+                &output_string,
+                &spec_string,
+                &message,
+                elapsed,
+            )?;
+            return Err(io::Error::new(error.kind(), message));
+        }
+    };
     let elapsed = started.elapsed();
     let timed_out = run.status.is_none();
 
@@ -639,22 +675,18 @@ pub fn capture_table(
             vpx_path.display(),
             log_tail(&run.log)
         );
-        emit_progress(
-            "capture_error",
-            progress_fields(vec![
-                ("table", serde_json::json!(vpx_path.to_string_lossy())),
-                ("output", serde_json::json!(output_string)),
-                ("spec", serde_json::json!(spec_string)),
-                ("error", serde_json::json!(message)),
-                ("elapsedSeconds", serde_json::json!(elapsed.as_secs_f64())),
-                ("timing", timing_json(options, Some(elapsed))),
-                ("geometry", geometry_json(options, None)),
-            ]),
+        emit_capture_error(
+            options,
+            vpx_path,
+            &output_string,
+            &spec_string,
+            &message,
+            elapsed,
         )?;
         return Err(io::Error::other(message));
     }
 
-    if timed_out {
+    if timed_out && !frame_path.is_file() {
         let secs = options.timeout.map(|t| t.as_secs()).unwrap_or(0);
         emit_progress(
             "capture_timeout",
@@ -681,17 +713,13 @@ pub fn capture_table(
             vpx_path.display(),
             log_tail(&run.log)
         );
-        emit_progress(
-            "capture_error",
-            progress_fields(vec![
-                ("table", serde_json::json!(vpx_path.to_string_lossy())),
-                ("output", serde_json::json!(output_string)),
-                ("spec", serde_json::json!(spec_string)),
-                ("error", serde_json::json!(message)),
-                ("elapsedSeconds", serde_json::json!(elapsed.as_secs_f64())),
-                ("timing", timing_json(options, Some(elapsed))),
-                ("geometry", geometry_json(options, None)),
-            ]),
+        emit_capture_error(
+            options,
+            vpx_path,
+            &output_string,
+            &spec_string,
+            &message,
+            elapsed,
         )?;
         return Err(io::Error::other(message));
     }
@@ -700,21 +728,52 @@ pub fn capture_table(
     // writing the image into it.
     if let Some(parent) = output_path.parent()
         && !parent.as_os_str().is_empty()
+        && let Err(error) = fs::create_dir_all(parent)
     {
-        fs::create_dir_all(parent)?;
+        let message = format!(
+            "cannot create capture output directory {}: {error}",
+            parent.display()
+        );
+        emit_capture_error(
+            options,
+            vpx_path,
+            &output_string,
+            &spec_string,
+            &message,
+            elapsed,
+        )?;
+        return Err(io::Error::new(error.kind(), message));
     }
 
     crate::println!(
         "Capture finished in {:.1}s, converting image",
         elapsed.as_secs_f32()
     )?;
-    let geometry = convert_frame(
+    let geometry = match convert_frame(
         &frame_path,
         &output_path,
         options.format,
         options.max_width,
         options.crop,
-    )?;
+    ) {
+        Ok(geometry) => geometry,
+        Err(error) => {
+            let message = format!(
+                "cannot convert captured frame {} to {}: {error}",
+                frame_path.display(),
+                output_path.display()
+            );
+            emit_capture_error(
+                options,
+                vpx_path,
+                &output_string,
+                &spec_string,
+                &message,
+                elapsed,
+            )?;
+            return Err(io::Error::new(error.kind(), message));
+        }
+    };
 
     let table_file = vpx_path
         .file_name()
@@ -845,22 +904,23 @@ fn run_capture(
     fn spawn_reader<R: std::io::Read + Send + 'static>(
         stream: R,
         tx: std::sync::mpsc::Sender<String>,
-    ) -> thread::JoinHandle<()> {
-        thread::spawn(move || {
+    ) {
+        let _ = thread::spawn(move || {
             use std::io::BufRead;
             let reader = std::io::BufReader::new(stream);
             for line in reader.lines() {
                 let Ok(line) = line else { break };
-                let _ = tx.send(line);
+                if tx.send(line).is_err() {
+                    break;
+                }
             }
-        })
+        });
     }
-    let mut readers = Vec::new();
     if let Some(stdout) = stdout {
-        readers.push(spawn_reader(stdout, tx.clone()));
+        spawn_reader(stdout, tx.clone());
     }
     if let Some(stderr) = stderr {
-        readers.push(spawn_reader(stderr, tx.clone()));
+        spawn_reader(stderr, tx.clone());
     }
     drop(tx);
 
@@ -868,12 +928,22 @@ fn run_capture(
     let mut log = String::new();
     let status = loop {
         while let Ok(line) = rx.try_recv() {
-            forward_player_progress_line(&line)?;
+            if let Err(error) = forward_player_progress_line(&line) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
             log.push_str(&line);
             log.push('\n');
         }
-        if let Some(exit) = child.try_wait()? {
-            break Some(exit);
+        match child.try_wait() {
+            Ok(Some(exit)) => break Some(exit),
+            Ok(None) => {}
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
         }
         if let Some(timeout) = options.timeout
             && start.elapsed() >= timeout
@@ -884,18 +954,39 @@ fn run_capture(
         }
         thread::sleep(Duration::from_millis(50));
     };
-    // On timeout the child was killed; grandchild processes (e.g. the batch
-    // shim's PowerShell) may keep the pipes open, so do not block joining the
-    // reader threads. On a normal exit the pipes are closed and joining is safe.
+    // Reader threads are detached: on a normal exit, drain their lines for a
+    // short grace period (a grandchild may keep pipes open, so never join
+    // without a deadline); on timeout the player was killed and only lines
+    // already received are retained.
     if status.is_some() {
-        for reader in readers {
-            let _ = reader.join();
+        let grace_end = Instant::now() + Duration::from_millis(250);
+        let mut disconnected = false;
+        loop {
+            loop {
+                match rx.try_recv() {
+                    Ok(line) => {
+                        forward_player_progress_line(&line)?;
+                        log.push_str(&line);
+                        log.push('\n');
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+            if disconnected || Instant::now() >= grace_end {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
         }
-    }
-    while let Ok(line) = rx.try_recv() {
-        forward_player_progress_line(&line)?;
-        log.push_str(&line);
-        log.push('\n');
+    } else {
+        while let Ok(line) = rx.try_recv() {
+            forward_player_progress_line(&line)?;
+            log.push_str(&line);
+            log.push('\n');
+        }
     }
     Ok(CaptureRun { status, log })
 }

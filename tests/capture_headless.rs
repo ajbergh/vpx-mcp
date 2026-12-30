@@ -35,7 +35,7 @@ fn stub_player(dir: &Path) -> anyhow::Result<PathBuf> {
              goto loop\r\n\
              :done\r\n\
              if not defined SPEC exit /b 2\r\n\
-             powershell -NoProfile -ExecutionPolicy Bypass -Command \"$s = Get-Content -Raw -LiteralPath $env:SPEC | ConvertFrom-Json; Copy-Item -LiteralPath $env:SPEC -Destination $env:SPEC_COPY -Force; if ($env:ENV_DUMP) {{ $lines = @(); foreach ($k in @('SDL_VIDEODRIVER','SDL_RENDER_DRIVER')) {{ $v = [Environment]::GetEnvironmentVariable($k); if ($null -eq $v) {{ $lines += ($k + '=<unset>') }} else {{ $lines += ($k + '=set:' + $v) }} }}; [IO.File]::WriteAllLines($env:ENV_DUMP, $lines) }}; if ($env:STUB_EMIT_PROGRESS) {{ Write-Output ('VPXCAPTURE ' + (ConvertTo-Json @{{phase='render'; frame=1}} -Compress)) }}; if ($env:STUB_SLEEP) {{ Start-Sleep -Seconds ([int]$env:STUB_SLEEP) }}; if ($env:STUB_FRAME_FILE) {{ Copy-Item -LiteralPath $env:STUB_FRAME_FILE -Destination $s.displays[0].file -Force }} else {{ [IO.File]::WriteAllBytes($s.displays[0].file, [Convert]::FromBase64String('{TINY_PNG_BASE64}')) }}\"\r\n\
+             powershell -NoProfile -ExecutionPolicy Bypass -Command \"$s = Get-Content -Raw -LiteralPath $env:SPEC | ConvertFrom-Json; Copy-Item -LiteralPath $env:SPEC -Destination $env:SPEC_COPY -Force; if ($env:ENV_DUMP) {{ $lines = @(); foreach ($k in @('SDL_VIDEODRIVER','SDL_RENDER_DRIVER')) {{ $v = [Environment]::GetEnvironmentVariable($k); if ($null -eq $v) {{ $lines += ($k + '=<unset>') }} else {{ $lines += ($k + '=set:' + $v) }} }}; [IO.File]::WriteAllLines($env:ENV_DUMP, $lines) }}; if ($env:STUB_EMIT_PROGRESS) {{ Write-Output ('VPXCAPTURE ' + (ConvertTo-Json @{{phase='render'; frame=1}} -Compress)) }}; if ($env:STUB_WRITE_BEFORE_SLEEP) {{ if ($env:STUB_FRAME_FILE) {{ Copy-Item -LiteralPath $env:STUB_FRAME_FILE -Destination $s.displays[0].file -Force }} else {{ [IO.File]::WriteAllBytes($s.displays[0].file, [Convert]::FromBase64String('{TINY_PNG_BASE64}')) }} }}; if ($env:STUB_SLEEP) {{ Start-Sleep -Seconds ([int]$env:STUB_SLEEP) }}; if (-not $env:STUB_WRITE_BEFORE_SLEEP) {{ if ($env:STUB_FRAME_FILE) {{ Copy-Item -LiteralPath $env:STUB_FRAME_FILE -Destination $s.displays[0].file -Force }} else {{ [IO.File]::WriteAllBytes($s.displays[0].file, [Convert]::FromBase64String('{TINY_PNG_BASE64}')) }} }}\"\r\n\
              exit /b %ERRORLEVEL%\r\n"
         );
         std::fs::write(&path, body)?;
@@ -65,13 +65,18 @@ fn stub_player(dir: &Path) -> anyhow::Result<PathBuf> {
                          f.write(key + '=' + ('<unset>' if value is None else 'set:' + value) + '\\n')\n\
              if os.environ.get('STUB_EMIT_PROGRESS'):\n\
                  print('VPXCAPTURE {{\"phase\":\"render\",\"frame\":1}}', flush=True)\n\
+             if os.environ.get('STUB_WRITE_BEFORE_SLEEP'):\n\
+                 if os.environ.get('STUB_FRAME_FILE'):\n\
+                     shutil.copyfile(os.environ['STUB_FRAME_FILE'], spec['displays'][0]['file'])\n\
+                 else:\n\
+                     open(spec['displays'][0]['file'], 'wb').write(base64.b64decode('{TINY_PNG_BASE64}'))\n\
              if os.environ.get('STUB_SLEEP'):\n\
                  time.sleep(float(os.environ['STUB_SLEEP']))\n\
-             frame_file = os.environ.get('STUB_FRAME_FILE')\n\
-             if frame_file:\n\
-                 shutil.copyfile(frame_file, spec['displays'][0]['file'])\n\
-             else:\n\
-                 open(spec['displays'][0]['file'], 'wb').write(base64.b64decode('{TINY_PNG_BASE64}'))\n\
+             if not os.environ.get('STUB_WRITE_BEFORE_SLEEP'):\n\
+                 if os.environ.get('STUB_FRAME_FILE'):\n\
+                     shutil.copyfile(os.environ['STUB_FRAME_FILE'], spec['displays'][0]['file'])\n\
+                 else:\n\
+                     open(spec['displays'][0]['file'], 'wb').write(base64.b64decode('{TINY_PNG_BASE64}'))\n\
              PY\n"
         );
         std::fs::write(&path, body)?;
@@ -1138,6 +1143,79 @@ fn capture_default_timeout_tracks_startup_wait() -> anyhow::Result<()> {
         start["timing"]["timeoutSeconds"].as_f64(),
         Some(360.0),
         "{start}"
+    );
+    Ok(())
+}
+
+/// Capture reviewer fix: a timeout with an already-written frame salvages it
+/// as `captured-after-hang` instead of discarding it.
+#[test]
+fn capture_timeout_with_written_frame_salvages_frame() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let stub = stub_player(dir.path())?;
+    let table = make_table(dir.path(), "HangAfterFrame.vpx")?;
+    let output = run_capture(
+        dir.path(),
+        &[
+            "--vpinball",
+            stub.to_str().unwrap(),
+            "--format",
+            "png",
+            "--wait-seconds",
+            "0",
+            "--no-crop",
+            "--timeout",
+            "2",
+            table.to_str().unwrap(),
+        ],
+        &[("STUB_SLEEP", "5"), ("STUB_WRITE_BEFORE_SLEEP", "1")],
+    )?;
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        text(&output.stdout),
+        text(&output.stderr)
+    );
+    let cropped = dir.path().join("media/HangAfterFrame.png");
+    assert!(cropped.is_file(), "{}", cropped.display());
+    let events = progress_events(&output);
+    let complete = event(&events, "capture_complete");
+    assert_eq!(complete["status"], "captured-after-hang", "{complete}");
+    Ok(())
+}
+
+/// Capture reviewer fix: failures after capture_start (here frame conversion)
+/// emit a terminal capture_error event.
+#[test]
+fn capture_post_start_conversion_failure_emits_terminal_error() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let stub = stub_player(dir.path())?;
+    let table = make_table(dir.path(), "BadFrame.vpx")?;
+    let bad_frame = dir.path().join("bad-frame.png");
+    std::fs::write(&bad_frame, b"not a png")?;
+    let output = run_capture(
+        dir.path(),
+        &[
+            "--vpinball",
+            stub.to_str().unwrap(),
+            "--format",
+            "png",
+            "--wait-seconds",
+            "0",
+            "--no-crop",
+            table.to_str().unwrap(),
+        ],
+        &[("STUB_FRAME_FILE", bad_frame.to_str().unwrap())],
+    )?;
+    assert_ne!(output.status.code(), Some(0));
+    let events = progress_events(&output);
+    let error_event = event(&events, "capture_error");
+    assert!(
+        error_event["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("convert captured frame")),
+        "{error_event}"
     );
     Ok(())
 }

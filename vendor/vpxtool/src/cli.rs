@@ -1639,7 +1639,7 @@ fn build_command() -> Command {
                         .long("timeout")
                         .value_parser(clap::value_parser!(u64))
                         .default_value("60")
-                        .help("Kill vpinball and skip the table if a capture takes longer than this many seconds (0 disables the timeout). Prevents a hanging table from stalling a batch."),
+                        .help("Kill vpinball and skip the table if a capture takes longer than this many seconds (0 disables the timeout). Defaults to 60s; automatically raised to wait+60s for long startup waits unless explicitly set. A frame already written before timeout is salvaged."),
                 )
                 .arg(
                     Arg::new(ARG_VIEW)
