@@ -76,7 +76,19 @@ pub fn strip_cr_lf(s: &str) -> String {
 }
 
 fn path_exists(path: impl AsRef<Path>) -> io::Result<PathBuf> {
-    let path = path.as_ref();
+    let original = path.as_ref();
+    // One shared table-path rule: a relative path resolves against
+    // VPX_TABLES_ROOT when that variable is set, otherwise the current
+    // directory. Absolute paths are used as given.
+    let resolved;
+    let path = if original.is_relative()
+        && let Some(root) = std::env::var_os("VPX_TABLES_ROOT").filter(|value| !value.is_empty())
+    {
+        resolved = PathBuf::from(root).join(original);
+        resolved.as_path()
+    } else {
+        original
+    };
     match open_with_retry(path, |path| metadata(path)) {
         Ok(md) => {
             if !md.is_file() && !md.is_dir() && md.is_symlink() {
@@ -90,7 +102,16 @@ fn path_exists(path: impl AsRef<Path>) -> io::Result<PathBuf> {
         }
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => Err(error),
         Err(msg) => {
-            let warning = format!("Failed to read metadata for {}: {}", path.display(), msg);
+            let warning = if path != original {
+                format!(
+                    "Failed to read metadata for {} (relative table path resolved against VPX_TABLES_ROOT to {}): {}",
+                    original.display(),
+                    path.display(),
+                    msg
+                )
+            } else {
+                format!("Failed to read metadata for {}: {}", path.display(), msg)
+            };
             Err(io::Error::new(io::ErrorKind::InvalidInput, warning))
         }
     }

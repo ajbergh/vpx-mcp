@@ -43,8 +43,19 @@ const DEADLINE: Duration = Duration::from_secs(120);
 pub enum NativeOp {
     Summary,
     DescribeController,
-    ConversionAudit,
-    AuditScriptDialect,
+    ConversionAudit {
+        profile: Option<String>,
+        profile_file: Option<String>,
+        inventory: Option<String>,
+        device_map: Option<String>,
+    },
+    AuditScriptDialect {
+        excluded: Vec<String>,
+        severity_overrides: std::collections::BTreeMap<String, String>,
+        /// Baseline report path relative to VPX_ASSETS_ROOT.
+        baseline: Option<String>,
+        new_only: bool,
+    },
     AuditTableConventions,
     ScriptSymbols {
         profile: String,
@@ -84,6 +95,7 @@ pub enum NativeOp {
     AuditDeviceMap {
         map: String,
         profile: Option<String>,
+        profile_file: Option<String>,
         inventory: Option<String>,
         #[serde(default)]
         expect_converted: bool,
@@ -201,6 +213,14 @@ pub enum NativeOp {
         limit: usize,
         query: Option<String>,
         effective_profile: Option<Profile>,
+    },
+    ScriptChunk {
+        offset: usize,
+        limit: usize,
+    },
+    ExportScript {
+        /// File name below VPX_OUTPUT_ROOT.
+        out: String,
     },
     Compatibility(crate::compatibility::Request),
     ScriptSources {
@@ -424,8 +444,83 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::DescribeController => {
             serde_json::to_value(crate::controller_description::describe_table(&path)?)?
         }
-        NativeOp::ConversionAudit => serde_json::to_value(crate::conversion_audit::audit(&path)?)?,
-        NativeOp::AuditScriptDialect => serde_json::to_value(crate::script_dialect::audit(&path)?)?,
+        NativeOp::ConversionAudit {
+            profile,
+            profile_file,
+            inventory,
+            device_map,
+        } => {
+            let assets = if profile_file.is_some() || inventory.is_some() || device_map.is_some() {
+                Some(crate::asset_plan::configured_root()?)
+            } else {
+                None
+            };
+            let profile = match (profile, profile_file) {
+                (_, Some(relative)) => {
+                    let assets = assets.as_ref().context("Asset root required")?;
+                    let profile_path = crate::asset_plan::resolve_file(assets, &relative)?;
+                    Some(crate::controller_profiles::load_file(&profile_path)?)
+                }
+                (Some(id), None) => Some(crate::controller_profiles::find(&id)?),
+                (None, None) => None,
+            };
+            let inventory = match inventory {
+                Some(relative) => {
+                    let assets = assets.as_ref().context("Asset root required")?;
+                    Some(crate::device_map::read_inventory(assets, &relative)?.0)
+                }
+                None => None,
+            };
+            let device_map = match device_map {
+                Some(relative) => {
+                    let assets = assets.as_ref().context("Asset root required")?;
+                    Some(crate::device_map::read_map(assets, &relative)?)
+                }
+                None => None,
+            };
+            serde_json::to_value(crate::conversion_audit::audit_with(
+                &path,
+                profile.as_ref(),
+                inventory.as_ref(),
+                device_map.as_ref(),
+            )?)?
+        }
+        NativeOp::AuditScriptDialect {
+            excluded,
+            severity_overrides,
+            baseline,
+            new_only,
+        } => {
+            let baseline = match baseline {
+                Some(relative) => {
+                    let assets = crate::asset_plan::configured_root()?;
+                    let baseline_path = crate::asset_plan::resolve_file(&assets, &relative)?;
+                    let metadata = std::fs::metadata(&baseline_path)?;
+                    if metadata.len() > 8 * 1024 * 1024 {
+                        bail!("Baseline exceeds the 8 MiB limit");
+                    }
+                    Some(crate::script_dialect::parse_baseline(&std::fs::read(
+                        &baseline_path,
+                    )?)?)
+                }
+                None => None,
+            };
+            let options = crate::script_dialect::LintOptions {
+                excluded: excluded.into_iter().collect(),
+                severity_overrides,
+                baseline,
+                new_only,
+            };
+            serde_json::to_value(crate::script_dialect::audit_with(&path, &options)?)?
+        }
+        NativeOp::ScriptChunk { offset, limit } => {
+            serde_json::to_value(crate::native::script_chunk(&path, offset, limit)?)?
+        }
+        NativeOp::ExportScript { out } => {
+            let root = crate::source_write::output_root(&root)?;
+            let out = crate::workspace::output_file(&root, &out)?;
+            serde_json::to_value(crate::native::export_script(&path, &out)?)?
+        }
         NativeOp::AuditTableConventions => {
             serde_json::to_value(crate::table_conventions::audit(&path)?)?
         }
@@ -512,20 +607,26 @@ fn execute(request: Request) -> Result<Value> {
         NativeOp::AuditDeviceMap {
             map,
             profile,
+            profile_file,
             inventory,
             expect_converted,
         } => {
             let assets = crate::asset_plan::configured_root()?;
             let parsed_map = crate::device_map::read_map(&assets, &map)?;
-            let profile = match profile {
-                Some(id) => Some(crate::controller_profiles::find(&id)?),
-                // Without an explicit profile the map's ROM is matched against
-                // the bundled profiles; a map whose ROM matches none stays
-                // unchecked and the audit says so.
-                None => match parsed_map.rom.as_deref() {
-                    Some(rom) => crate::controller_profiles::for_rom(rom)?,
-                    None => None,
-                },
+            let profile = if let Some(relative) = profile_file {
+                let profile_path = crate::asset_plan::resolve_file(&assets, &relative)?;
+                Some(crate::controller_profiles::load_file(&profile_path)?)
+            } else {
+                match profile {
+                    Some(id) => Some(crate::controller_profiles::find(&id)?),
+                    // Without an explicit profile the map's ROM is matched against
+                    // configured profiles; a map whose ROM matches none stays
+                    // unchecked and the audit says so.
+                    None => match parsed_map.rom.as_deref() {
+                        Some(rom) => crate::controller_profiles::for_rom(rom)?,
+                        None => None,
+                    },
+                }
             };
             let inventory = match inventory {
                 Some(relative) => Some(crate::device_map::read_inventory(&assets, &relative)?.0),

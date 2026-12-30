@@ -161,21 +161,38 @@ pub(crate) fn resolve_file(root: &Path, input: &str) -> Result<PathBuf> {
             "Use a relative replacement path with forward slashes, no traversal or special characters"
         );
     }
-    let root = dunce::canonicalize(root).context("Cannot resolve VPX_ASSETS_ROOT")?;
+    let root = dunce::canonicalize(root)
+        .with_context(|| format!("Cannot resolve VPX_ASSETS_ROOT {}", root.display()))?;
     if !root.is_dir() {
-        bail!("VPX_ASSETS_ROOT must be a directory");
+        bail!(
+            "VPX_ASSETS_ROOT ({}) must be an existing directory",
+            root.display()
+        );
     }
-    let path = dunce::canonicalize(root.join(p)).context("Replacement file not found")?;
+    let path = dunce::canonicalize(root.join(p)).with_context(|| {
+        format!(
+            "Replacement file '{}' not found under VPX_ASSETS_ROOT ({})",
+            input,
+            root.display()
+        )
+    })?;
     if !path.starts_with(&root) || !path.is_file() {
-        bail!("Replacement must be a regular file inside VPX_ASSETS_ROOT");
+        bail!(
+            "Replacement '{}' must be a regular file inside VPX_ASSETS_ROOT ({})",
+            input,
+            root.display()
+        );
     }
     Ok(path)
 }
 
 pub(crate) fn configured_root() -> Result<PathBuf> {
-    Ok(PathBuf::from(env::var_os("VPX_ASSETS_ROOT").context(
-        "Set VPX_ASSETS_ROOT explicitly to enable replacement planning",
-    )?))
+    match env::var_os("VPX_ASSETS_ROOT").filter(|value| !value.is_empty()) {
+        Some(root) => Ok(PathBuf::from(root)),
+        None => bail!(
+            "VPX_ASSETS_ROOT is not set; set VPX_ASSETS_ROOT to an existing directory disjoint from VPX_OUTPUT_ROOT (for example a sibling vpx-assets folder) to enable asset and large-script replacement planning. Run `vpx-mcp --doctor` to check readiness."
+        ),
+    }
 }
 
 fn u16_at(data: &[u8], at: usize) -> Result<u16> {

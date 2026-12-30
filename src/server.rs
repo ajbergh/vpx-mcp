@@ -72,8 +72,10 @@ struct DeviceMapAuditRequest {
     path: String,
     /// Device map path relative to VPX_ASSETS_ROOT.
     map: String,
-    /// Bundled controller profile id, for the `device-range` check.
+    /// Controller profile id (bundled or configured via VPX_CONTROLLER_PROFILES).
     profile: Option<String>,
+    /// Local controller profile JSON path relative to VPX_ASSETS_ROOT.
+    profile_file: Option<String>,
     /// Inventory path relative to VPX_ASSETS_ROOT, for missing-row findings.
     inventory: Option<String>,
     /// True when the script digest difference to the map's `script_sha256` is
@@ -81,6 +83,37 @@ struct DeviceMapAuditRequest {
     /// cross-check uses the current script.
     #[serde(default)]
     expect_converted: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AuditConversionRequest {
+    /// Relative .vpx path from vpx_list_tables, including the file extension.
+    path: String,
+    /// Controller profile id (bundled or configured via VPX_CONTROLLER_PROFILES).
+    profile: Option<String>,
+    /// Local controller profile JSON path relative to VPX_ASSETS_ROOT.
+    profile_file: Option<String>,
+    /// Device inventory path relative to VPX_ASSETS_ROOT (vpx-device-inventory-v1).
+    inventory: Option<String>,
+    /// Device map path relative to VPX_ASSETS_ROOT (vpx-device-map-v1); enables device-unmapped.
+    device_map: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ScriptLintRequest {
+    /// Relative .vpx path from vpx_list_tables, including the file extension.
+    path: String,
+    /// Rule ids to exclude, for example `["object.name-identifier"]`.
+    exclude: Option<Vec<String>>,
+    /// Rule id -> `warning`, `info` or `off`.
+    severity_overrides: Option<std::collections::BTreeMap<String, String>>,
+    /// Previous lint report path relative to VPX_ASSETS_ROOT for a new-findings check.
+    baseline: Option<String>,
+    /// Keep only findings that are new relative to the baseline.
+    #[serde(default)]
+    new_only: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -301,6 +334,26 @@ struct CompareRequest {
     original: String,
     /// Relative path to the modified .vpx file.
     modified: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct GetScriptRequest {
+    /// Relative .vpx path from vpx_list_tables, including the file extension.
+    path: String,
+    /// Byte offset in the decoded UTF-8 script (default 0; follow next_offset).
+    offset: Option<usize>,
+    /// Maximum decoded bytes to return (1–524288; default 262144).
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ExtractScriptRequest {
+    /// Relative .vpx path from vpx_list_tables, including the file extension.
+    path: String,
+    /// Fresh output file path relative to VPX_OUTPUT_ROOT, for example `table.vbs`.
+    out: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -2324,7 +2377,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Read embedded VBScript or opt in to a fully resolved effective script by player profile. Continue with next_line. Does not execute scripts.",
+        description = "Read embedded VBScript or opt in to a fully resolved effective script by player profile (1–2000 lines per call, default 50). Continue with next_line. Includes byte/SHA-256/encoding/line-ending metadata. Does not execute scripts.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_read_script_page(
@@ -3774,7 +3827,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Plan a whole-script replacement from a script file below VPX_ASSETS_ROOT, without the 8 KiB inline limit. Records both SHA-256 values, line counts, Option Explicit presence and the Sub/Function summary; apply it through vpx_validate_change_plan and vpx_apply_source_edit.",
+        description = "Plan a whole-script replacement from a script file below VPX_ASSETS_ROOT, without the 8 KiB inline limit. Requires VPX_ASSETS_ROOT set to an existing directory disjoint from VPX_OUTPUT_ROOT (check vpx_get_write_capabilities.large_script_replacement or run --doctor); errors name the missing root and a remedy. Records both SHA-256 values, line counts, Option Explicit presence and the Sub/Function summary; apply it through vpx_validate_change_plan and vpx_apply_source_edit.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_plan_script_replace(
@@ -3836,7 +3889,7 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Check a device map (vpx-device-map-v1) below VPX_ASSETS_ROOT against the table, the script symbols and optionally a controller profile. Findings carry stable codes; stale digests, missing or shared objects, type mismatches and unmapped numbers are reported, and used rest-state switches from the profile get a rest-switch info finding.",
+        description = "Check a device map (vpx-device-map-v1) below VPX_ASSETS_ROOT against the table, the script symbols and optionally a controller profile (bundled/configured id or profile_file relative to VPX_ASSETS_ROOT). Findings carry stable codes; stale digests, missing or shared objects, type mismatches and unmapped numbers are reported, and used rest-state switches from the profile get a rest-switch info finding.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_validate_device_map(
@@ -3848,6 +3901,7 @@ impl VpxServer {
             NativeOp::AuditDeviceMap {
                 map: req.map,
                 profile: req.profile,
+                profile_file: req.profile_file,
                 inventory: req.inventory,
                 expect_converted: req.expect_converted.unwrap_or(false),
             },
@@ -4048,14 +4102,33 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Read embedded VBScript as text. Never executes the script.",
+        description = "Read embedded VBScript as paged text with complete metadata: decoded/stored byte counts, line count, decoded/stored SHA-256, encoding (utf-8 or latin-1) and LF/CRLF line endings. Start at offset 0 and continue with next_offset until complete; never executes the script. Use vpx_extract_script to write the exact stored bytes in one call.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_get_script(
         &self,
-        Parameters(req): Parameters<TableRequest>,
-    ) -> Result<Json<CommandReport>, ErrorData> {
-        self.inspect(Operation::Script, req.path).await
+        Parameters(req): Parameters<GetScriptRequest>,
+    ) -> Result<Json<crate::native::ScriptChunk>, ErrorData> {
+        self.native_read(
+            req.path,
+            NativeOp::ScriptChunk {
+                offset: req.offset.unwrap_or(0),
+                limit: req.limit.unwrap_or(crate::native::DEFAULT_SCRIPT_CHUNK),
+            },
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Write the exact stored embedded VBScript bytes to a fresh file below VPX_OUTPUT_ROOT and return stored/decoded byte counts, line count, SHA-256 digests, encoding and LF/CRLF line endings. Never executes the script and never clobbers.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vpx_extract_script(
+        &self,
+        Parameters(req): Parameters<ExtractScriptRequest>,
+    ) -> Result<Json<crate::native::ExportedScript>, ErrorData> {
+        self.native_read(req.path, NativeOp::ExportScript { out: req.out })
+            .await
     }
 
     #[tool(
@@ -4125,26 +4198,43 @@ impl VpxServer {
     }
 
     #[tool(
-        description = "Static audit of a converted script: conversion-controller-mix, handler-target-missing, lamp-target-missing, rom-constant-unresolved, device-range and rest-switch/signature-note facts from a matching controller profile, with the rules that could not run and why.",
+        description = "Static audit of a converted script: conversion-controller-mix, handler-target-missing, lamp-target-missing, rom-constant-unresolved, device-range and rest-switch/signature-note facts from a matching, bundled or external controller profile, plus device-unmapped when a device_map (and optional inventory) is supplied. Optional profile_file/inventory/device_map paths are relative to VPX_ASSETS_ROOT. rules_not_run names the concrete input to provide when external data is missing.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_audit_conversion(
         &self,
-        Parameters(req): Parameters<TableRequest>,
+        Parameters(req): Parameters<AuditConversionRequest>,
     ) -> Result<Json<crate::conversion_audit::ConversionAudit>, ErrorData> {
-        self.native_read(req.path, NativeOp::ConversionAudit).await
+        self.native_read(
+            req.path,
+            NativeOp::ConversionAudit {
+                profile: req.profile,
+                profile_file: req.profile_file,
+                inventory: req.inventory,
+                device_map: req.device_map,
+            },
+        )
+        .await
     }
 
     #[tool(
-        description = "Lexical lint of the embedded script for traps that fail on the Windows VBScript host but pass on Wine, and for script shapes that fail silently: one-line `If … Then <bare call> Else`, expressions on GetMaterial colour outputs, a parameter named `on`, duplicate Sub/Function names, duplicate Dim in one scope, vpmTimer.Add, Flasher.filter case, declarations that collide with globalplugin.vbs or configured core.vbs/spike2.vbs/VPMKeys.vbs signatures, and object names that break generated identifiers. Each finding carries its fix and source citation; test structure and MAC with vpx_verify_table.",
+        description = "Lexical lint of the embedded script for traps that fail on the Windows VBScript host but pass on Wine, and for script shapes that fail silently: one-line `If … Then <bare call> Else`, expressions on GetMaterial colour outputs, a parameter named `on`, duplicate Sub/Function names (class-scoped members are separate from globals), duplicate Dim in one scope, vpmTimer.Add, Flasher.filter case, declarations that collide with globalplugin.vbs or configured core.vbs/spike2.vbs/VPMKeys.vbs signatures, and object names that break generated identifiers. Optional exclude/severity_overrides/baseline (relative to VPX_ASSETS_ROOT) and new_only support CI no-new-findings checks; summary counts by severity. Each finding carries its fix and source citation; test structure and MAC with vpx_verify_table.",
         annotations(read_only_hint = true)
     )]
     async fn vpx_audit_script_dialect(
         &self,
-        Parameters(req): Parameters<TableRequest>,
+        Parameters(req): Parameters<ScriptLintRequest>,
     ) -> Result<Json<crate::script_dialect::ScriptDialect>, ErrorData> {
-        self.native_read(req.path, NativeOp::AuditScriptDialect)
-            .await
+        self.native_read(
+            req.path,
+            NativeOp::AuditScriptDialect {
+                excluded: req.exclude.unwrap_or_default(),
+                severity_overrides: req.severity_overrides.unwrap_or_default(),
+                baseline: req.baseline,
+                new_only: req.new_only.unwrap_or(false),
+            },
+        )
+        .await
     }
 
     #[tool(

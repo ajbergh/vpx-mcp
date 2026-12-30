@@ -50,8 +50,7 @@ struct PlanOptions {
 
 fn plan_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
     let options = parse_plan(args)?;
-    let table = std::fs::canonicalize(&options.table)
-        .with_context(|| format!("Cannot resolve {}", options.table.display()))?;
+    let table = crate::cli_path::resolve_table_file(&options.table)?;
     let (_, relative) = root_and_relative(&table)?;
     let source = change_plan::fingerprint(&table)?;
     let expected_source_sha256 = options
@@ -110,8 +109,7 @@ fn apply_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
         eprintln!("VPX_SCRIPT_EDIT_INVALID_INPUT: applying a reviewed plan needs --approve");
         return Ok(2);
     }
-    let table = std::fs::canonicalize(&options.table)
-        .with_context(|| format!("Cannot resolve {}", options.table.display()))?;
+    let table = crate::cli_path::resolve_table_file(&options.table)?;
     let (root, relative) = root_and_relative(&table)?;
     let plan: Plan = serde_json::from_slice(&std::fs::read(&options.plan)?)
         .context("Plan file is not a reviewed script plan")?;

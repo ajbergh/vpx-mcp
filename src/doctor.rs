@@ -21,6 +21,9 @@ struct Diagnostic {
     /// Present when the server is not ready, pointing a plain shell at the
     /// embedded VPXTool commands that need no VPX_TABLES_ROOT.
     plain_shell_hint: Option<&'static str>,
+    /// Whether large-script replacement planning has VPX_ASSETS_ROOT and
+    /// VPX_OUTPUT_ROOT configured as existing disjoint directories.
+    large_script_replacement: source_write::LargeScriptReplacement,
     /// What a conversion session needs to find by hand; read-only, no paths of
     /// table content.
     conversion_environment: ConversionEnvironment,
@@ -30,7 +33,7 @@ struct Diagnostic {
 struct FailingCheck {
     name: &'static str,
     code: &'static str,
-    remedy: &'static str,
+    remedy: String,
 }
 
 const PLAIN_SHELL_HINT: &str = "The embedded VPXTool commands listed by --help (extractvbs, importvbs, verify, romname, ...) work in a plain shell without VPX_TABLES_ROOT; VPX_TABLES_ROOT is only needed to start the MCP server or use vpx-mcp's rooted --flags.";
@@ -41,7 +44,7 @@ struct Check {
     status: &'static str,
     code: &'static str,
     recoverable: bool,
-    next_action: &'static str,
+    next_action: String,
     version: Option<String>,
 }
 
@@ -51,7 +54,7 @@ impl Check {
         status: &'static str,
         code: &'static str,
         recoverable: bool,
-        next_action: &'static str,
+        next_action: impl Into<String>,
         version: Option<String>,
     ) -> Self {
         Self {
@@ -59,7 +62,7 @@ impl Check {
             status,
             code,
             recoverable,
-            next_action,
+            next_action: next_action.into(),
             version,
         }
     }
@@ -189,6 +192,30 @@ pub async fn cli(deep: bool) -> Result<()> {
         false
     };
 
+    let large_script_replacement = source_write::large_script_replacement(root.as_deref());
+    if large_script_replacement.ready {
+        checks.push(Check::passed("large_script_replacement", None));
+    } else {
+        let code = if large_script_replacement
+            .issue
+            .as_deref()
+            .is_some_and(|issue| issue.contains("VPX_ASSETS_ROOT"))
+        {
+            "LARGE_SCRIPT_ASSETS_ROOT_UNAVAILABLE"
+        } else {
+            "LARGE_SCRIPT_OUTPUT_ROOT_UNAVAILABLE"
+        };
+        checks.push(Check::new(
+            "large_script_replacement",
+            "warning",
+            code,
+            true,
+            large_script_replacement.remedy.as_deref().unwrap_or(
+                "Configure VPX_ASSETS_ROOT and VPX_OUTPUT_ROOT as disjoint existing directories.",
+            ),
+            None,
+        ));
+    }
     let first_failing_check = first_server_failing_check(&checks);
     let ready_for_server = first_failing_check.is_none();
     println!(
@@ -200,6 +227,7 @@ pub async fn cli(deep: bool) -> Result<()> {
             checks,
             first_failing_check,
             plain_shell_hint: (!ready_for_server).then_some(PLAIN_SHELL_HINT),
+            large_script_replacement,
             conversion_environment: probe(root.as_deref(), deep),
         })?
     );
@@ -221,7 +249,7 @@ fn first_server_failing_check(checks: &[Check]) -> Option<FailingCheck> {
         .map(|check| FailingCheck {
             name: check.name,
             code: check.code,
-            remedy: check.next_action,
+            remedy: check.next_action.clone(),
         })
 }
 

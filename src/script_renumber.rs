@@ -749,13 +749,10 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             return 2;
         }
     };
-    let table = match dunce::canonicalize(&options.table) {
+    let table = match crate::cli_path::resolve_table_file(&options.table) {
         Ok(path) => path,
         Err(error) => {
-            eprintln!(
-                "VPX_SCRIPT_RENUMBER_INVALID_INPUT: Cannot resolve {}: {error}",
-                options.table.display()
-            );
+            eprintln!("VPX_SCRIPT_RENUMBER_INVALID_INPUT: {error:#}");
             return 2;
         }
     };

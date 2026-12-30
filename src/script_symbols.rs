@@ -704,12 +704,14 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             return 2;
         }
     };
-    let table = match extract_table(
-        &options.table,
-        &options.profile,
-        options.offset,
-        options.limit,
-    ) {
+    let table_path = match crate::cli_path::resolve_table_file(&options.table) {
+        Ok(table) => table,
+        Err(error) => {
+            eprintln!("VPX_SCRIPT_SYMBOLS_INVALID_INPUT: {error:#}");
+            return 2;
+        }
+    };
+    let table = match extract_table(&table_path, &options.profile, options.offset, options.limit) {
         Ok(table) => table,
         Err(error) => {
             eprintln!("VPX_SCRIPT_SYMBOLS_EXECUTION_ERROR: {error:#}");

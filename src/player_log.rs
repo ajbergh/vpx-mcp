@@ -90,7 +90,112 @@ pub const KEY_PATTERNS: &[KeyPattern] = &[
         needles: &["late flip"],
         note: "late flip report",
     },
+    KeyPattern {
+        kind: "file-io-error",
+        needles: &[
+            "permission denied",
+            "path not found",
+            "file not found",
+            "cannot find the file",
+            "cannot open",
+            "could not open",
+            "unable to open",
+            "error opening",
+            "input/output error",
+            "file already exists",
+            "disk full",
+            "not enough storage",
+            "device not ready",
+        ],
+        note: "table-side script file I/O failure (attempted path and error when present)",
+    },
 ];
+
+/// A table-side script file I/O failure parsed from a log line.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct FileIoFailure {
+    /// Byte offset of the line in the log, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<u64>,
+    /// Attempted path parsed from the line, when one is present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Error phrase or the complete line.
+    pub error: String,
+    pub text: String,
+}
+
+fn quoted_paths(text: &str) -> Vec<String> {
+    let mut paths = Vec::new();
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '\'' && ch != '"' {
+            continue;
+        }
+        let quote = ch;
+        let mut value = String::new();
+        for next in chars.by_ref() {
+            if next == quote {
+                break;
+            }
+            value.push(next);
+        }
+        let trimmed = value.trim();
+        let looks_like_path = trimmed.len() >= 3
+            && trimmed.len() <= 300
+            && (trimmed.contains('\\')
+                || trimmed.contains('/')
+                || trimmed.contains(":\\")
+                || trimmed.to_ascii_lowercase().ends_with(".vbs")
+                || trimmed.to_ascii_lowercase().ends_with(".txt")
+                || trimmed.to_ascii_lowercase().ends_with(".log")
+                || trimmed.to_ascii_lowercase().ends_with(".ini")
+                || trimmed.to_ascii_lowercase().ends_with(".csv")
+                || trimmed.to_ascii_lowercase().ends_with(".json")
+                || trimmed.to_ascii_lowercase().ends_with(".xml"));
+        if looks_like_path {
+            paths.push(trimmed.to_string());
+        }
+    }
+    paths
+}
+
+/// Recognises a table-side script file I/O failure and extracts its attempted
+/// path and error phrase. Lexical only; no file is opened.
+pub fn file_io_failure(text: &str) -> Option<FileIoFailure> {
+    let lower = text.to_ascii_lowercase();
+    const ERRORS: &[&str] = &[
+        "permission denied",
+        "path not found",
+        "file not found",
+        "cannot find the file",
+        "cannot open",
+        "could not open",
+        "unable to open",
+        "error opening",
+        "input/output error",
+        "file already exists",
+        "disk full",
+        "not enough storage",
+        "device not ready",
+    ];
+    let error = ERRORS
+        .iter()
+        .find(|needle| lower.contains(**needle))
+        .map(|needle| (*needle).to_string())
+        .or_else(|| {
+            (lower.contains("filesystemobject")
+                && (lower.contains("error") || lower.contains("failed") || lower.contains("fail")))
+            .then(|| "file I/O error".to_string())
+        })?;
+    let path = quoted_paths(text).into_iter().next();
+    Some(FileIoFailure {
+        offset: None,
+        path,
+        error,
+        text: text.to_string(),
+    })
+}
 
 /// One line of the log window.
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -111,6 +216,9 @@ pub struct KeyLine {
     pub line_number: Option<u32>,
     /// Column parsed from `col <n>` / `column <n>`, when it carries one.
     pub column: Option<u32>,
+    /// Attempted path parsed from a table-side file I/O failure line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     pub text: String,
 }
 
@@ -481,6 +589,7 @@ pub fn read(options: &Options) -> Result<Report> {
                 offset: *offset,
                 line_number,
                 column,
+                path: file_io_failure(text).and_then(|failure| failure.path),
                 text: text.clone(),
             });
         }

@@ -59,6 +59,37 @@ impl Window {
     }
 }
 
+/// Output image format for a capture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureFormat {
+    Png,
+    Jpeg,
+}
+
+impl CaptureFormat {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "png" => Some(Self::Png),
+            "jpg" | "jpeg" => Some(Self::Jpeg),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpeg",
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+        }
+    }
+}
+
 /// One capture request.
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -75,6 +106,10 @@ pub struct Options {
     pub metadata: Option<CaptureMetadata>,
     /// Optional fresh JSON report path.
     pub json: Option<PathBuf>,
+    /// Output image format (default PNG).
+    pub format: CaptureFormat,
+    /// Downscale so the output width does not exceed this value.
+    pub max_width: Option<u32>,
 }
 
 /// Result of one capture.
@@ -90,6 +125,10 @@ pub struct Report {
     pub rect: [i64; 4],
     pub width: u32,
     pub height: u32,
+    /// Size of the written image file in bytes.
+    pub bytes: u64,
+    /// `png` or `jpeg`.
+    pub format: String,
     /// The metadata the screenshot comparison expects, or null.
     pub metadata: Option<CaptureMetadata>,
     pub notes: Vec<String>,
@@ -117,6 +156,8 @@ fn resolve_rect(options: &Options) -> ([i64; 4], &'static str, Vec<String>) {
         window if window.is_sidecar_window() => {
             let rect = options
                 .table
+                .as_deref()
+                .and_then(|table| crate::cli_path::resolve_table(table).ok())
                 .as_deref()
                 .and_then(crate::conversion_environment::table_scoreview_rect);
             match rect {
@@ -162,7 +203,7 @@ pub fn capture(options: &Options) -> Result<Report> {
     if options.out.exists() {
         bail!("{} already exists", options.out.display());
     }
-    let (rect, basis, notes) = resolve_rect(options);
+    let (rect, basis, mut notes) = resolve_rect(options);
     // An explicit rectangle is taken as given; anything else is clamped to the
     // primary screen so a sidecar rectangle cannot read outside it.
     let rect = match options.rect {
@@ -175,9 +216,37 @@ pub fn capture(options: &Options) -> Result<Report> {
     }
     let buffer = image::RgbaImage::from_raw(image.width, image.height, image.rgba)
         .context("the captured pixels do not match the region size")?;
-    let mut png = Vec::new();
-    image::DynamicImage::ImageRgba8(buffer)
-        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)?;
+    let mut dynamic = image::DynamicImage::ImageRgba8(buffer);
+    if let Some(max_width) = options.max_width
+        && max_width > 0
+        && dynamic.width() > max_width
+    {
+        let height = ((u64::from(dynamic.height()) * u64::from(max_width))
+            / u64::from(dynamic.width()))
+        .max(1) as u32;
+        dynamic = dynamic.resize_exact(max_width, height, image::imageops::FilterType::Triangle);
+        notes.push(format!(
+            "downscaled capture from {}x{} to {}x{}",
+            image.width, image.height, max_width, height
+        ));
+    }
+    let width = dynamic.width();
+    let height = dynamic.height();
+    let mut encoded = Vec::new();
+    match options.format {
+        CaptureFormat::Png => {
+            dynamic.write_to(
+                &mut std::io::Cursor::new(&mut encoded),
+                image::ImageFormat::Png,
+            )?;
+        }
+        CaptureFormat::Jpeg => {
+            dynamic.to_rgb8().write_to(
+                &mut std::io::Cursor::new(&mut encoded),
+                image::ImageFormat::Jpeg,
+            )?;
+        }
+    }
     if let Some(parent) = options
         .out
         .parent()
@@ -186,17 +255,19 @@ pub fn capture(options: &Options) -> Result<Report> {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("Cannot create {}", parent.display()))?;
     }
-    std::fs::write(&options.out, &png)
+    std::fs::write(&options.out, &encoded)
         .with_context(|| format!("Cannot write {}", options.out.display()))?;
     Ok(Report {
         schema_version: SCHEMA_VERSION,
         file: options.out.display().to_string(),
-        sha256: crate::change_plan::sha(&png),
+        sha256: crate::change_plan::sha(&encoded),
         window: options.window.name(),
         basis,
         rect,
-        width: image.width,
-        height: image.height,
+        width,
+        height,
+        bytes: encoded.len() as u64,
+        format: options.format.name().to_string(),
         metadata: options.metadata.clone(),
         notes,
     })
@@ -272,6 +343,8 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Options> {
     let mut camera = None;
     let mut render_settings = None;
     let mut lighting_state = None;
+    let mut format = CaptureFormat::Png;
+    let mut max_width = None;
     let mut args = args.into_iter();
     while let Some(value) = args.next() {
         let text = value
@@ -297,6 +370,20 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Options> {
             "--camera" => camera = Some(next("--camera")?),
             "--render-settings" => render_settings = Some(next("--render-settings")?),
             "--lighting-state" => lighting_state = Some(next("--lighting-state")?),
+            "--format" => {
+                let value = next("--format")?;
+                format = CaptureFormat::parse(&value)
+                    .ok_or_else(|| anyhow::anyhow!("--format must be png or jpeg"))?;
+            }
+            "--max-width" => {
+                let value: u32 = next("--max-width")?
+                    .parse()
+                    .context("--max-width must be a positive number")?;
+                if value == 0 || value > MAX_DIMENSION {
+                    bail!("--max-width must be between 1 and {MAX_DIMENSION}");
+                }
+                max_width = Some(value);
+            }
             other => bail!("unknown option {other}"),
         }
     }
@@ -317,6 +404,8 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Options> {
         out: out.ok_or_else(|| anyhow::anyhow!("--out is required"))?,
         metadata,
         json,
+        format,
+        max_width,
     })
 }
 
@@ -361,6 +450,8 @@ mod tests {
             out: dir.path().join("out.png"),
             metadata: None,
             json: None,
+            format: CaptureFormat::Png,
+            max_width: None,
         };
         let (_, basis, notes) = resolve_rect(&options);
         assert_eq!(basis, "desktop-fallback");

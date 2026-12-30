@@ -83,6 +83,9 @@ pub fn tolerates_code_length_residual(op: &NativeOp) -> bool {
             | NativeOp::Procedures(_)
             | NativeOp::Events(_)
             | NativeOp::Dependencies { .. }
+            | NativeOp::ConversionAudit { .. }
+            | NativeOp::ScriptChunk { .. }
+            | NativeOp::ExportScript { .. }
             | NativeOp::InspectReplacement
             | NativeOp::InspectMesh
     )

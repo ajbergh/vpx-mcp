@@ -174,7 +174,7 @@ fn the_rule_table_can_be_listed_and_input_is_validated() -> anyhow::Result<()> {
     assert_eq!(none.status.code(), Some(2));
     assert!(text(&none.stderr).contains("VPX_TABLE_CONVENTIONS_INVALID_INPUT"));
     let missing = run(&["--table-conventions", "no-such-table.vpx"]);
-    assert_eq!(missing.status.code(), Some(4));
-    assert!(text(&missing.stderr).contains("VPX_TABLE_CONVENTIONS_EXECUTION_ERROR"));
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(text(&missing.stderr).contains("VPX_TABLE_CONVENTIONS_INVALID_INPUT"));
     Ok(())
 }

@@ -6,13 +6,14 @@
 //! validates. It is opt-in through `VPX_ENABLE_PLAYER_SESSION=1`, keys may only
 //! be named actions from the request's own key map (no free-form scancodes) and
 //! its output is data: a receipt is not a certification.
+use crate::player_log::{FileIoFailure, file_io_failure};
 use crate::runtime_receipt::{Capture, Event, NvramEvidence, NvramSnapshot, Receipt, StopEvidence};
 use crate::visual_compare::CaptureMetadata;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -30,6 +31,10 @@ const DEFAULT_CLOSE_WAIT_MS: u64 = 5_000;
 const MAX_CLOSE_WAIT_MS: u64 = 60_000;
 const MAX_NVRAM_PATH_CHARS: usize = 1024;
 const MAX_ROM_CHARS: usize = 128;
+/// Largest absolute wait/delay step in milliseconds.
+const MAX_WAIT_MS: u64 = 3_600_000;
+/// Last bytes of player stdout/stderr kept for early-exit diagnostics.
+const MAX_PROCESS_OUTPUT_BYTES: usize = 16 * 1024;
 /// Largest NVRAM file digested; larger or special files are reported unreadable.
 const MAX_NVRAM_BYTES: u64 = 64 * 1024 * 1024;
 /// Lines kept for the log tail of the report.
@@ -199,12 +204,30 @@ pub struct Step {
     /// Output folder of a `capture` step, relative to the output root.
     #[serde(default)]
     pub out: Option<String>,
+    /// Output image format of a `capture` step: `png` (default) or `jpeg`.
+    #[serde(default)]
+    pub format: Option<String>,
+    /// Downscale a `capture` step so its width does not exceed this value.
+    #[serde(default)]
+    pub max_width: Option<u32>,
+    /// Milliseconds a `wait` step delays without producing captures.
+    #[serde(default)]
+    pub ms: Option<u64>,
     /// Deadline of a `wait_log` or `wait_window` step.
     #[serde(default)]
     pub timeout_ms: Option<u64>,
     /// Capture metadata the screenshot comparison expects; null when absent.
     #[serde(default)]
     pub metadata: Option<CaptureMetadata>,
+}
+
+/// Key information recorded for a `key` step.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct KeyStepInfo {
+    pub name: String,
+    pub scancode: u16,
+    /// `sendinput` or `postmessage`.
+    pub delivery: String,
 }
 
 /// Result of one step.
@@ -217,6 +240,21 @@ pub struct StepResult {
     pub t_ms: u64,
     /// What happened, for example `matched 'acdr_087h'` or a timeout.
     pub detail: String,
+    /// Byte offset of the matched log line (wait_log).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_offset: Option<u64>,
+    /// Matched log line text (wait_log).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_line: Option<String>,
+    /// True when the matched log line was consumed by advancing the cursor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_consumed: Option<bool>,
+    /// Key name, scancode and delivery for a key step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<KeyStepInfo>,
+    /// Requested delay in milliseconds for a wait step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_ms: Option<u64>,
 }
 
 /// Who the session launched.
@@ -232,7 +270,14 @@ pub struct PlayerRun {
 pub struct SessionReport {
     pub schema_version: u32,
     pub platform: &'static str,
+    /// Table value exactly as supplied in the request.
     pub table: String,
+    /// Table path resolved by the shared table-path rule before launch.
+    pub resolved_table: String,
+    /// Actual command line used to launch the player.
+    pub command_line: String,
+    /// Working directory the player was launched in.
+    pub working_directory: Option<String>,
     pub player: PlayerRun,
     /// `completed`, `timeout` or `crash`.
     pub result: String,
@@ -241,6 +286,13 @@ pub struct SessionReport {
     pub steps: Vec<StepResult>,
     /// Last lines of the player log from the session's window.
     pub log_tail: Vec<String>,
+    /// Last lines of the player's own stdout and stderr.
+    pub stdout_tail: Vec<String>,
+    pub stderr_tail: Vec<String>,
+    /// Table-side script file I/O failures parsed from the session log window.
+    pub script_file_io_failures: Vec<FileIoFailure>,
+    /// Captures taken during the session, with basis, rect, size and digest.
+    pub captures: Vec<Capture>,
     /// Which stop path the session took (`kill`, `close` or `leave` requested,
     /// and what actually happened).
     pub stop: StopEvidence,
@@ -255,6 +307,32 @@ pub struct SessionReport {
 
 fn platform() -> &'static str {
     if cfg!(windows) { "windows" } else { "other" }
+}
+
+/// Copy-ready default key map (PC set-1 scancodes): coin = key 5, start = key 1,
+/// flippers = Left/Right Shift, plunger = Space. A player with custom key
+/// bindings should replace these values with the scancodes it actually uses.
+pub fn default_keymap() -> BTreeMap<String, u16> {
+    BTreeMap::from([
+        ("insert_coin".to_string(), 0x06),
+        ("start".to_string(), 0x02),
+        ("flipper_left".to_string(), 0x2A),
+        ("flipper_right".to_string(), 0x36),
+        ("plunger".to_string(), 0x39),
+    ])
+}
+
+/// JSON text printed by `--keymap-example` / `--print-default-keymap`.
+pub fn keymap_example_json() -> String {
+    let map = default_keymap();
+    let actions: Vec<&str> = map.keys().map(String::as_str).collect();
+    let value = serde_json::json!({
+        "keys": map,
+        "actions": actions,
+        "actions_template": actions,
+        "note": "PC set-1 scancodes for the default key layout (coin=5 key, start=1 key, flippers=Left/Right Shift, plunger=Space). Replace values with the scancodes from the player's key configuration. Each key step must name an action from this map."
+    });
+    serde_json::to_string_pretty(&value).unwrap_or_default()
 }
 
 fn is_sha256(value: &str) -> bool {
@@ -416,6 +494,30 @@ fn validate(request: &Request) -> Result<()> {
                         step.id
                     );
                 }
+                if let Some(format) = &step.format
+                    && crate::window_capture::CaptureFormat::parse(format).is_none()
+                {
+                    bail!("capture step '{}' format must be png or jpeg", step.id);
+                }
+                if let Some(max_width) = step.max_width
+                    && !(1..=16_384).contains(&max_width)
+                {
+                    bail!(
+                        "capture step '{}' max_width must be between 1 and 16384",
+                        step.id
+                    );
+                }
+            }
+            "wait" => {
+                let ms = step
+                    .ms
+                    .with_context(|| format!("wait step '{}' needs ms", step.id))?;
+                if ms == 0 || ms > MAX_WAIT_MS {
+                    bail!(
+                        "wait step '{}' ms must be between 1 and {MAX_WAIT_MS}",
+                        step.id
+                    );
+                }
             }
             other => bail!("unsupported step kind '{other}'"),
         }
@@ -441,45 +543,80 @@ fn log_tail(path: &Path, from: u64) -> Vec<String> {
     lines
 }
 
-/// Runs one `capture` step and returns the captures it recorded.
+/// Runs one `capture` step and returns the captures, geometry metadata and notes.
 fn capture_step(
     step: &Step,
-    request: &Request,
+    table: &Path,
     pid: u32,
     out_root: &Path,
-) -> (Outcome, Vec<Capture>) {
+) -> (Outcome, Vec<Capture>, Vec<String>) {
     let window = crate::window_capture::Window::parse(step.window.as_deref().unwrap_or("desktop"))
         .unwrap_or(crate::window_capture::Window::Desktop);
     let frames = step.frames.unwrap_or(1);
     let every = Duration::from_millis(step.every_ms.unwrap_or(DEFAULT_EVERY_MS).min(60_000));
     let folder = step.out.clone().unwrap_or_else(|| step.id.clone());
+    let format = step
+        .format
+        .as_deref()
+        .and_then(crate::window_capture::CaptureFormat::parse)
+        .unwrap_or(crate::window_capture::CaptureFormat::Png);
     let mut captures = Vec::new();
+    let mut notes = Vec::new();
+    let mut last_detail = String::new();
     for index in 0..frames {
-        let file = format!("{folder}/{}-{index:02}.png", step.id);
+        let file = format!("{folder}/{}-{index:02}.{}", step.id, format.extension());
         let options = crate::window_capture::Options {
             window,
-            table: Some(PathBuf::from(&request.table)),
+            table: Some(table.to_path_buf()),
             pid: Some(pid),
             rect: None,
             out: out_root.join(&file),
             metadata: step.metadata.clone(),
             json: None,
+            format,
+            max_width: step.max_width,
         };
         match crate::window_capture::capture(&options) {
-            Ok(report) => captures.push(Capture {
-                file: file.clone(),
-                window: window.name().to_string(),
-                step: step.id.clone(),
-                sha256: report.sha256,
-                metadata: step
-                    .metadata
-                    .as_ref()
-                    .and_then(|metadata| serde_json::to_value(metadata).ok()),
-            }),
+            Ok(report) => {
+                for note in &report.notes {
+                    if !notes.contains(note) {
+                        notes.push(note.clone());
+                    }
+                }
+                last_detail = format!(
+                    "basis={} rect={},{},{},{} {}x{} {}B format={}",
+                    report.basis,
+                    report.rect[0],
+                    report.rect[1],
+                    report.rect[2],
+                    report.rect[3],
+                    report.width,
+                    report.height,
+                    report.bytes,
+                    report.format
+                );
+                captures.push(Capture {
+                    file: file.clone(),
+                    window: window.name().to_string(),
+                    step: step.id.clone(),
+                    sha256: report.sha256,
+                    basis: Some(report.basis.to_string()),
+                    rect: Some(report.rect),
+                    width: Some(report.width),
+                    height: Some(report.height),
+                    bytes: Some(report.bytes),
+                    format: Some(report.format.clone()),
+                    metadata: step
+                        .metadata
+                        .as_ref()
+                        .and_then(|metadata| serde_json::to_value(metadata).ok()),
+                });
+            }
             Err(error) => {
                 return (
                     Outcome::failed(format!("capture {file} failed: {error:#}")),
                     captures,
+                    notes,
                 );
             }
         }
@@ -489,10 +626,11 @@ fn capture_step(
     }
     (
         Outcome::ok(format!(
-            "captured {frames} frame(s) of {} into {folder}",
+            "captured {frames} frame(s) of {} into {folder} ({last_detail})",
             window.name()
         )),
         captures,
+        notes,
     )
 }
 
@@ -503,6 +641,9 @@ struct Outcome {
     timed_out: bool,
     /// The player process ended while the step was waiting.
     player_gone: bool,
+    log_offset: Option<u64>,
+    log_line: Option<String>,
+    log_consumed: Option<bool>,
 }
 
 impl Outcome {
@@ -512,6 +653,9 @@ impl Outcome {
             detail,
             timed_out: false,
             player_gone: false,
+            log_offset: None,
+            log_line: None,
+            log_consumed: None,
         }
     }
 
@@ -521,6 +665,9 @@ impl Outcome {
             detail,
             timed_out: false,
             player_gone: false,
+            log_offset: None,
+            log_line: None,
+            log_consumed: None,
         }
     }
 
@@ -530,6 +677,9 @@ impl Outcome {
             detail,
             timed_out: true,
             player_gone: false,
+            log_offset: None,
+            log_line: None,
+            log_consumed: None,
         }
     }
 
@@ -539,7 +689,17 @@ impl Outcome {
             detail,
             timed_out: false,
             player_gone: true,
+            log_offset: None,
+            log_line: None,
+            log_consumed: None,
         }
+    }
+
+    fn with_log(mut self, offset: u64, line: String, consumed: bool) -> Self {
+        self.log_offset = Some(offset);
+        self.log_line = Some(line);
+        self.log_consumed = Some(consumed);
+        self
     }
 }
 
@@ -547,20 +707,61 @@ fn elapsed(start: Instant) -> u64 {
     start.elapsed().as_millis() as u64
 }
 
-/// Whether the log window holds the pattern (case-insensitive).
-fn log_contains(path: &Path, from: u64, pattern: &str) -> bool {
-    let Ok(bytes) = std::fs::read(path) else {
-        return false;
-    };
+/// One matched log line and the cursor position after consuming it.
+struct LogMatch {
+    offset: u64,
+    line: String,
+    next_offset: u64,
+}
+
+/// Finds the earliest occurrence of the ASCII-lowercase needle at or after
+/// `from`, consuming the complete matched line. Returns the line start offset,
+/// the line text and the next offset (after the line ending when present).
+fn find_log_match(path: &Path, from: u64, needle: &str) -> Option<LogMatch> {
+    let bytes = std::fs::read(path).ok()?;
     let start = usize::try_from(from).unwrap_or(0).min(bytes.len());
-    String::from_utf8_lossy(&bytes[start..])
-        .to_ascii_lowercase()
-        .contains(pattern)
+    if start >= bytes.len() || needle.is_empty() {
+        return None;
+    }
+    let slice = &bytes[start..];
+    let lowered: Vec<u8> = slice.iter().map(|byte| byte.to_ascii_lowercase()).collect();
+    let wanted: Vec<u8> = needle
+        .as_bytes()
+        .iter()
+        .map(|byte| byte.to_ascii_lowercase())
+        .collect();
+    let found = lowered
+        .windows(wanted.len())
+        .position(|window| window == wanted.as_slice())?;
+    let line_start = slice[..found]
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .map_or(0, |index| index + 1);
+    let line_end = slice[found..]
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .map_or(slice.len(), |index| found + index + 1);
+    let mut text_end = line_end;
+    if text_end > line_start && slice[text_end - 1] == b'\n' {
+        text_end -= 1;
+    }
+    if text_end > line_start && slice[text_end - 1] == b'\r' {
+        text_end -= 1;
+    }
+    let line = String::from_utf8_lossy(&slice[line_start..text_end])
+        .chars()
+        .take(2048)
+        .collect();
+    Some(LogMatch {
+        offset: from + line_start as u64,
+        line,
+        next_offset: from + line_end as u64,
+    })
 }
 
 fn wait_log(
     path: &Path,
-    from: u64,
+    cursor: &mut u64,
     pattern: &str,
     timeout: Duration,
     child: &mut Child,
@@ -568,8 +769,17 @@ fn wait_log(
     let needle = pattern.to_ascii_lowercase();
     let step_start = Instant::now();
     loop {
-        if log_contains(path, from, &needle) {
-            return Outcome::ok(format!("log matched '{pattern}'"));
+        let size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+        if size < *cursor {
+            *cursor = 0;
+        }
+        if let Some(found) = find_log_match(path, *cursor, &needle) {
+            *cursor = found.next_offset;
+            let detail = format!(
+                "log matched '{pattern}' at offset {} (consumed): {}",
+                found.offset, found.line
+            );
+            return Outcome::ok(detail).with_log(found.offset, found.line, true);
         }
         if let Ok(Some(status)) = child.try_wait() {
             return Outcome::gone(format!(
@@ -583,6 +793,28 @@ fn wait_log(
             return Outcome::timeout(format!("timeout waiting for '{pattern}' in the player log"));
         }
         std::thread::sleep(Duration::from_millis(POLL_MS));
+    }
+}
+
+/// Fixed delay without captures or fake key input. Polls the player process so
+/// an early exit is reported instead of waiting out the full delay.
+fn wait_delay(ms: u64, child: &mut Child) -> Outcome {
+    let until = Instant::now() + Duration::from_millis(ms);
+    loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            return Outcome::gone(format!(
+                "player exited with {} during a {ms} ms wait step",
+                status
+                    .code()
+                    .map_or_else(|| "no code".to_string(), |c| c.to_string())
+            ));
+        }
+        let now = Instant::now();
+        if now >= until {
+            return Outcome::ok(format!("waited {ms} ms"));
+        }
+        let remaining = until.saturating_duration_since(now);
+        std::thread::sleep(remaining.min(Duration::from_millis(50)));
     }
 }
 
@@ -674,37 +906,27 @@ struct NvramTarget {
     source: String,
 }
 
-fn rom_from_table(table: &str) -> Option<String> {
-    let table = Path::new(table);
-    let mut candidates = vec![table.to_path_buf()];
-    if let Some(root) = std::env::var_os("VPX_TABLES_ROOT") {
-        candidates.push(PathBuf::from(root).join(table));
+fn rom_from_table(table: &Path) -> Option<String> {
+    if !table.is_file() {
+        return None;
     }
-    for candidate in candidates {
-        if !candidate.is_file() {
-            continue;
-        }
-        if let Ok((script, _)) = crate::gamedata_resilience::read_script(&candidate)
-            && let Ok(description) = crate::controller_description::describe(&script, None)
-            && let Some(rom) = description.rom
-        {
-            return Some(rom.name);
-        }
+    if let Ok((script, _)) = crate::gamedata_resilience::read_script(table)
+        && let Ok(description) = crate::controller_description::describe(&script, None)
+        && let Some(rom) = description.rom
+    {
+        return Some(rom.name);
     }
     None
 }
 
-fn resolve_nvram(request: &Request) -> NvramTarget {
+fn resolve_nvram(request: &Request, table: &Path) -> NvramTarget {
     if let Some(explicit) = &request.nvram {
         return NvramTarget {
             path: Some(PathBuf::from(explicit)),
             source: "request".to_string(),
         };
     }
-    let rom = request
-        .rom
-        .clone()
-        .or_else(|| rom_from_table(&request.table));
+    let rom = request.rom.clone().or_else(|| rom_from_table(table));
     // `--doctor` resolves the player from `VPX_PLAYER_EXE`; the session uses
     // the same player when it is set and exists, and otherwise the player it
     // launches.
@@ -877,6 +1099,7 @@ fn step_budget(step: &Step) -> u64 {
     match step.kind.as_str() {
         "wait_log" | "wait_window" => step.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS),
         "key" => step.hold_ms.unwrap_or(DEFAULT_HOLD_MS),
+        "wait" => step.ms.unwrap_or(0),
         "capture" => {
             let frames = u64::from(step.frames.unwrap_or(1));
             let every = step.every_ms.unwrap_or(DEFAULT_EVERY_MS);
@@ -909,7 +1132,7 @@ pub fn scenario(request: &Request) -> Result<crate::runtime_receipt::Scenario> {
         deadline_ms = deadline_ms.saturating_add(step_budget(step));
         let (kind, name, value) = match step.kind.as_str() {
             "key" => ("input", step.name.clone().unwrap_or_default(), None),
-            "wait_log" | "wait_window" => ("observation", step.id.clone(), Some(1)),
+            "wait_log" | "wait_window" | "wait" => ("observation", step.id.clone(), Some(1)),
             "capture" => (
                 "observation",
                 step.id.clone(),
@@ -935,9 +1158,78 @@ pub fn scenario(request: &Request) -> Result<crate::runtime_receipt::Scenario> {
     })
 }
 
+fn quote_arg(value: &str) -> String {
+    if value.is_empty() || value.chars().any(char::is_whitespace) || value.contains('"') {
+        format!("\"{}\"", value.replace('"', "\\\""))
+    } else {
+        value.to_string()
+    }
+}
+
+fn command_line(exe: &Path, table: &Path) -> String {
+    format!(
+        "{} -Play {}",
+        quote_arg(&exe.display().to_string()),
+        quote_arg(&table.display().to_string())
+    )
+}
+
+/// Last bytes of a child's redirected stdout/stderr file as non-empty lines.
+fn read_process_tail(file: &mut std::fs::File, max_bytes: usize) -> Vec<String> {
+    let len = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+    let start = len.saturating_sub(max_bytes as u64);
+    if file.seek(SeekFrom::Start(start)).is_err() {
+        return Vec::new();
+    }
+    let mut buffer = vec![0u8; (len - start).min(max_bytes as u64) as usize];
+    let mut read = 0usize;
+    while read < buffer.len() {
+        match file.read(&mut buffer[read..]) {
+            Ok(0) => break,
+            Ok(count) => read += count,
+            Err(_) => break,
+        }
+    }
+    let text = String::from_utf8_lossy(&buffer[..read]).into_owned();
+    let mut lines: Vec<String> = text
+        .lines()
+        .map(|line| line.trim_end_matches('\r').to_string())
+        .filter(|line| !line.is_empty())
+        .collect();
+    if lines.len() > LOG_TAIL_LINES {
+        lines.drain(..lines.len() - LOG_TAIL_LINES);
+    }
+    lines
+}
+
+/// Table-side script file I/O failures found in the session's log window.
+fn script_io_failures(path: &Path, from: u64) -> Vec<FileIoFailure> {
+    let Ok(bytes) = std::fs::read(path) else {
+        return Vec::new();
+    };
+    let start = usize::try_from(from).unwrap_or(0).min(bytes.len());
+    let text = String::from_utf8_lossy(&bytes[start..]).into_owned();
+    let mut failures = Vec::new();
+    let mut offset = from;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if let Some(mut failure) = file_io_failure(trimmed) {
+            failure.offset = Some(offset);
+            failures.push(failure);
+        }
+        offset = offset.saturating_add(line.len() as u64);
+        if failures.len() >= 64 {
+            break;
+        }
+    }
+    failures
+}
+
 /// Runs one session. `out_root` receives the capture folders.
 pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     validate(request)?;
+    let table = crate::cli_path::resolve_table_file(Path::new(&request.table))
+        .with_context(|| format!("Cannot resolve table '{}'", request.table))?;
     let exe = PathBuf::from(&request.player.exe);
     if !exe.is_file() {
         bail!("player executable {} does not exist", exe.display());
@@ -950,19 +1242,37 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     let log_from = std::fs::metadata(&log_path)
         .map(|meta| meta.len())
         .unwrap_or(0);
-    let nvram_target = resolve_nvram(request);
+    let mut log_cursor = log_from;
+    let nvram_target = resolve_nvram(request, &table);
     let nvram_before = nvram_snapshot(nvram_target.path.as_deref());
     let start = Instant::now();
     let deadline = start + Duration::from_secs(request.stop.max_seconds);
     let mut notes: Vec<String> = Vec::new();
+    let working_directory = exe.parent().map(Path::to_path_buf);
+    let launch_line = command_line(&exe, &table);
+    let working_directory_text = working_directory
+        .as_ref()
+        .map(|directory| directory.display().to_string());
+    let mut stdout_file =
+        tempfile::tempfile().context("Cannot create player stdout capture file")?;
+    let mut stderr_file =
+        tempfile::tempfile().context("Cannot create player stderr capture file")?;
     let mut command = Command::new(&exe);
     command
         .arg("-Play")
-        .arg(&request.table)
+        .arg(&table)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    if let Some(directory) = exe.parent() {
+        .stdout(Stdio::from(
+            stdout_file
+                .try_clone()
+                .context("Cannot redirect player stdout")?,
+        ))
+        .stderr(Stdio::from(
+            stderr_file
+                .try_clone()
+                .context("Cannot redirect player stderr")?,
+        ));
+    if let Some(directory) = &working_directory {
         command.current_dir(directory);
     }
     let mut child = command
@@ -986,21 +1296,40 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                 ok: false,
                 t_ms: elapsed(start),
                 detail: "stop.max_seconds reached".into(),
+                log_offset: None,
+                log_line: None,
+                log_consumed: None,
+                key: None,
+                wait_ms: None,
             });
             break;
         }
         let timeout =
             Duration::from_millis(step.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS)).min(remaining);
         let mut recorded: Vec<Capture> = Vec::new();
+        let mut key_info: Option<KeyStepInfo> = None;
         let outcome = match step.kind.as_str() {
             "wait_log" => wait_log(
                 &log_path,
-                log_from,
+                &mut log_cursor,
                 step.pattern.as_deref().unwrap_or_default(),
                 timeout,
                 &mut child,
             ),
             "wait_window" => wait_window(pid, timeout, &mut child),
+            "wait" => {
+                let requested = step.ms.unwrap_or(0);
+                let remaining_ms = u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX);
+                let effective = requested.min(remaining_ms.max(1));
+                let capped = effective < requested;
+                let mut outcome = wait_delay(effective, &mut child);
+                if capped && outcome.ok {
+                    outcome = Outcome::timeout(format!(
+                        "timeout waiting {requested} ms (stop.max_seconds reached)"
+                    ));
+                }
+                outcome
+            }
             "key" => {
                 let name = step.name.as_deref().unwrap_or_default();
                 let scancode = request.keys.get(name).copied().unwrap_or(0);
@@ -1010,6 +1339,15 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                     .or(request.key_delivery.as_deref())
                     .and_then(parse_key_delivery)
                     .unwrap_or(KeyDelivery::SendInput);
+                key_info = Some(KeyStepInfo {
+                    name: name.to_string(),
+                    scancode,
+                    delivery: match delivery {
+                        KeyDelivery::SendInput => "sendinput",
+                        KeyDelivery::PostMessage => "postmessage",
+                    }
+                    .to_string(),
+                });
                 send_key(
                     pid,
                     name,
@@ -1019,8 +1357,13 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                 )
             }
             "capture" => {
-                let (outcome, found) = capture_step(step, request, pid, out_root);
+                let (outcome, found, capture_notes) = capture_step(step, &table, pid, out_root);
                 recorded = found;
+                for note in capture_notes {
+                    if !notes.contains(&note) {
+                        notes.push(note);
+                    }
+                }
                 outcome
             }
             other => Outcome::failed(format!("unsupported step kind '{other}'")),
@@ -1034,7 +1377,7 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                     name: step.name.clone().unwrap_or_default(),
                     value: None,
                 }),
-                "wait_log" | "wait_window" => events.push(Event {
+                "wait_log" | "wait_window" | "wait" => events.push(Event {
                     t_ms,
                     kind: "observation".into(),
                     name: step.id.clone(),
@@ -1061,6 +1404,11 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
             ok: outcome.ok,
             t_ms,
             detail: outcome.detail.clone(),
+            log_offset: outcome.log_offset,
+            log_line: outcome.log_line.clone(),
+            log_consumed: outcome.log_consumed,
+            key: key_info,
+            wait_ms: (step.kind == "wait").then_some(step.ms.unwrap_or(0)),
         });
         if !outcome.ok {
             timed_out |= outcome.timed_out;
@@ -1181,10 +1529,42 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                 .into(),
         );
     }
+    let stdout_tail = read_process_tail(&mut stdout_file, MAX_PROCESS_OUTPUT_BYTES);
+    let stderr_tail = read_process_tail(&mut stderr_file, MAX_PROCESS_OUTPUT_BYTES);
+    let io_failures = script_io_failures(&log_path, log_from);
+    if !io_failures.is_empty() {
+        let summary: Vec<String> = io_failures
+            .iter()
+            .take(3)
+            .map(|failure| match &failure.path {
+                Some(path) => format!("{} ({path})", failure.error),
+                None => failure.error.clone(),
+            })
+            .collect();
+        notes.push(format!(
+            "{} script file I/O failure(s) in the session log window: {}",
+            io_failures.len(),
+            summary.join("; ")
+        ));
+    }
     if let Some((id, detail)) = hard_failure {
         bail!("step '{id}' failed: {detail}");
     }
     let result = classify_result(timed_out, player_gone, exited_by_itself, &stop, exit_code);
+    if player_gone || result == "crash" {
+        let diagnostic = format!(
+            "player early exit: exit_code={exit_code:?} resolved_table={} command=`{launch_line}` working_directory={} stdout_tail={stdout_tail:?} stderr_tail={stderr_tail:?}",
+            table.display(),
+            working_directory_text
+                .as_deref()
+                .unwrap_or("(current directory)")
+        );
+        notes.push(diagnostic.clone());
+        if let Some(step) = step_results.iter_mut().rev().find(|step| !step.ok) {
+            step.detail = format!("{} | {diagnostic}", step.detail);
+        }
+    }
+    let report_captures = captures.clone();
     let receipt = Receipt {
         source: "player".to_string(),
         candidate_sha256: request.candidate_sha256.clone(),
@@ -1203,6 +1583,9 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         schema_version: SCHEMA_VERSION,
         platform: platform(),
         table: request.table.clone(),
+        resolved_table: table.display().to_string(),
+        command_line: launch_line,
+        working_directory: working_directory_text,
         player: PlayerRun {
             exe: exe.display().to_string(),
             build: request.player.build,
@@ -1213,6 +1596,10 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         duration_ms: elapsed(start),
         steps: step_results,
         log_tail: log_tail(&log_path, log_from),
+        stdout_tail,
+        stderr_tail,
+        script_file_io_failures: io_failures,
+        captures: report_captures,
         stop,
         nvram,
         receipt,
@@ -1226,6 +1613,14 @@ pub const OPT_IN_ENV: &str = "VPX_ENABLE_PLAYER_SESSION";
 
 /// Entry point for `--player-session --request <session.json> [--json <fresh>]`.
 pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
+    if args.len() == 1
+        && args[0]
+            .to_str()
+            .is_some_and(|value| matches!(value, "--keymap-example" | "--print-default-keymap"))
+    {
+        println!("{}", keymap_example_json());
+        return 0;
+    }
     if std::env::var_os(OPT_IN_ENV).as_deref() != Some(std::ffi::OsStr::new("1")) {
         eprintln!(
             "VPX_PLAYER_SESSION_INVALID_INPUT: set {OPT_IN_ENV}=1 to allow the session to launch the player"
@@ -1262,6 +1657,19 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
     };
     if let Err(error) = validate(&request) {
         eprintln!("VPX_PLAYER_SESSION_INVALID_INPUT: {error:#}");
+        return 2;
+    }
+    // Validate the resolved table and player before any output or launch step.
+    if let Err(error) = crate::cli_path::resolve_table_file(std::path::Path::new(&request.table)) {
+        eprintln!("VPX_PLAYER_SESSION_INVALID_INPUT: {error:#}");
+        return 2;
+    }
+    let exe = PathBuf::from(&request.player.exe);
+    if !exe.is_file() {
+        eprintln!(
+            "VPX_PLAYER_SESSION_INVALID_INPUT: player executable {} does not exist",
+            exe.display()
+        );
         return 2;
     }
     // Refuse existing outputs before launching the player, so a failed output

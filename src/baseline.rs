@@ -427,7 +427,14 @@ pub async fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             return 2;
         }
     };
-    let report = match differential(&options.table).await {
+    let table = match crate::cli_path::resolve_table_file(&options.table) {
+        Ok(table) => table,
+        Err(error) => {
+            eprintln!("VPX_DIFFERENTIAL_INVALID_INPUT: {error:#}");
+            return 2;
+        }
+    };
+    let report = match differential(&table).await {
         Ok(report) => report,
         Err(error) => {
             eprintln!("VPX_DIFFERENTIAL_EXECUTION_ERROR: {error:#}");

@@ -15,7 +15,7 @@ import struct
 import zlib
 
 EXPECTED = {
-    'vpx_version', 'vpx_list_tables', 'vpx_get_table_info', 'vpx_get_script',
+    'vpx_version', 'vpx_list_tables', 'vpx_get_table_info', 'vpx_get_script', 'vpx_extract_script',
     'vpx_get_game_data', 'vpx_list_game_items', 'vpx_list_images', 'vpx_list_sounds',
     'vpx_list_materials', 'vpx_list_collections', 'vpx_get_rom_name',
     'vpx_list_contents', 'vpx_list_streams', 'vpx_verify_table', 'vpx_audit_table',
@@ -209,7 +209,7 @@ def check_tool_profiles(server, vpxtool):
         base_env = {**os.environ, 'VPX_TABLES_ROOT': str(root)}
         base_env.pop('VPX_TOOL_PROFILES', None)
         cases = {
-            'inspect': {'vpx_get_script', 'vpx_resolve_active_script', 'vpx_read_vpinball_reference',
+            'inspect': {'vpx_get_script', 'vpx_extract_script', 'vpx_resolve_active_script', 'vpx_read_vpinball_reference',
                         'vpx_list_streams'},
             'audit': {'vpx_audit_table', 'vpx_get_dependency_graph', 'vpx_compare_screenshots',
                       'vpx_audit_assets', 'vpx_analyze_lighting', 'vpx_analyze_physics', 'vpx_audit_timers',
@@ -1970,7 +1970,10 @@ def main():
         subprocess.run([vpxtool, 'new', str(original)], check=True, timeout=120)
         shutil.copyfile(original, modified)
         hashes = {p: digest(p) for p in (original, modified)}
-        env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPX_TOOL_PROFILES': 'full'}
+        output_temp = tempfile.TemporaryDirectory(prefix='vpx-output-smoke-')
+        output = pathlib.Path(output_temp.name)
+        env = {**os.environ, 'VPX_TABLES_ROOT': str(root), 'VPX_OUTPUT_ROOT': str(output),
+               'VPX_TOOL_PROFILES': 'full'}
         # The worker is an internal one-shot JSON protocol, never an MCP endpoint.
         def worker(request):
             return subprocess.run([server, '--native-worker'], input=request, capture_output=True,
@@ -2003,7 +2006,7 @@ def main():
             assert {t['path'] for t in tables} == {original.name, modified.name}, tables
             structured_tools = {
                 'vpx_version', 'vpx_list_tables', 'vpx_compare_tables', 'vpx_table_summary',
-                'vpx_export_image', 'vpx_describe_controller', 'vpx_extract_script_symbols',
+                'vpx_export_image', 'vpx_describe_controller', 'vpx_extract_script_symbols', 'vpx_get_script', 'vpx_extract_script',
                 'vpx_export_object_index', 'vpx_audit_conversion', 'vpx_audit_script_dialect', 'vpx_audit_table_conventions', 'vpx_create_backup',
                 'vpx_plan_script_replace', 'vpx_diff_script_structure',
                 'vpx_plan_script_renumber',
@@ -2101,8 +2104,14 @@ def main():
                 'device-range', 'rest-switch', 'signature-note', 'device-unmapped'}, audit
             dialect = client.call('vpx_audit_script_dialect', {'path': original.name})
             assert dialect['schema_version'] == 1 and dialect['findings'] == [], dialect
+            assert dialect['summary']['total'] == 0, dialect
             assert {item['rule'] for item in dialect['rules_not_run']} == {
                 'script.globalplugin-collision', 'script.core-vbs-collision'}, dialect
+            script_chunk = client.call('vpx_get_script', {'path': original.name})
+            assert script_chunk['schema_version'] == 1 and script_chunk['complete'], script_chunk
+            assert script_chunk['metadata']['decoded_sha256'] and script_chunk['metadata']['encoding'] == 'utf-8', script_chunk
+            exported = client.call('vpx_extract_script', {'path': original.name, 'out': 'exported.vbs'})
+            assert exported['bytes'] == 0 and exported['metadata']['decoded_bytes'] == 0, exported
             conventions = client.call('vpx_audit_table_conventions', {'path': original.name})
             assert conventions['schema_version'] == 1 and conventions['findings'] == [], conventions
             assert {item['rule'] for item in conventions['rules_not_run']} == {

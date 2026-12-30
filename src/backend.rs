@@ -23,7 +23,6 @@ const TIMEOUT_SECS: u64 = 120;
 pub enum Operation {
     Version,
     Info,
-    Script,
     GameData,
     GameItems,
     Images,
@@ -45,7 +44,6 @@ impl Operation {
         match self {
             Self::Version => &["--version"],
             Self::Info => &["info", "show"],
-            Self::Script => &["script", "show"],
             Self::GameData => &["gamedata", "show"],
             Self::GameItems => &["gameitems", "list"],
             Self::Images => &["images", "list"],

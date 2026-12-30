@@ -15,11 +15,32 @@ writes a file. Every finding carries the physical `line`, a `message`, the
 ```powershell
 vpx-mcp --script-lint Development.vpx --json lint.json   # exit 0 clean, 3 findings
 vpx-mcp --script-lint --rules                            # the rule table with citations
+vpx-mcp --script-lint Development.vpx --exclude object.name-identifier
+vpx-mcp --script-lint Development.vpx --severity script.vpmtimer-add=info
+vpx-mcp --script-lint Development.vpx --baseline lint.json --new-only
 ```
 
-MCP: `vpx_audit_script_dialect { "path": "Development.vpx" }` returns the same
-document (`schema_version`, `script_lines`, `script_sha256`, `findings`,
-`rules_run`, `rules_not_run`). `script.globalplugin-collision` reports itself in
+MCP: `vpx_audit_script_dialect { "path": "Development.vpx", "exclude": [],
+"severity_overrides": {}, "baseline": "baseline.json", "new_only": false }`
+returns the same document (`schema_version`, `script_lines`, `script_sha256`,
+`findings`, `summary`, optional `baseline`, `rules_run`, `rules_not_run`).
+`baseline` in MCP is relative to `VPX_ASSETS_ROOT`.
+
+**Class-aware members.** Declarations inside `Class … End Class` are scoped to
+that class: a method such as `Class_Initialize` or a helper with the same name
+in two classes is not reported as a duplicate or as a global `core.vbs` /
+`globalplugin.vbs` collision. Duplicate methods inside one class, and global
+collisions for top-level declarations, are still reported.
+
+**CI options.** `--exclude <rule>` (repeatable/comma-separated) suppresses a
+rule and increments `summary.excluded`; `--severity <rule>=warning|info|off`
+overrides a finding's severity (or excludes it with `off`). `summary` counts
+`warning`, `info`, `other`, `total` and `excluded`. `--baseline <file>` accepts
+a previous lint report (its `findings` array) or a bare findings array: current
+findings get `baseline_state: "new"|"existing"`, `baseline` reports
+`baseline_findings`, `new_findings`, `existing_findings` and `resolved_findings`,
+and the CLI exits `3` only when new findings exist. `--new-only` filters
+`findings` to the new ones. `script.globalplugin-collision` reports itself in
 `rules_not_run` when `VPX_SCRIPT_ROOTS` names no folder with a `globalplugin.vbs`;
 `script.core-vbs-collision` reports itself there when no configured folder has
 `core.vbs`, `spike2.vbs` or `VPMKeys.vbs`.
@@ -31,12 +52,12 @@ document (`schema_version`, `script_lines`, `script_sha256`, `findings`,
 | `dialect.then-bare-else` | warning | One-line `If c Then <bare call> Else …` where the `Then` branch is a bare (optionally dotted) identifier other than `Exit`/`End`. The Windows host stops at compile time with a syntax error at the `Else`. `Then X : Else Y`, assignments and calls with arguments are legal and are not flagged. | `pinball-preservation-toolkit` `tools/vbs_lint.py` (`then-bare-else`, 2026-10-14) |
 | `dialect.getmaterial-color-arith` | warning | Any expression on a `GetMaterial` colour output (arguments 9–11): on Windows the value is an unsigned 32-bit `VT_UI4` and the expression fails with *"Variable uses an Automation type not supported in VBScript"*. Passing it straight back to `UpdateMaterial`, or `Dim`ming it, is fine; the variables are scoped to the procedure. | `pinball-preservation-toolkit` `tools/vbs_lint.py` (`getmaterial-color-arith`, 2026-10-18) |
 | `dialect.reserved-parameter` | warning | A `Sub`/`Function` parameter named `on`. `On` is reserved (`On Error`), so the Windows host fails at load with *"Expected '('"*. | `pinball-preservation-toolkit` `gotchas/vpx-runtime.md` |
-| `script.duplicate-procedure` | warning | Two `Sub`/`Function`/`Property` declarations with the same name (case-insensitive). VPX does not always raise an error; the later definition silently wins, so an event handler such as `Foo_Collide` stops running. | `vpw-wiki` `docs/guides/vbscript-patterns.md` |
+| `script.duplicate-procedure` | warning | Two `Sub`/`Function`/`Property` declarations with the same name (case-insensitive) in the same scope; class-scoped members are checked per class, so the same method name in different classes is not a duplicate. | VPX does not always raise an error; the later definition silently wins, so an event handler such as `Foo_Collide` stops running. | `vpw-wiki` `docs/guides/vbscript-patterns.md` |
 | `script.duplicate-declaration` | warning | The same name `Dim`med twice in one scope (procedure, or module level). The last definition wins; VPX 10.8.1 reports it as a table validation warning. | `vpw-wiki` `docs/guides/vbscript-patterns.md`, `docs/guides/troubleshooting.md` |
 | `script.vpmtimer-add` | warning | A `vpmTimer.Add` call. The helper is broken; in quantity, a mistyped callback name fails at runtime as an opaque VBSE_OLE error with no line number. | `vpw-wiki` `docs/guides/vbscript-patterns.md` |
 | `script.flasher-filter-case` | warning | `<flasher>.filter = "<value>"` whose value matches `Additive`, `Multiply`, `Overlay` or `Screen` case-insensitively but not exactly. Flasher filter strings are case-sensitive. | `vpw-wiki` `docs/guides/vbscript-patterns.md` |
-| `script.globalplugin-collision` | warning | A declaration that also exists in a `globalplugin.vbs` under `VPX_SCRIPT_ROOTS`. VPX loads the plugin into the table script's namespace, so the plugin's definition silently overrides the table's. | `vpw-wiki` `docs/guides/vbscript-patterns.md` |
-| `script.core-vbs-collision` | warning | A declaration that also exists in `core.vbs`, `spike2.vbs` or `VPMKeys.vbs` under `VPX_SCRIPT_ROOTS`. VPX loads these scripts into the table namespace. A differing parameter signature (for example the table's `Sub SolAutoPlunger(Enabled)` against `core.vbs`'s `(p, e)`) loads and then fails at the call site with *"Wrong number of arguments or invalid property assignment"*; a same-signature collision is reported too because the system definition can still replace the table's routine. Parameter names are ignored for the signature comparison; parameter count and optional/array shape are compared, an omitted direction defaults to ByRef, and a ByVal/ByRef-only difference is reported separately from an arity mismatch. `Property Get`/`Let`/`Set` accessors of one name coexist and are compared only with the same accessor kind. Configured scripts are decoded lossily for Windows-1252 bytes; unreadable, oversized or invalid script-root configurations leave the rule in `rules_not_run` with the reason. | VPX 10.9 `scripts/core.vbs` (`SolAutoPlunger(p, e)`) and the 2026-12-27 `tfmt_100h` conversion field report |
+| `script.globalplugin-collision` | warning | A top-level (non-class) declaration that also exists in a `globalplugin.vbs` under `VPX_SCRIPT_ROOTS`. VPX loads the plugin into the table script's namespace, so the plugin's definition silently overrides the table's. | `vpw-wiki` `docs/guides/vbscript-patterns.md` |
+| `script.core-vbs-collision` | warning | A top-level (non-class) declaration that also exists in `core.vbs`, `spike2.vbs` or `VPMKeys.vbs` under `VPX_SCRIPT_ROOTS`; class members do not share the global namespace and are not flagged. | VPX loads these scripts into the table namespace. A differing parameter signature (for example the table's `Sub SolAutoPlunger(Enabled)` against `core.vbs`'s `(p, e)`) loads and then fails at the call site with *"Wrong number of arguments or invalid property assignment"*; a same-signature collision is reported too because the system definition can still replace the table's routine. Parameter names are ignored for the signature comparison; parameter count and optional/array shape are compared, an omitted direction defaults to ByRef, and a ByVal/ByRef-only difference is reported separately from an arity mismatch. `Property Get`/`Let`/`Set` accessors of one name coexist and are compared only with the same accessor kind. Configured scripts are decoded lossily for Windows-1252 bytes; unreadable, oversized or invalid script-root configurations leave the rule in `rules_not_run` with the reason. | VPX 10.9 `scripts/core.vbs` (`SolAutoPlunger(p, e)`) and the 2026-12-27 `tfmt_100h` conversion field report |
 | `object.name-identifier` | warning | A table object whose name is longer than 31 characters (VPX truncates silently), starts with a digit (not a VBScript identifier), or contains a character outside letters, digits, underscore and space (quotes and slashes break the VBScript arrays VPX generates). Spaces are deliberately not flagged. | `vpw-wiki` `docs/guides/best-practices.md`, `docs/guides/vbscript-patterns.md` |
 
 ## What it does not do

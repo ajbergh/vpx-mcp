@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "id": "example-local-profile",
+  "system": "example-system",
+  "rom_family": ["example_rom"],
+  "controller": "vpmu",
+  "api_profile": "vpm-compatible",
+  "ranges": {
+    "switch": [1, 64],
+    "driver": [1, 32],
+    "lamp": [1, 64]
+  },
+  "manual_prefixes": {
+    "switch": "SW",
+    "driver": "DR",
+    "lamp": "LP"
+  },
+  "rest_switches": [
+    {
+      "number": 15,
+      "role": "trough",
+      "note": "Example rest-state switch to replace with your cited manual fact.",
+      "source": "Local example profile; replace with your own cited source"
+    }
+  ],
+  "signature_notes": [
+    {
+      "name": "ExampleCallback",
+      "signature": "(p, e)",
+      "kind": "callback",
+      "note": "Example signature note.",
+      "source": "Local example profile; replace with your own cited source"
+    }
+  ],
+  "sources": ["Local example profile; replace with your own cited source"],
+  "notes": "Template for a non-bundled local controller profile. Do not include ROM contents; only cited ranges and facts."
+}

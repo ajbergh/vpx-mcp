@@ -64,11 +64,13 @@ pub(crate) fn root_and_relative(table: &Path) -> Result<(PathBuf, String)> {
     match std::env::var_os("VPX_TABLES_ROOT") {
         Some(root) => {
             let root = PathBuf::from(root);
-            let canonical = root.canonicalize().unwrap_or_else(|_| root.clone());
-            let relative = table
+            let canonical = dunce::canonicalize(&root).unwrap_or_else(|_| root.clone());
+            let canonical_table =
+                dunce::canonicalize(table).unwrap_or_else(|_| table.to_path_buf());
+            let relative = canonical_table
                 .strip_prefix(&canonical)
                 .map_err(|_| anyhow::anyhow!("{} is not below VPX_TABLES_ROOT", table.display()))?;
-            Ok((root, relative.to_string_lossy().replace('\\', "/")))
+            Ok((canonical, relative.to_string_lossy().replace('\\', "/")))
         }
         None => {
             let parent = table
@@ -95,8 +97,7 @@ struct PlanOptions {
 
 fn plan_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
     let options = parse_plan(args)?;
-    let table = std::fs::canonicalize(&options.table)
-        .with_context(|| format!("Cannot resolve {}", options.table.display()))?;
+    let table = crate::cli_path::resolve_table_file(&options.table)?;
     let (_, relative) = root_and_relative(&table)?;
     let source = change_plan::fingerprint(&table)?;
     let plan = match change_plan::plan_script_replace(
@@ -154,8 +155,7 @@ fn apply_cli(args: Vec<std::ffi::OsString>) -> Result<u8> {
         eprintln!("VPX_SCRIPT_REPLACE_INVALID_INPUT: applying a reviewed plan needs --approve");
         return Ok(2);
     }
-    let table = std::fs::canonicalize(&options.table)
-        .with_context(|| format!("Cannot resolve {}", options.table.display()))?;
+    let table = crate::cli_path::resolve_table_file(&options.table)?;
     let (root, relative) = root_and_relative(&table)?;
     let plan: Plan = serde_json::from_slice(&std::fs::read(&options.plan)?)
         .context("Plan file is not a reviewed script plan")?;

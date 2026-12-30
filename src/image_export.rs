@@ -126,7 +126,14 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             return 2;
         }
     };
-    let exported = match export(&options.table, &options.name, &options.out) {
+    let table = match crate::cli_path::resolve_table_file(&options.table) {
+        Ok(table) => table,
+        Err(error) => {
+            eprintln!("VPX_EXPORT_IMAGE_INVALID_INPUT: {error:#}");
+            return 2;
+        }
+    };
+    let exported = match export(&table, &options.name, &options.out) {
         Ok(exported) => exported,
         Err(error) => {
             eprintln!("VPX_EXPORT_IMAGE_EXECUTION_ERROR: {error:#}");

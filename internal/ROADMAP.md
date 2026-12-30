@@ -1,5 +1,7 @@
 # Community Pipeline Release Candidate
 
+[Next-update roadmap](NEXT_UPDATE_ROADMAP.md) — 2026-12-29 field-report fixes (NU-01–NU-14).
+
 **23 December 2026 · Review through MCP PR #36**  
 [Next Codex prompts](ROADMAP_PROMPTS.md) · [Previous RC plan](ROADMAP-PR24-36.md) · [Previous prompts](ROADMAP_PROMPTS-PR24-36.md) · [Earlier engineering record](ROADMAP-PR1-23.md)
 

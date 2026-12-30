@@ -686,3 +686,48 @@ fn ls_help_lists_the_container_layout_not_a_dump() {
         assert!(stdout.contains("without the table-stem prefix"), "{stdout}");
     }
 }
+
+/// NU-11: extractvbs refuses a non-interactive default sidecar write unless
+/// --allow-sidecar or an explicit output path is given, and warns when writing
+/// the sidecar.
+#[test]
+fn extractvbs_requires_explicit_output_or_allow_sidecar_non_interactively() -> anyhow::Result<()> {
+    let path = table("Sidecar.vpx", VPMU_SCRIPT, 0)?;
+    let sidecar = path.with_extension("vbs");
+    let refused = run(&["extractvbs", path.to_str().unwrap()]);
+    assert_eq!(refused.status.code(), Some(2), "{}", text(&refused.stderr));
+    assert!(
+        text(&refused.stderr).contains("VPX_EXTRACTVBS_SIDECAR_REFUSED"),
+        "{}",
+        text(&refused.stderr)
+    );
+    assert!(!sidecar.exists(), "refusal must not create the sidecar");
+
+    let allowed = run(&["extractvbs", "--allow-sidecar", path.to_str().unwrap()]);
+    assert_eq!(allowed.status.code(), Some(0), "{}", text(&allowed.stderr));
+    assert_eq!(std::fs::read_to_string(&sidecar)?, VPMU_SCRIPT);
+    assert!(
+        text(&allowed.stderr).contains("VPX_EXTRACTVBS_SIDECAR_WARNING"),
+        "{}",
+        text(&allowed.stderr)
+    );
+    std::fs::remove_file(&sidecar)?;
+
+    let outdir = path.parent().unwrap().join("extracted");
+    std::fs::create_dir_all(&outdir)?;
+    let explicit = run(&[
+        "extractvbs",
+        "-o",
+        outdir.to_str().unwrap(),
+        path.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        explicit.status.code(),
+        Some(0),
+        "{}",
+        text(&explicit.stderr)
+    );
+    assert!(outdir.join("Sidecar.vbs").is_file());
+    assert!(!text(&explicit.stderr).contains("VPX_EXTRACTVBS_SIDECAR_REFUSED"));
+    Ok(())
+}

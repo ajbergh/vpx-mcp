@@ -44,10 +44,21 @@ pub struct Receipt {
 }
 
 pub(crate) fn asset_root(source: &Path, output: &Path, assets: &Path) -> Result<PathBuf> {
-    let root = dunce::canonicalize(assets)?;
+    let root = dunce::canonicalize(assets)
+        .with_context(|| format!("Cannot resolve VPX_ASSETS_ROOT {}", assets.display()))?;
     let out = apply_plan::output_directory(source, output)?;
-    if !root.is_dir() || root.starts_with(&out) || out.starts_with(&root) {
-        bail!("Asset root must be a directory disjoint from the output root");
+    if !root.is_dir() {
+        bail!(
+            "VPX_ASSETS_ROOT ({}) must be an existing directory",
+            root.display()
+        );
+    }
+    if root.starts_with(&out) || out.starts_with(&root) {
+        bail!(
+            "VPX_ASSETS_ROOT ({}) must be disjoint from VPX_OUTPUT_ROOT ({}); choose a separate directory, for example a sibling vpx-assets folder outside the output root",
+            root.display(),
+            out.display()
+        );
     }
     Ok(root)
 }
