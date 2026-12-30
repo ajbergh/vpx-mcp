@@ -350,14 +350,89 @@ fn shape_representative_point(shape: &Shape) -> [f64; 2] {
     }
 }
 
-fn shape_sample_points(shape: &Shape) -> Vec<[f64; 2]> {
-    let mut points = shape.vertices.clone();
-    for primitive in &shape.primitives {
+fn point_to_segment_distance(point: [f64; 2], from: [f64; 2], to: [f64; 2]) -> f64 {
+    segment_projection(point, from, to).0
+}
+
+fn point_to_polygon_boundary_distance(point: [f64; 2], polygon: &[[f64; 2]]) -> f64 {
+    let mut best = f64::INFINITY;
+    for index in 0..polygon.len() {
+        let from = polygon[index];
+        let to = polygon[(index + 1) % polygon.len()];
+        best = best.min(point_to_segment_distance(point, from, to));
+    }
+    best
+}
+
+fn point_inside_or_on_polygon(point: [f64; 2], polygon: &[[f64; 2]]) -> bool {
+    point_in_polygon(point, polygon) || point_to_polygon_boundary_distance(point, polygon) <= EPS
+}
+
+fn segment_to_polygon_boundary_distance(from: [f64; 2], to: [f64; 2], polygon: &[[f64; 2]]) -> f64 {
+    let mut best = f64::INFINITY;
+    for index in 0..polygon.len() {
+        let edge_from = polygon[index];
+        let edge_to = polygon[(index + 1) % polygon.len()];
+        best = best.min(segment_closest(from, to, edge_from, edge_to).0);
+    }
+    best
+}
+
+fn shape_contains_in_polygon(polygon: &[[f64; 2]], contained: &Shape) -> bool {
+    if contained
+        .vertices
+        .iter()
+        .any(|point| !point_inside_or_on_polygon(*point, polygon))
+    {
+        return false;
+    }
+    for primitive in &contained.primitives {
         match primitive {
             Primitive::Circle { center, radius } => {
-                points.push(*center);
-                for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
-                    points.push([center[0] + dx * radius, center[1] + dy * radius]);
+                if !point_inside_or_on_polygon(*center, polygon)
+                    || point_to_polygon_boundary_distance(*center, polygon) < *radius - EPS
+                {
+                    return false;
+                }
+            }
+            Primitive::Capsule {
+                from,
+                to,
+                radius_from,
+                radius_to,
+                ..
+            } => {
+                if !point_inside_or_on_polygon(*from, polygon)
+                    || !point_inside_or_on_polygon(*to, polygon)
+                {
+                    return false;
+                }
+                let margin = radius_from.max(*radius_to);
+                if segment_to_polygon_boundary_distance(*from, *to, polygon) < margin - EPS {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+fn shape_contains_in_circle(center: [f64; 2], radius: f64, contained: &Shape) -> bool {
+    if contained
+        .vertices
+        .iter()
+        .any(|point| point_distance(*point, center) > radius + EPS)
+    {
+        return false;
+    }
+    for primitive in &contained.primitives {
+        match primitive {
+            Primitive::Circle {
+                center: inner_center,
+                radius: inner_radius,
+            } => {
+                if point_distance(*inner_center, center) + *inner_radius > radius + EPS {
+                    return false;
                 }
             }
             Primitive::Capsule {
@@ -369,51 +444,181 @@ fn shape_sample_points(shape: &Shape) -> Vec<[f64; 2]> {
             } => {
                 let midpoint = [(from[0] + to[0]) * 0.5, (from[1] + to[1]) * 0.5];
                 let mid_radius = lerp(*radius_from, *radius_to, 0.5);
-                let dx = to[0] - from[0];
-                let dy = to[1] - from[1];
-                let length = (dx * dx + dy * dy).sqrt().max(EPS);
-                let nx = -dy / length;
-                let ny = dx / length;
-                for (point, radius) in [
+                for (point, point_radius) in [
                     (*from, *radius_from),
-                    (*to, *radius_to),
                     (midpoint, mid_radius),
+                    (*to, *radius_to),
                 ] {
-                    points.push(point);
-                    points.push([point[0] + nx * radius, point[1] + ny * radius]);
-                    points.push([point[0] - nx * radius, point[1] - ny * radius]);
+                    if point_distance(point, center) + point_radius > radius + EPS {
+                        return false;
+                    }
                 }
             }
         }
     }
-    points
+    true
 }
 
-fn shape_contains_point(shape: &Shape, point: [f64; 2]) -> bool {
-    if let Some(polygon) = &shape.filled_polygon {
-        return point_in_polygon(point, polygon);
+fn point_inside_capsule_with_margin(
+    point: [f64; 2],
+    from: [f64; 2],
+    to: [f64; 2],
+    radius_from: f64,
+    radius_to: f64,
+    margin: f64,
+) -> bool {
+    let (distance, t, _) = segment_projection(point, from, to);
+    distance + margin <= lerp(radius_from, radius_to, t) + EPS
+}
+
+fn shape_contains_in_capsule(
+    from: [f64; 2],
+    to: [f64; 2],
+    radius_from: f64,
+    radius_to: f64,
+    contained: &Shape,
+) -> bool {
+    if contained.vertices.iter().any(|point| {
+        !point_inside_capsule_with_margin(*point, from, to, radius_from, radius_to, 0.0)
+    }) {
+        return false;
     }
-    shape.primitives.iter().any(|primitive| match primitive {
-        Primitive::Circle { center, radius } => point_distance(point, *center) <= *radius + EPS,
+    for primitive in &contained.primitives {
+        match primitive {
+            Primitive::Circle {
+                center,
+                radius: inner_radius,
+            } => {
+                if !point_inside_capsule_with_margin(
+                    *center,
+                    from,
+                    to,
+                    radius_from,
+                    radius_to,
+                    *inner_radius,
+                ) {
+                    return false;
+                }
+            }
+            Primitive::Capsule {
+                from: inner_from,
+                to: inner_to,
+                radius_from: inner_rf,
+                radius_to: inner_rt,
+                ..
+            } => {
+                let midpoint = [
+                    (inner_from[0] + inner_to[0]) * 0.5,
+                    (inner_from[1] + inner_to[1]) * 0.5,
+                ];
+                let mid_radius = lerp(*inner_rf, *inner_rt, 0.5);
+                for (point, margin) in [
+                    (*inner_from, *inner_rf),
+                    (midpoint, mid_radius),
+                    (*inner_to, *inner_rt),
+                ] {
+                    if !point_inside_capsule_with_margin(
+                        point,
+                        from,
+                        to,
+                        radius_from,
+                        radius_to,
+                        margin,
+                    ) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+fn primitive_contains_shape(container: &Primitive, contained: &Shape) -> bool {
+    match container {
+        Primitive::Circle { center, radius } => {
+            shape_contains_in_circle(*center, *radius, contained)
+        }
         Primitive::Capsule {
             from,
             to,
             radius_from,
             radius_to,
             ..
-        } => {
-            let (distance, t, _) = segment_projection(point, *from, *to);
-            distance <= lerp(*radius_from, *radius_to, t) + EPS
-        }
-    })
+        } => shape_contains_in_capsule(*from, *to, *radius_from, *radius_to, contained),
+    }
 }
 
 fn shape_contains_shape(container: &Shape, contained: &Shape) -> bool {
-    let samples = shape_sample_points(contained);
-    !samples.is_empty()
-        && samples
+    if let Some(polygon) = &container.filled_polygon {
+        return shape_contains_in_polygon(polygon, contained);
+    }
+    if container.primitives.len() == 1 {
+        return primitive_contains_shape(&container.primitives[0], contained);
+    }
+    if container.primitives.is_empty() || contained.vertices.is_empty() {
+        return false;
+    }
+    let vertices_inside = contained.vertices.iter().all(|point| {
+        container
+            .primitives
             .iter()
-            .all(|point| shape_contains_point(container, *point))
+            .any(|primitive| match primitive {
+                Primitive::Circle { center, radius } => {
+                    point_distance(*point, *center) <= *radius + EPS
+                }
+                Primitive::Capsule {
+                    from,
+                    to,
+                    radius_from,
+                    radius_to,
+                    ..
+                } => point_inside_capsule_with_margin(
+                    *point,
+                    *from,
+                    *to,
+                    *radius_from,
+                    *radius_to,
+                    0.0,
+                ),
+            })
+    });
+    vertices_inside
+        && contained.primitives.iter().all(|primitive| {
+            container
+                .primitives
+                .iter()
+                .any(|candidate| match (candidate, primitive) {
+                    (
+                        Primitive::Circle { center, radius },
+                        Primitive::Circle {
+                            center: inner_center,
+                            radius: inner_radius,
+                        },
+                    ) => point_distance(*inner_center, *center) + *inner_radius <= *radius + EPS,
+                    (
+                        Primitive::Capsule {
+                            from,
+                            to,
+                            radius_from,
+                            radius_to,
+                            ..
+                        },
+                        Primitive::Circle {
+                            center: inner_center,
+                            radius: inner_radius,
+                        },
+                    ) => point_inside_capsule_with_margin(
+                        *inner_center,
+                        *from,
+                        *to,
+                        *radius_from,
+                        *radius_to,
+                        *inner_radius,
+                    ),
+                    _ => false,
+                })
+        })
 }
 
 /// Closest boundary side on `shape` toward `point`.

@@ -1859,3 +1859,148 @@ fn unknown_ramp_type_falls_back_to_flat_widths() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn parallel_z_overlap_is_solved_analytically_between_sample_points() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, Some("Const BallSize = 50\r\n"))?;
+    write_item(
+        dir,
+        "ramp.LowBandRamp.json",
+        "Ramp",
+        ramp_payload(
+            "LowBandRamp",
+            &[(100.0, 100.0), (500.0, 100.0)],
+            40.0,
+            0.0,
+            200.0,
+        ),
+    )?;
+    write_item(
+        dir,
+        "wall.LowBandWall.json",
+        "Wall",
+        json!({
+            "name": "LowBandWall",
+            "is_collidable": true,
+            "height_bottom": 60.0,
+            "height_top": 90.0,
+            "drag_points": points(&[
+                (100.0, 140.0),
+                (500.0, 140.0),
+                (500.0, 180.0),
+                (100.0, 180.0),
+            ]),
+        }),
+    )?;
+    write_item(
+        dir,
+        "ramp.HighBandRamp.json",
+        "Ramp",
+        ramp_payload(
+            "HighBandRamp",
+            &[(100.0, 700.0), (500.0, 700.0)],
+            40.0,
+            0.0,
+            200.0,
+        ),
+    )?;
+    write_item(
+        dir,
+        "wall.HighBandWall.json",
+        "Wall",
+        json!({
+            "name": "HighBandWall",
+            "is_collidable": true,
+            "height_bottom": 160.0,
+            "height_top": 190.0,
+            "drag_points": points(&[
+                (100.0, 740.0),
+                (500.0, 740.0),
+                (500.0, 780.0),
+                (100.0, 780.0),
+            ]),
+        }),
+    )?;
+    write_index(
+        dir,
+        &[
+            "ramp.LowBandRamp.json",
+            "wall.LowBandWall.json",
+            "ramp.HighBandRamp.json",
+            "wall.HighBandWall.json",
+        ],
+    )?;
+
+    let report = validate_directory(dir)?;
+    assert!(
+        has_pair(
+            &report,
+            codes::RAMP_COLLIDER_INTERFERENCE,
+            "LowBandRamp",
+            "LowBandWall"
+        ),
+        "overlap only between lo and midpoint must be found: {report:#?}"
+    );
+    assert!(
+        has_pair(
+            &report,
+            codes::RAMP_COLLIDER_INTERFERENCE,
+            "HighBandRamp",
+            "HighBandWall"
+        ),
+        "overlap only between midpoint and hi must be found: {report:#?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn circle_trigger_includes_touch_epsilon_on_borderline_overlap() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, Some("Const BallSize = 50\r\n"))?;
+    write_item(
+        dir,
+        "ramp.Ramp.json",
+        "Ramp",
+        ramp_payload(
+            "TouchRamp",
+            &[(100.0, 100.0), (500.0, 100.0)],
+            2.0,
+            0.0,
+            200.0,
+        ),
+    )?;
+    // Effective radius without touch margin is 10 + 1 + 25 = 36; 36.4 is a
+    // borderline touch that only qualifies with the shared 0.5 epsilon.
+    write_item(
+        dir,
+        "trigger.TouchCircle.json",
+        "Trigger",
+        json!({
+            "name": "TouchCircle",
+            "is_enabled": true,
+            "shape": "star",
+            "center": {"x": 500.0, "y": 136.4},
+            "radius": 10.0,
+            "hit_height": 100.0,
+            "surface": "",
+        }),
+    )?;
+    write_index(dir, &["ramp.Ramp.json", "trigger.TouchCircle.json"])?;
+
+    let report = validate_directory(dir)?;
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.code == codes::TRIGGER_HIT_HEIGHT_BELOW_RAMP
+                && finding.object.as_deref() == Some("TouchCircle")
+                && finding
+                    .related_objects
+                    .iter()
+                    .any(|name| name == "TouchRamp")
+        }),
+        "borderline circle touch must use the same epsilon as consider: {report:#?}"
+    );
+    Ok(())
+}

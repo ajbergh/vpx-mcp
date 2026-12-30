@@ -1396,3 +1396,80 @@ fn spatial_cli_corrupt_table_returns_execution_exit_code_four() -> anyhow::Resul
     );
     Ok(())
 }
+
+#[test]
+fn containment_rejects_protruding_circle_and_capsule_caps() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("ProtrudingContainment.vpx");
+    vpin::vpx::new_minimal_vpx(&path)?;
+    let mut table = vpin::vpx::read(&path)?;
+
+    let mut diamond = vpin::vpx::gameitem::wall::Wall::default();
+    diamond.name = "DiamondWall".into();
+    diamond.is_collidable = true;
+    diamond.height_bottom = 0.0;
+    diamond.height_top = 50.0;
+    diamond.drag_points = vec![
+        point(500.0, 400.0),
+        point(600.0, 500.0),
+        point(500.0, 600.0),
+        point(400.0, 500.0),
+    ];
+    table.add_game_item(GameItemEnum::Wall(diamond));
+    let mut corner_circle = vpin::vpx::gameitem::bumper::Bumper::default();
+    corner_circle.name = "CornerCircle".into();
+    corner_circle.center.x = 500.0;
+    corner_circle.center.y = 450.0;
+    corner_circle.radius = 45.0;
+    corner_circle.height_scale = 50.0;
+    table.add_game_item(GameItemEnum::Bumper(corner_circle));
+
+    let mut circle_container = vpin::vpx::gameitem::bumper::Bumper::default();
+    circle_container.name = "CircleContainer".into();
+    circle_container.center.x = 800.0;
+    circle_container.center.y = 500.0;
+    circle_container.radius = 50.0;
+    circle_container.height_scale = 50.0;
+    table.add_game_item(GameItemEnum::Bumper(circle_container));
+    let mut axial_capsule = vpin::vpx::gameitem::flipper::Flipper::default();
+    axial_capsule.name = "AxialCapsule".into();
+    axial_capsule.center.x = 845.0;
+    axial_capsule.center.y = 500.0;
+    axial_capsule.flipper_radius_max = 90.0;
+    axial_capsule.base_radius = 10.0;
+    axial_capsule.end_radius = 10.0;
+    axial_capsule.start_angle = 0.0;
+    axial_capsule.height = 50.0;
+    axial_capsule.is_enabled = true;
+    table.add_game_item(GameItemEnum::Flipper(axial_capsule));
+    vpin::vpx::write(&path, &table)?;
+
+    let output = run(&[
+        "--report-collisions",
+        path.to_str().unwrap(),
+        "--ball-size",
+        "40",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    let collisions = report["collisions"].as_array().unwrap();
+    let find_pair = |first: &str, second: &str| -> Value {
+        collisions
+            .iter()
+            .find(|row| {
+                (row["a"]["name"] == first && row["b"]["name"] == second)
+                    || (row["a"]["name"] == second && row["b"]["name"] == first)
+            })
+            .unwrap_or_else(|| panic!("missing pair {first}/{second}: {report}"))
+            .clone()
+    };
+    for (first, second) in [
+        ("DiamondWall", "CornerCircle"),
+        ("CircleContainer", "AxialCapsule"),
+    ] {
+        let finding = find_pair(first, second);
+        assert_eq!(finding["a"]["inside"], false, "{finding}");
+        assert_eq!(finding["b"]["inside"], false, "{finding}");
+    }
+    Ok(())
+}

@@ -872,11 +872,19 @@ fn segments_intersect(a1: Point, a2: Point, b1: Point, b2: Point) -> bool {
         || (d4.abs() <= eps && point_on_segment(a2, b1, b2, 1e-6))
 }
 
-/// Closest point candidates between two 2D segments, returning
-/// `(distance, t on first, t on second)`. Parallel/collinear segments can have
-/// a whole interval of equally close points; both endpoints and the midpoint
-/// of that overlap are included so sloped local Z is evaluated across it.
-fn segment_closest_candidates(a1: Point, a2: Point, b1: Point, b2: Point) -> Vec<(f64, f64, f64)> {
+#[derive(Debug, Clone, Copy)]
+struct SegmentCandidate {
+    distance: f64,
+    ta_lo: f64,
+    ta_hi: f64,
+    tb_lo: f64,
+    tb_hi: f64,
+}
+
+/// Closest point candidates between two 2D segments. Parallel/collinear
+/// segments can have a whole interval of equally close points; the interval is
+/// returned so Z overlap can be solved analytically over it.
+fn segment_closest_candidates(a1: Point, a2: Point, b1: Point, b2: Point) -> Vec<SegmentCandidate> {
     let mut raw = Vec::new();
     if segments_intersect(a1, a2, b1, b2) {
         let rx = a2.x - a1.x;
@@ -889,14 +897,32 @@ fn segment_closest_candidates(a1: Point, a2: Point, b1: Point, b2: Point) -> Vec
             let qpy = b1.y - a1.y;
             let t = ((qpx * sy - qpy * sx) / denominator).clamp(0.0, 1.0);
             let u = ((qpx * ry - qpy * rx) / denominator).clamp(0.0, 1.0);
-            raw.push((0.0, t, u));
+            raw.push(SegmentCandidate {
+                distance: 0.0,
+                ta_lo: t,
+                ta_hi: t,
+                tb_lo: u,
+                tb_hi: u,
+            });
         }
     }
+    let add_point = |raw: &mut Vec<SegmentCandidate>, distance: f64, ta: f64, tb: f64| {
+        raw.push(SegmentCandidate {
+            distance,
+            ta_lo: ta,
+            ta_hi: ta,
+            tb_lo: tb,
+            tb_hi: tb,
+        });
+    };
     let (d0, t0) = point_segment_projection(a1, b1, b2);
     let (d1, t1) = point_segment_projection(a2, b1, b2);
     let (d2, u2) = point_segment_projection(b1, a1, a2);
     let (d3, u3) = point_segment_projection(b2, a1, a2);
-    raw.extend([(d0, 0.0, t0), (d1, 1.0, t1), (d2, u2, 0.0), (d3, u3, 1.0)]);
+    add_point(&mut raw, d0, 0.0, t0);
+    add_point(&mut raw, d1, 1.0, t1);
+    add_point(&mut raw, d2, u2, 0.0);
+    add_point(&mut raw, d3, u3, 1.0);
     let ax = a2.x - a1.x;
     let ay = a2.y - a1.y;
     let bx = b2.x - b1.x;
@@ -915,19 +941,84 @@ fn segment_closest_candidates(a1: Point, a2: Point, b1: Point, b2: Point) -> Vec
         if hi >= lo - 1e-9 {
             let lo = lo.clamp(0.0, 1.0);
             let hi = hi.clamp(0.0, 1.0);
-            for ta in [lo, (lo + hi) * 0.5, hi] {
-                let point = Point::new(a1.x + ax * ta, a1.y + ay * ta);
-                let (distance, tb) = point_segment_projection(point, b1, b2);
-                raw.push((distance, ta, tb));
-            }
+            let point_lo = Point::new(a1.x + ax * lo, a1.y + ay * lo);
+            let point_hi = Point::new(a1.x + ax * hi, a1.y + ay * hi);
+            let (distance_lo, tb_lo) = point_segment_projection(point_lo, b1, b2);
+            let (distance_hi, tb_hi) = point_segment_projection(point_hi, b1, b2);
+            raw.push(SegmentCandidate {
+                distance: distance_lo.min(distance_hi),
+                ta_lo: lo,
+                ta_hi: hi,
+                tb_lo,
+                tb_hi,
+            });
         }
     }
-    let Some(min_distance) = raw.iter().map(|candidate| candidate.0).reduce(f64::min) else {
+    let Some(min_distance) = raw
+        .iter()
+        .map(|candidate| candidate.distance)
+        .reduce(f64::min)
+    else {
         return Vec::new();
     };
     raw.into_iter()
-        .filter(|candidate| candidate.0 <= min_distance + 1e-7)
+        .filter(|candidate| candidate.distance <= min_distance + 1e-7)
         .collect()
+}
+
+fn affine_less_zero_interval(value_at_zero: f64, value_at_one: f64) -> Option<(f64, f64)> {
+    let slope = value_at_one - value_at_zero;
+    if slope.abs() <= 1e-12 {
+        return (value_at_zero < 0.0).then_some((0.0, 1.0));
+    }
+    let root = -value_at_zero / slope;
+    if slope > 0.0 {
+        let hi = root.min(1.0);
+        if hi < 0.0 { None } else { Some((0.0, hi)) }
+    } else {
+        let lo = root.max(0.0);
+        if lo > 1.0 { None } else { Some((lo, 1.0)) }
+    }
+}
+
+fn segment_candidate_z_overlaps(
+    first: &Segment,
+    second: &Segment,
+    candidate: &SegmentCandidate,
+) -> bool {
+    let first_lo = first.local_z_range(candidate.ta_lo);
+    let first_hi = first.local_z_range(candidate.ta_hi);
+    let second_lo = second.local_z_range(candidate.tb_lo);
+    let second_hi = second.local_z_range(candidate.tb_hi);
+    let Some(first_interval) =
+        affine_less_zero_interval(first_lo.0 - second_lo.1, first_hi.0 - second_hi.1)
+    else {
+        return false;
+    };
+    let Some(second_interval) =
+        affine_less_zero_interval(second_lo.0 - first_lo.1, second_hi.0 - first_hi.1)
+    else {
+        return false;
+    };
+    let lo = first_interval.0.max(second_interval.0);
+    let hi = first_interval.1.min(second_interval.1);
+    hi >= lo - 1e-12
+}
+
+fn closest_candidates_z_overlap(
+    first: &Segment,
+    second: &Segment,
+    candidates: &[SegmentCandidate],
+) -> Option<f64> {
+    let mut best: Option<f64> = None;
+    for candidate in candidates {
+        if segment_candidate_z_overlaps(first, second, candidate) {
+            best = Some(best.map_or(candidate.distance, |current| {
+                current.min(candidate.distance)
+            }));
+        }
+    }
+    best
 }
 
 fn segment_intersection_fractions(a: Point, b: Point, c: Point, d: Point) -> Vec<f64> {
@@ -979,7 +1070,7 @@ fn circle_segment_overlap_intervals(
     let dy = b.y - a.y;
     let vx = a.x - center.x;
     let vy = a.y - center.y;
-    let c = footprint_radius + half_width_start + ball_radius;
+    let c = footprint_radius + half_width_start + ball_radius + TOUCH_EPSILON;
     let k = half_width_end - half_width_start;
     let qa = dx * dx + dy * dy - k * k;
     let qb = 2.0 * (vx * dx + vy * dy - c * k);
@@ -1674,16 +1765,7 @@ fn pair_surface_gap(a: &Collider, b: &Collider, max_gap: f64, budget: &mut usize
             }
             *budget -= 1;
             let candidates = segment_closest_candidates(first.a, first.b, second.a, second.b);
-            let mut overlapping_distance: Option<f64> = None;
-            for (distance, first_t, second_t) in candidates {
-                let (first_bottom, first_top) = first.local_z_range(first_t);
-                let (second_bottom, second_top) = second.local_z_range(second_t);
-                if z_overlap(first_bottom, first_top, second_bottom, second_top) {
-                    overlapping_distance =
-                        Some(overlapping_distance.map_or(distance, |best| best.min(distance)));
-                }
-            }
-            let Some(distance) = overlapping_distance else {
+            let Some(distance) = closest_candidates_z_overlap(first, second, &candidates) else {
                 continue;
             };
             let distance = distance - first.radius - second.radius;
@@ -1757,16 +1839,9 @@ fn ramp_interference_gap(
                 other_segment.a,
                 other_segment.b,
             );
-            let mut overlapping_distance: Option<f64> = None;
-            for (distance, ramp_t, other_t) in candidates {
-                let (ramp_bottom, ramp_top) = ramp_segment.local_z_range(ramp_t);
-                let (other_bottom, other_top) = other_segment.local_z_range(other_t);
-                if z_overlap(ramp_bottom, ramp_top, other_bottom, other_top) {
-                    overlapping_distance =
-                        Some(overlapping_distance.map_or(distance, |best| best.min(distance)));
-                }
-            }
-            let Some(distance) = overlapping_distance else {
+            let Some(distance) =
+                closest_candidates_z_overlap(ramp_segment, other_segment, &candidates)
+            else {
                 continue;
             };
             let distance = distance - ramp_segment.radius - other_segment.radius;
