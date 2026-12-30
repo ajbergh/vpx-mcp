@@ -109,7 +109,7 @@ that an agent without an MCP client cannot discover (see C8).
 | Device ↔ object mapping | private Python + Kiki inventory | ad-hoc JSON | **C4** |
 | Write the script | `vpx-mcp importvbs <copy>`, then `importvbs <table>`; `extractvbs` + SHA-256 | byte-exact round trip | no backup, no dry run, no structured result → **C6**, **C9** |
 | Structure check | `vpx-mcp verify <table>` | only `[launch] <path>` | **D3** |
-| VBScript syntax | `cscript` on a copy | compiles; stops at the first runtime reference like the original | bounded static compile/syntax preflight in vpx-mcp (does not execute or invoke `cscript`) |
+| VBScript syntax | `cscript` on a copy | compiles; stops at the first runtime reference like the original | at the time no script compile check in vpx-mcp; current vpx-mcp has bounded static compile/syntax preflight (does not execute or invoke `cscript`) |
 | Run and observe | `VPinballX_BGFX64.exe -Play`, `keybd_event`, screen capture, `vpinball.log` | LCD frames, Spike 3 node frames | **R1–R4** |
 | Back up before writing | `Copy-Item` to `Tables-Backup\… (SAM acd_170h).vpx` | manual | **C9** |
 
@@ -1258,7 +1258,7 @@ line and accepts window focus — never a real VPX run in CI.
   positions only. ROM zip contents are never copied or hashed into reports.
 * **Honesty of results.** Like the rest of the repo: a plan, a map or a
   receipt proves only what it observed; none of these tools establishes
-  gameplay correctness; `verify` still means structure + MAC.
+  gameplay correctness; `verify` means structure/MAC plus bounded static script-lint and geometry preflight, not runtime compatibility.
 
 ---
 
