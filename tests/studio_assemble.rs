@@ -245,3 +245,62 @@ fn assemble_preserves_the_good_candidate_when_layout_or_compilation_fails() {
         assert_eq!(published_pointer(root.path()), old_pointer);
     }
 }
+
+fn task(root: &Path, action: &str, operands: &[&str]) -> Output {
+    Command::new(binary())
+        .args(["--studio", "tasks", action])
+        .arg(root)
+        .args(operands)
+        .output()
+        .expect("run Studio tasks")
+}
+
+fn success(output: Output) -> Value {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("Studio output JSON")
+}
+
+#[test]
+fn journal_submissions_publish_and_gate_integration_on_the_active_candidate() {
+    let fixture = fixture_root();
+    let root = fixture.path();
+    assert_eq!(task(root, "status", &[]).status.code(), Some(2));
+    assert!(!root.join("runs").exists());
+    success(task(root, "init", &[]));
+    let lease = success(task(root, "claim", &["ramp", "specialist", "120"]));
+    let token = lease["token"].as_u64().unwrap().to_string();
+    let snap = snapshot(root);
+    let mut devices = snap["components"]["ramp"]["devices"]
+        .as_array()
+        .unwrap()
+        .clone();
+    devices[0]["points"][0] = json!([310.0, 1430.0]);
+    let proposal = proposal(&snap, "ramp", devices);
+    fs::write(
+        root.join("ramp.json"),
+        serde_json::to_vec(&proposal).unwrap(),
+    )
+    .unwrap();
+    let submit = ["ramp", &token, "ramp-one", "ramp.json"];
+    assert_eq!(success(task(root, "submit", &submit))["replayed"], false);
+    assert_eq!(success(task(root, "submit", &submit))["replayed"], true);
+    let transition = ["ramp", &token];
+    assert_eq!(success(task(root, "validate", &transition)), "validated");
+    assert_eq!(task(root, "integrate", &transition).status.code(), Some(2));
+    let proposals = success(task(root, "proposals", &[]));
+    let file = proposal_file(root, proposals.as_array().unwrap());
+    assert_published(root, &run(root, Some(&file)));
+    assert_eq!(success(task(root, "integrate", &transition)), "integrated");
+    let status = success(task(root, "status", &[]));
+    assert!(
+        status["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|task| task["id"] == "ramp" && task["state"] == "integrated")
+    );
+}
