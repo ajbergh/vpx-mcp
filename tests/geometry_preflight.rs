@@ -1623,3 +1623,239 @@ fn wire_ramp_widths_respect_ramp_type() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn long_ramp_circle_trigger_uses_exact_overlap_interval() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, Some("Const BallSize = 50\r\n"))?;
+    write_item(
+        dir,
+        "ramp.LongRamp.json",
+        "Ramp",
+        ramp_payload(
+            "LongRamp",
+            &[(100.0, 100.0), (1100.0, 100.0)],
+            2.0,
+            0.0,
+            200.0,
+        ),
+    )?;
+    // The overlap window sits between the old 1/8 sample positions (0.875 and 1.0).
+    write_item(
+        dir,
+        "trigger.NarrowCircle.json",
+        "Trigger",
+        json!({
+            "name": "NarrowCircle",
+            "is_enabled": true,
+            "shape": "star",
+            "center": {"x": 1035.0, "y": 100.0},
+            "radius": 10.0,
+            "hit_height": 100.0,
+            "surface": "",
+        }),
+    )?;
+    write_index(dir, &["ramp.LongRamp.json", "trigger.NarrowCircle.json"])?;
+
+    let report = validate_directory(dir)?;
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.code == codes::TRIGGER_HIT_HEIGHT_BELOW_RAMP
+                && finding.object.as_deref() == Some("NarrowCircle")
+                && finding
+                    .related_objects
+                    .iter()
+                    .any(|name| name == "LongRamp")
+        }),
+        "circle overlap on a long ramp must be evaluated exactly: {report:#?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn steep_polygon_intersection_uses_actual_ramp_fraction() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, Some("Const BallSize = 50\r\n"))?;
+    write_item(
+        dir,
+        "ramp.SteepRamp.json",
+        "Ramp",
+        ramp_payload(
+            "SteepRamp",
+            &[(100.0, 100.0), (1100.0, 100.0)],
+            2.0,
+            0.0,
+            200.0,
+        ),
+    )?;
+    // Thin polygon crossing the ramp only near its high end (t = 0.95).
+    write_item(
+        dir,
+        "trigger.SteepPolygon.json",
+        "Trigger",
+        json!({
+            "name": "SteepPolygon",
+            "is_enabled": true,
+            "shape": "wire_a",
+            "radius": 25.0,
+            "hit_height": 130.0,
+            "surface": "",
+            "drag_points": points(&[
+                (1045.0, 70.0),
+                (1055.0, 70.0),
+                (1055.0, 130.0),
+                (1045.0, 130.0),
+            ]),
+        }),
+    )?;
+    write_index(dir, &["ramp.SteepRamp.json", "trigger.SteepPolygon.json"])?;
+
+    let report = validate_directory(dir)?;
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.code == codes::TRIGGER_HIT_HEIGHT_BELOW_RAMP
+                && finding.object.as_deref() == Some("SteepPolygon")
+                && finding
+                    .related_objects
+                    .iter()
+                    .any(|name| name == "SteepRamp")
+        }),
+        "polygon/ramp intersection must use the actual local ramp height: {report:#?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn parallel_and_collinear_ramp_z_overlap_evaluates_candidate_intervals() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, Some("Const BallSize = 50\r\n"))?;
+    write_item(
+        dir,
+        "ramp.ParallelRamp.json",
+        "Ramp",
+        ramp_payload(
+            "ParallelRamp",
+            &[(100.0, 100.0), (500.0, 100.0)],
+            40.0,
+            0.0,
+            200.0,
+        ),
+    )?;
+    write_item(
+        dir,
+        "wall.ParallelWall.json",
+        "Wall",
+        json!({
+            "name": "ParallelWall",
+            "is_collidable": true,
+            "height_bottom": 120.0,
+            "height_top": 170.0,
+            "drag_points": points(&[
+                (100.0, 140.0),
+                (500.0, 140.0),
+                (500.0, 180.0),
+                (100.0, 180.0),
+            ]),
+        }),
+    )?;
+    write_item(
+        dir,
+        "ramp.OppositeRampA.json",
+        "Ramp",
+        ramp_payload(
+            "OppositeRampA",
+            &[(100.0, 500.0), (500.0, 500.0)],
+            40.0,
+            0.0,
+            200.0,
+        ),
+    )?;
+    write_item(
+        dir,
+        "ramp.OppositeRampB.json",
+        "Ramp",
+        ramp_payload(
+            "OppositeRampB",
+            &[(500.0, 500.0), (100.0, 500.0)],
+            40.0,
+            0.0,
+            200.0,
+        ),
+    )?;
+    write_index(
+        dir,
+        &[
+            "ramp.ParallelRamp.json",
+            "wall.ParallelWall.json",
+            "ramp.OppositeRampA.json",
+            "ramp.OppositeRampB.json",
+        ],
+    )?;
+
+    let report = validate_directory(dir)?;
+    assert!(
+        has_pair(
+            &report,
+            codes::RAMP_COLLIDER_INTERFERENCE,
+            "ParallelRamp",
+            "ParallelWall"
+        ),
+        "parallel overlap in the middle must be evaluated: {report:#?}"
+    );
+    assert!(
+        has_pair(
+            &report,
+            codes::RAMP_COLLIDER_INTERFERENCE,
+            "OppositeRampA",
+            "OppositeRampB"
+        ),
+        "collinear opposite-slope ramps overlap in the middle: {report:#?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn unknown_ramp_type_falls_back_to_flat_widths() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, Some("Const BallSize = 50\r\n"))?;
+    write_item(
+        dir,
+        "ramp.UnknownType.json",
+        "Ramp",
+        json!({
+            "name": "UnknownType",
+            "is_collidable": true,
+            "ramp_type": 999,
+            "width_bottom": 40.0,
+            "width_top": 40.0,
+            "wire_diameter": 8.0,
+            "wire_distance_x": 100.0,
+            "height_bottom": 0.0,
+            "height_top": 0.0,
+            "drag_points": points(&[(100.0, 100.0), (300.0, 100.0)]),
+        }),
+    )?;
+    write_item(
+        dir,
+        "wall.UnknownTypeWall.json",
+        "Wall",
+        rectangular_wall("UnknownTypeWall", 100.0, 300.0, 200.0, 170.0),
+    )?;
+    write_index(dir, &["ramp.UnknownType.json", "wall.UnknownTypeWall.json"])?;
+
+    let report = validate_directory(dir)?;
+    assert!(
+        !has_pair(
+            &report,
+            codes::COLLIDER_NARROW_GAP,
+            "UnknownType",
+            "UnknownTypeWall"
+        ),
+        "unknown ramp_type must fall back to flat width (half 20, gap 50): {report:#?}"
+    );
+    Ok(())
+}

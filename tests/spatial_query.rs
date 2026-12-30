@@ -1170,6 +1170,31 @@ fn containment_carries_inside_flags_and_closest_features() -> anyhow::Result<()>
     flipper.height = 50.0;
     flipper.is_enabled = true;
     table.add_game_item(GameItemEnum::Flipper(flipper));
+
+    // Crossing rectangles partially overlap; neither truly contains the other.
+    add_square_wall(&mut table, "CrossingWallA", 500.0);
+    let mut wall_b = vpin::vpx::gameitem::wall::Wall::default();
+    wall_b.name = "CrossingWallB".into();
+    wall_b.is_collidable = true;
+    wall_b.height_bottom = 0.0;
+    wall_b.height_top = 50.0;
+    wall_b.drag_points = vec![
+        point(550.0, 50.0),
+        point(650.0, 50.0),
+        point(650.0, 150.0),
+        point(550.0, 150.0),
+    ];
+    table.add_game_item(GameItemEnum::Wall(wall_b));
+
+    // A wall wholly inside a bumper circle is true containment.
+    add_square_wall(&mut table, "SmallInnerWall", 780.0);
+    let mut bumper_container = vpin::vpx::gameitem::bumper::Bumper::default();
+    bumper_container.name = "ContainerBumper".into();
+    bumper_container.center.x = 830.0;
+    bumper_container.center.y = 50.0;
+    bumper_container.radius = 100.0;
+    bumper_container.height_scale = 50.0;
+    table.add_game_item(GameItemEnum::Bumper(bumper_container));
     vpin::vpx::write(&path, &table)?;
 
     let output = run(&[
@@ -1219,6 +1244,26 @@ fn containment_carries_inside_flags_and_closest_features() -> anyhow::Result<()>
         assert!(wall["closest_point"].is_array(), "{finding}");
         assert!(inner["closest_point"].is_array(), "{finding}");
     }
+
+    let crossing = find_pair("CrossingWallA", "CrossingWallB");
+    assert_eq!(crossing["code"], "overlap", "{crossing}");
+    assert_eq!(crossing["a"]["inside"], false, "{crossing}");
+    assert_eq!(crossing["b"]["inside"], false, "{crossing}");
+    let a_point = crossing["a"]["closest_point"].as_array().unwrap();
+    let b_point = crossing["b"]["closest_point"].as_array().unwrap();
+    assert_eq!(a_point.len(), 2, "{crossing}");
+    assert_eq!(b_point.len(), 2, "{crossing}");
+    approx(
+        crossing["a"]["closest_segment"]["centerline_distance"]
+            .as_f64()
+            .unwrap(),
+        0.0,
+    );
+
+    let circle_pair = find_pair("SmallInnerWall", "ContainerBumper");
+    assert_eq!(circle_pair["code"], "overlap", "{circle_pair}");
+    assert_eq!(circle_pair["a"]["inside"], false, "{circle_pair}");
+    assert_eq!(circle_pair["b"]["inside"], true, "{circle_pair}");
     Ok(())
 }
 
@@ -1275,5 +1320,79 @@ fn spatial_mcp_classifies_validation_and_execution_errors() -> anyhow::Result<()
             "invalid input must be invalid_params for {tool}: {reply}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn unknown_ramp_type_matches_flat_fallback_in_spatial_query() -> anyhow::Result<()> {
+    use vpin::vpx::gameitem::ramp::RampType;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("UnknownRampType.vpx");
+    vpin::vpx::new_minimal_vpx(&path)?;
+    let mut table = vpin::vpx::read(&path)?;
+    let mut ramp = vpin::vpx::gameitem::ramp::Ramp::default();
+    ramp.name = "UnknownRamp".into();
+    ramp.ramp_type = RampType::Other(999);
+    ramp.height_bottom = 0.0;
+    ramp.height_top = 0.0;
+    ramp.width_bottom = 40.0;
+    ramp.width_top = 40.0;
+    ramp.wire_diameter = 8.0;
+    ramp.wire_distance_x = 100.0;
+    ramp.is_collidable = true;
+    ramp.drag_points = vec![point(100.0, 100.0), point(300.0, 100.0)];
+    table.add_game_item(GameItemEnum::Ramp(ramp));
+    vpin::vpx::write(&path, &table)?;
+
+    let output = run(&[
+        "--query-nearby-objects",
+        path.to_str().unwrap(),
+        "--x",
+        "200",
+        "--y",
+        "145",
+        "--radius",
+        "100",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    let ramp = &report["objects"][0];
+    assert_eq!(ramp["name"], "UnknownRamp");
+    approx(ramp["distance"].as_f64().unwrap(), 25.0);
+    approx(ramp["closest_segment"]["radius"].as_f64().unwrap(), 20.0);
+    Ok(())
+}
+
+#[test]
+fn spatial_cli_corrupt_table_returns_execution_exit_code_four() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let corrupt = dir.path().join("Corrupt.vpx");
+    std::fs::write(&corrupt, b"not a real vpx table")?;
+    let path = corrupt.to_str().unwrap();
+
+    let output = run(&[
+        "--query-nearby-objects",
+        path,
+        "--x",
+        "10",
+        "--y",
+        "20",
+        "--radius",
+        "30",
+    ]);
+    assert_eq!(output.status.code(), Some(4), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stderr).contains("VPX_SPATIAL_QUERY_EXECUTION_ERROR"),
+        "{}",
+        text(&output.stderr)
+    );
+
+    let output = run(&["--report-collisions", path, "--ball-size", "50"]);
+    assert_eq!(output.status.code(), Some(4), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stderr).contains("VPX_COLLISION_REPORT_EXECUTION_ERROR"),
+        "{}",
+        text(&output.stderr)
+    );
     Ok(())
 }

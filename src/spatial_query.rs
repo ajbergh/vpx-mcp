@@ -350,6 +350,72 @@ fn shape_representative_point(shape: &Shape) -> [f64; 2] {
     }
 }
 
+fn shape_sample_points(shape: &Shape) -> Vec<[f64; 2]> {
+    let mut points = shape.vertices.clone();
+    for primitive in &shape.primitives {
+        match primitive {
+            Primitive::Circle { center, radius } => {
+                points.push(*center);
+                for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                    points.push([center[0] + dx * radius, center[1] + dy * radius]);
+                }
+            }
+            Primitive::Capsule {
+                from,
+                to,
+                radius_from,
+                radius_to,
+                ..
+            } => {
+                let midpoint = [(from[0] + to[0]) * 0.5, (from[1] + to[1]) * 0.5];
+                let mid_radius = lerp(*radius_from, *radius_to, 0.5);
+                let dx = to[0] - from[0];
+                let dy = to[1] - from[1];
+                let length = (dx * dx + dy * dy).sqrt().max(EPS);
+                let nx = -dy / length;
+                let ny = dx / length;
+                for (point, radius) in [
+                    (*from, *radius_from),
+                    (*to, *radius_to),
+                    (midpoint, mid_radius),
+                ] {
+                    points.push(point);
+                    points.push([point[0] + nx * radius, point[1] + ny * radius]);
+                    points.push([point[0] - nx * radius, point[1] - ny * radius]);
+                }
+            }
+        }
+    }
+    points
+}
+
+fn shape_contains_point(shape: &Shape, point: [f64; 2]) -> bool {
+    if let Some(polygon) = &shape.filled_polygon {
+        return point_in_polygon(point, polygon);
+    }
+    shape.primitives.iter().any(|primitive| match primitive {
+        Primitive::Circle { center, radius } => point_distance(point, *center) <= *radius + EPS,
+        Primitive::Capsule {
+            from,
+            to,
+            radius_from,
+            radius_to,
+            ..
+        } => {
+            let (distance, t, _) = segment_projection(point, *from, *to);
+            distance <= lerp(*radius_from, *radius_to, t) + EPS
+        }
+    })
+}
+
+fn shape_contains_shape(container: &Shape, contained: &Shape) -> bool {
+    let samples = shape_sample_points(contained);
+    !samples.is_empty()
+        && samples
+            .iter()
+            .all(|point| shape_contains_point(container, *point))
+}
+
 /// Closest boundary side on `shape` toward `point`.
 fn side_nearest_to(shape: &Shape, point: [f64; 2]) -> Option<SideFeature> {
     let (_, _, hit, _) = shape.nearest_to_point(point);
@@ -704,17 +770,8 @@ impl Shape {
             }
         }
         let mut best = best?;
-        let a_contains_b = self.filled_polygon.as_ref().is_some_and(|polygon| {
-            other
-                .vertices
-                .iter()
-                .any(|point| point_in_polygon(*point, polygon))
-        });
-        let b_contains_a = other.filled_polygon.as_ref().is_some_and(|polygon| {
-            self.vertices
-                .iter()
-                .any(|point| point_in_polygon(*point, polygon))
-        });
+        let a_contains_b = shape_contains_shape(self, other);
+        let b_contains_a = shape_contains_shape(other, self);
         if a_contains_b || b_contains_a {
             best.gap = 0.0;
             if a_contains_b {
@@ -1095,7 +1152,7 @@ fn build_collider(index: usize, item: &GameItemEnum) -> Result<Option<Collider>>
                 return Ok(None);
             };
             let (width_bottom, width_top) = match v.ramp_type {
-                RampType::Flat => (
+                RampType::Flat | RampType::Other(_) => (
                     ensure_finite(f64::from(v.width_bottom))?.max(0.0),
                     ensure_finite(f64::from(v.width_top))?.max(0.0),
                 ),
@@ -1106,8 +1163,7 @@ fn build_collider(index: usize, item: &GameItemEnum) -> Result<Option<Collider>>
                 RampType::FourWire
                 | RampType::TwoWire
                 | RampType::ThreeWireLeft
-                | RampType::ThreeWireRight
-                | RampType::Other(_) => {
+                | RampType::ThreeWireRight => {
                     let width = ensure_finite(f64::from(v.wire_distance_x))?.max(0.0);
                     (width, width)
                 }

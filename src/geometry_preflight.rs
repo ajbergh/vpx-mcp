@@ -872,9 +872,12 @@ fn segments_intersect(a1: Point, a2: Point, b1: Point, b2: Point) -> bool {
         || (d4.abs() <= eps && point_on_segment(a2, b1, b2, 1e-6))
 }
 
-/// Closest points between two 2D segments, returning (distance, t on first,
-/// t on second).
-fn segment_closest_params(a1: Point, a2: Point, b1: Point, b2: Point) -> (f64, f64, f64) {
+/// Closest point candidates between two 2D segments, returning
+/// `(distance, t on first, t on second)`. Parallel/collinear segments can have
+/// a whole interval of equally close points; both endpoints and the midpoint
+/// of that overlap are included so sloped local Z is evaluated across it.
+fn segment_closest_candidates(a1: Point, a2: Point, b1: Point, b2: Point) -> Vec<(f64, f64, f64)> {
+    let mut raw = Vec::new();
     if segments_intersect(a1, a2, b1, b2) {
         let rx = a2.x - a1.x;
         let ry = a2.y - a1.y;
@@ -886,21 +889,143 @@ fn segment_closest_params(a1: Point, a2: Point, b1: Point, b2: Point) -> (f64, f
             let qpy = b1.y - a1.y;
             let t = ((qpx * sy - qpy * sx) / denominator).clamp(0.0, 1.0);
             let u = ((qpx * ry - qpy * rx) / denominator).clamp(0.0, 1.0);
-            return (0.0, t, u);
+            raw.push((0.0, t, u));
         }
     }
     let (d0, t0) = point_segment_projection(a1, b1, b2);
     let (d1, t1) = point_segment_projection(a2, b1, b2);
     let (d2, u2) = point_segment_projection(b1, a1, a2);
     let (d3, u3) = point_segment_projection(b2, a1, a2);
-    let candidates = [(d0, 0.0, t0), (d1, 1.0, t1), (d2, u2, 0.0), (d3, u3, 1.0)];
-    let mut best = candidates[0];
-    for candidate in candidates.into_iter().skip(1) {
-        if candidate.0 < best.0 {
-            best = candidate;
+    raw.extend([(d0, 0.0, t0), (d1, 1.0, t1), (d2, u2, 0.0), (d3, u3, 1.0)]);
+    let ax = a2.x - a1.x;
+    let ay = a2.y - a1.y;
+    let bx = b2.x - b1.x;
+    let by = b2.y - b1.y;
+    let a_len = (ax * ax + ay * ay).sqrt();
+    let b_len = (bx * bx + by * by).sqrt();
+    if a_len > POINT_EPSILON
+        && b_len > POINT_EPSILON
+        && (ax * by - ay * bx).abs() <= 1e-9 * a_len * b_len
+    {
+        let len2 = ax * ax + ay * ay;
+        let tb1 = ((b1.x - a1.x) * ax + (b1.y - a1.y) * ay) / len2;
+        let tb2 = ((b2.x - a1.x) * ax + (b2.y - a1.y) * ay) / len2;
+        let lo = tb1.min(tb2).max(0.0);
+        let hi = tb1.max(tb2).min(1.0);
+        if hi >= lo - 1e-9 {
+            let lo = lo.clamp(0.0, 1.0);
+            let hi = hi.clamp(0.0, 1.0);
+            for ta in [lo, (lo + hi) * 0.5, hi] {
+                let point = Point::new(a1.x + ax * ta, a1.y + ay * ta);
+                let (distance, tb) = point_segment_projection(point, b1, b2);
+                raw.push((distance, ta, tb));
+            }
         }
     }
-    best
+    let Some(min_distance) = raw.iter().map(|candidate| candidate.0).reduce(f64::min) else {
+        return Vec::new();
+    };
+    raw.into_iter()
+        .filter(|candidate| candidate.0 <= min_distance + 1e-7)
+        .collect()
+}
+
+fn segment_intersection_fractions(a: Point, b: Point, c: Point, d: Point) -> Vec<f64> {
+    if !segments_intersect(a, b, c, d) {
+        return Vec::new();
+    }
+    let rx = b.x - a.x;
+    let ry = b.y - a.y;
+    let sx = d.x - c.x;
+    let sy = d.y - c.y;
+    let denominator = rx * sy - ry * sx;
+    if denominator.abs() > 1e-12 {
+        let qpx = c.x - a.x;
+        let qpy = c.y - a.y;
+        let t = ((qpx * sy - qpy * sx) / denominator).clamp(0.0, 1.0);
+        return vec![t];
+    }
+    let len2 = rx * rx + ry * ry;
+    if len2 <= 1e-18 {
+        return vec![0.0];
+    }
+    let tc = ((c.x - a.x) * rx + (c.y - a.y) * ry) / len2;
+    let td = ((d.x - a.x) * rx + (d.y - a.y) * ry) / len2;
+    let lo = tc.min(td).max(0.0);
+    let hi = tc.max(td).min(1.0);
+    if hi < lo - 1e-9 {
+        return Vec::new();
+    }
+    let lo = lo.clamp(0.0, 1.0);
+    let hi = hi.clamp(0.0, 1.0);
+    let mut fractions = vec![lo, hi];
+    let mid = (lo + hi) * 0.5;
+    if mid > lo + 1e-9 && mid < hi - 1e-9 {
+        fractions.push(mid);
+    }
+    fractions
+}
+
+fn circle_segment_overlap_intervals(
+    a: Point,
+    b: Point,
+    center: Point,
+    footprint_radius: f64,
+    half_width_start: f64,
+    half_width_end: f64,
+    ball_radius: f64,
+) -> Vec<(f64, f64)> {
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let vx = a.x - center.x;
+    let vy = a.y - center.y;
+    let c = footprint_radius + half_width_start + ball_radius;
+    let k = half_width_end - half_width_start;
+    let qa = dx * dx + dy * dy - k * k;
+    let qb = 2.0 * (vx * dx + vy * dy - c * k);
+    let qc = vx * vx + vy * vy - c * c;
+    let mut intervals = Vec::new();
+    let add_clipped = |lo: f64, hi: f64, intervals: &mut Vec<(f64, f64)>| {
+        let lo = lo.max(0.0);
+        let hi = hi.min(1.0);
+        if hi >= lo - 1e-12 {
+            intervals.push((lo.clamp(0.0, 1.0), hi.clamp(0.0, 1.0)));
+        }
+    };
+    if qa.abs() <= 1e-12 {
+        if qb.abs() <= 1e-12 {
+            if qc <= 0.0 {
+                intervals.push((0.0, 1.0));
+            }
+        } else {
+            let root = -qc / qb;
+            if qb > 0.0 {
+                add_clipped(f64::NEG_INFINITY, root, &mut intervals);
+            } else {
+                add_clipped(root, f64::INFINITY, &mut intervals);
+            }
+        }
+        return intervals;
+    }
+    let discriminant = qb * qb - 4.0 * qa * qc;
+    if discriminant < -1e-12 {
+        if qa < 0.0 {
+            intervals.push((0.0, 1.0));
+        }
+        return intervals;
+    }
+    let discriminant = discriminant.max(0.0);
+    let root = discriminant.sqrt();
+    let r1 = (-qb - root) / (2.0 * qa);
+    let r2 = (-qb + root) / (2.0 * qa);
+    let (lo, hi) = if r1 <= r2 { (r1, r2) } else { (r2, r1) };
+    if qa > 0.0 {
+        add_clipped(lo, hi, &mut intervals);
+    } else {
+        add_clipped(f64::NEG_INFINITY, lo, &mut intervals);
+        add_clipped(hi, f64::INFINITY, &mut intervals);
+    }
+    intervals
 }
 
 fn point_on_segment_fraction(segment: &Segment, fraction: f64) -> Point {
@@ -1548,13 +1673,19 @@ fn pair_surface_gap(a: &Collider, b: &Collider, max_gap: f64, budget: &mut usize
                 return found.then_some(best);
             }
             *budget -= 1;
-            let (distance, first_t, second_t) =
-                segment_closest_params(first.a, first.b, second.a, second.b);
-            let (first_bottom, first_top) = first.local_z_range(first_t);
-            let (second_bottom, second_top) = second.local_z_range(second_t);
-            if !z_overlap(first_bottom, first_top, second_bottom, second_top) {
-                continue;
+            let candidates = segment_closest_candidates(first.a, first.b, second.a, second.b);
+            let mut overlapping_distance: Option<f64> = None;
+            for (distance, first_t, second_t) in candidates {
+                let (first_bottom, first_top) = first.local_z_range(first_t);
+                let (second_bottom, second_top) = second.local_z_range(second_t);
+                if z_overlap(first_bottom, first_top, second_bottom, second_top) {
+                    overlapping_distance =
+                        Some(overlapping_distance.map_or(distance, |best| best.min(distance)));
+                }
             }
+            let Some(distance) = overlapping_distance else {
+                continue;
+            };
             let distance = distance - first.radius - second.radius;
             if distance < best {
                 best = distance;
@@ -1620,17 +1751,24 @@ fn ramp_interference_gap(
                 return found.then_some(best);
             }
             *budget -= 1;
-            let (distance, ramp_t, other_t) = segment_closest_params(
+            let candidates = segment_closest_candidates(
                 ramp_segment.a,
                 ramp_segment.b,
                 other_segment.a,
                 other_segment.b,
             );
-            let (ramp_bottom, ramp_top) = ramp_segment.local_z_range(ramp_t);
-            let (other_bottom, other_top) = other_segment.local_z_range(other_t);
-            if !z_overlap(ramp_bottom, ramp_top, other_bottom, other_top) {
-                continue;
+            let mut overlapping_distance: Option<f64> = None;
+            for (distance, ramp_t, other_t) in candidates {
+                let (ramp_bottom, ramp_top) = ramp_segment.local_z_range(ramp_t);
+                let (other_bottom, other_top) = other_segment.local_z_range(other_t);
+                if z_overlap(ramp_bottom, ramp_top, other_bottom, other_top) {
+                    overlapping_distance =
+                        Some(overlapping_distance.map_or(distance, |best| best.min(distance)));
+                }
             }
+            let Some(distance) = overlapping_distance else {
+                continue;
+            };
             let distance = distance - ramp_segment.radius - other_segment.radius;
             if distance < best {
                 best = distance;
@@ -1744,14 +1882,26 @@ fn trigger_ramp_proximity(
     };
     match footprint {
         TriggerFootprint::Circle { center, radius } => {
-            // Sample the whole ramp length even for a circle footprint so a
-            // rising section that overlaps the circle contributes its height.
             for index in 0..ramp.points.len().saturating_sub(1) {
-                for step in 0..=8 {
-                    let fraction = step as f64 / 8.0;
-                    let (point, z, half_width) = ramp_sample(index, fraction);
-                    let distance = point.distance(*center);
-                    consider((distance - radius).max(0.0), z, half_width);
+                let start = ramp.points[index];
+                let end = ramp.points[index + 1];
+                let half_width_start = ramp.half_width_at(ramp.cumulative[index]);
+                let half_width_end = ramp.half_width_at(ramp.cumulative[index + 1]);
+                let intervals = circle_segment_overlap_intervals(
+                    start,
+                    end,
+                    *center,
+                    *radius,
+                    half_width_start,
+                    half_width_end,
+                    ball_radius,
+                );
+                for (lo, hi) in intervals {
+                    for fraction in [lo, hi] {
+                        let (point, z, half_width) = ramp_sample(index, fraction);
+                        let distance = point.distance(*center);
+                        consider((distance - radius).max(0.0), z, half_width);
+                    }
                 }
             }
         }
@@ -1796,8 +1946,8 @@ fn trigger_ramp_proximity(
                     for edge in 0..segment_count {
                         let p1 = points[edge];
                         let p2 = points[(edge + 1) % points.len()];
-                        if segments_intersect(a, b, p1, p2) {
-                            let (_, z, half_width) = ramp_sample(index, 0.5);
+                        for fraction in segment_intersection_fractions(a, b, p1, p2) {
+                            let (_, z, half_width) = ramp_sample(index, fraction);
                             consider(0.0, z, half_width);
                         }
                     }
