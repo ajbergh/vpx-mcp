@@ -109,7 +109,7 @@ that an agent without an MCP client cannot discover (see C8).
 | Device ↔ object mapping | private Python + Kiki inventory | ad-hoc JSON | **C4** |
 | Write the script | `vpx-mcp importvbs <copy>`, then `importvbs <table>`; `extractvbs` + SHA-256 | byte-exact round trip | no backup, no dry run, no structured result → **C6**, **C9** |
 | Structure check | `vpx-mcp verify <table>` | only `[launch] <path>` | **D3** |
-| VBScript syntax | `cscript` on a copy | compiles; stops at the first runtime reference like the original | no script compile check in vpx-mcp |
+| VBScript syntax | `cscript` on a copy | compiles; stops at the first runtime reference like the original | at the time no script compile check in vpx-mcp; current vpx-mcp has bounded static compile/syntax preflight (does not execute or invoke `cscript`) |
 | Run and observe | `VPinballX_BGFX64.exe -Play`, `keybd_event`, screen capture, `vpinball.log` | LCD frames, Spike 3 node frames | **R1–R4** |
 | Back up before writing | `Copy-Item` to `Tables-Backup\… (SAM acd_170h).vpx` | manual | **C9** |
 
@@ -161,7 +161,7 @@ than the producer.
    `[crash]`.
 
 **Acceptance.** `extractvbs pk.vpx` writes 121,151 bytes (text + the stray
-`0x0A`); `vpx-mcp --verify-table pk.vpx` reports a valid structure and MAC
+`0x0A`); `vpx-mcp --verify-table pk.vpx` reports a valid structure and MAC (with bounded script-lint and geometry-preflight summaries)
 with one warning; `vpx_get_script` returns the script with the warning;
 extracting the same table after a canonical re-import produces no warning.
 
@@ -1258,7 +1258,7 @@ line and accepts window focus — never a real VPX run in CI.
   positions only. ROM zip contents are never copied or hashed into reports.
 * **Honesty of results.** Like the rest of the repo: a plan, a map or a
   receipt proves only what it observed; none of these tools establishes
-  gameplay correctness; `verify` still means structure + MAC.
+  gameplay correctness; `verify` means structure/MAC plus bounded static script-lint and geometry preflight, not runtime compatibility.
 
 ---
 
@@ -1408,7 +1408,7 @@ Every item below is squash-merged to `main`; each row names the files, tools and
 | --- | --- | --- |
 | D1 `GameData` length residual | **implemented** | `vendor/vpxtool/src/gamedata_resilience.rs` (shared reader), tolerant read paths in the embedded VPXTool CLI, worker shim for read-only MCP operations, `warnings` on `vpx_table_summary` / `vpx_read_script_page` and `verify --json`. Repair never drops script bytes; the MAC is compared with the residual counted and with it removed (`mac_basis`). Tests: `src/gamedata_resilience.rs`, `tests/vpmu_conversion_p0.rs`. |
 | D2 `romname` | **implemented** | `indexer::rom_info_from_vpx`, `vendor/vpxtool/src/controller.rs`, `romname [--json]`, `vpx_get_rom_name` returns `{rom, source, controller, pinmame}`. |
-| D3 `verify` output | **implemented** | `[verify] <path> ok mac=valid\|absent\|invalid` (+ `basis=`), `--json` gains `mac_basis`, `warnings` and `sidecar_script`, exit `0/3/4`; new `--verify-table` on vpx-mcp's own CLI; `vpx_verify_table` treats exit `3` as a review output. Text output warns with `VPX_SIDECAR_SCRIPT_WARNING` when a `<table>.vbs` sidecar overrides the embedded script. |
+| D3 `verify` output | **implemented** | `[verify] <path> ok mac=valid\|absent\|invalid` (+ `basis=`), `--json` gains `mac_basis`, `warnings`, `sidecar_script`, `script_lint` and `geometry_preflight`, exit `0/3/4` (root `verify`/`--verify-table` also exit `2` on usage errors); new `--verify-table` on vpx-mcp's own CLI; `vpx_verify_table` treats exit `3` as a review output. Text output warns with `VPX_SIDECAR_SCRIPT_WARNING` when a `<table>.vbs` sidecar overrides the embedded script, plus `VPX_SCRIPT_LINT_WARNING`/`VPX_GEOMETRY_PREFLIGHT_WARNING` when findings exist. |
 | D4 non-interactive prompts | **implemented** | `confirm_or_fail` in `vendor/vpxtool/src/cli.rs`; `extract` exits `2` with `output directory exists; pass --force to overwrite`; `assemble`, `convert`, `export vpxz`, `info extract` (new `--force`) fail with the flag named. |
 | D5 lock error | **implemented** | `open_with_retry` in `vendor/vpxtool/src/lib.rs` (3 × 200 ms), `io::ErrorKind::WouldBlock` mapped to exit `2` in `fixprint::safe_main`, lock hazard named in `extractvbs`/`importvbs` help and in [TROUBLESHOOTING.md](TROUBLESHOOTING.md). |
 | D6 help/version header | **implemented** | `capabilities::print_help_header` before the VPXTool help for `--help`, `-h`, bare `help`; `help <command>` unchanged. |

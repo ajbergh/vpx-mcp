@@ -16,6 +16,7 @@ fn binary() -> &'static str {
 fn run(args: &[&str]) -> Output {
     Command::new(binary())
         .args(args)
+        .env_remove("VPX_SCRIPT_ROOTS")
         .output()
         .expect("run vpx-mcp")
 }
@@ -132,7 +133,7 @@ fn valid_tree(dir: &Path) -> anyhow::Result<()> {
             "name": "Ramp1",
             "image": "",
             "material": "",
-            "drag_points": points(&[(10.0, 10.0), (200.0, 20.0)]),
+            "drag_points": points(&[(300.0, 300.0), (400.0, 300.0)]),
         }),
     )?;
     write_item(
@@ -229,14 +230,26 @@ fn valid_minimal_tree_is_clean() -> anyhow::Result<()> {
     assert_eq!(report["counts"]["timers"], 1);
     assert_eq!(report["counts"]["findings"], 0);
     assert_eq!(report["findings"].as_array().map(Vec::len), Some(0));
-    assert_eq!(report["rules_not_run"].as_array().map(Vec::len), Some(0));
-    assert!(
-        report["rules_run"]
-            .as_array()
-            .expect("rules_run")
-            .iter()
-            .any(|rule| rule == "geometry.points")
-    );
+    let rules_run: Vec<&str> = report["rules_run"]
+        .as_array()
+        .expect("rules_run")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(rules_run.contains(&"geometry.points"), "{report}");
+    assert!(rules_run.contains(&"geometry.preflight"), "{report}");
+    let not_run = report["rules_not_run"].as_array().expect("rules_not_run");
+    for rule in [
+        "script.globalplugin-collision",
+        "script.core-vbs-collision",
+        "script.solcallback-builtin-collision",
+    ] {
+        assert!(
+            not_run.iter().any(|entry| entry["rule"] == rule),
+            "{rule} missing: {report}"
+        );
+        assert!(!rules_run.contains(&rule), "{rule} in rules_run: {report}");
+    }
 
     let report_path = temp.path().join("report.json");
     let out = run(&[
@@ -763,5 +776,353 @@ fn disabled_trigger_without_handler_is_clean() -> anyhow::Result<()> {
     let report = parse_report(&output);
     assert_eq!(report["status"], "clean", "{report}");
     assert!(codes(&report).is_empty(), "{report}");
+    Ok(())
+}
+
+/// Reviewer regression: geometry defects, compile findings and missing-script
+/// reporting flow through the CLI assemble validator (not just unit helpers).
+#[test]
+fn geometry_and_compile_findings_appear_in_assemble_validate() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(
+        dir,
+        "Sub Main()\r\n  Dim count\r\n  Dim count\r\nEnd Sub\r\n",
+    )?;
+    write_item(
+        dir,
+        "wall.Dup.json",
+        "Wall",
+        json!({
+            "name": "DupWall",
+            "drag_points": points(&[(0.0, 0.0), (0.0, 0.0), (100.0, 0.0), (0.0, 100.0)])
+        }),
+    )?;
+    write_index(dir, &["wall.Dup.json"])?;
+    let out = run(&["--assemble-validate", dir.to_str().unwrap()]);
+    let report = parse_report(&out);
+    let found = codes(&report);
+    assert!(
+        found.contains(&"wall.duplicate-points".to_owned()),
+        "report={report}"
+    );
+    assert!(
+        found.contains(&"script.duplicate-declaration".to_owned()),
+        "report={report}"
+    );
+    let rules = report["rules_run"].as_array().expect("rules_run");
+    assert!(
+        rules.iter().any(|rule| rule == "geometry.preflight")
+            && rules.iter().any(|rule| rule == "script.compile"),
+        "report={report}"
+    );
+
+    let temp2 = tempfile::tempdir()?;
+    let dir2 = temp2.path();
+    init_tree(dir2, "")?;
+    fs::remove_file(dir2.join("script.vbs"))?;
+    let out = run(&["--assemble-validate", dir2.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let report = parse_report(&out);
+    let not_run = report["rules_not_run"].as_array().expect("rules_not_run");
+    assert!(
+        not_run.iter().any(|entry| entry["rule"] == "script.compile"
+            && entry["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("script.vbs is absent"))),
+        "report={report}"
+    );
+    Ok(())
+}
+
+fn single_wall_tree(dir: &Path, script: &str) -> anyhow::Result<()> {
+    init_tree(dir, script)?;
+    write_item(
+        dir,
+        "wall.Wall1.json",
+        "Wall",
+        json!({
+            "name": "Wall1",
+            "hit_event": false,
+            "is_droppable": false,
+            "is_slingshot": false,
+            "image": "",
+            "side_image": "",
+            "top_material": "",
+            "side_material": "",
+            "slingshot_material": "",
+            "drag_points": points(&[(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)]),
+        }),
+    )?;
+    write_index(dir, &["wall.Wall1.json"])?;
+    Ok(())
+}
+
+/// OI-27 / OI-41: full dialect lint findings (not just compile preflight)
+/// surface in validation and dry-run with rule, severity, location and fix.
+#[test]
+fn dialect_lint_findings_appear_in_validate_and_dry_run() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path().join("ThenBareElse");
+    single_wall_tree(
+        &dir,
+        "Sub Main()\r\n  If Shade Then Foo Else Bar\r\nEnd Sub\r\n",
+    )?;
+    let out = run(&["--assemble-validate", dir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let report = parse_report(&out);
+    let finding = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|finding| finding["code"] == "dialect.then-bare-else")
+        .unwrap_or_else(|| panic!("then-bare-else missing: {report}"));
+    assert_eq!(finding["severity"], "warning", "{finding}");
+    assert_eq!(finding["line"], 2, "{finding}");
+    assert!(
+        !finding["fix"].as_str().unwrap_or_default().is_empty(),
+        "{finding}"
+    );
+    assert!(
+        report["rules_run"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|rule| rule == "script.compile"),
+        "{report}"
+    );
+
+    let output = temp.path().join("ThenBareElse.vpx");
+    let dry = run(&[
+        "assemble",
+        "--dry-run",
+        "--json",
+        dir.to_str().unwrap(),
+        output.to_str().unwrap(),
+    ]);
+    assert_eq!(dry.status.code(), Some(3), "{}", text(&dry.stderr));
+    assert!(!output.exists());
+    let dry_report: Value = serde_json::from_slice(&dry.stdout)?;
+    assert!(
+        dry_report["validation"]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["code"] == "dialect.then-bare-else"),
+        "{dry_report}"
+    );
+
+    let temp2 = tempfile::tempdir()?;
+    let dir2 = temp2.path().join("ConstRedefinition");
+    single_wall_tree(
+        &dir2,
+        "Const Value = 1\r\nConst Value = 2\r\nSub Main()\r\nEnd Sub\r\n",
+    )?;
+    let out = run(&["--assemble-validate", dir2.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let report = parse_report(&out);
+    let const_finding = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|finding| finding["code"] == "script.const-redefinition")
+        .unwrap_or_else(|| panic!("const-redefinition missing: {report}"));
+    assert_eq!(const_finding["line"], 2, "{const_finding}");
+    assert!(
+        !const_finding["fix"].as_str().unwrap_or_default().is_empty(),
+        "{const_finding}"
+    );
+    Ok(())
+}
+
+/// OI-27: duplicate Dim is a compile-preflight finding promoted to error so
+/// MCP `vpx_apply_assemble_tree allow_warnings=true` cannot bypass it.
+#[test]
+fn compile_preflight_findings_are_errors_in_assembly_validation() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    single_wall_tree(
+        dir,
+        "Option Explicit\r\nSub Main()\r\n  Dim count\r\n  Dim count\r\nEnd Sub\r\n",
+    )?;
+    let out = run(&["--assemble-validate", dir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let report = parse_report(&out);
+    let compile = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|finding| finding["code"] == "script.duplicate-declaration")
+        .unwrap_or_else(|| panic!("duplicate declaration missing: {report}"));
+    assert_eq!(compile["severity"], "error", "{compile}");
+    assert_eq!(compile["line"], 4, "{compile}");
+    assert_eq!(compile["column"], 7, "{compile}");
+    Ok(())
+}
+
+/// OI-34 / OI-41: geometry notes, rules_not_run and truncation counts are
+/// carried through the assemble report.
+#[test]
+fn geometry_notes_rules_and_truncation_are_propagated() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path().join("Notes");
+    single_wall_tree(&dir, "Sub Main()\r\nEnd Sub\r\n")?;
+    let out = run(&["--assemble-validate", dir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let report = parse_report(&out);
+    let notes = report["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(notes.contains("BallSize defaults"), "{report}");
+    assert!(notes.contains("approximated"), "{report}");
+    assert!(notes.contains("static geometry analysis"), "{report}");
+    let rules_run = report["rules_run"].as_array().unwrap();
+    assert!(
+        rules_run.iter().any(|rule| rule == "geometry.preflight")
+            && rules_run
+                .iter()
+                .any(|rule| rule == "geometry.ramp-collider-interference"),
+        "{report}"
+    );
+    assert!(
+        !report["rules_not_run"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["rule"] == "geometry.preflight"),
+        "{report}"
+    );
+
+    // Empty geometry propagates geometry.rules_not_run.
+    let empty = temp.path().join("Empty");
+    init_tree(&empty, "Sub Main()\r\nEnd Sub\r\n")?;
+    let out = run(&["--assemble-validate", empty.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let empty_report = parse_report(&out);
+    assert!(
+        empty_report["rules_not_run"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["rule"] == "geometry"),
+        "{empty_report}"
+    );
+
+    // More than MAX_FINDINGS geometry findings must count as truncated.
+    let many = temp.path().join("Many");
+    init_tree(&many, "Sub Main()\r\nEnd Sub\r\n")?;
+    let mut files = Vec::new();
+    for index in 0..205 {
+        let file = format!("wall.Bad{index}.json");
+        write_item(
+            &many,
+            &file,
+            "Wall",
+            json!({
+                "name": format!("Bad{index}"),
+                "is_collidable": false,
+                "drag_points": points(&[
+                    ((index * 10) as f64, 0.0),
+                    ((index * 10 + 5) as f64, 0.0),
+                ]),
+            }),
+        )?;
+        files.push(file);
+    }
+    let file_refs: Vec<&str> = files.iter().map(String::as_str).collect();
+    write_index(&many, &file_refs)?;
+    let out = run(&["--assemble-validate", many.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let many_report = parse_report(&out);
+    assert_eq!(many_report["counts"]["findings"], 205, "{many_report}");
+    assert_eq!(
+        many_report["counts"]["findings_truncated"], 5,
+        "{many_report}"
+    );
+    assert_eq!(
+        many_report["findings"].as_array().map(Vec::len),
+        Some(200),
+        "{many_report}"
+    );
+    let many_notes = many_report["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(many_notes.contains("truncated"), "{many_report}");
+    Ok(())
+}
+
+/// Reviewer regression: dialect rules_not_run propagate to the assemble report
+/// and a token-limited script removes `script.compile` from rules_run.
+#[test]
+fn dialect_rules_not_run_and_token_limit_compile_are_reported() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path().join("SkippedDialect");
+    single_wall_tree(&dir, "Sub Main()\r\nEnd Sub\r\n")?;
+    let out = run(&["--assemble-validate", dir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let report = parse_report(&out);
+    let rules_run: Vec<&str> = report["rules_run"]
+        .as_array()
+        .expect("rules_run")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    for rule in [
+        "script.globalplugin-collision",
+        "script.core-vbs-collision",
+        "script.solcallback-builtin-collision",
+    ] {
+        let entry = report["rules_not_run"]
+            .as_array()
+            .expect("rules_not_run")
+            .iter()
+            .find(|entry| entry["rule"] == rule)
+            .unwrap_or_else(|| panic!("{rule} missing: {report}"));
+        assert!(
+            !entry["reason"].as_str().unwrap_or_default().is_empty(),
+            "{entry}"
+        );
+        assert!(!rules_run.contains(&rule), "{rule} in rules_run: {report}");
+    }
+
+    let huge_dir = temp.path().join("HugeStatement");
+    let mut expression = String::from("x = 1");
+    for _ in 0..3000 {
+        expression.push_str(" + 1");
+    }
+    let script =
+        format!("Option Explicit\r\nSub Main()\r\n  Dim x\r\n  {expression}\r\nEnd Sub\r\n");
+    single_wall_tree(&huge_dir, &script)?;
+    let out = run(&["--assemble-validate", huge_dir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let report = parse_report(&out);
+    let not_run = report["rules_not_run"].as_array().expect("rules_not_run");
+    let compile = not_run
+        .iter()
+        .find(|entry| entry["rule"] == "script.compile")
+        .unwrap_or_else(|| panic!("script.compile not_run missing: {report}"));
+    assert!(
+        compile["reason"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("4096-token"),
+        "{compile}"
+    );
+    assert!(
+        !report["rules_run"]
+            .as_array()
+            .expect("rules_run")
+            .iter()
+            .any(|rule| rule == "script.compile"),
+        "script.compile must not remain in rules_run: {report}"
+    );
     Ok(())
 }

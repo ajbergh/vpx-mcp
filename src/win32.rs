@@ -35,9 +35,32 @@ pub fn find_window(pid: u32) -> Option<WindowInfo> {
     imp::find_window(pid)
 }
 
+/// Finds the player's largest top-level window, preferring a visible window
+/// and falling back to a hidden one. Used by post-hide background steps
+/// (`wait_window`, window capture, WM_CLOSE) where the window was intentionally
+/// hidden by this process.
+pub fn find_window_any(pid: u32) -> Option<WindowInfo> {
+    find_window(pid).or_else(|| find_window_including_hidden(pid))
+}
+
+/// Finds the player's largest top-level window including hidden windows.
+pub fn find_window_including_hidden(pid: u32) -> Option<WindowInfo> {
+    imp::find_window_including_hidden(pid)
+}
+
+/// Lists top-level windows of a process, optionally including hidden ones.
+pub fn find_windows(pid: u32, include_hidden: bool) -> Vec<WindowInfo> {
+    imp::find_windows(pid, include_hidden)
+}
+
 /// Brings a window to the foreground.
 pub fn focus_window(handle: isize) -> bool {
     imp::focus_window(handle)
+}
+
+/// Hides a top-level window without activating or focusing it.
+pub fn hide_window(handle: isize) -> bool {
+    imp::hide_window(handle)
 }
 
 /// Sends one keyboard scancode press or release through `SendInput`.
@@ -71,9 +94,14 @@ pub fn capture_rect(rect: [i64; 4]) -> anyhow::Result<CapturedImage> {
     imp::capture_rect(rect)
 }
 
+/// Atomically replaces `target` with `source` on the same filesystem.
+pub fn replace_file(source: &std::path::Path, target: &std::path::Path) -> anyhow::Result<()> {
+    imp::replace_file(source, target)
+}
+
 #[cfg(windows)]
 mod imp {
-    use anyhow::{Result, bail};
+    use anyhow::{Context, Result, bail};
     use std::ffi::c_void;
 
     type Handle = *mut c_void;
@@ -161,6 +189,7 @@ mod imp {
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
         fn GetExitCodeProcess(process: Handle, code: *mut u32) -> i32;
         fn CloseHandle(handle: Handle) -> i32;
+        fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
     }
 
     #[link(name = "user32")]
@@ -243,6 +272,7 @@ mod imp {
 
     struct EnumState {
         pid: u32,
+        include_hidden: bool,
         windows: Vec<super::WindowInfo>,
     }
 
@@ -252,7 +282,7 @@ mod imp {
         // the window handle `EnumWindows` supplied.
         unsafe {
             let state = &mut *(lparam as *mut EnumState);
-            if IsWindowVisible(window) == 0 {
+            if !state.include_hidden && IsWindowVisible(window) == 0 {
                 return 1;
             }
             let mut owner = 0u32;
@@ -284,25 +314,61 @@ mod imp {
         1
     }
 
-    pub fn find_window(pid: u32) -> Option<super::WindowInfo> {
+    pub fn find_windows(pid: u32, include_hidden: bool) -> Vec<super::WindowInfo> {
         if pid == 0 {
-            return None;
+            return Vec::new();
         }
         let mut state = EnumState {
             pid,
+            include_hidden,
             windows: Vec::new(),
         };
         // SAFETY: the state pointer stays valid until `EnumWindows` returns and
         // the callback only writes into it.
         unsafe { EnumWindows(collect, &mut state as *mut EnumState as isize) };
-        state.windows.into_iter().max_by_key(|window| {
-            (window.rect[2] - window.rect[0]) * (window.rect[3] - window.rect[1])
-        })
+        state.windows
+    }
+
+    fn find_window_filtered(pid: u32, include_hidden: bool) -> Option<super::WindowInfo> {
+        find_windows(pid, include_hidden)
+            .into_iter()
+            .max_by_key(|window| {
+                (window.rect[2] - window.rect[0]) * (window.rect[3] - window.rect[1])
+            })
+    }
+
+    pub fn find_window(pid: u32) -> Option<super::WindowInfo> {
+        find_window_filtered(pid, false)
+    }
+
+    pub fn find_window_including_hidden(pid: u32) -> Option<super::WindowInfo> {
+        find_window_filtered(pid, true)
     }
 
     pub fn focus_window(handle: isize) -> bool {
         // SAFETY: the handle comes from `find_window`; it is not owned here.
         unsafe { ShowWindow(handle, 5) != 0 && SetForegroundWindow(handle) != 0 }
+    }
+
+    pub fn hide_window(handle: isize) -> bool {
+        // SAFETY: the handle comes from `find_window`; it is not owned here.
+        unsafe {
+            ShowWindow(handle, 0);
+            IsWindowVisible(handle) == 0
+        }
+    }
+
+    pub fn replace_file(source: &std::path::Path, target: &std::path::Path) -> Result<()> {
+        use std::os::windows::ffi::OsStrExt;
+        let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
+        let target: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
+        let result =
+            unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), 0x0000_0001 | 0x0000_0008) };
+        if result == 0 {
+            return Err(std::io::Error::last_os_error())
+                .context("MoveFileExW failed to replace the target file");
+        }
+        Ok(())
     }
 
     pub fn send_scancode(scancode: u16, key_up: bool) -> Result<()> {
@@ -489,7 +555,7 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    use anyhow::{Result, bail};
+    use anyhow::{Context, Result, bail};
 
     /// Elsewhere the process check is not made; a follow loop then runs to its
     /// timeout instead of stopping on process exit.
@@ -505,7 +571,19 @@ mod imp {
         None
     }
 
+    pub fn find_window_including_hidden(_pid: u32) -> Option<super::WindowInfo> {
+        None
+    }
+
+    pub fn find_windows(_pid: u32, _include_hidden: bool) -> Vec<super::WindowInfo> {
+        Vec::new()
+    }
+
     pub fn focus_window(_handle: isize) -> bool {
+        false
+    }
+
+    pub fn hide_window(_handle: isize) -> bool {
         false
     }
 
@@ -523,5 +601,10 @@ mod imp {
 
     pub fn capture_rect(_rect: [i64; 4]) -> Result<super::CapturedImage> {
         bail!("screen capture is only implemented on Windows")
+    }
+
+    pub fn replace_file(source: &std::path::Path, target: &std::path::Path) -> Result<()> {
+        std::fs::rename(source, target)
+            .with_context(|| format!("Cannot replace {}", target.display()))
     }
 }

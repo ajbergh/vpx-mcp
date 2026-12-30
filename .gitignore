@@ -1,4 +1,6 @@
 /target/
+/vendor/vpxtool/target/
+/vendor/vpxtool/Cargo.lock
 *.vpx
 *.vpz
 *.vpxz

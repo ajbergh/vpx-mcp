@@ -143,12 +143,11 @@ fn resolve_rect(options: &Options) -> ([i64; 4], &'static str, Vec<String>) {
     }
     match options.window {
         Window::Desktop => (desktop, "desktop", notes),
-        Window::Playfield => match options.pid.and_then(crate::win32::find_window) {
+        Window::Playfield => match options.pid.and_then(crate::win32::find_window_any) {
             Some(window) => (window.rect, "window", notes),
             None => {
                 notes.push(
-                    "no visible player window was found for the pid; captured the desktop region"
-                        .into(),
+                    "no player window was found for the pid; captured the desktop region".into(),
                 );
                 (desktop, "desktop-fallback", notes)
             }
@@ -200,8 +199,11 @@ fn clamp(rect: [i64; 4], screen: [i64; 4]) -> Result<[i64; 4]> {
 
 /// Captures one region, encodes it as PNG and writes it to a fresh path.
 pub fn capture(options: &Options) -> Result<Report> {
-    if options.out.exists() {
-        bail!("{} already exists", options.out.display());
+    if std::fs::symlink_metadata(&options.out).is_ok() {
+        bail!(
+            "{} already exists or is a symlink/reparse point",
+            options.out.display()
+        );
     }
     let (rect, basis, mut notes) = resolve_rect(options);
     // An explicit rectangle is taken as given; anything else is clamped to the
@@ -255,8 +257,16 @@ pub fn capture(options: &Options) -> Result<Report> {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("Cannot create {}", parent.display()))?;
     }
-    std::fs::write(&options.out, &encoded)
-        .with_context(|| format!("Cannot write {}", options.out.display()))?;
+    {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&options.out)
+            .with_context(|| format!("Cannot write {}", options.out.display()))?;
+        file.write_all(&encoded)
+            .with_context(|| format!("Cannot write {}", options.out.display()))?;
+    }
     Ok(Report {
         schema_version: SCHEMA_VERSION,
         file: options.out.display().to_string(),

@@ -433,3 +433,115 @@ fn concurrent_mcp_reads_queue_without_spurious_busy_failures() -> anyhow::Result
     }
     Ok(())
 }
+
+/// Reviewer regression: CLI plan JSON carries a top-level `script_lint`
+/// report; `vpx_validate_change_plan` must accept that manifest and preserve
+/// its plan id.
+#[test]
+fn cli_plan_json_with_script_lint_roundtrips_into_validate_change_plan() -> anyhow::Result<()> {
+    let workspace = tempfile::tempdir()?;
+    let tables = workspace.path().join("tables");
+    let assets = workspace.path().join("assets");
+    let output = workspace.path().join("output");
+    let work = workspace.path().join("work");
+    for directory in [&tables, &assets, &output, &work] {
+        std::fs::create_dir_all(directory)?;
+    }
+    fixture(&tables, "Replace.vpx")?;
+    fixture(&tables, "Edit.vpx")?;
+    std::fs::write(
+        assets.join("new.vbs"),
+        "Sub Main()\r\n  If ShooterSensed Then Foo Else Bar\r\nEnd Sub\r\n",
+    )?;
+    let env = [
+        ("VPX_TABLES_ROOT", tables.to_str().unwrap()),
+        ("VPX_ASSETS_ROOT", assets.to_str().unwrap()),
+        ("VPX_OUTPUT_ROOT", output.to_str().unwrap()),
+    ];
+
+    let replace_path = work.join("replace.plan.json");
+    let replace = Command::new(binary())
+        .args([
+            "--script-replace",
+            "plan",
+            "--table",
+            "Replace.vpx",
+            "--vbs",
+            "new.vbs",
+            "--json",
+            replace_path.to_str().unwrap(),
+        ])
+        .current_dir(&work)
+        .env_remove("VPX_SCRIPT_ROOTS")
+        .envs(env)
+        .output()?;
+    assert_eq!(
+        replace.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&replace.stdout),
+        String::from_utf8_lossy(&replace.stderr)
+    );
+    let replace_plan: Value = serde_json::from_slice(&std::fs::read(&replace_path)?)?;
+    assert!(
+        replace_plan["script_lint"]["findings"]
+            .as_array()
+            .is_some_and(|findings| findings
+                .iter()
+                .any(|finding| finding["rule"] == "dialect.then-bare-else")),
+        "{replace_plan}"
+    );
+    assert_eq!(
+        replace_plan["plan_id"].as_str().map(str::len),
+        Some(64),
+        "{replace_plan}"
+    );
+
+    let edit_path = work.join("edit.plan.json");
+    let edit = Command::new(binary())
+        .args([
+            "--script-edit",
+            "plan",
+            "--table",
+            "Edit.vpx",
+            "--old-text",
+            "Sub Main()",
+            "--new-text",
+            "Sub Main()\r\n  If True",
+            "--json",
+            edit_path.to_str().unwrap(),
+        ])
+        .current_dir(&work)
+        .env_remove("VPX_SCRIPT_ROOTS")
+        .envs(env)
+        .output()?;
+    assert_eq!(
+        edit.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&edit.stdout),
+        String::from_utf8_lossy(&edit.stderr)
+    );
+    let edit_plan: Value = serde_json::from_slice(&std::fs::read(&edit_path)?)?;
+    assert!(
+        edit_plan["script_lint"]["findings"]
+            .as_array()
+            .is_some_and(|findings| !findings.is_empty()),
+        "{edit_plan}"
+    );
+
+    let mut client = McpClient::spawn(&env);
+    for (path, plan) in [("Replace.vpx", &replace_plan), ("Edit.vpx", &edit_plan)] {
+        let validation = client.call_ok(
+            "vpx_validate_change_plan",
+            json!({"path": path, "plan": plan}),
+        );
+        assert_eq!(
+            validation["status"], "matches_current_source_preview_only",
+            "{validation}"
+        );
+        assert_eq!(validation["plan_id"], plan["plan_id"], "{validation}");
+        assert_eq!(validation["apply_enabled"], false, "{validation}");
+    }
+    Ok(())
+}

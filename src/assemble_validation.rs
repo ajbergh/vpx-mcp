@@ -75,6 +75,10 @@ pub struct Finding {
     pub file: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub object: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<usize>,
     pub message: String,
     pub fix: String,
 }
@@ -344,6 +348,21 @@ impl Validator {
         message: String,
         fix: &str,
     ) {
+        self.finding_at(severity, code, file, object, None, None, message, fix);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finding_at(
+        &mut self,
+        severity: &str,
+        code: &str,
+        file: Option<&str>,
+        object: Option<&str>,
+        line: Option<usize>,
+        column: Option<usize>,
+        message: String,
+        fix: &str,
+    ) {
         if self.findings.len() >= MAX_FINDINGS {
             self.findings_truncated += 1;
             return;
@@ -353,9 +372,31 @@ impl Validator {
             code: code.to_string(),
             file: file.map(|value| bound_text(value, 240)),
             object: object.map(|value| bound_text(value, 120)),
+            line,
+            column,
             message: bound_text(&message, MAX_TEXT_CHARS),
             fix: bound_text(fix, MAX_TEXT_CHARS),
         });
+    }
+
+    fn push_geometry_finding(&mut self, finding: crate::geometry_preflight::Finding) {
+        let message = if finding.related_objects.is_empty() {
+            finding.message
+        } else {
+            format!(
+                "{} (related: {})",
+                finding.message,
+                finding.related_objects.join(", ")
+            )
+        };
+        self.finding(
+            &finding.severity,
+            &finding.code,
+            finding.file.as_deref(),
+            finding.object.as_deref(),
+            message,
+            &finding.fix,
+        );
     }
 
     fn run_rule(&mut self, rule: &str) {
@@ -1645,7 +1686,85 @@ impl Validator {
                 );
             }
         }
+        // WF-03 / WF-11: bounded non-executing VBScript dialect lint and
+        // compile preflight. Compile-preflight findings are promoted to error
+        // severity so an allow_warnings assemble policy cannot bypass them.
+        let mut known: BTreeSet<String> = object_names.iter().cloned().collect();
+        for collection in collections {
+            known.insert(collection.to_ascii_lowercase());
+        }
+        self.rules_run.insert("script.compile".to_string());
+        match crate::script_dialect::audit_script_text_with_known(
+            script,
+            &known,
+            &crate::script_dialect::LintOptions::default(),
+        ) {
+            Ok(dialect) => {
+                let token_limit_skipped = dialect
+                    .rules_not_run
+                    .iter()
+                    .any(|entry| entry.reason.contains("4096-token"));
+                for rule in &dialect.rules_run {
+                    self.run_rule(rule);
+                }
+                for not_run in dialect.rules_not_run {
+                    self.rules_run.remove(&not_run.rule);
+                    self.rules_not_run.insert(not_run.rule, not_run.reason);
+                }
+                if token_limit_skipped {
+                    self.rules_run.remove("script.compile");
+                    self.rules_not_run.insert(
+                        "script.compile".to_string(),
+                        "script analysis was incomplete: one or more statements exceeded the 4096-token analysis limit and were skipped".to_string(),
+                    );
+                }
+                if dialect.findings_truncated {
+                    self.findings_truncated = self.findings_truncated.saturating_add(1);
+                    self.note("script lint findings were truncated by analysis limits");
+                }
+                for finding in dialect.findings {
+                    let severity = if is_compile_preflight_rule(&finding.rule) {
+                        "error".to_string()
+                    } else {
+                        finding.severity
+                    };
+                    self.finding_at(
+                        &severity,
+                        &finding.rule,
+                        Some("script.vbs"),
+                        finding.object.as_deref(),
+                        finding.line,
+                        finding.column,
+                        finding.message,
+                        &finding.fix,
+                    );
+                }
+            }
+            Err(error) => {
+                self.rules_run.remove("script.compile");
+                self.rules_not_run.insert(
+                    "script.compile".to_string(),
+                    format!("script compile preflight could not run: {error}"),
+                );
+            }
+        }
     }
+}
+
+/// Script compile/preflight rules. Findings from these rules are promoted to
+/// error severity in assemble validation so `allow_warnings=true` cannot
+/// bypass a script compile failure.
+fn is_compile_preflight_rule(rule: &str) -> bool {
+    matches!(
+        rule,
+        "script.option-explicit-undeclared"
+            | "script.missing-end"
+            | "script.block-nesting"
+            | "script.duplicate-declaration"
+            | "script.duplicate-procedure"
+            | "script.malformed-statement"
+            | "script.const-redefinition"
+    )
 }
 
 fn entries_missing_after_shape_error(
@@ -1680,7 +1799,7 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
     if !metadata.is_dir() {
         bail!("{} is not a directory", directory.display());
     }
-    let mut validator = Validator::new(root);
+    let mut validator = Validator::new(root.clone());
     validator.run_rule(RULE_SCHEMA);
     validator.run_rule(RULE_NAMES);
     validator.run_rule(RULE_GEOMETRY_POINTS);
@@ -1792,6 +1911,46 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
     if let Some(script) = script {
         validator.validate_script(&script, &items, &object_names, &catalog.collections);
         validator.run_rule(RULE_SCRIPT_HANDLERS);
+    } else {
+        validator.rules_not_run.insert(
+            "script.compile".to_string(),
+            "script.vbs is absent; compile preflight did not run".to_string(),
+        );
+    }
+
+    // WF-02: bounded static geometry/spatial preflight.
+    validator.run_rule("geometry.preflight");
+    match crate::geometry_preflight::validate_directory(&root) {
+        Ok(geometry) => {
+            for rule in &geometry.rules_run {
+                validator.run_rule(rule);
+            }
+            for not_run in geometry.rules_not_run {
+                validator.rules_run.remove(&not_run.rule);
+                validator.rules_not_run.insert(not_run.rule, not_run.reason);
+            }
+            for finding in geometry.findings {
+                validator.push_geometry_finding(finding);
+            }
+            validator.findings_truncated = validator
+                .findings_truncated
+                .saturating_add(geometry.counts.findings_truncated);
+            if geometry.counts.findings_truncated > 0 {
+                validator.note(&format!(
+                    "geometry preflight truncated {} additional finding(s)",
+                    geometry.counts.findings_truncated
+                ));
+            }
+            for note in geometry.notes {
+                validator.note(&note);
+            }
+        }
+        Err(error) => {
+            validator.rules_run.remove("geometry.preflight");
+            validator
+                .rules_not_run
+                .insert("geometry.preflight".to_string(), format!("{error:#}"));
+        }
     }
 
     validator.counts.findings = validator.findings.len() + validator.findings_truncated;

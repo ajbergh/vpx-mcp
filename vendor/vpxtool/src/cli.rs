@@ -1,5 +1,9 @@
 // Modified by VPX MCP. See ../UPSTREAM.md.
-use crate::capture::{CaptureFormat, CaptureOptions, CaptureOutcome, capture_table};
+use crate::capture::{
+    CaptureFormat, CaptureOptions, CaptureOutcome, CaptureView, capture_output_path, capture_table,
+    duplicate_capture_outputs, emit_preflight_error, resolve_capture_dimensions,
+    validate_capture_options,
+};
 use crate::config::{ResolvedConfig, SetupConfigResult};
 use crate::indexer::{DEFAULT_INDEX_FILE_NAME, IndexError, Progress, is_pack};
 use crate::patcher::unify_line_endings;
@@ -141,6 +145,15 @@ const ARG_FORCE: &str = "FORCE";
 const ARG_FORMAT: &str = "FORMAT";
 const ARG_MAX_WIDTH: &str = "MAX_WIDTH_PX";
 const ARG_TIMEOUT: &str = "TIMEOUT_SECS";
+const ARG_VIEW: &str = "VIEW";
+const ARG_WIDTH: &str = "WIDTH";
+const ARG_HEIGHT: &str = "HEIGHT";
+const ARG_CROP: &str = "CROP";
+const ARG_NO_CROP: &str = "NO_CROP";
+const ARG_STARTUP_WAIT: &str = "STARTUP_WAIT_SECONDS";
+const ARG_DURING_PLAY: &str = "DURING_PLAY";
+const ARG_OUT: &str = "OUT";
+const ARG_LEGACY_MEDIA_NAME: &str = "LEGACY_MEDIA_NAME";
 const ARG_VPINBALL: &str = "VPINBALL";
 const ARG_VPINBALL_INI: &str = "VPINBALL_INI";
 const ARG_TABLES_FOLDER: &str = "TABLES_FOLDER";
@@ -1153,31 +1166,109 @@ fn handle_index(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
 
 fn handle_capture(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
     let force = sub_matches.get_flag(ARG_FORCE);
-    let format = sub_matches
+    let format = match sub_matches
         .get_one::<String>(ARG_FORMAT)
         .map(|s| s.parse::<CaptureFormat>())
         .transpose()
-        .map_err(io::Error::other)?
-        .unwrap_or_default();
+    {
+        Ok(format) => format.unwrap_or_default(),
+        Err(e) => {
+            let options = CaptureOptions::default();
+            let _ = emit_preflight_error(&options, None, None, &e.to_string());
+            crate::eprintln!("{}", format!("{NOK} Capture failed: {e}").red())?;
+            return Ok(ExitCode::FAILURE);
+        }
+    };
     let max_width = sub_matches.get_one::<u32>(ARG_MAX_WIDTH).copied();
-    let timeout = sub_matches
+    let mut timeout = sub_matches
         .get_one::<u64>(ARG_TIMEOUT)
         .copied()
         .filter(|&s| s > 0)
         .map(Duration::from_secs);
-    let options = CaptureOptions {
+    let timeout_is_default =
+        sub_matches.value_source(ARG_TIMEOUT) == Some(clap::parser::ValueSource::DefaultValue);
+    let view = match sub_matches
+        .get_one::<String>(ARG_VIEW)
+        .map(|s| s.parse::<CaptureView>())
+        .transpose()
+    {
+        Ok(view) => view.unwrap_or_default(),
+        Err(e) => {
+            let options = CaptureOptions::default();
+            let _ = emit_preflight_error(&options, None, None, &e.to_string());
+            crate::eprintln!("{}", format!("{NOK} Capture failed: {e}").red())?;
+            return Ok(ExitCode::FAILURE);
+        }
+    };
+    let width_arg = sub_matches.get_one::<u32>(ARG_WIDTH).copied();
+    let height_arg = sub_matches.get_one::<u32>(ARG_HEIGHT).copied();
+    let no_crop = sub_matches.get_flag(ARG_NO_CROP);
+    let crop = !no_crop;
+    let startup_wait_seconds = sub_matches
+        .get_one::<u32>(ARG_STARTUP_WAIT)
+        .copied()
+        .unwrap_or(crate::capture::CAPTURE_DEFAULT_STARTUP_WAIT_SECONDS);
+    // A valid long startup wait should not be killed by the unchanged default
+    // 60-second timeout; raise only the default timeout, never an explicit one.
+    if timeout_is_default
+        && let Some(limit) = timeout
+        && u64::from(startup_wait_seconds) + 30 >= limit.as_secs()
+    {
+        timeout = Some(Duration::from_secs(u64::from(startup_wait_seconds) + 60));
+    }
+    let during_play = sub_matches.get_flag(ARG_DURING_PLAY);
+    let out = sub_matches.get_one::<String>(ARG_OUT).map(PathBuf::from);
+    let legacy_media_name = sub_matches.get_flag(ARG_LEGACY_MEDIA_NAME);
+    let mut options = CaptureOptions {
         format,
         force,
         max_width,
         timeout,
+        view,
+        width: width_arg.unwrap_or(crate::capture::CAPTURE_DEFAULT_WIDTH),
+        height: height_arg.unwrap_or(crate::capture::CAPTURE_DEFAULT_HEIGHT),
+        crop,
+        startup_wait_seconds,
+        out,
+        legacy_media_name,
+        during_play,
         ..CaptureOptions::default()
     };
+    match resolve_capture_dimensions(width_arg, height_arg) {
+        Ok((width, height)) => {
+            options.width = width;
+            options.height = height;
+        }
+        Err(e) => {
+            let _ = emit_preflight_error(&options, None, options.out.as_deref(), &e.to_string());
+            crate::eprintln!("{}", format!("{NOK} Capture failed: {e}").red())?;
+            return Ok(ExitCode::FAILURE);
+        }
+    }
+    if let Err(e) = validate_capture_options(&options) {
+        let _ = emit_preflight_error(&options, None, options.out.as_deref(), &e.to_string());
+        crate::eprintln!("{}", format!("{NOK} Capture failed: {e}").red())?;
+        return Ok(ExitCode::FAILURE);
+    }
 
     let vpx_path_arg = sub_matches.get_one::<String>("VPXPATH");
     let vpx_path_resolved = match vpx_path_arg {
-        Some(arg) => Some(path_exists(arg)?),
+        Some(arg) => match path_exists(arg) {
+            Ok(path) => Some(path),
+            Err(e) => {
+                let _ =
+                    emit_preflight_error(&options, None, options.out.as_deref(), &e.to_string());
+                return Err(e);
+            }
+        },
         None => None,
     };
+    if vpx_path_resolved.is_none() && options.out.is_some() {
+        let message = "--out requires a single VPXPATH argument; batch capture resolves one table-specific output path per table";
+        let _ = emit_preflight_error(&options, None, options.out.as_deref(), message);
+        crate::eprintln!("{}", format!("{NOK} Capture failed: {message}").red())?;
+        return Ok(ExitCode::FAILURE);
+    }
 
     // Search beside the table (and its parents) before falling back to the
     // current directory / running executable so `capture <table>` works in a
@@ -1205,6 +1296,12 @@ fn handle_capture(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
     let resolved = match config::resolve_capture_config(&overrides) {
         Ok(resolved) => resolved,
         Err(e) => {
+            let _ = emit_preflight_error(
+                &options,
+                vpx_path_resolved.as_deref(),
+                options.out.as_deref(),
+                &e.to_string(),
+            );
             crate::eprintln!("{}", format!("{NOK} Capture failed: {e}").red())?;
             return Ok(ExitCode::FAILURE);
         }
@@ -1228,14 +1325,17 @@ fn handle_capture(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
     }
 
     if !config.vpx_executable.is_file() {
-        crate::eprintln!(
-            "{}",
-            format!(
-                "vpinball executable not found at {}; pass --vpinball <path>, set VPX_PLAYER_EXE, or configure vpxtool.cfg",
-                config.vpx_executable.display()
-            )
-            .red()
-        )?;
+        let message = format!(
+            "vpinball executable not found at {}; pass --vpinball <path>, set VPX_PLAYER_EXE, or configure vpxtool.cfg",
+            config.vpx_executable.display()
+        );
+        let _ = emit_preflight_error(
+            &options,
+            vpx_path_resolved.as_deref(),
+            options.out.as_deref(),
+            &message,
+        );
+        crate::eprintln!("{}", format!("{NOK} {message}").red())?;
         return Ok(ExitCode::FAILURE);
     }
 
@@ -1279,10 +1379,69 @@ fn handle_capture(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
     ) {
         Ok(tables) => tables,
         Err(e) => {
-            crate::eprintln!("{}", format!("Unable to index tables: {e:?}").red())?;
+            let message = format!("Unable to index tables: {e:?}");
+            let _ = emit_preflight_error(&options, None, options.out.as_deref(), &message);
+            crate::eprintln!("{}", format!("{NOK} {message}").red())?;
             return Ok(ExitCode::FAILURE);
         }
     };
+
+    // Refuse before launching anything when two tables resolve to the same
+    // output path (for example --legacy-media-name with same-folder tables),
+    // instead of silently overwriting one capture with another.
+    let duplicates =
+        duplicate_capture_outputs(tables.iter().map(|table| table.path.as_path()), &options);
+    if !duplicates.is_empty() {
+        for (output, conflicting_tables) in &duplicates {
+            let names = conflicting_tables
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            crate::eprintln!(
+                "{}",
+                format!(
+                    "{NOK} Duplicate capture output {} for tables {names}; refusing to overwrite. Use the default table-specific paths, capture each table with --out, or avoid --legacy-media-name with multiple tables in one folder.",
+                    output.display()
+                )
+                .red()
+            )?;
+        }
+        let summary = duplicates
+            .iter()
+            .map(|(output, conflicting_tables)| {
+                format!(
+                    "duplicate capture output {} for tables {}",
+                    output.display(),
+                    conflicting_tables
+                        .iter()
+                        .map(|path| path.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        let message = format!(
+            "Batch capture aborted: {} duplicate output path(s) resolved; no tables were captured ({summary})",
+            duplicates.len()
+        );
+        let _ = emit_preflight_error(
+            &options,
+            None,
+            duplicates.first().map(|(output, _)| output.as_path()),
+            &message,
+        );
+        crate::eprintln!(
+            "{}",
+            format!(
+                "{NOK} Batch capture aborted: {} duplicate output path(s) resolved; no tables were captured.",
+                duplicates.len()
+            )
+            .red()
+        )?;
+        return Ok(ExitCode::FAILURE);
+    }
 
     crate::println!(
         "Capturing {} screenshots for {} tables in {}",
@@ -1290,6 +1449,13 @@ fn handle_capture(sub_matches: &ArgMatches) -> io::Result<ExitCode> {
         tables.len(),
         config.tables_folder.display()
     )?;
+    for table in &tables {
+        crate::println!(
+            "Capture output for {}: {}",
+            table.path.display(),
+            capture_output_path(&table.path, &options).display()
+        )?;
+    }
 
     let mut captured = 0;
     let mut hung = 0;
@@ -1491,9 +1657,17 @@ fn build_command() -> Command {
                 .about("Capture a playfield screenshot using vpinball")
                 .long_about(
                     "Capture a playfield screenshot next to the table using vpinball's \
-                     attract capture mode. With a VPXPATH a single table is captured, \
-                     otherwise every table in the configured tables folder is captured, \
-                     skipping tables that already have an image unless --force is given.",
+                     attract capture mode. The generated vpinball capture spec defaults to a \
+                     1080x1920 portrait playfield viewport (desktop view, uniform black \
+                     borders cropped after decode) and the image is written to \
+                     <table dir>/media/<vpx-stem>.<ext> so same-folder tables do not \
+                     overwrite each other (--out selects an explicit path and \
+                     --legacy-media-name keeps <table dir>/media/table.<ext>). With a VPXPATH \
+                     a single table is captured, otherwise every table in the configured \
+                     tables folder is captured, skipping tables that already have an image \
+                     unless --force is given. Structured VPXCAPTURE {json} progress events \
+                     report the spec path, geometry and effective timing; batch capture refuses \
+                     duplicate resolved output paths.",
                 )
                 .arg(
                     arg!([VPXPATH] "The path to a single vpx file. Defaults to capturing all tables in the configured tables folder.")
@@ -1517,14 +1691,80 @@ fn build_command() -> Command {
                     Arg::new(ARG_MAX_WIDTH)
                         .long("max-width")
                         .value_parser(clap::value_parser!(u32))
-                        .help("Downscale the image so its width does not exceed this many pixels (keeps aspect ratio). Defaults to the native vpinball playfield window resolution."),
+                        .help("Downscale the image so its width does not exceed this many pixels (1-16384, keeps aspect ratio, never upscales). Defaults to the native vpinball playfield window resolution."),
                 )
                 .arg(
                     Arg::new(ARG_TIMEOUT)
                         .long("timeout")
                         .value_parser(clap::value_parser!(u64))
                         .default_value("60")
-                        .help("Kill vpinball and skip the table if a capture takes longer than this many seconds (0 disables the timeout). Prevents a hanging table from stalling a batch."),
+                        .help("Kill vpinball and skip the table if a capture takes longer than this many seconds (0 disables the timeout). Defaults to 60s; automatically raised to wait+60s for long startup waits unless explicitly set. A frame already written before timeout is salvaged."),
+                )
+                .arg(
+                    Arg::new(ARG_VIEW)
+                        .long("view")
+                        .value_name("MODE")
+                        .value_parser(["desktop", "cabinet", "system"])
+                        .default_value("desktop")
+                        .help("Playfield view mode written to the vpinball capture spec: desktop, cabinet or system. Defaults to desktop."),
+                )
+                .arg(
+                    Arg::new(ARG_WIDTH)
+                        .long("width")
+                        .value_name("PIXELS")
+                        .value_parser(clap::value_parser!(u32))
+                        .help("Playfield viewport width in pixels (64-8192). Defaults to 1080; if only --height is given, follows the 9:16 portrait aspect ratio."),
+                )
+                .arg(
+                    Arg::new(ARG_HEIGHT)
+                        .long("height")
+                        .value_name("PIXELS")
+                        .value_parser(clap::value_parser!(u32))
+                        .help("Playfield viewport height in pixels (64-8192). Defaults to 1920; if only --width is given, follows the 9:16 portrait aspect ratio."),
+                )
+                .arg(
+                    Arg::new(ARG_CROP)
+                        .long("crop")
+                        .action(ArgAction::SetTrue)
+                        .conflicts_with(ARG_NO_CROP)
+                        .help("Crop uniform black borders from the decoded frame (default behavior; kept for explicit requests)."),
+                )
+                .arg(
+                    Arg::new(ARG_NO_CROP)
+                        .long("no-crop")
+                        .action(ArgAction::SetTrue)
+                        .conflicts_with(ARG_CROP)
+                        .help("Disable cropping uniform black borders from the decoded frame."),
+                )
+                .arg(
+                    Arg::new(ARG_STARTUP_WAIT)
+                        .long("wait-seconds")
+                        .visible_alias("after-seconds")
+                        .visible_alias("startup-wait")
+                        .value_name("SECONDS")
+                        .value_parser(clap::value_parser!(u32))
+                        .default_value("4")
+                        .help("Seconds of attract mode to wait before taking the frame (0-300). Aliases: --after-seconds, --startup-wait."),
+                )
+                .arg(
+                    Arg::new(ARG_DURING_PLAY)
+                        .long("during-play")
+                        .action(ArgAction::SetTrue)
+                        .help("Request a during-play capture. Not implemented by this attract-mode capture command (vpinball -CaptureAttract only renders attract mode), so the option fails closed with a nonzero error instead of reporting an attract frame as during-play; use vpx-mcp --player-session --request <session.json> --runtime-request <receipt.json> (read back with --runtime-receipt <receipt.json>) instead."),
+                )
+                .arg(
+                    Arg::new(ARG_OUT)
+                        .long("out")
+                        .value_name("PATH")
+                        .help("Explicit output path for a single-table capture. Defaults to <table dir>/media/<vpx-stem>.<ext>; not allowed with batch capture."),
+                )
+                .arg(
+                    Arg::new(ARG_LEGACY_MEDIA_NAME)
+                        .long("legacy-media-name")
+                        .visible_alias("legacy-media")
+                        .action(ArgAction::SetTrue)
+                        .conflicts_with(ARG_OUT)
+                        .help("Use the legacy vpinfe-compatible output name <table dir>/media/table.<ext> instead of the table-specific default. Cannot be combined with --out."),
                 )
                 .arg(
                     Arg::new(ARG_VPINBALL)

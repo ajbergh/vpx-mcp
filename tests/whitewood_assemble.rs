@@ -83,21 +83,36 @@ fn build_source_table(path: &Path) -> anyhow::Result<()> {
         let mut wall = Wall::default();
         wall.name = format!("Wall{index}");
         wall.timer.interval = 100;
-        wall.drag_points = points((index % 10) as f32 * 40.0, 50.0, 30.0, 30.0);
+        wall.drag_points = points(
+            (index % 10) as f32 * 90.0,
+            50.0 + (index / 10) as f32 * 100.0,
+            30.0,
+            30.0,
+        );
         table.add_game_item(GameItemEnum::Wall(wall));
     }
     for index in 0..LIGHTS {
         let mut light = Light::default();
         light.name = format!("Light{index}");
         light.timer.interval = 100;
-        light.drag_points = points((index % 10) as f32 * 40.0, 150.0, 10.0, 10.0);
+        light.drag_points = points(
+            (index % 10) as f32 * 90.0,
+            600.0 + (index / 10) as f32 * 100.0,
+            10.0,
+            10.0,
+        );
         table.add_game_item(GameItemEnum::Light(light));
     }
     for index in 0..TRIGGERS {
         let mut trigger = Trigger::default();
         trigger.name = format!("Trig{index}");
         trigger.timer.interval = 100;
-        trigger.drag_points = points((index % 10) as f32 * 40.0, 250.0, 20.0, 20.0);
+        trigger.drag_points = points(
+            (index % 10) as f32 * 90.0,
+            1200.0 + (index / 10) as f32 * 100.0,
+            20.0,
+            20.0,
+        );
         table.add_game_item(GameItemEnum::Trigger(trigger));
     }
     vpin::vpx::write(path, &table)?;
@@ -684,6 +699,12 @@ fn mcp_apply_assemble_tree_publishes_verified_vpx_and_enforces_policy() -> anyho
         warning_tree.join("script.vbs"),
         fixture_script(false).as_bytes(),
     )?;
+    let compile_error_tree = projects.join("CompileErrorTree");
+    copy_dir(&tree, &compile_error_tree)?;
+    fs::write(
+        compile_error_tree.join("script.vbs"),
+        b"Option Explicit\r\nSub Main()\r\n  Dim count\r\n  Dim count\r\nEnd Sub\r\n",
+    )?;
 
     let tree_before = tree_digest(&tree)?;
     let asset_tree_before = tree_digest(&asset_tree)?;
@@ -853,6 +874,26 @@ fn mcp_apply_assemble_tree_publishes_verified_vpx_and_enforces_policy() -> anyho
     );
     assert_eq!(warned["table_verification"]["valid"], true, "{warned}");
     assert!(output_root.join("WarningAllowed.vpx").is_file());
+
+    // Compile/preflight findings are promoted to errors and block even when
+    // warnings are allowed.
+    for allow_warnings in [false, true] {
+        let error = client.call_error_text(
+            "vpx_apply_assemble_tree",
+            json!({
+                "directory": "CompileErrorTree",
+                "output_name": "CompileOut.vpx",
+                "confirm_apply": true,
+                "allow_warnings": allow_warnings
+            }),
+        );
+        assert!(error.contains("validation blocked assembly"), "{error}");
+        assert!(error.contains("error(s)"), "{error}");
+        assert!(
+            !output_root.join("CompileOut.vpx").exists(),
+            "allow_warnings={allow_warnings} must not publish a compile-error tree"
+        );
+    }
 
     // The assets root works when selected explicitly and leaves the tree intact.
     let asset_report = client.call_ok(

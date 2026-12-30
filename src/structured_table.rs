@@ -29,6 +29,8 @@ pub struct LintFindingSummary {
     pub severity: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<usize>,
     pub message: String,
 }
 
@@ -59,7 +61,83 @@ pub struct ScriptLintSummary {
     pub note: Option<String>,
 }
 
+const MAX_GEOMETRY_FINDINGS: usize = 50;
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct GeometryFindingSummary {
+    pub code: String,
+    pub severity: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related_objects: Vec<String>,
+    pub message: String,
+    pub fix: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GeometryPreflightSummary {
+    pub available: bool,
+    pub status: String,
+    pub ball_size: Option<f64>,
+    pub findings_count: usize,
+    pub findings_truncated: bool,
+    pub findings: Vec<GeometryFindingSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+fn geometry_summary(path: &Path) -> GeometryPreflightSummary {
+    match crate::geometry_preflight::validate_vpx(path) {
+        Ok(report) => {
+            let mut findings: Vec<GeometryFindingSummary> = report
+                .findings
+                .into_iter()
+                .take(MAX_GEOMETRY_FINDINGS)
+                .map(|finding| GeometryFindingSummary {
+                    code: finding.code,
+                    severity: finding.severity,
+                    file: finding.file,
+                    object: finding.object,
+                    related_objects: finding.related_objects,
+                    message: finding.message,
+                    fix: finding.fix,
+                })
+                .collect();
+            let truncated = report.counts.findings > findings.len();
+            if findings.len() > MAX_GEOMETRY_FINDINGS {
+                findings.truncate(MAX_GEOMETRY_FINDINGS);
+            }
+            GeometryPreflightSummary {
+                available: true,
+                status: report.status.to_string(),
+                ball_size: Some(report.ball_size),
+                findings_count: report.counts.findings,
+                findings_truncated: truncated || report.counts.findings_truncated > 0,
+                findings,
+                note: Some(
+                    "static geometry analysis only; not a physics simulation and not gameplay certification"
+                        .to_string(),
+                ),
+            }
+        }
+        Err(error) => GeometryPreflightSummary {
+            available: false,
+            status: "unavailable".to_string(),
+            ball_size: None,
+            findings_count: 0,
+            findings_truncated: false,
+            findings: Vec::new(),
+            note: Some(format!("geometry preflight could not run: {error:#}")),
+        },
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct VerifyReport {
     pub schema_version: u32,
@@ -88,6 +166,9 @@ pub struct VerifyReport {
     /// Bounded lexical script-lint summary; never affects valid/MAC fields.
     #[serde(default)]
     pub script_lint: ScriptLintSummary,
+    /// Bounded static geometry/spatial preflight summary (WF-02); never affects valid/MAC fields.
+    #[serde(default)]
+    pub geometry_preflight: GeometryPreflightSummary,
     /// Always false: structure and MAC are not runtime compatibility.
     pub runtime_tested: bool,
 }
@@ -175,6 +256,7 @@ pub fn summarize_lint(dialect: &ScriptDialect) -> ScriptLintSummary {
             rule: finding.rule.clone(),
             severity: finding.severity.clone(),
             line: finding.line,
+            column: finding.column,
             message: bounded_chars(&finding.message, MAX_LINT_MESSAGE_CHARS),
         })
         .collect();
@@ -259,14 +341,26 @@ pub fn lint_warning_line(display_path: &str, summary: &ScriptLintSummary) -> Opt
         listed.push_str("details unavailable");
     }
     let path = bounded_chars(display_path, MAX_LINT_PATH_CHARS);
+    let location =
+        summary
+            .findings
+            .iter()
+            .find_map(|finding| match (finding.line, finding.column) {
+                (Some(line), Some(column)) => {
+                    Some(format!(" (first at line {line}, column {column})"))
+                }
+                (Some(line), None) => Some(format!(" (first at line {line})")),
+                _ => None,
+            });
     Some(format!(
-        "VPX_SCRIPT_LINT_WARNING: {} script lint finding(s) in {} ({} warning, {} info, {} other): {}; run `vpx-mcp --script-lint <table>` for findings and fixes.",
+        "VPX_SCRIPT_LINT_WARNING: {} script lint finding(s) in {} ({} warning, {} info, {} other): {}{}; run `vpx-mcp --script-lint <table>` for findings and fixes.",
         summary.findings_count,
         path,
         summary.summary.warning,
         summary.summary.info,
         summary.summary.other,
-        listed
+        listed,
+        location.unwrap_or_default()
     ))
 }
 
@@ -286,6 +380,7 @@ pub fn verify(path: &Path, display_path: &str) -> Result<VerifyReport> {
         "invalid"
     };
     let script_lint = script_lint_summary(path);
+    let geometry_preflight = geometry_summary(path);
     Ok(VerifyReport {
         schema_version: 1,
         path: display_path.to_string(),
@@ -300,6 +395,7 @@ pub fn verify(path: &Path, display_path: &str) -> Result<VerifyReport> {
         warnings: crate::gamedata_resilience::warnings(verification.warnings),
         sidecar_script: sidecar_script::find(path),
         script_lint,
+        geometry_preflight,
         runtime_tested: false,
     })
 }
