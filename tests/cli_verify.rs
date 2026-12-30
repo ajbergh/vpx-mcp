@@ -397,6 +397,8 @@ fn verify_argument_errors_exit_two() -> anyhow::Result<()> {
         vec!["verify", "--bogus", path_arg],
         vec!["--verify-table"],
         vec!["--verify-table", "--bogus", path_arg],
+        vec!["verify", "--"],
+        vec!["--verify-table", "--"],
     ] {
         let output = run(&args);
         assert_eq!(
@@ -408,5 +410,47 @@ fn verify_argument_errors_exit_two() -> anyhow::Result<()> {
         );
         assert!(!text(&output.stderr).is_empty(), "args={args:?}");
     }
+    Ok(())
+}
+
+/// Reviewer regression: `--` ends option parsing so dash-prefixed table names
+/// (including `--help` and `-h`) are verified as paths, not flags/help.
+#[test]
+fn verify_option_terminator_treats_dash_paths_as_tables() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    for name in ["-foo.vpx", "--help", "-h"] {
+        table(dir.path(), name, CLEAN_SCRIPT)?;
+    }
+
+    for args in [
+        vec!["verify", "--", "-foo.vpx"],
+        vec!["--verify-table", "--", "-foo.vpx"],
+        vec!["verify", "--", "--help"],
+        vec!["verify", "--", "-h"],
+        vec!["--verify-table", "--", "--help"],
+    ] {
+        let output = run_in(dir.path(), &args, &[]);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "args={args:?}: stdout={} stderr={}",
+            text(&output.stdout),
+            text(&output.stderr)
+        );
+        let stdout = text(&output.stdout);
+        assert!(stdout.contains("ok mac=valid"), "args={args:?}: {stdout}");
+        assert!(!stdout.contains("Usage:"), "args={args:?}: {stdout}");
+    }
+
+    let json_output = run_in(dir.path(), &["verify", "--json", "--", "-foo.vpx"], &[]);
+    assert_eq!(
+        json_output.status.code(),
+        Some(0),
+        "{}",
+        text(&json_output.stderr)
+    );
+    let report = json(&json_output);
+    assert_eq!(report[0]["path"], "-foo.vpx", "{report}");
+    assert_eq!(report[0]["valid"], true, "{report}");
     Ok(())
 }

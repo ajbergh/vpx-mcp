@@ -290,8 +290,18 @@ fn verify_command_cli(
 }
 
 fn verify_wants_help(args: &[OsString]) -> bool {
-    args.iter()
-        .any(|value| matches!(value.to_str(), Some("-h" | "--help")))
+    let mut options_ended = false;
+    for value in args {
+        if options_ended {
+            continue;
+        }
+        match value.to_str() {
+            Some("--") => options_ended = true,
+            Some("-h" | "--help") => return true,
+            _ => {}
+        }
+    }
+    false
 }
 
 fn verify_help_to_vendor(
@@ -310,9 +320,15 @@ fn verify_help_to_vendor(
 
 fn verify_cli(args: Vec<OsString>, command: &str) -> Result<std::process::ExitCode> {
     let mut json = false;
+    let mut options_ended = false;
     let mut paths: Vec<OsString> = Vec::new();
     for arg in args {
+        if options_ended {
+            paths.push(arg);
+            continue;
+        }
         match arg.to_str() {
+            Some("--") => options_ended = true,
             Some("--json") => json = true,
             Some("-v" | "--verbose") => {}
             Some(flag) if flag.starts_with('-') => {
