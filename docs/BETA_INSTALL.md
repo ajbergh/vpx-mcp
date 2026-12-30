@@ -6,14 +6,14 @@ Use a trusted local table **copy** and leave all write flags unset. This is a de
 
 The beta currently provides a Windows x64 package only. Open [GitHub Releases](https://github.com/ajbergh/vpx-mcp/releases) and download:
 
-`vpx-mcp-0.2.0-beta.2-windows-x64.zip`
+`vpx-mcp-0.3.0-beta.1-windows-x64.zip`
 
-Download SHA256SUMS.txt from the same release. Compare the file hash before extracting. The current prerelease is `0.2.0-beta.2`, packaged as `vpx-mcp-0.2.0-beta.2-windows-x64.zip`. For example, on Windows PowerShell:
+Download SHA256SUMS.txt from the same release. Compare the file hash before extracting. The current prerelease is `0.3.0-beta.1`, packaged as `vpx-mcp-0.3.0-beta.1-windows-x64.zip`. For example, on Windows PowerShell:
 
 ```powershell
-Get-FileHash .\vpx-mcp-0.2.0-beta.2-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\vpx-mcp-0.3.0-beta.1-windows-x64.zip -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
-Expand-Archive .\vpx-mcp-0.2.0-beta.2-windows-x64.zip -DestinationPath C:\Tools\VPXMCP
+Expand-Archive .\vpx-mcp-0.3.0-beta.1-windows-x64.zip -DestinationPath C:\Tools\VPXMCP
 C:\Tools\VPXMCP\vpx-mcp.exe --version
 ```
 

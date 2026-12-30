@@ -22,7 +22,7 @@ Use absolute expanded paths in configuration; do not rely on shell expansion of 
 
 ## 2. Install a release or build from source
 
-A public beta is published as a Windows x64 prerelease; use [the binary installation guide](BETA_INSTALL.md) and the [beta release notes](BETA_RELEASE_NOTES.md) instead of compiling the server. The current prerelease is `0.2.0-beta.2`, packaged as `vpx-mcp-0.2.0-beta.2-windows-x64.zip`. VPXTool 0.40.6 is embedded in the resulting executable.
+A public beta is published as a Windows x64 prerelease; use [the binary installation guide](BETA_INSTALL.md) and the [beta release notes](BETA_RELEASE_NOTES.md) instead of compiling the server. The current prerelease is `0.3.0-beta.1`, packaged as `vpx-mcp-0.3.0-beta.1-windows-x64.zip`. VPXTool 0.40.6 is embedded in the resulting executable.
 
 ```sh
 git clone https://github.com/ajbergh/vpx-mcp.git
