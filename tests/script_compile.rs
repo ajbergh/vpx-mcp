@@ -550,6 +550,10 @@ fn numeric_literals_file_io_and_option_statements_are_valid() -> anyhow::Result<
         "x = 1E3\r\n",
         "x = 1.5E+3\r\n",
         "x = 1.5E-3\r\n",
+        "x = &H00FFFFFF&\r\n",
+        "x = &O17&\r\n",
+        "x = 123&\r\n",
+        "x = 5&\r\n",
         "Sub Main()\r\n",
         "  Open f For Input As #1\r\n",
         "  Close #1\r\n",
@@ -558,6 +562,63 @@ fn numeric_literals_file_io_and_option_statements_are_valid() -> anyhow::Result<
     let (code, report) = lint_json(dir.path(), "Literals.vpx", script)?;
     assert_eq!(code, 0, "{report}");
     assert_eq!(report["findings"].as_array().map(Vec::len), Some(0));
+    Ok(())
+}
+
+/// Contextual file-I/O/Option clause words and VBScript string/date/shell
+/// constants must work without hiding ordinary undeclared variable names.
+#[test]
+fn contextual_keywords_and_vb_constants_keep_option_explicit_accurate() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let valid = concat!(
+        "Option Explicit\r\n",
+        "Option Base 1\r\n",
+        "Option Compare Text\r\n",
+        "Dim f, text, pos\r\n",
+        "Sub Main()\r\n",
+        "  Open f For Random Access Read Write Lock Shared As #1\r\n",
+        "  Line Input #1, text\r\n",
+        "  Print #1, text\r\n",
+        "  Seek #1, pos\r\n",
+        "  Close #1\r\n",
+        "  Dim x\r\n",
+        "  x = StrConv(\"abc\", vbUpperCase)\r\n",
+        "  x = StrConv(\"ABC\", vbLowerCase)\r\n",
+        "  x = StrConv(\"abc\", vbProperCase)\r\n",
+        "  x = StrConv(\"abc\", vbUnicode)\r\n",
+        "  x = StrConv(\"abc\", vbFromUnicode)\r\n",
+        "  x = DatePart(\"ww\", Now, vbFirstJan1, vbFirstFourDays)\r\n",
+        "  x = Weekday(Now, vbFirstFullWeek)\r\n",
+        "  x = vbCrLf & vbTab\r\n",
+        "  x = vbNormalFocus & vbMinimizedFocus & vbMaximizedFocus\r\n",
+        "  x = Shell(\"cmd\", vbNormalFocus)\r\n",
+        "End Sub\r\n",
+    );
+    let (code, report) = lint_json(dir.path(), "ContextValid.vpx", valid)?;
+    assert_eq!(code, 0, "{report}");
+
+    let words = [
+        "text", "line", "shared", "print", "open", "close", "random", "base", "compare", "read",
+        "write", "input", "output", "append", "binary", "lock", "unlock", "seek", "database",
+    ];
+    let mut script = String::from("Option Explicit\r\nSub Main()\r\n");
+    for word in words {
+        script.push_str(&format!("  {word} = 1\r\n"));
+    }
+    script.push_str("End Sub\r\n");
+    let (code, report) = lint_json(dir.path(), "ContextUndeclared.vpx", &script)?;
+    assert_eq!(code, 3, "{report}");
+    let undeclared = findings(&report, "script.option-explicit-undeclared");
+    assert_eq!(undeclared.len(), words.len(), "{report}");
+    for word in words {
+        assert!(
+            undeclared.iter().any(|finding| finding["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(&format!("'{word}' is used"))),
+            "{word} missing from {undeclared:?}"
+        );
+    }
     Ok(())
 }
 
@@ -596,6 +657,26 @@ fn named_arguments_are_not_split_on_colon() -> anyhow::Result<()> {
     let (code, report) = lint_json(dir.path(), "NamedArgs.vpx", script)?;
     assert_eq!(code, 0, "{report}");
     assert_eq!(report["findings"].as_array().map(Vec::len), Some(0));
+
+    for (name, script) in [
+        ("BadNamedArg.vpx", "Sub Main()\r\n  x := 2\r\nEnd Sub\r\n"),
+        (
+            "BadSetNamedArg.vpx",
+            "Sub Main()\r\n  Set x := 2\r\nEnd Sub\r\n",
+        ),
+        ("BadInlineNamedArg.vpx", "Sub Main(): x := 2 : End Sub\r\n"),
+    ] {
+        let (code, report) = lint_json(dir.path(), name, script)?;
+        assert_eq!(code, 3, "{name}: {report}");
+        let malformed = findings(&report, "script.malformed-statement");
+        assert!(
+            malformed.iter().any(|finding| finding["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("':='")),
+            "{name}: {malformed:?} report={report}"
+        );
+    }
     Ok(())
 }
 
@@ -635,6 +716,20 @@ fn duplicate_declaration_covers_parameters_members_consts_and_blocks() -> anyhow
             2,
             "x",
         ),
+        ("ConstRedim.vpx", "Const a = 1\r\nReDim a\r\n", 2, "a"),
+        (
+            "ParamRedim.vpx",
+            "Sub Main(a)\r\n  ReDim a\r\nEnd Sub\r\n",
+            2,
+            "a",
+        ),
+        ("VisibilityRedim.vpx", "Private a\r\nReDim a\r\n", 2, "a"),
+        (
+            "RepeatedRedim.vpx",
+            "Sub Main()\r\n  ReDim a, a\r\nEnd Sub\r\n",
+            2,
+            "a",
+        ),
     ];
     for (name, script, expected_line, expected_name) in cases {
         let (code, report) = lint_json(dir.path(), name, script)?;
@@ -652,11 +747,11 @@ fn duplicate_declaration_covers_parameters_members_consts_and_blocks() -> anyhow
         );
     }
 
-    // A dynamic array ReDim after Dim is legal resizing, not a duplicate.
+    // A dynamic array ReDim after Dim (and a later resize) is legal, not a duplicate.
     let (_, report) = lint_json(
         dir.path(),
         "Redim.vpx",
-        "Sub Main()\r\n  Dim arr()\r\n  ReDim arr(2)\r\nEnd Sub\r\n",
+        "Sub Main()\r\n  Dim arr()\r\n  ReDim arr(2)\r\n  ReDim arr(3)\r\nEnd Sub\r\n",
     )?;
     assert!(
         findings(&report, "script.duplicate-declaration").is_empty(),
@@ -731,6 +826,28 @@ fn duplicate_declaration_covers_parameters_members_consts_and_blocks() -> anyhow
         1,
         "{report}"
     );
+
+    for (name, script) in [
+        (
+            "SubFunctionDup.vpx",
+            "Sub Foo()\r\nEnd Sub\r\nFunction Foo()\r\nEnd Function\r\n",
+        ),
+        (
+            "PropertySubDup.vpx",
+            "Property Get Foo()\r\nEnd Property\r\nSub Foo()\r\nEnd Sub\r\n",
+        ),
+        (
+            "SubPropertyDup.vpx",
+            "Sub Foo()\r\nEnd Sub\r\nProperty Let Foo(v)\r\nEnd Property\r\n",
+        ),
+    ] {
+        let (_, report) = lint_json(dir.path(), name, script)?;
+        assert_eq!(
+            findings(&report, "script.duplicate-procedure").len(),
+            1,
+            "{name}: {report}"
+        );
+    }
     Ok(())
 }
 
@@ -791,6 +908,60 @@ fn compile_preflight_bounds_findings_large_scripts_and_huge_statements() -> anyh
             .contains("4096-token")),
         "{not_run:?} report={report}"
     );
+    let rules_output = run_in(dir.path(), &["--script-lint", "--rules"]);
+    assert_eq!(rules_output.status.code(), Some(0));
+    let rules_report: Value = serde_json::from_slice(&rules_output.stdout)?;
+    let rule_ids: Vec<&str> = rules_report["rules"]
+        .as_array()
+        .expect("rules")
+        .iter()
+        .filter_map(|rule| rule["id"].as_str())
+        .collect();
+    for entry in not_run {
+        let rule_id = entry["rule"].as_str().unwrap_or_default();
+        assert!(rule_ids.contains(&rule_id), "unknown rule id {rule_id}");
+    }
+    let rules_run: Vec<&str> = report["rules_run"]
+        .as_array()
+        .expect("rules_run")
+        .iter()
+        .filter_map(|rule| rule.as_str())
+        .collect();
+    for affected in [
+        "script.malformed-statement",
+        "script.option-explicit-undeclared",
+        "script.const-redefinition",
+        "script.duplicate-procedure",
+    ] {
+        assert!(
+            not_run.iter().any(|entry| entry["rule"] == affected),
+            "{affected} not in {not_run:?}"
+        );
+        assert!(
+            !rules_run.contains(&affected),
+            "{affected} still in {rules_run:?}"
+        );
+    }
+    assert!(rules_run.is_empty(), "{rules_run:?}");
+
+    // Statement-pass finding cap: repeated Const and duplicate procedures.
+    let mut consts = String::new();
+    for _ in 0..251 {
+        consts.push_str("Const Shared = 1\r\n");
+    }
+    let (code, report) = lint_json(dir.path(), "ManyConsts.vpx", &consts)?;
+    assert_eq!(code, 3, "{report}");
+    assert_eq!(report["findings"].as_array().map(Vec::len), Some(200));
+    assert_eq!(report["findings_truncated"], true, "{report}");
+
+    let mut duplicates = String::new();
+    for _ in 0..251 {
+        duplicates.push_str("Sub Dup()\r\nEnd Sub\r\n");
+    }
+    let (code, report) = lint_json(dir.path(), "ManyProcedures.vpx", &duplicates)?;
+    assert_eq!(code, 3, "{report}");
+    assert_eq!(report["findings"].as_array().map(Vec::len), Some(200));
+    assert_eq!(report["findings_truncated"], true, "{report}");
     Ok(())
 }
 

@@ -355,8 +355,8 @@ fn push(
     line: Option<usize>,
     object: Option<&str>,
     message: String,
-) {
-    push_at(findings, id, line, None, object, message);
+) -> bool {
+    push_at(findings, id, line, None, object, message)
 }
 
 fn push_at(
@@ -366,8 +366,13 @@ fn push_at(
     column: Option<usize>,
     object: Option<&str>,
     message: String,
-) {
-    let Some(spec) = rule(id) else { return };
+) -> bool {
+    let Some(spec) = rule(id) else {
+        return true;
+    };
+    if findings.len() >= MAX_COMPILE_FINDINGS {
+        return false;
+    }
     findings.push(Finding {
         rule: spec.id.to_string(),
         severity: spec.severity.to_string(),
@@ -379,6 +384,7 @@ fn push_at(
         source: spec.source.to_string(),
         baseline_state: None,
     });
+    true
 }
 
 fn word<'a>(token: Option<&Token<'a>>) -> Option<&'a str> {
@@ -1354,7 +1360,12 @@ impl<'a> CompileState<'a> {
         let lower = name.to_ascii_lowercase();
         self.scopes[scope].names.insert(lower.clone());
         if let Some(existing) = self.scopes[scope].decls.get(&lower).copied() {
-            if report_duplicate && !(kind == DeclKind::Const && existing.kind == DeclKind::Const) {
+            let suppressed = matches!(
+                (kind, existing.kind),
+                (DeclKind::Const, DeclKind::Const)
+                    | (DeclKind::Redim, DeclKind::Dim | DeclKind::Redim)
+            );
+            if report_duplicate && !suppressed {
                 let message = if kind == DeclKind::Dim && existing.kind == DeclKind::Dim {
                     format!(
                         "'{name}' is Dimmed more than once in this scope; the last definition wins silently"
@@ -1788,9 +1799,20 @@ impl<'a> CompileState<'a> {
             return;
         }
         let scope = self.current_scope();
+        let mut seen_in_statement = BTreeSet::new();
         for (name, index) in names {
             let (line, column) = self.pos(spans, starts, index).unwrap_or(first_pos);
-            self.record_declaration(scope, name, DeclKind::Redim, line, column, false);
+            if !seen_in_statement.insert(name.to_ascii_lowercase()) {
+                self.push(
+                    "script.duplicate-declaration",
+                    line,
+                    Some(column),
+                    None,
+                    format!("'{name}' is ReDimmed more than once in the same statement"),
+                );
+                continue;
+            }
+            self.record_declaration(scope, name, DeclKind::Redim, line, column, true);
         }
     }
 
@@ -2084,6 +2106,23 @@ impl<'a> CompileState<'a> {
             }
         }
 
+        for (index, token) in tokens.iter().enumerate() {
+            if matches!(token, Token::Symbol(b':')) {
+                let valid = index > 0 && is_named_arg_label(tokens, index - 1);
+                if !valid {
+                    let at = index.saturating_sub(1);
+                    let (line, column) = self.pos(spans, starts, at).unwrap_or((1, 1));
+                    self.push(
+                        "script.malformed-statement",
+                        line,
+                        Some(column),
+                        None,
+                        "unexpected ':=' outside a named argument".to_string(),
+                    );
+                }
+            }
+        }
+
         for (index, token) in tokens.iter().enumerate().skip(1) {
             if let Token::Symbol(symbol) = token
                 && !is_valid_vb_symbol(*symbol)
@@ -2205,6 +2244,7 @@ impl<'a> CompileState<'a> {
         starts: &[usize],
         scope: usize,
     ) {
+        let file_io = is_file_io_statement(tokens);
         for (index, token) in tokens.iter().enumerate() {
             let Token::Word(raw) = token else {
                 continue;
@@ -2215,6 +2255,9 @@ impl<'a> CompileState<'a> {
             }
             let lower = raw.to_ascii_lowercase();
             if is_vb_reserved_word(&lower) {
+                continue;
+            }
+            if file_io && is_file_io_clause_word(&lower) {
                 continue;
             }
             // Member names after `.` are properties/methods of the receiver;
@@ -2360,7 +2403,7 @@ fn compile_preflight_detailed(
     state.finish();
     let option_explicit = state.option_explicit;
     let findings = state.findings;
-    let findings_truncated = state.findings_truncated;
+    let findings_truncated = state.findings_truncated || token_limit_skipped;
     let mut summary = SeveritySummary::default();
     for finding in &findings {
         summary.total += 1;
@@ -2406,11 +2449,133 @@ fn is_valid_vb_symbol(symbol: u8) -> bool {
     )
 }
 
-/// Named-argument label followed by `:=`.
+/// Statement heads whose clause words are contextual keywords rather than
+/// global VBScript reserved words. Assignment-shaped statements such as
+/// `open = 1` are not treated as file I/O.
+fn is_file_io_statement(tokens: &[Token<'_>]) -> bool {
+    let Some(head) = word(tokens.first()) else {
+        return false;
+    };
+    if matches!(tokens.get(1), Some(Token::Symbol(b'='))) {
+        return false;
+    }
+    matches!(
+        head.to_ascii_lowercase().as_str(),
+        "open"
+            | "close"
+            | "input"
+            | "line"
+            | "print"
+            | "write"
+            | "lock"
+            | "unlock"
+            | "seek"
+            | "erase"
+            | "get"
+            | "put"
+            | "name"
+            | "kill"
+            | "filecopy"
+            | "mkdir"
+            | "rmdir"
+            | "setattr"
+            | "reset"
+            | "width"
+            | "chdir"
+            | "chdrive"
+    )
+}
+
+/// Clause words valid inside file-I/O statements (and Option clauses, which
+/// are handled by returning before reference collection).
+fn is_file_io_clause_word(lower: &str) -> bool {
+    matches!(
+        lower,
+        "open"
+            | "close"
+            | "input"
+            | "output"
+            | "append"
+            | "random"
+            | "binary"
+            | "as"
+            | "lock"
+            | "unlock"
+            | "read"
+            | "write"
+            | "shared"
+            | "print"
+            | "line"
+            | "seek"
+            | "erase"
+            | "access"
+            | "get"
+            | "put"
+            | "name"
+            | "kill"
+            | "filecopy"
+            | "mkdir"
+            | "rmdir"
+            | "setattr"
+            | "reset"
+            | "width"
+            | "chdir"
+            | "chdrive"
+    )
+}
+
+/// Named-argument label followed by `:=` in a call/argument-list context.
 fn is_named_arg_label(tokens: &[Token<'_>], index: usize) -> bool {
-    matches!(tokens.get(index), Some(Token::Word(_)))
-        && matches!(tokens.get(index + 1), Some(Token::Symbol(b':')))
-        && matches!(tokens.get(index + 2), Some(Token::Symbol(b'=')))
+    if !matches!(tokens.get(index), Some(Token::Word(_)))
+        || !matches!(tokens.get(index + 1), Some(Token::Symbol(b':')))
+        || !matches!(tokens.get(index + 2), Some(Token::Symbol(b'=')))
+        || index == 0
+    {
+        return false;
+    }
+    match tokens.get(index - 1) {
+        Some(Token::Symbol(b'(' | b',')) => true,
+        Some(Token::Word(previous)) => !matches!(
+            previous.to_ascii_lowercase().as_str(),
+            "set"
+                | "let"
+                | "dim"
+                | "redim"
+                | "const"
+                | "public"
+                | "private"
+                | "static"
+                | "default"
+                | "global"
+                | "if"
+                | "then"
+                | "else"
+                | "elseif"
+                | "for"
+                | "each"
+                | "in"
+                | "while"
+                | "until"
+                | "select"
+                | "case"
+                | "with"
+                | "sub"
+                | "function"
+                | "property"
+                | "end"
+                | "exit"
+                | "call"
+                | "new"
+                | "option"
+                | "do"
+                | "loop"
+                | "next"
+                | "wend"
+                | "erase"
+                | "on"
+        ),
+        _ => false,
+    }
 }
 
 fn procedure_keyword_index(tokens: &[Token<'_>]) -> Option<usize> {
@@ -2689,11 +2854,13 @@ fn is_vb_reserved_word(word: &str) -> bool {
             | "second"
             | "setlocale"
             | "sgn"
+            | "shell"
             | "sin"
             | "space"
             | "split"
             | "sqr"
             | "strcomp"
+            | "strconv"
             | "string"
             | "strreverse"
             | "tan"
@@ -2712,27 +2879,6 @@ fn is_vb_reserved_word(word: &str) -> bool {
             | "cverr"
             | "escape"
             | "unescape"
-            | "open"
-            | "close"
-            | "input"
-            | "output"
-            | "append"
-            | "random"
-            | "binary"
-            | "as"
-            | "lock"
-            | "unlock"
-            | "read"
-            | "write"
-            | "shared"
-            | "base"
-            | "compare"
-            | "text"
-            | "database"
-            | "print"
-            | "line"
-            | "seek"
-            | "erase"
     ) || is_vb_constant(&lower)
 }
 
@@ -2769,6 +2915,15 @@ fn is_vb_constant(lower: &str) -> bool {
             | "vbdecimal"
             | "vbbyte"
             | "vbarray"
+            | "vbuppercase"
+            | "vblowercase"
+            | "vbpropercase"
+            | "vbunicode"
+            | "vbfromunicode"
+            | "vbwide"
+            | "vbnarrow"
+            | "vbkatakana"
+            | "vbhiragana"
             | "vbbinarycompare"
             | "vbtextcompare"
             | "vbdatabasecompare"
@@ -2801,9 +2956,12 @@ fn is_vb_constant(lower: &str) -> bool {
             | "vbmsgboxrtlreading"
             | "vbinfo"
             | "vbnormal"
+            | "vbnormalfocus"
             | "vbhide"
             | "vbminimized"
             | "vbmaximized"
+            | "vbminimizedfocus"
+            | "vbmaximizedfocus"
             | "vbnormalnofocus"
             | "vbminimizednofocus"
             | "vbsunday"
@@ -2815,6 +2973,9 @@ fn is_vb_constant(lower: &str) -> bool {
             | "vbsaturday"
             | "vbusesystemdayofweek"
             | "vbusesystem"
+            | "vbfirstjan1"
+            | "vbfirstfourdays"
+            | "vbfirstfullweek"
             | "vbgeneraldate"
             | "vblongdate"
             | "vbshortdate"
@@ -3036,6 +3197,7 @@ fn callback_registration(tokens: &[Token<'_>]) -> Option<String> {
 struct LintPass {
     findings_truncated: bool,
     token_limit_skipped: bool,
+    statement_token_limit_skipped: bool,
 }
 
 /// Findings of the statement pass: the script rules of [`RULES`].
@@ -3048,7 +3210,14 @@ fn lint_script_with(
     findings: &mut Vec<Finding>,
 ) -> Result<LintPass> {
     let script = script.strip_prefix('\u{feff}').unwrap_or(script);
-    let mut procedures: BTreeMap<String, usize> = BTreeMap::new();
+    let mut statement_truncated = false;
+    let mut statement_oversized = false;
+    macro_rules! push_statement {
+        ($($arg:expr),* $(,)?) => {{
+            statement_truncated |= !push($($arg),*);
+        }};
+    }
+    let mut procedures: BTreeMap<String, BTreeMap<&'static str, usize>> = BTreeMap::new();
     let mut class_stack: Vec<String> = Vec::new();
     let mut procedure: Option<String> = None;
     let mut colours: BTreeSet<String> = BTreeSet::new();
@@ -3085,15 +3254,25 @@ fn lint_script_with(
                 let params = declaration_params(tokens);
                 let lower = name.to_ascii_lowercase();
                 let scope = class_stack.join(".");
+                let key = format!("{scope}\0{lower}");
                 // Property Get/Let/Set accessors legitimately share one name;
-                // duplicate-procedure only collides matching accessor kinds.
-                let key = if kind.starts_with("property_") {
-                    format!("{scope}\0{lower}\0{kind}")
+                // any Sub/Function or repeated accessor kind collides.
+                let coexists = kind.starts_with("property_")
+                    && procedures.get(&key).is_some_and(|kinds| {
+                        !kinds.is_empty()
+                            && kinds.keys().all(|existing| {
+                                existing.starts_with("property_") && *existing != kind
+                            })
+                    });
+                let duplicate_line = if coexists {
+                    None
                 } else {
-                    format!("{scope}\0{lower}")
+                    procedures
+                        .get(&key)
+                        .and_then(|kinds| kinds.values().copied().min())
                 };
-                match procedures.get(&key) {
-                    Some(first) => push(
+                match duplicate_line {
+                    Some(first) => push_statement!(
                         findings,
                         "script.duplicate-procedure",
                         Some(line),
@@ -3103,7 +3282,7 @@ fn lint_script_with(
                         ),
                     ),
                     None => {
-                        procedures.insert(key, line);
+                        procedures.entry(key).or_default().insert(kind, line);
                     }
                 }
                 colours.clear();
@@ -3126,7 +3305,7 @@ fn lint_script_with(
                     }
                 }
                 if let Some(word) = reserved_parameter(tokens) {
-                    push(
+                    push_statement!(
                         findings,
                         "dialect.reserved-parameter",
                         Some(line),
@@ -3137,7 +3316,7 @@ fn lint_script_with(
                     );
                 }
                 if scope.is_empty() && plugin.is_some_and(|declared| declared.contains(&lower)) {
-                    push(
+                    push_statement!(
                         findings,
                         "script.globalplugin-collision",
                         Some(line),
@@ -3187,7 +3366,7 @@ fn lint_script_with(
                                 declaration.script
                             )
                         };
-                        push(
+                        push_statement!(
                             findings,
                             "script.core-vbs-collision",
                             Some(line),
@@ -3211,7 +3390,7 @@ fn lint_script_with(
             for name in const_names(tokens) {
                 let key = format!("{const_scope}{}", name.to_ascii_lowercase());
                 match consts.get(&key) {
-                    Some(first) => push(
+                    Some(first) => push_statement!(
                         findings,
                         "script.const-redefinition",
                         Some(line),
@@ -3246,7 +3425,7 @@ fn lint_script_with(
                 return;
             }
             if vpmtimer_add(tokens) {
-                push(
+                push_statement!(
                     findings,
                     "script.vpmtimer-add",
                     Some(line),
@@ -3255,7 +3434,7 @@ fn lint_script_with(
                 );
             }
             if let Some((value, expected)) = flasher_filter(tokens) {
-                push(
+                push_statement!(
                     findings,
                     "script.flasher-filter-case",
                     Some(line),
@@ -3266,7 +3445,7 @@ fn lint_script_with(
                 );
             }
             if let Some(name) = then_bare_else(tokens) {
-                push(
+                push_statement!(
                     findings,
                     "dialect.then-bare-else",
                     Some(line),
@@ -3284,7 +3463,7 @@ fn lint_script_with(
                 && !has_word(tokens, "updatematerial")
                 && let Some(word) = colour_use(tokens, &colours)
             {
-                push(
+                push_statement!(
                     findings,
                     "dialect.getmaterial-color-arith",
                     Some(line),
@@ -3295,7 +3474,9 @@ fn lint_script_with(
                 );
             }
         },
-        |_, _| {},
+        |_, _| {
+            statement_oversized = true;
+        },
     )?;
     if let Some(table) = table {
         let mut reported_timers: BTreeSet<String> = BTreeSet::new();
@@ -3320,7 +3501,7 @@ fn lint_script_with(
                     "'{label}' is used as a timer via {usage} on line {line}, but the table has no Timer item named '{label}'"
                 )
             };
-            push(
+            push_statement!(
                 findings,
                 "script.timer-missing",
                 Some(*line),
@@ -3337,7 +3518,7 @@ fn lint_script_with(
                 continue;
             }
             let label = bounded_label(owner);
-            push(
+            push_statement!(
                 findings,
                 "script.handler-object-missing",
                 Some(*line),
@@ -3356,7 +3537,7 @@ fn lint_script_with(
                 continue;
             }
             let label = bounded_label(name);
-            push(
+            push_statement!(
                 findings,
                 "object.unreferenced-event-geometry",
                 None,
@@ -3381,7 +3562,7 @@ fn lint_script_with(
                 .map(|declaration| declaration.script)
                 .unwrap_or("a system script");
             let label = bounded_label(name);
-            push(
+            push_statement!(
                 findings,
                 "script.solcallback-builtin-collision",
                 Some(*line),
@@ -3395,7 +3576,7 @@ fn lint_script_with(
     if let Some(initialized) = init_line {
         for (line, name) in &option_assignments {
             if *line > initialized {
-                push(
+                push_statement!(
                     findings,
                     "script.vpm-option-order",
                     Some(*line),
@@ -3420,12 +3601,17 @@ fn lint_script_with(
     if let Some(plugin) = plugin {
         compile_known.extend(plugin.iter().cloned());
     }
-    let (compile, token_limit_skipped) = compile_preflight_detailed(script, &compile_known)?;
-    let findings_truncated = compile.findings_truncated || token_limit_skipped;
-    findings.extend(compile.findings);
+    let (compile, compile_token_limit_skipped) =
+        compile_preflight_detailed(script, &compile_known)?;
+    let token_limit_skipped = compile_token_limit_skipped || statement_oversized;
+    let remaining = MAX_COMPILE_FINDINGS.saturating_sub(findings.len());
+    let compile_truncated = compile.findings_truncated || compile.findings.len() > remaining;
+    let findings_truncated = statement_truncated || compile_truncated || token_limit_skipped;
+    findings.extend(compile.findings.into_iter().take(remaining));
     Ok(LintPass {
         findings_truncated,
         token_limit_skipped,
+        statement_token_limit_skipped: statement_oversized,
     })
 }
 
@@ -3442,13 +3628,14 @@ fn lint_script(
 }
 
 /// Object names that break the script identifiers VPX generates for them.
-fn check_object_names(names: &[String], findings: &mut Vec<Finding>) {
+fn check_object_names(names: &[String], findings: &mut Vec<Finding>) -> bool {
+    let mut dropped = false;
     for name in names {
         if name.is_empty() {
             continue;
         }
         if name.chars().count() > OBJECT_NAME_LIMIT {
-            push(
+            dropped |= !push(
                 findings,
                 "object.name-identifier",
                 None,
@@ -3460,7 +3647,7 @@ fn check_object_names(names: &[String], findings: &mut Vec<Finding>) {
             );
         }
         if name.chars().next().is_some_and(|c| c.is_ascii_digit()) {
-            push(
+            dropped |= !push(
                 findings,
                 "object.name-identifier",
                 None,
@@ -3472,7 +3659,7 @@ fn check_object_names(names: &[String], findings: &mut Vec<Finding>) {
             .chars()
             .find(|c| !(c.is_ascii_alphanumeric() || *c == '_' || *c == ' '))
         {
-            push(
+            dropped |= !push(
                 findings,
                 "object.name-identifier",
                 None,
@@ -3483,6 +3670,7 @@ fn check_object_names(names: &[String], findings: &mut Vec<Finding>) {
             );
         }
     }
+    dropped
 }
 
 fn read_bounded_text(path: &Path, limit: u64) -> std::result::Result<String, String> {
@@ -3827,27 +4015,53 @@ pub fn audit_script_with(
         }
     }
     let mut findings: Vec<Finding> = Vec::new();
-    let pass = lint_script_with(
+    let mut pass = lint_script_with(
         script,
         roots.plugin.as_ref(),
         roots.system.as_ref(),
         Some(&context),
         &mut findings,
     )?;
-    check_object_names(&names, &mut findings);
+    if check_object_names(&names, &mut findings) {
+        pass.findings_truncated = true;
+    }
     finish_dialect(script, findings, options, &roots, pass)
 }
 
 /// Lints extracted script text with no VPX table. `known_names` are table
-/// object/collection/timer names assumed available to the script (case-
-/// insensitive); they resolve handler and timer references and Option Explicit
-/// names without requiring a table file. Configured script roots are still
-/// consulted exactly as in [`audit_script_with`], and the script is bounded by
-/// the same 8 MiB analysis limit and compile-preflight caps.
+/// object/collection names assumed available to the script (case-insensitive);
+/// they resolve handler and Option Explicit names without requiring a table
+/// file. Timer names are not assumed from `known_names` because timer-missing
+/// distinguishes stored Timer items; use
+/// [`audit_script_text_with_known_and_timers`] when timer names are known.
+/// Configured script roots are still consulted exactly as in
+/// [`audit_script_with`], and the script is bounded by the same 8 MiB analysis
+/// limit and compile-preflight caps.
 #[allow(dead_code)]
 pub fn audit_script_text_with_known(
     script: &str,
     known_names: &BTreeSet<String>,
+    options: &LintOptions,
+) -> Result<ScriptDialect> {
+    audit_script_text_with_context(script, known_names, &BTreeSet::new(), options)
+}
+
+/// Like [`audit_script_text_with_known`], with explicit stored Timer item
+/// names for `script.timer-missing`.
+#[allow(dead_code)]
+pub fn audit_script_text_with_known_and_timers(
+    script: &str,
+    known_names: &BTreeSet<String>,
+    timer_names: &BTreeSet<String>,
+    options: &LintOptions,
+) -> Result<ScriptDialect> {
+    audit_script_text_with_context(script, known_names, timer_names, options)
+}
+
+fn audit_script_text_with_context(
+    script: &str,
+    known_names: &BTreeSet<String>,
+    timer_names: &BTreeSet<String>,
     options: &LintOptions,
 ) -> Result<ScriptDialect> {
     options.validate()?;
@@ -3860,9 +4074,13 @@ pub fn audit_script_text_with_known(
         if name.is_empty() {
             continue;
         }
-        let lower = name.to_ascii_lowercase();
-        context.all_names.insert(lower.clone());
-        context.timer_names.insert(lower);
+        context.all_names.insert(name.to_ascii_lowercase());
+    }
+    for name in timer_names {
+        if name.is_empty() {
+            continue;
+        }
+        context.timer_names.insert(name.to_ascii_lowercase());
     }
     let mut findings: Vec<Finding> = Vec::new();
     let pass = lint_script_with(
@@ -3911,10 +4129,19 @@ fn finish_dialect(
         });
     }
     if pass.token_limit_skipped {
-        rules_not_run.push(NotRun {
-            rule: "script.compile".to_string(),
-            reason: "one or more statements exceeded the 4096-token analysis limit and were skipped; compile findings for those statements did not run".to_string(),
-        });
+        let reason = if pass.statement_token_limit_skipped {
+            "one or more statements exceeded the 4096-token analysis limit and were skipped; this rule may have missed findings in skipped statements"
+        } else {
+            "one or more statements exceeded the 4096-token analysis limit and were skipped; this rule may have missed compile findings in skipped statements"
+        };
+        for rule in RULES {
+            if !rules_not_run.iter().any(|not_run| not_run.rule == rule.id) {
+                rules_not_run.push(NotRun {
+                    rule: rule.id.to_string(),
+                    reason: reason.to_string(),
+                });
+            }
+        }
     }
     let rules_run: Vec<String> = RULES
         .iter()
@@ -4211,6 +4438,14 @@ Sub Other(bOn)\r\n  Dim local\r\nEnd Sub\r\n";
             rules("Sub Foo()\r\nEnd Sub\r\nSub FOO()\r\nEnd Sub\r\n")?,
             ["script.duplicate-procedure"]
         );
+        assert_eq!(
+            rules("Sub Foo()\r\nEnd Sub\r\nFunction Foo()\r\nEnd Function\r\n")?,
+            ["script.duplicate-procedure"]
+        );
+        assert_eq!(
+            rules("Property Get Foo()\r\nEnd Property\r\nSub Foo()\r\nEnd Sub\r\n")?,
+            ["script.duplicate-procedure"]
+        );
         Ok(())
     }
 
@@ -4322,6 +4557,35 @@ End Sub\r\n";
             !findings
                 .iter()
                 .any(|finding| finding.rule == "script.solcallback-builtin-collision"),
+            "{findings:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn solcallback_collision_skips_script_declared_property() -> Result<()> {
+        let system = system_map(
+            "core.vbs",
+            "Property Get SharedHandler()\r\nEnd Property\r\n",
+        );
+        let script = concat!(
+            "Property Get SharedHandler()\r\nEnd Property\r\n",
+            "Sub Init()\r\n",
+            "  SolCallback(1) = \"SharedHandler\"\r\n",
+            "End Sub\r\n",
+        );
+        let mut findings = Vec::new();
+        lint_script(script, None, Some(&system), &mut findings)?;
+        assert!(
+            !findings
+                .iter()
+                .any(|finding| finding.rule == "script.solcallback-builtin-collision"),
+            "{findings:?}"
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.rule == "script.core-vbs-collision"),
             "{findings:?}"
         );
         Ok(())
@@ -4590,11 +4854,11 @@ End Sub\r\n";
             "{:?}",
             report.findings
         );
+        // Known object names do not imply stored Timer items.
         assert!(
-            !report
-                .findings
-                .iter()
-                .any(|finding| finding.rule == "script.timer-missing"),
+            report.findings.iter().any(|finding| {
+                finding.rule == "script.timer-missing" && finding.message.contains("Timer1")
+            }),
             "{:?}",
             report.findings
         );
@@ -4612,6 +4876,74 @@ End Sub\r\n";
             }),
             "{:?}",
             report.findings
+        );
+
+        let timers = BTreeSet::from(["Timer1".to_string()]);
+        let report = audit_script_text_with_known_and_timers(
+            script,
+            &known,
+            &timers,
+            &LintOptions::default(),
+        )?;
+        assert!(
+            !report
+                .findings
+                .iter()
+                .any(|finding| finding.rule == "script.timer-missing"),
+            "{:?}",
+            report.findings
+        );
+
+        let known_object = BTreeSet::from(["Flasher1".to_string()]);
+        let interval_script = concat!(
+            "Option Explicit\r\n",
+            "Sub Init()\r\n",
+            "  Flasher1.Interval = 100\r\n",
+            "End Sub\r\n",
+        );
+        let report =
+            audit_script_text_with_known(interval_script, &known_object, &LintOptions::default())?;
+        assert!(
+            report.findings.iter().any(|finding| {
+                finding.rule == "script.timer-missing"
+                    && finding.object.as_deref() == Some("Flasher1")
+            }),
+            "{:?}",
+            report.findings
+        );
+        let report = audit_script_text_with_known_and_timers(
+            interval_script,
+            &known_object,
+            &known_object,
+            &LintOptions::default(),
+        )?;
+        assert!(
+            !report
+                .findings
+                .iter()
+                .any(|finding| finding.rule == "script.timer-missing"),
+            "{:?}",
+            report.findings
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn compile_preflight_marks_truncated_when_statement_limit_skips() -> Result<()> {
+        let mut expression = String::from("x = 1");
+        for _ in 0..3000 {
+            expression.push_str(" + 1");
+        }
+        let script = format!("Sub Main()\r\n  {expression}\r\nEnd Sub\r\n");
+        let preflight = compile_preflight_with_known(&script, &BTreeSet::new())?;
+        assert!(preflight.findings_truncated);
+        assert!(
+            preflight.findings.iter().any(|finding| {
+                finding.rule == "script.malformed-statement"
+                    && finding.message.contains("4096-token")
+            }),
+            "{:?}",
+            preflight.findings
         );
         Ok(())
     }

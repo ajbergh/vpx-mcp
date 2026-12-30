@@ -348,6 +348,9 @@ fn scan_statements_core<'a>(
                     }
                     i += 1;
                 }
+                if i < bytes.len() && bytes[i] == b'&' {
+                    i += 1;
+                }
                 Token::Number(&line[start..i])
             } else if b.is_ascii_alphabetic() || b == b'_' {
                 let start = i;
@@ -368,6 +371,7 @@ fn scan_statements_core<'a>(
                 || (b == b'.' && bytes.get(i + 1).is_some_and(|c| c.is_ascii_digit()))
             {
                 let start = i;
+                let mut integer_literal = b != b'.';
                 if b == b'.' {
                     i += 1;
                     while i < bytes.len() && bytes[i].is_ascii_digit() {
@@ -378,6 +382,7 @@ fn scan_statements_core<'a>(
                         i += 1;
                     }
                     if i < bytes.len() && bytes[i] == b'.' {
+                        integer_literal = false;
                         i += 1;
                         while i < bytes.len() && bytes[i].is_ascii_digit() {
                             i += 1;
@@ -390,11 +395,15 @@ fn scan_statements_core<'a>(
                         exponent += 1;
                     }
                     if exponent < bytes.len() && bytes[exponent].is_ascii_digit() {
+                        integer_literal = false;
                         i = exponent;
                         while i < bytes.len() && bytes[i].is_ascii_digit() {
                             i += 1;
                         }
                     }
+                }
+                if integer_literal && i < bytes.len() && bytes[i] == b'&' {
+                    i += 1;
                 }
                 Token::Number(&line[start..i])
             } else {
@@ -864,8 +873,7 @@ mod tests {
 
     #[test]
     fn numeric_literals_and_named_arg_colons_lex_as_units() -> Result<()> {
-        let source =
-            "x = &HFF0000 : y = &Hff : z = &O17 : a = 1E3 : b = 1.5E+3 : MsgBox Prompt:=\"x\"";
+        let source = "x = &HFF0000 : y = &Hff : z = &O17 : a = 1E3 : b = 1.5E+3 : c = &H00FFFFFF& : d = 123& : MsgBox Prompt:=\"x\"";
         let mut numbers = Vec::new();
         let mut statements = 0usize;
         scan_statements(source, |_, tokens| {
@@ -876,8 +884,19 @@ mod tests {
                 }
             }
         })?;
-        assert_eq!(numbers, ["&HFF0000", "&Hff", "&O17", "1E3", "1.5E+3"]);
-        assert_eq!(statements, 6);
+        assert_eq!(
+            numbers,
+            [
+                "&HFF0000",
+                "&Hff",
+                "&O17",
+                "1E3",
+                "1.5E+3",
+                "&H00FFFFFF&",
+                "123&"
+            ]
+        );
+        assert_eq!(statements, 8);
         Ok(())
     }
 
