@@ -454,3 +454,33 @@ fn verify_option_terminator_treats_dash_paths_as_tables() -> anyhow::Result<()> 
     assert_eq!(report[0]["valid"], true, "{report}");
     Ok(())
 }
+
+/// Root verify expands filename wildcards like the legacy embedded command.
+#[test]
+fn verify_expands_filename_wildcards() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    table(dir.path(), "Test-1.vpx", CLEAN_SCRIPT)?;
+    table(dir.path(), "Test-2.vpx", CLEAN_SCRIPT)?;
+    let output = run_in(
+        dir.path(),
+        &["--verbose", "verify", "--json", "Test-*.vpx"],
+        &[],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        text(&output.stdout),
+        text(&output.stderr)
+    );
+    let report = json(&output);
+    let reports = report.as_array().expect("verify JSON array");
+    assert_eq!(reports.len(), 2, "{report}");
+    assert_eq!(reports[0]["path"], "Test-1.vpx", "{report}");
+    assert_eq!(reports[1]["path"], "Test-2.vpx", "{report}");
+    assert!(
+        reports.iter().all(|entry| entry["valid"] == true),
+        "{report}"
+    );
+    Ok(())
+}

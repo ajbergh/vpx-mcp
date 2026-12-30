@@ -276,6 +276,76 @@ fn verify_table_cli(
     verify_cli(args, "--verify-table")
 }
 
+fn expand_verify_path(raw: OsString) -> Vec<OsString> {
+    let Some(text) = raw.to_str() else {
+        return vec![raw];
+    };
+    if !text.contains(['*', '?']) || std::path::Path::new(text).exists() {
+        return vec![raw];
+    }
+    let path = std::path::Path::new(text);
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let Some(pattern) = path.file_name().and_then(|name| name.to_str()) else {
+        return vec![raw];
+    };
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return vec![raw];
+    };
+    let mut matches: Vec<OsString> = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_text) = name.to_str() else {
+            continue;
+        };
+        if !wildcard_match(pattern, name_text) {
+            continue;
+        }
+        let matched = if path.parent().is_some_and(|p| p.as_os_str().is_empty()) {
+            std::path::PathBuf::from(&name)
+        } else {
+            path.parent()
+                .unwrap_or_else(|| std::path::Path::new("."))
+                .join(&name)
+        };
+        matches.push(matched.into_os_string());
+    }
+    if matches.is_empty() {
+        return vec![raw];
+    }
+    matches.sort();
+    matches
+}
+
+fn wildcard_match(pattern: &str, text: &str) -> bool {
+    let pattern: Vec<char> = pattern.to_ascii_lowercase().chars().collect();
+    let text: Vec<char> = text.to_ascii_lowercase().chars().collect();
+    let (mut p, mut t) = (0usize, 0usize);
+    let (mut star, mut retry) = (None, 0usize);
+    while t < text.len() {
+        if p < pattern.len() && (pattern[p] == '?' || pattern[p] == text[t]) {
+            p += 1;
+            t += 1;
+        } else if p < pattern.len() && pattern[p] == '*' {
+            star = Some(p);
+            p += 1;
+            retry = t;
+        } else if let Some(star_index) = star {
+            p = star_index + 1;
+            retry += 1;
+            t = retry;
+        } else {
+            return false;
+        }
+    }
+    while p < pattern.len() && pattern[p] == '*' {
+        p += 1;
+    }
+    p == pattern.len()
+}
+
 /// Root implementation of the embedded `verify <table.vpx> [--json]` command.
 /// Runs before the embedded VPXTool fallback so structure/MAC checks are
 /// combined with script lint and geometry preflight.
@@ -347,7 +417,7 @@ fn verify_cli(args: Vec<OsString>, command: &str) -> Result<std::process::ExitCo
         crate::structured_table::VerifyReport,
         Option<std::path::PathBuf>,
     )> = Vec::new();
-    for raw in paths {
+    for raw in paths.into_iter().flat_map(expand_verify_path) {
         let display = raw.to_string_lossy().into_owned();
         let input = std::path::PathBuf::from(&raw);
         match resolve_verify_path(&input) {
