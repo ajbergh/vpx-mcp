@@ -36,8 +36,8 @@ fn stub_player(dir: &Path) -> anyhow::Result<PathBuf> {
              goto loop\r\n\
              :done\r\n\
              if not defined SPEC exit /b 2\r\n\
-             if defined STUB_WRITE_BEFORE_SLEEP if defined STUB_FRAME_FILE for %%I in (\"%SPEC%\") do copy /Y \"%STUB_FRAME_FILE%\" \"%%~dpIplayfield.webp\" >nul 2>nul\r\n\
-             powershell -NoProfile -ExecutionPolicy Bypass -Command \"$s = Get-Content -Raw -LiteralPath $env:SPEC | ConvertFrom-Json; Copy-Item -LiteralPath $env:SPEC -Destination $env:SPEC_COPY -Force; if ($env:ENV_DUMP) {{ $lines = @(); foreach ($k in @('SDL_VIDEODRIVER','SDL_RENDER_DRIVER')) {{ $v = [Environment]::GetEnvironmentVariable($k); if ($null -eq $v) {{ $lines += ($k + '=<unset>') }} else {{ $lines += ($k + '=set:' + $v) }} }}; [IO.File]::WriteAllLines($env:ENV_DUMP, $lines) }}; if ($env:STUB_EMIT_PROGRESS) {{ Write-Output ('VPXCAPTURE ' + (ConvertTo-Json @{{phase='render'; frame=1}} -Compress)) }}; if ($env:STUB_STARTED_FILE) {{ [IO.File]::WriteAllText($env:STUB_STARTED_FILE, 'started') }}; if ($env:STUB_WRITE_BEFORE_SLEEP) {{ if ($env:STUB_FRAME_FILE) {{ Copy-Item -LiteralPath $env:STUB_FRAME_FILE -Destination $s.displays[0].file -Force }} else {{ [IO.File]::WriteAllBytes($s.displays[0].file, [Convert]::FromBase64String('{TINY_PNG_BASE64}')) }} }}; if ($env:STUB_SLEEP) {{ Start-Sleep -Seconds ([int]$env:STUB_SLEEP) }}; if ($env:STUB_AFTER_SLEEP_FILE) {{ [IO.File]::WriteAllText($env:STUB_AFTER_SLEEP_FILE, 'late') }}; if (-not $env:STUB_WRITE_BEFORE_SLEEP) {{ if ($env:STUB_FRAME_FILE) {{ Copy-Item -LiteralPath $env:STUB_FRAME_FILE -Destination $s.displays[0].file -Force }} else {{ [IO.File]::WriteAllBytes($s.displays[0].file, [Convert]::FromBase64String('{TINY_PNG_BASE64}')) }} }}\"\r\n\
+             if defined STUB_WRITE_BEFORE_SLEEP if defined STUB_FRAME_FILE for %%I in (\"%SPEC%\") do (copy /Y \"%STUB_FRAME_FILE%\" \"%%~dpIplayfield.webp\" >nul 2>nul && set \"STUB_WRAPPER_WROTE_FRAME=1\")\r\n\
+             powershell -NoProfile -ExecutionPolicy Bypass -Command \"$s = Get-Content -Raw -LiteralPath $env:SPEC | ConvertFrom-Json; Copy-Item -LiteralPath $env:SPEC -Destination $env:SPEC_COPY -Force; if ($env:ENV_DUMP) {{ $lines = @(); foreach ($k in @('SDL_VIDEODRIVER','SDL_RENDER_DRIVER')) {{ $v = [Environment]::GetEnvironmentVariable($k); if ($null -eq $v) {{ $lines += ($k + '=<unset>') }} else {{ $lines += ($k + '=set:' + $v) }} }}; [IO.File]::WriteAllLines($env:ENV_DUMP, $lines) }}; if ($env:STUB_EMIT_PROGRESS) {{ Write-Output ('VPXCAPTURE ' + (ConvertTo-Json @{{phase='render'; frame=1}} -Compress)) }}; if ($env:STUB_STARTED_FILE) {{ [IO.File]::WriteAllText($env:STUB_STARTED_FILE, 'started') }}; if ($env:STUB_WRITE_BEFORE_SLEEP) {{ if ($env:STUB_WRAPPER_WROTE_FRAME -ne '1') {{ if ($env:STUB_FRAME_FILE) {{ Copy-Item -LiteralPath $env:STUB_FRAME_FILE -Destination $s.displays[0].file -Force }} else {{ [IO.File]::WriteAllBytes($s.displays[0].file, [Convert]::FromBase64String('{TINY_PNG_BASE64}')) }} }} }}; if ($env:STUB_SLEEP) {{ Start-Sleep -Seconds ([int]$env:STUB_SLEEP) }}; if ($env:STUB_AFTER_SLEEP_FILE) {{ [IO.File]::WriteAllText($env:STUB_AFTER_SLEEP_FILE, 'late') }}; if (-not $env:STUB_WRITE_BEFORE_SLEEP) {{ if ($env:STUB_FRAME_FILE) {{ Copy-Item -LiteralPath $env:STUB_FRAME_FILE -Destination $s.displays[0].file -Force }} else {{ [IO.File]::WriteAllBytes($s.displays[0].file, [Convert]::FromBase64String('{TINY_PNG_BASE64}')) }} }}\"\r\n\
              exit /b %ERRORLEVEL%\r\n"
         );
         std::fs::write(&path, body)?;
@@ -56,7 +56,9 @@ fn stub_player(dir: &Path) -> anyhow::Result<PathBuf> {
              done\n\
              [ -n \"$spec\" ] || exit 2\n\
              if [ -n \"$STUB_WRITE_BEFORE_SLEEP\" ] && [ -n \"$STUB_FRAME_FILE\" ]; then\n\
-               cp \"$STUB_FRAME_FILE\" \"$(dirname \"$spec\")/playfield.webp\"\n\
+               if cp \"$STUB_FRAME_FILE\" \"$(dirname \"$spec\")/playfield.webp\"; then\n\
+                 export STUB_WRAPPER_WROTE_FRAME=1\n\
+               fi\n\
              fi\n\
              python3 - \"$spec\" <<'PY'\n\
              import base64, json, os, shutil, sys, time\n\
@@ -73,7 +75,7 @@ fn stub_player(dir: &Path) -> anyhow::Result<PathBuf> {
              started = os.environ.get('STUB_STARTED_FILE')\n\
              if started:\n\
                  open(started, 'w', encoding='utf-8').write('started')\n\
-             if os.environ.get('STUB_WRITE_BEFORE_SLEEP'):\n\
+             if os.environ.get('STUB_WRITE_BEFORE_SLEEP') and os.environ.get('STUB_WRAPPER_WROTE_FRAME') != '1':\n\
                  if os.environ.get('STUB_FRAME_FILE'):\n\
                      shutil.copyfile(os.environ['STUB_FRAME_FILE'], spec['displays'][0]['file'])\n\
                  else:\n\
