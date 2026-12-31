@@ -32,7 +32,7 @@ the [changelog](../CHANGELOG.md) for what changed.
 | Lint a script for Windows VBScript traps | [Script lint](SCRIPT_LINT.md) |
 | Audit table conventions (timers, layers, flasher names) | [Table conventions](TABLE_CONVENTIONS.md) |
 | Look up a command-line flag or environment variable | [CLI and environment reference](CLI_REFERENCE.md) |
-| Run or track headless simulation (`vpinball -HeadlessSim`) | [Headless simulation roadmap](HEADLESS_SIM_ROADMAP.md) — Phase 1 `--headless-sim` CLI runner implemented (CLI only, opt-in); MCP runtime tools and receipt validation deferred; default MCP remains no-execution |
+| Run or track headless simulation (`vpinball -HeadlessSim`) | [Headless simulation roadmap](HEADLESS_SIM_ROADMAP.md) — Phase 1 `--headless-sim` CLI runner and Phase 2 headless receipt validation implemented (CLI only, opt-in); MCP runtime tools deferred; default MCP remains no-execution |
 | Add PhotoCraft, Blender or an editor MCP beside VPX MCP | [Companion MCPs and tools](COMPANION_MCPS.md) |
 | Look up how Visual Pinball 10.9 works | [Visual Pinball 10.9 reference](vpinball/README.md) · [CinemaGI baked light](CINEMAGI.md) |
 | Scan compatibility or compare player evidence | [Compatibility engineering](COMPATIBILITY.md) · [Compatibility matrix](COMPATIBILITY_MATRIX.md) |

@@ -5,6 +5,8 @@
 //! synthetic `vpxsim/1` JSON-lines stream from a test file.
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
+
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -172,6 +174,25 @@ fn parse_report(output: &Output) -> Value {
             text(&output.stderr)
         )
     })
+}
+
+fn validate_runtime_request_file(path: &Path) -> anyhow::Result<(i32, Value, String)> {
+    let bytes = std::fs::read(path)?;
+    let mut child = Command::new(binary())
+        .arg("--runtime-receipt")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child.stdin.take().expect("stdin").write_all(&bytes)?;
+    let output = child.wait_with_output()?;
+    let code = output.status.code().unwrap_or(-1);
+    let report = if code == 0 {
+        serde_json::from_slice(&output.stdout)?
+    } else {
+        Value::Null
+    };
+    Ok((code, report, text(&output.stderr)))
 }
 
 fn base_request(steps: Value) -> Value {
@@ -567,6 +588,36 @@ fn spec_generation_maps_steps_self_driver_and_keeps_source_untouched() -> anyhow
     assert_eq!(runtime["scenario"]["id"], "mapping-test");
     assert_eq!(runtime["scenario"]["steps"].as_array().unwrap().len(), 6);
     assert_eq!(runtime["receipt"]["simulation"]["actions_generated"], 3);
+
+    // The written runtime-request document is accepted by --runtime-receipt as
+    // headless simulation evidence, not as a player receipt.
+    let (validated_code, validated, validated_stderr) =
+        validate_runtime_request_file(&runtime_path)?;
+    assert_eq!(validated_code, 0, "{validated_stderr}");
+    assert_eq!(validated["verdict"], "simulation_diagnostic", "{validated}");
+    assert_eq!(validated["source"], "headless_sim", "{validated}");
+    assert_eq!(validated["issues"], json!([]), "{validated}");
+    assert_eq!(validated["runtime_tested"], false);
+    assert_eq!(validated["simulation"]["protocol"], "vpxsim/1");
+    assert_eq!(validated["simulation"]["actions_generated"], 3);
+    assert_eq!(validated["simulation"]["state_events"], 1, "{validated}");
+    assert_eq!(
+        validated["not_applicable"],
+        json!([
+            "rendering",
+            "captures",
+            "controller_emulation",
+            "nvram",
+            "full_player_compatibility"
+        ])
+    );
+    assert!(
+        validated["note"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("engine/script/physics evidence only"),
+        "{validated}"
+    );
     Ok(())
 }
 
@@ -964,11 +1015,13 @@ fn assertions_evaluate_regions_and_stuck_ball_from_synthetic_state() -> anyhow::
         ],
     )?;
     let moving_text = moving_stream.display().to_string();
+    let verified_runtime = dir.path().join("moving.runtime.json");
+    let verified_runtime_text = verified_runtime.display().to_string();
     let output = run_headless(
         dir.path(),
         &request_path,
         Some(&stub),
-        &[],
+        &["--runtime-request", &verified_runtime_text],
         &[("STUB_STREAM_FILE", &moving_text)],
         true,
     )?;
@@ -984,6 +1037,16 @@ fn assertions_evaluate_regions_and_stuck_ball_from_synthetic_state() -> anyhow::
     assert_eq!(findings[1]["passed"], true, "{findings:?}");
     assert_eq!(findings[1]["observed"]["detected"], false);
 
+    let (validated_code, validated, validated_stderr) =
+        validate_runtime_request_file(&verified_runtime)?;
+    assert_eq!(validated_code, 0, "{validated_stderr}");
+    assert_eq!(validated["verdict"], "simulation_verified", "{validated}");
+    assert_eq!(validated["source"], "headless_sim", "{validated}");
+    assert_eq!(validated["issues"], json!([]), "{validated}");
+    assert_eq!(validated["runtime_tested"], false);
+    assert_eq!(validated["injected_diagnostics"], false);
+    assert_eq!(validated["simulation"]["engine_version"], Value::Null);
+    assert_eq!(validated["simulation"]["engine_build"], Value::Null);
     // Drained and not_stuck checks use state ball counts / samples.
     let drained_stream = write_stream(
         dir.path(),

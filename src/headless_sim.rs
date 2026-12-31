@@ -14,7 +14,10 @@ use crate::runtime_common::{
     invalid_input, is_invalid_input, sha256_bytes, sha256_file, terminate_child, write_fresh_bytes,
     write_fresh_output, write_private_ini,
 };
-use crate::runtime_receipt::{AssertionFinding, MAX_FINDINGS, MAX_TIMELINE_EVENTS, TraceEvent};
+use crate::runtime_receipt::{
+    AssertionFinding, Event, HEADLESS_SIM_SOURCE, MAX_FINDINGS, MAX_TIMELINE_EVENTS, Receipt,
+    SimulationEvidence, TraceEvent, VPXSIM_PROTOCOL,
+};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -249,7 +252,7 @@ pub struct HeadlessSimReport {
     pub timeline_truncated: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub findings: Vec<AssertionFinding>,
-    pub receipt: HeadlessSimReceipt,
+    pub receipt: Receipt,
     pub notes: Vec<String>,
     pub events_seen: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -391,48 +394,6 @@ pub struct FinalState {
     pub script: Option<Value>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub truncated: bool,
-}
-
-#[derive(Debug, Serialize)]
-pub struct SimulationEvidence {
-    pub protocol: String,
-    pub duration_ms: u64,
-    pub frame_ms: f64,
-    pub physics_step_ms: f64,
-    pub seed: u64,
-    pub script_timeout_ms: u64,
-    pub stop_on_script_error: bool,
-    pub sampling_every_ms: u64,
-    pub sampling_include: Vec<String>,
-    pub actions_generated: usize,
-    pub state_events: u64,
-    pub marker_events: u64,
-    pub action_events: u64,
-    pub script_error_count: usize,
-    pub unknown_event_count: u64,
-}
-
-#[derive(Debug, Serialize)]
-pub struct HeadlessSimReceipt {
-    pub source: String,
-    pub candidate_sha256: String,
-    pub effective_script_sha256: String,
-    pub platform: String,
-    pub result: String,
-    pub injected_diagnostics: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub engine_build: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub engine_version: Option<String>,
-    pub protocol: String,
-    pub includes: Vec<String>,
-    pub captures: Vec<Value>,
-    pub events: Vec<Value>,
-    pub timeline: Vec<TraceEvent>,
-    pub findings: Vec<AssertionFinding>,
-    pub timeline_truncated: bool,
-    pub simulation: SimulationEvidence,
-    pub note: String,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -871,7 +832,7 @@ fn parse(args: Vec<OsString>) -> Result<Options> {
 }
 
 pub fn help_text() -> &'static str {
-    "--headless-sim options:\n  --request <session.json>       headless simulation request (schema_version 1)\n  --json <fresh report.json>     write the bounded report\n  --runtime-request <fresh.json> write the runtime receipt-shaped document\n  --out-root <folder>            output root for the disposable working copy\n  --help                         show this help\n\nRequires VPX_ENABLE_HEADLESS_SIM=1 (separate from VPX_ENABLE_PLAYER_SESSION=1) and resolves the engine executable only from VPX_PLAYER_EXE. Relative table paths use the shared VPX_TABLES_ROOT rule. The source table is never modified: the table and .vbs/.ini/.nix/.directb2s sidecars are copied into a fresh working directory under the output root.\n\nRequest fields: schema_version, optional id, table, optional keys (alias -> VPXAction name), optional self_driver or self_driver_file, optional simulation {duration_ms, frame_ms, physics_step_ms (must be 1), seed, script_timeout_ms, stop_on_script_error, sampling_every_ms, sampling_include, plugins (must be empty)}, optional timeout_ms, and steps. Supported step kinds: key_down/key_up (engine input actions), ball_inject (ball.create), wait (timing), wait_log (marker match), expect_ball and stuck_ball (evaluated in vpx-mcp from state/ball streams). `capture` is rejected in v1 (headless has no renderer); controller/switch/coil steps fail closed without a controller driver.\n\nEngine M1 currently reports start/ready/state/done events with balls-only state and may not execute generated actions or the VPXSim script bridge; the report records generated actions, observed action events and M1 notes honestly. A headless report is engine/script/physics evidence only, never render, capture, controller or full player compatibility certification.\n\n`--runtime-request` writes a runtime-receipt-shaped document with source `headless_sim`; validation of headless receipts by `--runtime-receipt` is deferred to Phase 2 and this document is never a player receipt."
+    "--headless-sim options:\n  --request <session.json>       headless simulation request (schema_version 1)\n  --json <fresh report.json>     write the bounded report\n  --runtime-request <fresh.json> write the runtime receipt-shaped document\n  --out-root <folder>            output root for the disposable working copy\n  --help                         show this help\n\nRequires VPX_ENABLE_HEADLESS_SIM=1 (separate from VPX_ENABLE_PLAYER_SESSION=1) and resolves the engine executable only from VPX_PLAYER_EXE. Relative table paths use the shared VPX_TABLES_ROOT rule. The source table is never modified: the table and .vbs/.ini/.nix/.directb2s sidecars are copied into a fresh working directory under the output root.\n\nRequest fields: schema_version, optional id, table, optional keys (alias -> VPXAction name), optional self_driver or self_driver_file, optional simulation {duration_ms, frame_ms, physics_step_ms (must be 1), seed, script_timeout_ms, stop_on_script_error, sampling_every_ms, sampling_include, plugins (must be empty)}, optional timeout_ms, and steps. Supported step kinds: key_down/key_up (engine input actions), ball_inject (ball.create), wait (timing), wait_log (marker match), expect_ball and stuck_ball (evaluated in vpx-mcp from state/ball streams). `capture` is rejected in v1 (headless has no renderer); controller/switch/coil steps fail closed without a controller driver.\n\nEngine M1 currently reports start/ready/state/done events with balls-only state and may not execute generated actions or the VPXSim script bridge; the report records generated actions, observed action events and M1 notes honestly. A headless report is engine/script/physics evidence only, never render, capture, controller or full player compatibility certification.\n\n`--runtime-request` writes a runtime-receipt-shaped document with source `headless_sim`; `--runtime-receipt` validates it separately as engine/simulation evidence (`simulation_verified`/`simulation_diagnostic`/`rejected`, `runtime_tested=false`) and never as a player receipt."
 }
 
 pub fn cli(args: Vec<OsString>) -> u8 {
@@ -1838,8 +1799,20 @@ fn run(request: &Request, out_root: &Path) -> Result<HeadlessSimReport> {
         .unwrap_or_else(|| source_table_sha256.clone());
     let injected_diagnostics =
         prepared_driver.is_some() || !plan.actions.is_empty() || !collector.observations.is_empty();
+    let frames = collector
+        .final_state
+        .as_ref()
+        .and_then(|state| state.frame)
+        .filter(|frame| *frame > 0);
+    let physics_steps = collector
+        .final_state
+        .as_ref()
+        .and_then(|state| state.t_ms)
+        .filter(|steps| *steps > 0);
+    let engine_build = collector.engine_build.filter(|build| *build > 0);
+    let engine_version = collector.engine_version.clone();
     let simulation_evidence = SimulationEvidence {
-        protocol: PROTOCOL.to_string(),
+        protocol: VPXSIM_PROTOCOL.to_string(),
         duration_ms: plan.duration_ms,
         frame_ms: plan.frame_ms,
         physics_step_ms: plan.physics_step_ms,
@@ -1848,70 +1821,85 @@ fn run(request: &Request, out_root: &Path) -> Result<HeadlessSimReport> {
         stop_on_script_error: plan.stop_on_script_error,
         sampling_every_ms: plan.sampling_every_ms,
         sampling_include: plan.sampling_include.clone(),
-        actions_generated: plan.actions.len(),
+        actions_generated: plan.actions.len() as u64,
         state_events: collector.state_events,
         marker_events: collector.marker_events,
         action_events: collector.action_event_count,
-        script_error_count: collector.script_errors.len(),
+        script_error_count: collector.script_errors.len() as u64,
         unknown_event_count: collector.unknown_event_count,
+        frames,
+        physics_steps,
+        engine_version: engine_version.clone(),
+        engine_build,
     };
-    let mut receipt_events = Vec::new();
+    let mut receipt_events: Vec<Event> = Vec::new();
     for step in &steps_results {
         match step.kind.as_str() {
             "key_down" | "key_up" => {
                 if let Some(action) = &step.action {
-                    receipt_events.push(json!({
-                        "t_ms": step.t_ms,
-                        "kind": "input",
-                        "name": action,
-                        "value": step.state.map(|state| if state { 1 } else { 0 }),
-                        "planned": true,
-                    }));
+                    receipt_events.push(Event {
+                        t_ms: step.t_ms,
+                        kind: "input".into(),
+                        name: action.clone(),
+                        value: step.state.map(|state| if state { 1 } else { 0 }),
+                        planned: Some(true),
+                    });
                 }
             }
-            "ball_inject" => receipt_events.push(json!({
-                "t_ms": step.t_ms,
-                "kind": "input",
-                "name": "ball_inject",
-                "planned": true,
-            })),
-            "wait" => receipt_events.push(json!({
-                "t_ms": step.t_ms,
-                "kind": "observation",
-                "name": step.id,
-                "value": 1,
-            })),
-            _ if step.ok => receipt_events.push(json!({
-                "t_ms": step.t_ms,
-                "kind": "observation",
-                "name": step.id,
-                "value": 1,
-            })),
+            "ball_inject" => receipt_events.push(Event {
+                t_ms: step.t_ms,
+                kind: "input".into(),
+                name: "ball_inject".into(),
+                value: None,
+                planned: Some(true),
+            }),
+            "wait" => receipt_events.push(Event {
+                t_ms: step.t_ms,
+                kind: "observation".into(),
+                name: step.id.clone(),
+                value: Some(1),
+                planned: None,
+            }),
+            _ if step.ok => receipt_events.push(Event {
+                t_ms: step.t_ms,
+                kind: "observation".into(),
+                name: step.id.clone(),
+                value: Some(1),
+                planned: None,
+            }),
             _ => {}
         }
     }
-    let receipt = HeadlessSimReceipt {
-        source: "headless_sim".to_string(),
+    let receipt = Receipt {
+        source: HEADLESS_SIM_SOURCE.to_string(),
         candidate_sha256: source_table_sha256.clone(),
         effective_script_sha256: effective_hash,
+        player_build: 0,
         platform: platform().to_string(),
-        result: match result.as_str() {
-            "completed" => "completed".to_string(),
-            "timeout" => "timeout".to_string(),
-            _ => "crash".to_string(),
-        },
+        result: result.clone(),
         injected_diagnostics,
-        engine_build: collector.engine_build,
-        engine_version: collector.engine_version.clone(),
-        protocol: PROTOCOL.to_string(),
         includes: vec![sim_jsonl_path.display().to_string()],
-        captures: Vec::new(),
         events: receipt_events,
+        captures: Vec::new(),
+        stop: None,
+        nvram: None,
+        runtime_errors: Vec::new(),
+        state_observations: Vec::new(),
+        self_driver: None,
+        nvram_fixture: None,
+        observation_summary: None,
+        background: None,
         timeline: collector.timeline.clone(),
         findings: findings.clone(),
         timeline_truncated: collector.timeline_truncated,
-        simulation: simulation_evidence,
-        note: "Headless simulation evidence only (engine/script/physics): not rendering, capture, controller/NVRAM or full player compatibility certification. Receipt source is headless_sim; --runtime-receipt validation of headless receipts is deferred to Phase 2.".to_string(),
+        engine_build,
+        engine_version,
+        protocol: Some(VPXSIM_PROTOCOL.to_string()),
+        simulation: Some(simulation_evidence),
+        note: Some(
+            "Headless simulation evidence only (engine/script/physics): not rendering, capture, controller/NVRAM or full player compatibility certification."
+                .to_string(),
+        ),
     };
     push_note(
         &mut notes,
@@ -1919,7 +1907,7 @@ fn run(request: &Request, out_root: &Path) -> Result<HeadlessSimReport> {
     );
     push_note(
         &mut notes,
-        "runtime-request documents use source 'headless_sim'; --runtime-receipt does not validate headless receipts until Phase 2 and they are never player receipts",
+        "runtime-request documents use source 'headless_sim' and are validated separately by --runtime-receipt as engine/simulation evidence only, never as player receipts",
     );
     Ok(HeadlessSimReport {
         schema_version: SCHEMA_VERSION,

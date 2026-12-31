@@ -84,7 +84,7 @@ All user documentation, limits, schemas, CLI flags, and compatibility details li
 | [Tool reference](docs/TOOL_REFERENCE.md) | All 164 tools and input conventions |
 | [Reviewed writes & recovery](docs/WRITES_AND_RECOVERY.md) | Copy-only approvals, opt-in source writes, backups, and restore flows |
 | [CLI & environment reference](docs/CLI_REFERENCE.md) | Command-line tools, headless modes, exit codes, and environment variables |
-| [Headless simulation roadmap](docs/HEADLESS_SIM_ROADMAP.md) | Phase 1 `vpx-mcp --headless-sim` CLI runner (opt-in `VPX_ENABLE_HEADLESS_SIM=1`, disposable copies, `vpxsim/1` parser, stub-engine tests); MCP runtime tools remain deferred and default MCP stays no-execution |
+| [Headless simulation roadmap](docs/HEADLESS_SIM_ROADMAP.md) | Phase 1 `--headless-sim` CLI runner and Phase 2 `source: "headless_sim"` receipt validation (opt-in `VPX_ENABLE_HEADLESS_SIM=1`, disposable copies, `vpxsim/1` parser, stub-engine tests); MCP runtime tools remain deferred and default MCP stays no-execution |
 | [Compatibility](docs/COMPATIBILITY.md) & [Matrix](docs/COMPATIBILITY_MATRIX.md) | Rule catalog, player profiles, tested coverage, and evidence |
 | [Visual Pinball 10.9 reference](docs/vpinball/README.md) | Built-in engine, physics, rendering, and script API documentation |
 | [CinemaGI](docs/CINEMAGI.md) | Baked-light bind generation for supported tables |

@@ -1,6 +1,6 @@
 # Headless Simulation Roadmap and Plan (vpx-mcp coordination)
 
-Status: roadmap and integration plan for consuming the new `vpinball -HeadlessSim` engine runner. Phase 1 CLI runner (`--headless-sim`) is implemented; Phase 2 receipts/reporting and Phase 3 opt-in MCP tools remain open.
+Status: roadmap and integration plan for consuming the new `vpinball -HeadlessSim` engine runner. Phase 1 CLI runner (`--headless-sim`) and Phase 2 receipt validation/reporting are implemented; the manual real-engine integration test and Phase 3 opt-in MCP tools remain open.
 
 Companion engine roadmap: `ajbergh/vpinball` `docs/HeadlessSim.md`.
 
@@ -51,13 +51,12 @@ vpx-mcp --headless-sim --request <session.json> \
 
 ### Phase 2 — Receipts and reporting
 
-Extend `src/runtime_receipt.rs`:
+Extend `src/runtime_receipt.rs` (implemented):
 
 - Add `source: "headless_sim"` with simulation evidence (protocol version, engine version/build, duration, frames/physics steps, seed, snapshot counts, script errors).
 - Do not accept a headless-sim receipt as a `player` receipt: capture/rendering/controller/NVRAM claims remain rejected or `not_applicable`.
 - Mark reports clearly: engine/simulation evidence only, not full player/rendering compatibility.
 - Add `tests/headless_sim.rs` with a stub engine emitting synthetic `VPXSIM` streams so CI never launches real VPX.
-
 ### Phase 3 — Opt-in MCP runtime tools
 
 Default MCP server remains no-execution. Add gated runtime tools only when both `VPX_ENABLE_RUNTIME_MCP=1` and `VPX_ENABLE_HEADLESS_SIM=1` are set:
@@ -71,7 +70,7 @@ Default MCP server remains no-execution. Add gated runtime tools only when both 
 
 1. Engine M1 (`-HeadlessSim` loads and steps without display) lands in vpinball.
 2. vpx-mcp Phase 1 CLI runner + stub-engine tests. (implemented)
-3. vpx-mcp Phase 2 receipts/reporting, then manual real-engine integration test on a test table.
+3. vpx-mcp Phase 2 receipts/reporting, then manual real-engine integration test on a test table. (receipt validation/reporting implemented; manual real-engine test open)
 4. vpx-mcp Phase 3 opt-in MCP tools and policy docs.
 
 ## Settled decisions
