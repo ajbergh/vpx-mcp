@@ -782,15 +782,26 @@ fn stream_parsing_supports_markers_actions_unknown_events_and_engine_metadata() 
     });
     let request_path = write_request(dir.path(), &request)?;
     let stream_text = stream.display().to_string();
+    let spec_copy = dir.path().join("spec-no-ini.json");
+    let spec_copy_text = spec_copy.display().to_string();
     let output = run_headless(
         dir.path(),
         &request_path,
         Some(&stub),
         &[],
-        &[("STUB_STREAM_FILE", &stream_text)],
+        &[
+            ("STUB_STREAM_FILE", &stream_text),
+            ("STUB_SPEC_COPY", &spec_copy_text),
+        ],
         true,
     )?;
     let report = parse_report(&output);
+
+    let spec: Value = serde_json::from_slice(&std::fs::read(&spec_copy)?)?;
+    assert!(
+        spec.get("tableIni").is_none(),
+        "absent tableIni must be omitted, not null: {spec}"
+    );
     assert_eq!(
         output.status.code(),
         Some(0),

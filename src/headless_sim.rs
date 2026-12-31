@@ -1331,11 +1331,10 @@ fn build_plan(
     if let Some(object) = simulation_json.as_object_mut() {
         object.insert("physicsStepMs".into(), json!(1.0));
     }
-    let spec = json!({
+    let mut spec = json!({
         "version": 1,
         "table": working_table.display().to_string(),
         "ini": private_ini.display().to_string(),
-        "tableIni": table_ini.map(|path| Value::String(path.display().to_string())),
         "scripts": script_paths,
         "simulation": simulation_json,
         "actions": actions,
@@ -1344,6 +1343,11 @@ fn build_plan(
             "include": sampling_include,
         },
     });
+    if let Some(path) = table_ini
+        && let Some(object) = spec.as_object_mut()
+    {
+        object.insert("tableIni".into(), Value::String(path.display().to_string()));
+    }
     Ok(PreparedSimulation {
         duration_ms,
         frame_ms,
