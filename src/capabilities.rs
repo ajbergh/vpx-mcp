@@ -143,6 +143,12 @@ const TASKS: &[Task] = &[
         embedded: "capture",
     },
     Task {
+        task: "run a display-less headless simulation (CLI only, opt-in)",
+        mcp: &[],
+        cli: "--headless-sim (needs VPX_ENABLE_HEADLESS_SIM=1; engine from VPX_PLAYER_EXE)",
+        embedded: "—",
+    },
+    Task {
         task: "audit and compatibility",
         mcp: &[
             "vpx_audit_table",

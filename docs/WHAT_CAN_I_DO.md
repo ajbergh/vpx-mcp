@@ -63,6 +63,7 @@ Visual Pinball. Each prints one JSON report and uses exit codes `0` success,
 | Generate and audit baked-light binds | `--cinemagi-plan --request <plan.json> [--host-script <table.vbs>] [--out <fresh.vbs>]` | `examples/cinemagi/strip-lighting.json` |
 | Compare two VPX parsing paths field by field | `--vpin-differential <table.vpx> [--json <report>]` | any trusted table |
 | Record or verify a real player session | `--runtime-control`, `--runtime-receipt`, `--evidence-check` | `examples/runtime/strip-boot-and-input/` |
+| Run a display-less headless simulation (CLI only, opt-in) | `--headless-sim --request <session.json> [--json <fresh report>] [--runtime-request <fresh receipt>] [--out-root <folder>]` (needs `VPX_ENABLE_HEADLESS_SIM=1`, engine from `VPX_PLAYER_EXE`) | `docs/HEADLESS_SIM_ROADMAP.md` | Engine/script/physics/light-state evidence only; no renderer, screenshots, controller/NVRAM emulation or full player compatibility; `capture`/controller steps fail closed and actions may be spec-only on engine M1. |
 
 See the [CLI reference](CLI_REFERENCE.md) for every argument and environment
 variable, and [the from-scratch roadmap progress](https://github.com/ajbergh/vpx-mcp/blob/main/internal/VPX-FROM-SCRATCH-PROGRESS-2026-12-25.md)
@@ -90,8 +91,12 @@ For a baked-light lighting method built on the same documentation, see
 
 ## What VPX MCP will not do
 
-- It does not launch Visual Pinball, PinMAME or any table script, and it does
-  not certify gameplay, physics or compatibility with a real machine.
+- The MCP server never launches Visual Pinball, PinMAME or a table script, and it does
+  not certify gameplay, physics or compatibility with a real machine. Only the
+  CLI-only opt-in runtime commands (`--player-session` with
+  `VPX_ENABLE_PLAYER_SESSION=1`, and `--headless-sim` with
+  `VPX_ENABLE_HEADLESS_SIM=1`) may launch a configured runtime, on trusted copies;
+  their reports are data, not certification.
 - It does not edit arbitrary records: unsupported, ambiguous or non-canonical
   data is refused rather than guessed.
 - It does not cascade renames, delete non-tail objects or rewrite script

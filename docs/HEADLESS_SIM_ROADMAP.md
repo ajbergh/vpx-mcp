@@ -1,6 +1,6 @@
 # Headless Simulation Roadmap and Plan (vpx-mcp coordination)
 
-Status: roadmap and integration plan for consuming the new `vpinball -HeadlessSim` engine runner.
+Status: roadmap and integration plan for consuming the new `vpinball -HeadlessSim` engine runner. Phase 1 CLI runner (`--headless-sim`) is implemented; Phase 2 receipts/reporting and Phase 3 opt-in MCP tools remain open.
 
 Companion engine roadmap: `ajbergh/vpinball` `docs/HeadlessSim.md`.
 
@@ -70,7 +70,7 @@ Default MCP server remains no-execution. Add gated runtime tools only when both 
 ## Milestones
 
 1. Engine M1 (`-HeadlessSim` loads and steps without display) lands in vpinball.
-2. vpx-mcp Phase 1 CLI runner + stub-engine tests.
+2. vpx-mcp Phase 1 CLI runner + stub-engine tests. (implemented)
 3. vpx-mcp Phase 2 receipts/reporting, then manual real-engine integration test on a test table.
 4. vpx-mcp Phase 3 opt-in MCP tools and policy docs.
 

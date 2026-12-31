@@ -1,5 +1,7 @@
 //! WF-09 isolated worker-pool tests with stub workers. No display or real
 //! Visual Pinball host is required.
+#[path = "../src/runtime_common.rs"]
+mod runtime_common;
 #[path = "../src/runtime_pool.rs"]
 mod runtime_pool;
 
