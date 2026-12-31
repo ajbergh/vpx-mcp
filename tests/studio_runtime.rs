@@ -177,6 +177,43 @@ fn studio_adapter_binds_candidate_script_and_independent_observations() -> Resul
     assert_eq!(bound["runtime_tested"], true);
     assert_eq!(bound["binding_issues"], serde_json::json!([]));
 
+    // Observations before their inputs or out of timestamp order cannot verify.
+    let mut early_motion = request.clone();
+    early_motion["receipt"]["events"]
+        .as_array_mut()
+        .context("events")?
+        .iter_mut()
+        .find(|event| event["name"] == "left_flipper_motion")
+        .context("left motion event")?["t_ms"] = serde_json::json!(500);
+    std::fs::write(&request_path, serde_json::to_vec(&early_motion)?)?;
+    let report = studio(
+        &["runtime-check", "--request", "runtime-request.json"],
+        &root,
+    )?;
+    assert_eq!(report["runtime_tested"], false, "{report}");
+    assert_eq!(report["verdict"], "rejected");
+    assert!(
+        report["receipt_evaluation"]["issues"]
+            .as_array()
+            .is_some_and(|issues| issues.iter().any(|issue| issue == "out_of_order_trace")),
+        "{report}"
+    );
+
+    let mut early_return = request.clone();
+    early_return["receipt"]["events"]
+        .as_array_mut()
+        .context("events")?
+        .iter_mut()
+        .find(|event| event["name"] == "return_arrival")
+        .context("return event")?["t_ms"] = serde_json::json!(100);
+    std::fs::write(&request_path, serde_json::to_vec(&early_return)?)?;
+    let report = studio(
+        &["runtime-check", "--request", "runtime-request.json"],
+        &root,
+    )?;
+    assert_eq!(report["runtime_tested"], false, "{report}");
+    assert_eq!(report["verdict"], "rejected");
+
     // Both flippers and ramp traversal need their own observations; a missed return fails.
     let mut missed = request.clone();
     missed["receipt"]["events"]

@@ -1106,6 +1106,46 @@ pub fn evaluate(request: &Request) -> Result<Report> {
     {
         issues.push("observation_after_deadline");
     }
+    let event_order_ok = receipt
+        .events
+        .iter()
+        .map(|event| event.t_ms)
+        .collect::<Vec<_>>()
+        .windows(2)
+        .all(|pair| pair[0] <= pair[1]);
+    let time_of = |name: &str| {
+        steps
+            .iter()
+            .find(|step| step.name == name)
+            .and_then(|step| step.matched)
+    };
+    let mut observation_order_ok = true;
+    for (motion, inputs) in [
+        (
+            "left_flipper_motion",
+            ["flipper_left_down", "flipper_left_up"],
+        ),
+        (
+            "right_flipper_motion",
+            ["flipper_right_down", "flipper_right_up"],
+        ),
+    ] {
+        if let Some(motion_time) = time_of(motion) {
+            for input in inputs {
+                if time_of(input).is_some_and(|input_time| motion_time < input_time) {
+                    observation_order_ok = false;
+                }
+            }
+        }
+    }
+    if let (Some(return_time), Some(ramp_time)) =
+        (time_of("return_arrival"), time_of("ramp_traversal"))
+    {
+        observation_order_ok &= return_time >= ramp_time;
+    }
+    if !event_order_ok || !observation_order_ok {
+        issues.push("out_of_order_trace");
+    }
     let verified = issues.is_empty();
     let verdict = if !verified {
         "rejected"

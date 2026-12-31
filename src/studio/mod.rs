@@ -65,8 +65,7 @@ fn run(args: Vec<OsString>) -> Result<(String, u8)> {
                 );
             }
             Some("--request")
-                if matches!(command.to_str(), Some("runtime-check"))
-                    && request.is_none() =>
+                if matches!(command.to_str(), Some("runtime-check")) && request.is_none() =>
             {
                 request = Some(
                     args.next()
