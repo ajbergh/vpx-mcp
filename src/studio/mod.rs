@@ -1,4 +1,7 @@
 mod build;
+mod coordination;
+mod graph;
+mod journal;
 mod model;
 mod reduce;
 mod snapshot;
@@ -23,8 +26,11 @@ pub fn cli(args: Vec<OsString>) -> u8 {
 fn run(args: Vec<OsString>) -> Result<String> {
     let mut args = args.into_iter();
     let Some(command) = args.next() else {
-        bail!("usage: --studio <snapshot|assemble> --root <path> [--manifest <relative-json>]");
+        bail!("usage: --studio <snapshot|assemble|tasks> ...");
     };
+    if command == "tasks" {
+        return coordination::run(args.collect());
+    }
     if command != "snapshot" && command != "assemble" {
         bail!("unknown Studio command {:?}", command);
     }
