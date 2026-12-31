@@ -9,8 +9,62 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
 jobs:
+  gate:
+    runs-on: windows-latest
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - name: Decide whether a main push needs a full run
+        id: decide
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $run = 'true'
+          if ("${{ github.event_name }}" -eq 'push' -and "${{ github.ref }}" -eq 'refs/heads/main') {
+            try {
+              $repo = "${{ github.repository }}"
+              $sha = "${{ github.sha }}"
+              $commit = gh api "repos/$repo/git/commits/$sha" | ConvertFrom-Json
+              $mainTree = $commit.tree.sha
+              $prHead = $null
+              $parents = @($commit.parents)
+              if ($parents.Count -ge 2) {
+                $prHead = $parents[1].sha
+              } else {
+                $associated = @(gh api "repos/$repo/commits/$sha/pulls" | ConvertFrom-Json)
+                if ($associated.Count -gt 0 -and $associated[0].head.sha) {
+                  $prHead = $associated[0].head.sha
+                } else {
+                  $match = [regex]::Match([string]$commit.message, '\(#(\d+)\)')
+                  if ($match.Success) {
+                    $pr = gh api "repos/$repo/pulls/$($match.Groups[1].Value)" | ConvertFrom-Json
+                    if ($pr.head.sha) { $prHead = $pr.head.sha }
+                  }
+                }
+              }
+              if ($prHead -and $prHead -ne $sha) {
+                $headTree = (gh api "repos/$repo/git/commits/$prHead" --jq '.tree.sha').Trim()
+                if ($headTree -eq $mainTree) {
+                  $runs = gh api "repos/$repo/actions/workflows/ci.yml/runs?head_sha=$prHead&event=pull_request&per_page=100" | ConvertFrom-Json
+                  $passed = @($runs.workflow_runs | Where-Object {
+                    $_.head_sha -eq $prHead -and $_.conclusion -eq 'success'
+                  }).Count -gt 0
+                  if ($passed) { $run = 'false' }
+                }
+              }
+            } catch {
+              Write-Warning "Main push dedupe check failed open: $_"
+            }
+          }
+          Write-Output "run=$run"
+          "run=$run" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
   test:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: windows-latest
     env:
       SCCACHE_GHA_ENABLED: 'true'
@@ -23,8 +77,8 @@ jobs:
         with:
           components: rustfmt
       # sccache keeps compiler output in the GitHub Actions cache, so repeated
-      # builds of an unchanged revision - notably the pinned companion engine
-      # that `setup.ps1` rebuilds with `cargo clean --release` - reuse it.
+      # builds of an unchanged revision reuse it. The pinned companion engine
+      # also runs `cargo clean --release` in its own job and reuses this cache.
       - name: Cache Rust compiler output
         uses: mozilla-actions/sccache-action@v0.0.11
       - uses: Swatinem/rust-cache@v2
@@ -53,10 +107,6 @@ jobs:
       - name: Rust tests (release profile)
         run: cargo test --release --locked
       - run: cargo build --release --locked
-      - name: Record the release build identity before smoke tests
-        run: |
-          $sha = (Get-FileHash target/release/vpx-mcp.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "ENGINE_SHA256=$sha" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
       - name: Reconcile the published tool count with the live inventory
         run: >-
           python scripts/tool_inventory.py --server target/release/vpx-mcp.exe
@@ -64,6 +114,34 @@ jobs:
       - name: Protocol smoke test (release binary)
         shell: pwsh
         run: python tests/smoke.py --server target/release/vpx-mcp.exe
+      - name: Upload the verified tool inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: tool-inventory
+          path: target/tool-inventory.json
+          if-no-files-found: error
+      - name: Upload validated binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: vpx-mcp-windows
+          path: target/release/vpx-mcp.exe
+          if-no-files-found: error
+  companion-engine:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: windows-latest
+    env:
+      SCCACHE_GHA_ENABLED: 'true'
+      RUSTC_WRAPPER: sccache
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Cache Rust compiler output
+        uses: mozilla-actions/sccache-action@v0.0.11
       - name: Check out the pinned table starter
         uses: actions/checkout@v4
         with:
@@ -86,6 +164,105 @@ jobs:
       - name: Build the trusted embedded companion engine
         shell: pwsh
         run: .\.fixtures\vpx-table-template\scripts\setup.ps1
+      - name: Package the companion tools for rehearsals
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:LOCALAPPDATA 'VPXTableTools'
+          if (-not (Test-Path -LiteralPath $tools)) {
+            throw 'The pinned companion tool checkout is missing.'
+          }
+          $staging = Join-Path $env:GITHUB_WORKSPACE '.fixtures\companion-tools'
+          if (Test-Path -LiteralPath $staging) { Remove-Item -Recurse -Force -LiteralPath $staging }
+          New-Item -ItemType Directory -Force -Path $staging | Out-Null
+          foreach ($dir in Get-ChildItem -Force -Directory -LiteralPath $tools) {
+            $dest = Join-Path $staging $dir.Name
+            New-Item -ItemType Directory -Force -Path $dest | Out-Null
+            Get-ChildItem -Force -LiteralPath $dir.FullName | Where-Object { $_.Name -ne 'target' } | ForEach-Object {
+              Copy-Item -Recurse -Force -LiteralPath $_.FullName -Destination $dest
+            }
+            if ($dir.Name -like 'engine-*') {
+              $binary = Join-Path $dir.FullName 'target\release\vpx-mcp.exe'
+              if (-not (Test-Path -LiteralPath $binary)) {
+                throw 'The pinned companion engine binary is missing.'
+              }
+              $release = Join-Path $dest 'target\release'
+              New-Item -ItemType Directory -Force -Path $release | Out-Null
+              Copy-Item -Force -LiteralPath $binary -Destination (Join-Path $release 'vpx-mcp.exe')
+            }
+          }
+          New-Item -ItemType Directory -Force -Path target | Out-Null
+          tar -cf target/companion-tools.tar -C .fixtures/companion-tools .
+          if (-not (Test-Path -LiteralPath 'target/companion-tools.tar')) {
+            throw 'The companion tools archive was not created.'
+          }
+      - name: Upload companion tools
+        uses: actions/upload-artifact@v4
+        with:
+          name: companion-tools
+          path: target/companion-tools.tar
+          if-no-files-found: error
+  rehearsals:
+    needs: [gate, test, companion-engine]
+    if: needs.gate.outputs.run == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check out the pinned table starter
+        uses: actions/checkout@v4
+        with:
+          repository: ajbergh/vpx-table-template
+          ref: 5b372f52d4afb9bad33cb843cb137e210defb0fc
+          path: .fixtures/vpx-table-template
+          persist-credentials: false
+      - name: Check out the pinned generated example
+        uses: actions/checkout@v4
+        with:
+          repository: ajbergh/vpx-example-table
+          fetch-depth: 0
+          ref: 851e825874d45b133b079e242a2a7bb4a45dd752
+          path: .fixtures/vpx-example-table
+          persist-credentials: false
+      - name: Set up the pinned companion Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: '1.100.1'
+      - name: Download validated binary
+        uses: actions/download-artifact@v4
+        with:
+          name: vpx-mcp-windows
+          path: target/release
+      - name: Download companion tools archive
+        uses: actions/download-artifact@v4
+        with:
+          name: companion-tools
+          path: target
+      - name: Restore trusted companion tools
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:GITHUB_WORKSPACE 'target\companion-tools.tar'
+          if (-not (Test-Path -LiteralPath $archive)) {
+            throw 'The companion tools archive is missing.'
+          }
+          $staging = Join-Path $env:GITHUB_WORKSPACE '.fixtures\companion-tools'
+          if (Test-Path -LiteralPath $staging) { Remove-Item -Recurse -Force -LiteralPath $staging }
+          New-Item -ItemType Directory -Force -Path $staging | Out-Null
+          tar -xf $archive -C $staging
+          $tools = Join-Path $env:LOCALAPPDATA 'VPXTableTools'
+          if (Test-Path -LiteralPath $tools) { Remove-Item -Recurse -Force -LiteralPath $tools }
+          New-Item -ItemType Directory -Force -Path $tools | Out-Null
+          Get-ChildItem -Force -LiteralPath $staging | ForEach-Object {
+            Copy-Item -Recurse -Force -LiteralPath $_.FullName -Destination (Join-Path $tools $_.Name)
+          }
+      - name: Record the release build identity before compatibility checks
+        shell: pwsh
+        run: |
+          $sha = (Get-FileHash target/release/vpx-mcp.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "ENGINE_SHA256=$sha" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
       - name: Rehearse the companion project pipelines
         run: >-
           python tests/project_pipeline_smoke.py --server target/release/vpx-mcp.exe
@@ -112,16 +289,4 @@ jobs:
         with:
           name: compatibility-evidence
           path: target/compatibility.json
-          if-no-files-found: error
-      - name: Upload the verified tool inventory
-        uses: actions/upload-artifact@v4
-        with:
-          name: tool-inventory
-          path: target/tool-inventory.json
-          if-no-files-found: error
-      - name: Upload validated binary
-        uses: actions/upload-artifact@v4
-        with:
-          name: vpx-mcp-windows
-          path: target/release/vpx-mcp.exe
           if-no-files-found: error
