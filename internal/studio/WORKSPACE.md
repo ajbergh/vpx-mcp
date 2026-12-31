@@ -17,7 +17,7 @@ The normalized dependency keyspace is:
 
 `Snapshot::input_digests` is a `BTreeMap` over these keys. Revision and dependency digests must be derived from deterministic normalized content and input bytes, not filesystem enumeration order or timestamps. Manifest/component/proposal maps serialize in key order. Arrays retain their declared order. Reject duplicate ownership and conflicting declarations during loading or proposal validation.
 
-`Proposal` is strict schema version 1. It names a task and attempt, owner, base revision, dependency digests read, owned IDs, bounded changes, asset digests, checks, and assumptions. The validator checks version, base revision, declared ownership, current read dependencies, and asset digests before staging. A stale or unauthorized proposal is rejected without modifying accepted workspace state.
+`Proposal` is strict schema version 1. It names a task and attempt, owner, base revision, dependency digests read, owned IDs, bounded changes, asset digests, checks, and assumptions. Local assembly validates the base digest's form, then compares the full declared read set with current input digests. The base digest records provenance for standalone assembly. A journal lease binds a proposal to its issued revision and attempt. A stale dependency or ownership violation rejects the proposal before staging.
 
 ## Practice fixture mapping
 
@@ -34,6 +34,14 @@ run_root/
 ```
 
 Stage and validate all proposal outputs before publication. Publish one complete revision atomically; on any validation or write failure, leave the prior published revision intact and remove or quarantine only that attempt's staging. Never allow a proposal to choose an output path outside its assigned staging root. Run roots, private assets, captures, and local runtime evidence are not fixture inputs and must not be committed.
+
+### Build a static candidate
+
+Copy the practice workspace to a disposable directory and run `vpx-mcp --studio assemble --root <copy>`. To use specialist work, pass `--proposals <root-relative-json>` with an array of schema-v1 proposals. Each proposal replaces the complete device set for its component. It must match the declared ownership and current dependency digests. Local assembly accepts device recipes, their compiler-generated events and collections. General script modules, arbitrary reference patches, and texture binding remain outside this proposal schema.
+
+The compiler checks typed layout and static shot-stage presence, runs the existing strip and script audit, then reopens and verifies the generated container. The receipt records the expected separate-elevation crossing as `needs_evidence` and extracted-tree preflight as skipped. Ball return and physical connectivity still require observation. The current reference points to the immutable run in `runs/revisions/`. The result records the normalized design digest and table semantic digest separately from the candidate container and tool digests. Generated container bytes can vary between otherwise equivalent builds.
+
+The publisher serializes cooperating builds. It rechecks the snapshot before promotion and replaces `current.json` only after the new revision and receipt are present. If publication is interrupted before pointer replacement, the earlier pointer remains authoritative and an unreferenced revision may remain for inspection. Directory sync is used on Unix. On Windows the operation relies on local atomic replacement and flushed files, with power-loss durability dependent on the filesystem.
 
 ## MA-02 acceptance checks
 

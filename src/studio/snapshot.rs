@@ -231,6 +231,13 @@ fn safe_path(raw: &str, label: &str) -> Result<PathBuf> {
     crate::project::safe_relative_path(raw, label)
 }
 
+pub(crate) fn read_document(root: &Path, file: &str, limit: u64) -> Result<Vec<u8>> {
+    let root = std::path::absolute(root)?;
+    validate_root(&root)?;
+    let relative = safe_path(file, "Studio document path")?;
+    read_input(&root, &relative, limit)
+}
+
 fn read_input(root: &Path, rel: &Path, limit: u64) -> Result<Vec<u8>> {
     let mut current = root.to_path_buf();
     let parts = rel.components().collect::<Vec<_>>();
