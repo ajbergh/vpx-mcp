@@ -238,7 +238,14 @@ pub(crate) fn read_document(root: &Path, file: &str, limit: u64) -> Result<Vec<u
     read_input(&root, &relative, limit)
 }
 
-fn read_input(root: &Path, rel: &Path, limit: u64) -> Result<Vec<u8>> {
+pub(crate) fn resolve_file(root: &Path, file: &str) -> Result<PathBuf> {
+    let root = std::path::absolute(root)?;
+    validate_root(&root)?;
+    let relative = safe_path(file, "Studio input path")?;
+    input_path(&root, &relative)
+}
+
+fn input_path(root: &Path, rel: &Path) -> Result<PathBuf> {
     let mut current = root.to_path_buf();
     let parts = rel.components().collect::<Vec<_>>();
     for (index, part) in parts.iter().enumerate() {
@@ -257,8 +264,15 @@ fn read_input(root: &Path, rel: &Path, limit: u64) -> Result<Vec<u8>> {
                 current.display()
             );
         }
+        if index + 1 == parts.len() && !metadata.is_file() {
+            bail!("Studio input {} must be a regular file", rel.display());
+        }
     }
-    let path = root.join(rel);
+    Ok(current)
+}
+
+fn read_input(root: &Path, rel: &Path, limit: u64) -> Result<Vec<u8>> {
+    let path = input_path(root, rel)?;
     let bytes = crate::project::read_regular(&path, limit)
         .with_context(|| format!("cannot read bounded Studio input {}", rel.display()))?;
     if crate::project::read_regular(&path, limit)? != bytes {

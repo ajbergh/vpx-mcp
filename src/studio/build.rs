@@ -7,6 +7,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -20,7 +21,7 @@ use crate::{
     change_plan, design, layout_check, project,
 };
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Published {
     pub schema_version: u32,
@@ -79,7 +80,11 @@ pub(crate) fn assemble(root: &Path, manifest: &str, proposals: &[Proposal]) -> R
         .tempdir_in(staging)?;
     let design_path = stage.path().join("machine.json");
     fs::write(&design_path, &normalized)?;
-    let compiled = design::compile(&design_path, &stage.path().join("build"))?;
+    let build_root = stage.path().join("build");
+    let compiled = match texture(&root, &inputs)? {
+        Some(image) => design::compile_with_texture(&design_path, &build_root, image)?,
+        None => design::compile(&design_path, &build_root)?,
+    };
     if compiled.status != "compiled" {
         let details: Vec<_> = compiled
             .issues
@@ -175,6 +180,73 @@ pub(crate) fn assemble(root: &Path, manifest: &str, proposals: &[Proposal]) -> R
         .context("cannot replace current Studio publication reference")?;
     sync_directory(&run_root).context("Studio pointer was replaced but directory sync failed")?;
     Ok(published)
+}
+
+fn texture(root: &Path, inputs: &Snapshot) -> Result<Option<vpin::vpx::image::ImageData>> {
+    use crate::asset_plan::{Format, Media, image_media};
+    use vpin::vpx::{image::ImageData, pinbinary::PinBinary};
+
+    let Some(file) = inputs
+        .manifest
+        .assets
+        .get("playfield")
+        .filter(|path| path.ends_with(".png"))
+    else {
+        return Ok(None);
+    };
+    let data = snapshot::read_document(root, file, 32 * 1024 * 1024)?;
+    if inputs.input_digests.get("asset:playfield") != Some(&change_plan::sha(&data)) {
+        bail!("Studio playfield texture changed during assembly");
+    }
+    let Media::Image {
+        width,
+        height,
+        transparent_pixels,
+        ..
+    } = image_media(&data, Format::Png)?
+    else {
+        bail!("Studio playfield must be a supported PNG image");
+    };
+    let name = "StudioPlayfield";
+    let path = "StudioPlayfield.png";
+    Ok(Some(ImageData {
+        name: name.into(),
+        path: path.into(),
+        width,
+        height,
+        is_opaque: Some(!transparent_pixels),
+        jpeg: Some(PinBinary {
+            name: name.into(),
+            path: path.into(),
+            internal_name: None,
+            data,
+        }),
+        ..Default::default()
+    }))
+}
+
+pub(crate) fn current_candidate(root: &Path, inputs: &Snapshot) -> Result<(Published, PathBuf)> {
+    let directory = &inputs.manifest.run_root;
+    let published: Published = serde_json::from_slice(&snapshot::read_document(
+        root,
+        &format!("{directory}/current.json"),
+        16 * 1024,
+    )?)?;
+    if published.schema_version != 1 || published.snapshot_revision != inputs.revision {
+        bail!("Studio publication does not match the current snapshot");
+    }
+    let name = project::safe_relative_path(&published.run, "Studio published run")?;
+    if name.components().count() != 1 {
+        bail!("Studio published run must be one directory name");
+    }
+    let candidate = snapshot::resolve_file(
+        root,
+        &format!(
+            "{directory}/revisions/{}/build/candidate.vpx",
+            published.run
+        ),
+    )?;
+    Ok((published, candidate))
 }
 
 fn sync_directory(path: &Path) -> Result<()> {

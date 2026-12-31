@@ -174,6 +174,8 @@ pub struct OwnershipReport {
     pub format_version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub texture_sha256: Option<String>,
     pub generated: Vec<GeneratedFile>,
 }
 
@@ -358,6 +360,23 @@ pub fn compile_with_rules(
     run_root: &Path,
     rules_path: Option<&Path>,
 ) -> Result<CompileReport> {
+    compile_inputs(design_path, run_root, rules_path, None)
+}
+
+pub(crate) fn compile_with_texture(
+    design_path: &Path,
+    run_root: &Path,
+    texture: vpx::image::ImageData,
+) -> Result<CompileReport> {
+    compile_inputs(design_path, run_root, None, Some(texture))
+}
+
+fn compile_inputs(
+    design_path: &Path,
+    run_root: &Path,
+    rules_path: Option<&Path>,
+    texture: Option<vpx::image::ImageData>,
+) -> Result<CompileReport> {
     let design_bytes =
         fs::read(design_path).with_context(|| format!("Cannot read {}", design_path.display()))?;
     let design_sha256 = sha(&design_bytes);
@@ -471,6 +490,7 @@ pub fn compile_with_rules(
         rules_script.as_deref(),
         rules_sha256.as_deref(),
         &rules_events,
+        texture,
     )?)
 }
 
@@ -484,7 +504,12 @@ fn compile_attempt(
     rules_script: Option<&str>,
     rules_sha256: Option<&str>,
     rules_events: &[String],
+    texture: Option<vpx::image::ImageData>,
 ) -> Result<CompileReport> {
+    let texture_sha256 = texture
+        .as_ref()
+        .and_then(|image| image.jpeg.as_ref())
+        .map(|image| sha(&image.data));
     let manifest_path = run_root.join("ownership.json");
     let candidate_path = run_root.join("candidate.vpx");
     if run_root.exists() && !run_root.is_dir() {
@@ -524,7 +549,8 @@ fn compile_attempt(
                     && manifest.design_sha256 == design.sha256
                     && manifest.profile == machine.profile.name()
                     && manifest.format_version == machine.format_version
-                    && manifest.rules_sha256.as_deref() == rules_sha256;
+                    && manifest.rules_sha256.as_deref() == rules_sha256
+                    && manifest.texture_sha256 == texture_sha256;
                 if !same_attempt {
                     issues.push(issue(
                         "design_changed_needs_fresh_run",
@@ -614,6 +640,8 @@ fn compile_attempt(
         rules_script,
         rules_sha256,
         rules_events,
+        texture,
+        texture_sha256,
     )?)
 }
 
@@ -764,6 +792,8 @@ fn build_candidate(
     rules_script: Option<&str>,
     rules_sha256: Option<&str>,
     rules_events: &[String],
+    texture: Option<vpx::image::ImageData>,
+    texture_sha256: Option<String>,
 ) -> Result<CompileReport> {
     let scratch = tempfile::Builder::new()
         .prefix(".vpx-mcp-compile-")
@@ -790,6 +820,12 @@ fn build_candidate(
     if let Some(height) = machine.glass_bottom_height {
         table.gamedata.glass_bottom_height = Some(height);
     }
+    let texture_name = texture.map(|image| {
+        let name = image.name.clone();
+        table.gamedata.image.clone_from(&name);
+        table.add_or_replace_image(image);
+        name
+    });
     table.set_script(String::new());
     let mut strip = None;
     if !machine.devices.is_empty() {
@@ -966,6 +1002,18 @@ fn build_candidate(
         .map_err(|error| anyhow::anyhow!("Write failed: {error}"))?;
     drop(table);
     crate::apply_plan::require_mac(&generated_path)?;
+    if let Some(name) = texture_name {
+        let reopened = vpx::read(&generated_path)?;
+        let payload = reopened
+            .images
+            .iter()
+            .find(|image| image.name == name)
+            .and_then(|image| image.jpeg.as_ref())
+            .map(|image| sha(&image.data));
+        if reopened.gamedata.image != name || payload != texture_sha256 {
+            bail!("reopened candidate playfield texture differs from the staged input");
+        }
+    }
 
     let mut stage = tempfile::Builder::new()
         .prefix(".vpx-mcp-compile-")
@@ -1024,6 +1072,7 @@ fn build_candidate(
         profile: machine.profile.name().into(),
         format_version: machine.format_version,
         rules_sha256: rules_sha256.map(str::to_owned),
+        texture_sha256,
         generated: files,
     };
     write_new(manifest_path, &serde_json::to_vec_pretty(&manifest)?)?;

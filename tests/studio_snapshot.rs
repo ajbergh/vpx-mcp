@@ -66,14 +66,14 @@ fn snapshot_is_canonical_and_tracks_input_changes() -> Result<()> {
     let parsed: Value = serde_json::from_slice(&first.stdout)?;
     assert_eq!(
         parsed["input_digests"].as_object().expect("digests").len(),
-        7
+        10
     );
     assert_eq!(parsed["revision"].as_str().map(str::len), Some(64));
     let path = temp.path().join("layout.json");
     let layout: Value = serde_json::from_slice(&fs::read(&path)?)?;
     fs::write(path, serde_json::to_vec(&layout)?)?;
     assert_eq!(first.stdout, snapshot(temp.path())?.stdout);
-    let texture = temp.path().join("playfield-texture.svg");
+    let texture = temp.path().join("visual/playfield.png");
     let mut bytes = fs::read(&texture)?;
     bytes.extend_from_slice(b"\n");
     fs::write(texture, bytes)?;
@@ -124,7 +124,7 @@ fn snapshot_rejects_linked_manifest_input() -> Result<()> {
     let outside = tempfile::tempdir()?;
     let root = temp.path();
     fixture(root)?;
-    let texture = root.join("playfield-texture.svg");
+    let texture = root.join("visual/playfield.png");
     let target = outside.path().join("texture.svg");
     fs::copy(&texture, &target)?;
     fs::remove_file(&texture)?;
