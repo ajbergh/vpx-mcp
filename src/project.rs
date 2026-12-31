@@ -1133,6 +1133,10 @@ impl ProjectWorkspace {
         })
     }
 
+    pub(crate) fn studio_root(&self, input: &str) -> Result<PathBuf> {
+        self.resolve(input)
+    }
+
     fn resolve(&self, input: &str) -> Result<PathBuf> {
         let relative = safe_relative_path(input, "project path")?;
         let mut current = self.root.clone();

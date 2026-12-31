@@ -224,6 +224,7 @@ mod tests {
         let project = ToolProfiles::parse("project")?;
         assert!(project.allows("vpx_project_discover"));
         assert!(project.allows("vpx_project_check"));
+        assert!(project.allows("vpx_project_studio"));
         assert!(!project.allows("vpx_get_script"));
         let cabinet = ToolProfiles::parse("cabinet")?;
         assert!(cabinet.allows("vpx_get_rom_name"));

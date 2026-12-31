@@ -13,6 +13,7 @@ import threading
 import time
 import struct
 import zlib
+from studio_mcp_smoke import check_studio_mcp
 
 EXPECTED = {
     'vpx_version', 'vpx_list_tables', 'vpx_get_table_info', 'vpx_get_script', 'vpx_extract_script',
@@ -28,6 +29,7 @@ EXPECTED = {
     'vpx_list_script_functions', 'vpx_analyze_event_handlers', 'vpx_analyze_script_dependencies', 'vpx_audit_structured',
     'vpx_get_unified_dependency_graph', 'vpx_find_script_references',
     'vpx_project_discover', 'vpx_project_open', 'vpx_project_check',
+    'vpx_project_studio',
     'vpx_project_init', 'vpx_project_extract', 'vpx_project_assemble',
     'vpx_resolve_active_script', 'vpx_project_deployment_status',
     'vpx_project_roundtrip', 'vpx_project_review_editor_save',
@@ -456,6 +458,7 @@ require_backup = true
             client.call('vpx_project_assemble', {'project': 'Example'}, expect_error=True)
             client.call('vpx_project_init', {'path': 'New', 'name': 'New', 'version': '1', 'confirm': True},
                         expect_error=True)
+            check_studio_mcp(client, projects, pathlib.Path('fixtures/studio/practice'))
         finally:
             client.close()
         overlapping = Client(server, {**env, 'VPX_PROJECTS_ROOT': str(tables)})
@@ -2035,7 +2038,7 @@ def main():
                 'vpx_apply_source_edit', 'vpx_compare_native', 'vpx_list_backups', 'vpx_inspect_backup',
                 'vpx_restore_backup', 'vpx_compare_objects', 'vpx_compare_assets', 'vpx_get_editable_properties',
                 'vpx_compare_object_fields', 'vpx_compare_coverage', 'vpx_project_discover', 'vpx_project_open',
-                'vpx_project_check', 'vpx_project_deployment_status', 'vpx_resolve_active_script',
+                'vpx_project_check', 'vpx_project_studio', 'vpx_project_deployment_status', 'vpx_resolve_active_script',
                 'vpx_project_init', 'vpx_project_extract', 'vpx_project_assemble', 'vpx_project_roundtrip',
                 'vpx_project_review_editor_save', 'vpx_project_create_working_copy',
                 'vpx_project_plan_import', 'vpx_project_select_changes',

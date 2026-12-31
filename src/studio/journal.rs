@@ -8,6 +8,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::project::is_reparse;
@@ -24,7 +25,7 @@ const MAX_JOURNAL_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_PROPOSAL_BYTES: usize = 1024 * 1024;
 const MAX_LABEL_BYTES: usize = 128;
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskStatus {
     Blocked,
@@ -543,6 +544,7 @@ impl Journal {
             state.schema_version == VERSION,
             "unsupported Studio task journal version"
         );
+        validate_state(&state)?;
         Ok(state)
     }
 
@@ -597,6 +599,100 @@ fn regular_file_exists(path: &Path) -> Result<bool> {
         Err(err) if err.kind() == ErrorKind::NotFound => Ok(false),
         Err(err) => Err(err.into()),
     }
+}
+
+fn check_sha256(value: &str, description: &str) -> Result<()> {
+    ensure!(
+        !value.is_empty() && value.len() <= 256 && !value.chars().any(char::is_control),
+        "{description} must be nonempty, bounded, and contain no control characters"
+    );
+    Ok(())
+}
+
+fn check_journal_digests(digests: &BTreeMap<String, String>, label: &str) -> Result<()> {
+    ensure!(
+        digests.len() <= 10_000,
+        "{label} exceeds the input-digest limit"
+    );
+    for (key, digest) in digests {
+        ensure!(
+            !key.is_empty() && key.len() <= 256 && !key.chars().any(char::is_control),
+            "{label} key is invalid or oversized"
+        );
+        check_sha256(digest, &format!("{label} digest"))?;
+    }
+    Ok(())
+}
+
+fn validate_state(state: &JournalState) -> Result<()> {
+    check_sha256(&state.revision, "task journal revision")?;
+    check_journal_digests(&state.input_digests, "task journal")?;
+    let specs = state
+        .tasks
+        .values()
+        .map(|record| record.spec.clone())
+        .collect::<Vec<_>>();
+    graph::validate(&specs)?;
+    let mut max_token = 0u64;
+    for (key, record) in &state.tasks {
+        ensure!(
+            record.spec.id == *key,
+            "task journal key does not match its task ID"
+        );
+        ensure!(
+            record.attempts_used <= record.spec.max_attempts
+                && record.attempts_used as usize <= record.attempts.len(),
+            "task journal attempts for {:?} are inconsistent",
+            record.spec.id
+        );
+        ensure!(
+            record.blocked_by.len() <= 256 && record.missing_inputs.len() <= 256,
+            "task journal lists for {:?} exceed the bounded limit",
+            record.spec.id
+        );
+        for item in record.blocked_by.iter().chain(&record.missing_inputs) {
+            ensure!(
+                !item.is_empty() && item.len() <= 256 && !item.chars().any(char::is_control),
+                "task journal list item is invalid or oversized"
+            );
+        }
+        ensure!(
+            record.attempts.len() <= 64,
+            "task journal attempts for {:?} exceed the bounded limit",
+            record.spec.id
+        );
+        for attempt in &record.attempts {
+            check_label(&attempt.lease.worker, "task journal worker")?;
+            check_sha256(
+                &attempt.lease.base_revision,
+                "task journal lease base revision",
+            )?;
+            check_journal_digests(&attempt.lease.input_digests, "task journal lease")?;
+            ensure!(
+                attempt.lease.expires_at >= attempt.lease.claimed_at && attempt.events.len() <= 64,
+                "task journal lease for {:?} is invalid or oversized",
+                record.spec.id
+            );
+            let mut last_at = attempt.lease.claimed_at;
+            for event in &attempt.events {
+                ensure!(
+                    event.at >= last_at,
+                    "task journal event times for {:?} are not monotonic",
+                    record.spec.id
+                );
+                last_at = event.at;
+            }
+            if let Some(submission) = &attempt.submission {
+                check_label(&submission.id, "task journal submission ID")?;
+            }
+            max_token = max_token.max(attempt.lease.token);
+        }
+    }
+    ensure!(
+        state.last_token >= max_token,
+        "task journal fencing token counter is inconsistent"
+    );
+    Ok(())
 }
 
 fn check_label(value: &str, description: &str) -> Result<()> {
@@ -895,6 +991,31 @@ mod tests {
         assert_eq!(journal.read()?.tasks["ramp"].missing_inputs, ["layout"]);
         assert_eq!(journal.refresh(&initial, 16)?, ["ramp"]);
         assert_eq!(journal.claim("ramp", "worker", 17, 20)?.attempt, 3);
+        Ok(())
+    }
+    #[test]
+    fn inspect_rejects_malformed_journal_fields() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let run = temp.path();
+        let invalid = json!({
+            "schema_version": 1,
+            "revision": "bad\nrevision",
+            "input_digests": {},
+            "tasks": {},
+            "last_token": 0,
+        });
+        std::fs::write(run.join("task-journal.json"), serde_json::to_vec(&invalid)?)?;
+        assert!(Journal::inspect(run).is_err());
+
+        let valid = json!({
+            "schema_version": 1,
+            "revision": "a".repeat(64),
+            "input_digests": {"layout": "b".repeat(64)},
+            "tasks": {},
+            "last_token": 0,
+        });
+        std::fs::write(run.join("task-journal.json"), serde_json::to_vec(&valid)?)?;
+        assert!(Journal::inspect(run).is_err());
         Ok(())
     }
 }

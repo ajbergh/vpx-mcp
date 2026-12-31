@@ -290,6 +290,18 @@ struct ProjectPathRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct StudioRequest {
+    /// Studio project directory relative to VPX_PROJECTS_ROOT.
+    path: String,
+    view: Option<crate::studio::inspect::View>,
+    /// Proposal JSON relative to the Studio project; only for validate_proposal.
+    proposal_file: Option<String>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ProjectInitRequest {
     path: String,
     name: String,
@@ -1788,6 +1800,34 @@ impl VpxServer {
         tokio::task::spawn_blocking(move || {
             ProjectWorkspace::from_env(&table_root)?
                 .discover(req.max_depth.unwrap_or(4), req.limit.unwrap_or(100))
+        })
+        .await
+        .map_err(|e| internal(e.into()))?
+        .map(Json)
+        .map_err(invalid)
+    }
+
+    #[tool(
+        description = "Read bounded, sanitized VPX Studio workspace state under VPX_PROJECTS_ROOT: status, paged snapshot inputs, task listing and read-only proposal validation. Never mutates Studio state or launches a player; claim, submit and integration remain CLI-only.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn vpx_project_studio(
+        &self,
+        Parameters(req): Parameters<StudioRequest>,
+    ) -> Result<Json<crate::studio::inspect::Report>, ErrorData> {
+        let slot = self.project_slot().await?;
+        let table_root = self.project_table_root()?.to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            let projects = ProjectWorkspace::from_env(&table_root)?;
+            let root = projects.studio_root(&req.path)?;
+            crate::studio::inspect::read(
+                &root,
+                req.view.unwrap_or_default(),
+                req.proposal_file.as_deref(),
+                req.offset.unwrap_or(0),
+                req.limit.unwrap_or(crate::studio::inspect::DEFAULT_LIMIT),
+            )
         })
         .await
         .map_err(|e| internal(e.into()))?
