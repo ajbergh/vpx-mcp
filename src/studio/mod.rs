@@ -4,6 +4,7 @@ mod graph;
 mod journal;
 mod model;
 mod reduce;
+mod repair;
 mod runtime;
 mod snapshot;
 mod visual;
@@ -28,14 +29,14 @@ pub fn cli(args: Vec<OsString>) -> u8 {
 fn run(args: Vec<OsString>) -> Result<(String, u8)> {
     let mut args = args.into_iter();
     let Some(command) = args.next() else {
-        bail!("usage: --studio <snapshot|assemble|tasks|visual-check|runtime-check> ...");
+        bail!("usage: --studio <snapshot|assemble|tasks|visual-check|runtime-check|repair> ...");
     };
     if command == "tasks" {
         return coordination::run(args.collect()).map(|report| (report, 0));
     }
     if !matches!(
         command.to_str(),
-        Some("snapshot" | "assemble" | "visual-check" | "runtime-check")
+        Some("snapshot" | "assemble" | "visual-check" | "runtime-check" | "repair")
     ) {
         bail!("unknown Studio command {:?}", command);
     }
@@ -65,7 +66,8 @@ fn run(args: Vec<OsString>) -> Result<(String, u8)> {
                 );
             }
             Some("--request")
-                if matches!(command.to_str(), Some("runtime-check")) && request.is_none() =>
+                if matches!(command.to_str(), Some("runtime-check" | "repair"))
+                    && request.is_none() =>
             {
                 request = Some(
                     args.next()
@@ -83,6 +85,13 @@ fn run(args: Vec<OsString>) -> Result<(String, u8)> {
         let request = request.context("--request is required")?;
         return Ok((
             serde_json::to_string_pretty(&runtime::check(&root, manifest, &request)?)?,
+            0,
+        ));
+    }
+    if command == "repair" {
+        let request = request.context("--request is required")?;
+        return Ok((
+            serde_json::to_string_pretty(&repair::run_driver(&root, manifest, &request)?)?,
             0,
         ));
     }

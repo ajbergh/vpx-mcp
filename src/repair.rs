@@ -341,6 +341,22 @@ fn protected_unchanged(before: &Value, after: &Value) -> bool {
 ///
 /// `original` is the design as read; protected fields are compared against it.
 pub fn plan(value: &mut Value, original: &Value, budget: usize) -> Result<Report> {
+    plan_inner(value, original, budget, None)
+}
+
+/// Runs one targeted repair against a single layout issue code.
+///
+/// The edit is still rejected if it does not shrink the full layout signature.
+pub fn plan_for(value: &mut Value, original: &Value, issue_code: &str) -> Result<Report> {
+    plan_inner(value, original, 1, Some(issue_code))
+}
+
+fn plan_inner(
+    value: &mut Value,
+    original: &Value,
+    budget: usize,
+    target: Option<&str>,
+) -> Result<Report> {
     if budget == 0 || budget > DEFAULT_BUDGET {
         bail!("budget must be between 1 and {DEFAULT_BUDGET}");
     }
@@ -367,6 +383,9 @@ pub fn plan(value: &mut Value, original: &Value, budget: usize) -> Result<Report
         let snapshot = value.clone();
         let mut chosen: Option<(String, Vec<Edit>)> = None;
         for issue in &report.issues {
+            if target.is_some_and(|code| issue.code != code) {
+                continue;
+            }
             if let Some(edits) = repair_issue(value, issue, &report.clearances)? {
                 chosen = Some((format!("{}:{}", issue.code, issue.ids.join(",")), edits));
                 break;
