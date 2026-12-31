@@ -2038,7 +2038,7 @@ def main():
                 'vpx_apply_source_edit', 'vpx_compare_native', 'vpx_list_backups', 'vpx_inspect_backup',
                 'vpx_restore_backup', 'vpx_compare_objects', 'vpx_compare_assets', 'vpx_get_editable_properties',
                 'vpx_compare_object_fields', 'vpx_compare_coverage', 'vpx_project_discover', 'vpx_project_open',
-                'vpx_project_check', 'vpx_project_deployment_status', 'vpx_resolve_active_script',
+                'vpx_project_check', 'vpx_project_studio', 'vpx_project_deployment_status', 'vpx_resolve_active_script',
                 'vpx_project_init', 'vpx_project_extract', 'vpx_project_assemble', 'vpx_project_roundtrip',
                 'vpx_project_review_editor_save', 'vpx_project_create_working_copy',
                 'vpx_project_plan_import', 'vpx_project_select_changes',
