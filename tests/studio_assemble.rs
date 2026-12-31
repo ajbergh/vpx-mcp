@@ -306,3 +306,92 @@ fn journal_submissions_publish_and_gate_integration_on_the_active_candidate() {
             .any(|task| task["id"] == "ramp" && task["state"] == "integrated")
     );
 }
+
+fn visual_check(root: &Path) -> (Option<i32>, Value) {
+    let output = Command::new(binary())
+        .args(["--studio", "visual-check", "--root"])
+        .arg(root)
+        .output()
+        .expect("run studio visual-check");
+    let value = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
+    (output.status.code(), value)
+}
+
+fn has_issue(area: &Value, wanted: &str) -> bool {
+    area["issues"]
+        .as_array()
+        .is_some_and(|issues| issues.iter().any(|item| item == wanted))
+}
+
+#[test]
+fn visual_check_detects_seeded_defects_and_invalidates_stale_bakes() {
+    let root = fixture_root();
+    assert_published(&root.path().to_path_buf(), &run(root.path(), None));
+    let (code, baseline) = visual_check(root.path());
+    assert_eq!(code, Some(0), "{baseline}");
+    assert_eq!(baseline["status"], "pass");
+    assert_eq!(baseline["evidence"], "synthetic");
+    assert_eq!(baseline["issues"], json!([]));
+    for name in ["InsertLeft", "InsertCenter", "InsertRight"] {
+        assert_eq!(baseline["inserts"][name]["iou"], 1.0, "{name}");
+    }
+    for name in ["GIUpper", "GILower"] {
+        assert_eq!(baseline["gi_zones"][name]["iou"], 1.0, "{name}");
+    }
+    assert_eq!(
+        baseline["candidate_texture_sha256"].as_str().map(str::len),
+        Some(64)
+    );
+    assert_eq!(baseline["texture_sha256"].as_str().map(str::len), Some(64));
+    for (name, landmark) in baseline["landmarks"].as_object().expect("landmarks") {
+        assert_eq!(landmark["issue"], Value::Null, "{name}");
+    }
+    let bake = baseline["bake_input_sha256"].clone();
+
+    // A geometry-only change that keeps landmarks valid still changes the bake input.
+    let layout_path = root.path().join("layout.json");
+    let mut layout = read_json(&layout_path);
+    layout["devices"][5]["x"] = json!(170.0);
+    fs::write(&layout_path, serde_json::to_vec_pretty(&layout).unwrap()).unwrap();
+    assert_published(&root.path().to_path_buf(), &run(root.path(), None));
+    let (code, moved) = visual_check(root.path());
+    assert_eq!(code, Some(0), "{moved}");
+    assert_eq!(moved["status"], "pass");
+    assert_ne!(moved["bake_input_sha256"], bake);
+    assert_ne!(moved["geometry_sha256"], baseline["geometry_sha256"]);
+
+    // Seed a shifted insert and a removed GI zone in the fixture copy.
+    let inserts_path = root.path().join("components/inserts.json");
+    let mut inserts = read_json(&inserts_path);
+    for device in inserts["devices"].as_array_mut().unwrap() {
+        if device["id"] == "InsertLeft" {
+            device["x"] = json!(393.0);
+        }
+    }
+    fs::write(&inserts_path, serde_json::to_vec_pretty(&inserts).unwrap()).unwrap();
+    let gi_path = root.path().join("components/gi.json");
+    let mut gi = read_json(&gi_path);
+    gi["devices"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|device| device["id"] != "GILower");
+    gi["owns"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|id| id != "GILower");
+    fs::write(&gi_path, serde_json::to_vec_pretty(&gi).unwrap()).unwrap();
+    assert_published(&root.path().to_path_buf(), &run(root.path(), None));
+    let (code, failed) = visual_check(root.path());
+    assert_eq!(code, Some(3), "{failed}");
+    assert_eq!(failed["status"], "fail");
+    assert!(has_issue(
+        &failed["inserts"]["InsertLeft"],
+        "shifted_insert"
+    ));
+    assert!(has_issue(&failed["inserts"]["InsertLeft"], "mask_mismatch"));
+    assert!(failed["inserts"]["InsertLeft"]["iou"].as_f64().unwrap() < 0.98);
+    assert_eq!(failed["inserts"]["InsertRight"]["issues"], json!([]));
+    assert!(has_issue(&failed["gi_zones"]["GILower"], "missing_gi_zone"));
+    assert_eq!(failed["gi_zones"]["GILower"]["iou"], 0.0);
+    assert_eq!(failed["gi_zones"]["GIUpper"]["issues"], json!([]));
+}

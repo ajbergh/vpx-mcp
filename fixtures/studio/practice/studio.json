@@ -8,10 +8,13 @@
     "gi": "components/gi.json"
   },
   "assets": {
-    "playfield": "playfield-texture.svg"
+    "playfield": "visual/playfield.png",
+    "gi-upper-mask": "visual/GIUpper-mask.png",
+    "gi-lower-mask": "visual/GILower-mask.png"
   },
   "scenarios": {
-    "practice": "scenarios/practice.json"
+    "practice": "scenarios/practice.json",
+    "visual": "visual/registration.json"
   },
   "run_root": "runs"
 }

@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "coordinates": {"units": "vpu", "origin": [0, 0], "axes": "x-right/y-down", "bounds": [0, 0, 953, 1976]},
+  "raster": {"width": 477, "height": 988, "mapping": "pixel center (i+0.5,j+0.5) maps to ((i+0.5)*953/477,(j+0.5)*2) VPU"},
+  "landmarks": {"FlipperLeft": [340, 1630], "FlipperRight": [613, 1630], "PracticeRamp.start": [290, 1430], "PracticeRamp.end": [520, 680], "RampReturn.start": [520, 680], "RampReturn.end": [650, 1320]},
+  "inserts": {"InsertLeft": {"center": [385, 1510], "radius": 18, "state_group": "PracticeInserts"}, "InsertCenter": {"center": [476.5, 1470], "radius": 18, "state_group": "PracticeInserts"}, "InsertRight": {"center": [568, 1510], "radius": 18, "state_group": "PracticeInserts"}},
+  "gi_zones": {"GIUpper": {"centers": [[216.5, 510], [346.5, 510], [476.5, 510], [606.5, 510], [736.5, 510]], "radius": 14}, "GILower": {"centers": [[216.5, 1740], [346.5, 1740], [476.5, 1740], [606.5, 1740], [736.5, 1740]], "radius": 14}},
+  "mask_rule": "A pixel is set if its VPU pixel center lies within or on any circle in the named zone. Masks are independent binary PNGs, white on black.",
+  "scenarios": {"baseline": {"translation_vpu": [0, 0], "omit_zones": []}, "seeded_shift": {"translation_vpu": [8, 0], "omit_zones": [], "applies_to": "observed InsertLeft center only"}, "missing_lower": {"translation_vpu": [0, 0], "omit_zones": ["GILower"]}}
+}
