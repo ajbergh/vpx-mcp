@@ -21,7 +21,7 @@
 
 **VPX MCP** is an independent, local [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server built in Rust for Visual Pinball X (`.vpx`) files. Connect it to **Codex**, **VS Code**, or **Claude Desktop** to unlock **164 MCP tools, including 153 read-only and eleven write-capable tools**—powered by native [VPin](https://github.com/francisdb/vpin) parsing and a vendored [VPXTool](https://github.com/francisdb/vpxtool) adapter.
 
-- **Safe by default** — Strictly read-only out of the box. Every edit is opt-in, plan-reviewed, and backup-protected; the server never launches Visual Pinball or executes VBScript. ([Security & writes →](docs/WRITES_AND_RECOVERY.md))
+- **Safe by default** — Strictly read-only out of the box. Every edit is opt-in, plan-reviewed, and backup-protected; the default server never launches Visual Pinball or executes VBScript. Three gated headless-simulation runtime MCP tools are absent unless both `VPX_ENABLE_RUNTIME_MCP=1` and `VPX_ENABLE_HEADLESS_SIM=1` are set, and their output is engine/simulation evidence only. ([Security & writes →](docs/WRITES_AND_RECOVERY.md))
 - **Built for real tables** — Native binary parsing and selective editing with zero dependency on external table generators or extractors. ([Capabilities & format matrix →](docs/CAPABILITIES.md))
 - **Engine-aware out of the box** — Ships with an embedded Visual Pinball 10.9 reference covering physics, lighting, HDR, scripting, and file formats—no table file or network required. ([Engine reference →](docs/vpinball/README.md))
 - **From quick audits to full builds** — Run static compatibility checks, diff revisions, tune properties, manage 3D meshes and media, or compile tables from scratch via CLI. ([See sample prompts →](docs/WHAT_CAN_I_DO.md))
@@ -84,7 +84,7 @@ All user documentation, limits, schemas, CLI flags, and compatibility details li
 | [Tool reference](docs/TOOL_REFERENCE.md) | All 164 tools and input conventions |
 | [Reviewed writes & recovery](docs/WRITES_AND_RECOVERY.md) | Copy-only approvals, opt-in source writes, backups, and restore flows |
 | [CLI & environment reference](docs/CLI_REFERENCE.md) | Command-line tools, headless modes, exit codes, and environment variables |
-| [Headless simulation roadmap](docs/HEADLESS_SIM_ROADMAP.md) | Phase 1 `--headless-sim` CLI runner and Phase 2 `source: "headless_sim"` receipt validation (opt-in `VPX_ENABLE_HEADLESS_SIM=1`, disposable copies, `vpxsim/1` parser, stub-engine tests); MCP runtime tools remain deferred and default MCP stays no-execution |
+| [Headless simulation roadmap](docs/HEADLESS_SIM_ROADMAP.md) | Phase 1 `--headless-sim` CLI runner, Phase 2 `source: "headless_sim"` receipt validation and Phase 3 gated MCP runtime tools (`VPX_ENABLE_RUNTIME_MCP=1` + `VPX_ENABLE_HEADLESS_SIM=1`, absent by default; opt-in `vpxsim/1` parser and stub-engine tests); manual real-engine integration test remains open |
 | [Compatibility](docs/COMPATIBILITY.md) & [Matrix](docs/COMPATIBILITY_MATRIX.md) | Rule catalog, player profiles, tested coverage, and evidence |
 | [Visual Pinball 10.9 reference](docs/vpinball/README.md) | Built-in engine, physics, rendering, and script API documentation |
 | [CinemaGI](docs/CINEMAGI.md) | Baked-light bind generation for supported tables |

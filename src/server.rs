@@ -35,6 +35,7 @@ use rmcp::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     env,
     fs::File,
     io::{Read, Write},
@@ -54,6 +55,81 @@ const SLOT_WAIT: Duration = Duration::from_secs(30);
 struct TableRequest {
     /// Relative .vpx path from vpx_list_tables, including the file extension.
     path: String,
+}
+
+const RUNTIME_TOOL_NAMES: [&str; 3] = [
+    "vpx_headless_sim_run",
+    "vpx_headless_sim_read",
+    "vpx_headless_sim_validate",
+];
+
+fn runtime_tools_enabled() -> bool {
+    env::var("VPX_ENABLE_RUNTIME_MCP").ok().as_deref() == Some("1")
+        && env::var("VPX_ENABLE_HEADLESS_SIM").ok().as_deref() == Some("1")
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct HeadlessSimRunRequest {
+    /// Relative .vpx path under VPX_TABLES_ROOT.
+    path: String,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    keys: BTreeMap<String, String>,
+    #[serde(default)]
+    self_driver: Option<String>,
+    #[serde(default)]
+    self_driver_file: Option<String>,
+    #[serde(default)]
+    simulation: crate::headless_sim::SimulationRequest,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
+    #[serde(default)]
+    steps: Vec<crate::headless_sim::Step>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct HeadlessSimArtifactRequest {
+    /// Relative path under VPX_OUTPUT_ROOT.
+    path: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+struct HeadlessSimRunToolReport {
+    schema_version: u32,
+    work_dir: String,
+    report_path: String,
+    receipt_path: String,
+    sim_jsonl: String,
+    report: serde_json::Value,
+    receipt: serde_json::Value,
+    validation: serde_json::Value,
+    runtime_tested: bool,
+    note: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+struct HeadlessSimReadToolReport {
+    schema_version: u32,
+    path: String,
+    kind: String,
+    document: serde_json::Value,
+    receipt: serde_json::Value,
+    runtime_tested: bool,
+    note: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+struct HeadlessSimValidateToolReport {
+    schema_version: u32,
+    path: String,
+    verdict: String,
+    issues: Vec<String>,
+    runtime_tested: bool,
+    validation: serde_json::Value,
+    note: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1230,6 +1306,155 @@ pub struct VpxServer {
 const MISSING_TABLES_ROOT: &str = "VPX_TABLES_ROOT is not set; rooted table tools are unavailable. Set VPX_TABLES_ROOT to an existing readable table directory and restart the server, or call vpx_get_write_capabilities / run `vpx-mcp --doctor` for available and blocked surfaces. The embedded VPXTool passthrough and vpx_version work without roots.";
 const MISSING_PROJECTS_ROOT: &str = "VPX_PROJECTS_ROOT is not set; Project tools are unavailable until it points at an existing directory separate from VPX_TABLES_ROOT. Set VPX_PROJECTS_ROOT and restart the server, or call vpx_get_write_capabilities / run `vpx-mcp --doctor` for available and blocked surfaces. Table reads and the embedded VPXTool passthrough are available without it.";
 
+const RUNTIME_NOTE: &str = "Headless simulation evidence only (engine/script/physics): not rendering, capture, controller/NVRAM emulation or full player compatibility certification; runtime_tested=false.";
+
+fn runtime_gate_error() -> ErrorData {
+    invalid(anyhow::anyhow!(
+        "MCP runtime tools require both VPX_ENABLE_RUNTIME_MCP=1 and VPX_ENABLE_HEADLESS_SIM=1"
+    ))
+}
+
+fn runtime_output_root() -> Result<PathBuf, ErrorData> {
+    let configured = env::var_os("VPX_OUTPUT_ROOT")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| {
+            invalid(anyhow::anyhow!(
+                "MCP headless simulation tools require VPX_OUTPUT_ROOT set to an existing directory disjoint from VPX_TABLES_ROOT"
+            ))
+        })?;
+    let output = dunce::canonicalize(&configured).map_err(|error| {
+        invalid(anyhow::anyhow!(
+            "Cannot resolve VPX_OUTPUT_ROOT ({}): {error}",
+            configured.display()
+        ))
+    })?;
+    if !output.is_dir() {
+        return Err(invalid(anyhow::anyhow!(
+            "VPX_OUTPUT_ROOT ({}) is not a directory",
+            output.display()
+        )));
+    }
+    if let Some(tables) = env::var_os("VPX_TABLES_ROOT")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        && let Ok(tables) = dunce::canonicalize(&tables)
+        && (output.starts_with(&tables) || tables.starts_with(&output))
+    {
+        return Err(invalid(anyhow::anyhow!(
+            "VPX_OUTPUT_ROOT ({}) must be disjoint from VPX_TABLES_ROOT ({})",
+            output.display(),
+            tables.display()
+        )));
+    }
+    Ok(output)
+}
+
+fn relative_runtime_path(root: &Path, path: &Path) -> Result<String, ErrorData> {
+    let relative = path.strip_prefix(root).map_err(|_| {
+        internal(anyhow::anyhow!(
+            "Runtime artifact {} escaped VPX_OUTPUT_ROOT",
+            path.display()
+        ))
+    })?;
+    Ok(relative.to_string_lossy().replace('\\', "/"))
+}
+
+fn runtime_artifact_file(root: &Path, input: &str) -> Result<PathBuf, ErrorData> {
+    let relative = Path::new(input);
+    if input.is_empty()
+        || input.chars().count() > 512
+        || relative.is_absolute()
+        || relative
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
+        || relative.components().count() > 16
+    {
+        return Err(invalid(anyhow::anyhow!(
+            "Use a relative path under VPX_OUTPUT_ROOT with no parent traversal"
+        )));
+    }
+    #[cfg(windows)]
+    if input.contains([':', '*', '?', '[', ']']) {
+        return Err(invalid(anyhow::anyhow!(
+            "Windows wildcard or alternate-stream paths are not supported"
+        )));
+    }
+    let mut probe = root.to_path_buf();
+    let target = root.join(relative);
+    for part in relative.components() {
+        let Component::Normal(part) = part else {
+            return Err(invalid(anyhow::anyhow!(
+                "Use a relative path under VPX_OUTPUT_ROOT with no parent traversal"
+            )));
+        };
+        probe.push(part);
+        let metadata = std::fs::symlink_metadata(&probe).map_err(|error| {
+            invalid(anyhow::anyhow!(
+                "Cannot inspect runtime artifact {}: {error}",
+                probe.display()
+            ))
+        })?;
+        if metadata.file_type().is_symlink() || assemble_is_reparse(&metadata) {
+            return Err(invalid(anyhow::anyhow!(
+                "Runtime artifact path through a symlink or reparse point is refused: {}",
+                probe.display()
+            )));
+        }
+        if probe != target && !metadata.is_dir() {
+            return Err(invalid(anyhow::anyhow!(
+                "Runtime artifact parent {} is not a directory",
+                probe.display()
+            )));
+        }
+    }
+    let metadata = std::fs::metadata(&target).map_err(|error| {
+        invalid(anyhow::anyhow!(
+            "Cannot read runtime artifact {}: {error}",
+            target.display()
+        ))
+    })?;
+    if !metadata.is_file() {
+        return Err(invalid(anyhow::anyhow!(
+            "Runtime artifact {} is not a regular file",
+            target.display()
+        )));
+    }
+    if metadata.len() > 8 * 1024 * 1024 {
+        return Err(invalid(anyhow::anyhow!(
+            "Runtime artifact {} exceeds the 8 MiB limit",
+            target.display()
+        )));
+    }
+    let canonical = dunce::canonicalize(&target).map_err(|error| {
+        invalid(anyhow::anyhow!(
+            "Cannot resolve runtime artifact {}: {error}",
+            target.display()
+        ))
+    })?;
+    if !canonical.starts_with(root) {
+        return Err(invalid(anyhow::anyhow!(
+            "Runtime artifact {} escaped VPX_OUTPUT_ROOT",
+            canonical.display()
+        )));
+    }
+    Ok(canonical)
+}
+
+fn read_runtime_json(path: &Path) -> Result<serde_json::Value, ErrorData> {
+    let bytes = std::fs::read(path).map_err(|error| {
+        internal(anyhow::anyhow!(
+            "Cannot read runtime artifact {}: {error}",
+            path.display()
+        ))
+    })?;
+    serde_json::from_slice(&bytes).map_err(|error| {
+        invalid(anyhow::anyhow!(
+            "Runtime artifact {} is not valid JSON: {error}",
+            path.display()
+        ))
+    })
+}
 fn profile_tool_alias(name: &str) -> &str {
     // Keep the spatial inspection surface in the `inspect` profile without
     // changing the published tool names. The profile matcher uses name-prefix
@@ -1256,6 +1481,17 @@ impl VpxServer {
             .collect();
         for name in hidden {
             tool_router.disable_route(name);
+        }
+        if !runtime_tools_enabled() {
+            let runtime_hidden: Vec<_> = tool_router
+                .map
+                .keys()
+                .filter(|name| RUNTIME_TOOL_NAMES.contains(&name.as_ref()))
+                .cloned()
+                .collect();
+            for name in runtime_hidden {
+                tool_router.disable_route(name);
+            }
         }
         let workspace = root.as_deref().map(Workspace::new).transpose()?;
         let root = root.as_deref().map(dunce::canonicalize).transpose()?;
@@ -1377,6 +1613,13 @@ impl VpxServer {
                     "Project writes require VPX_ENABLE_PROJECT_WRITES=1"
                 )));
             }
+        }
+        Ok(())
+    }
+
+    fn require_runtime_tools() -> Result<(), ErrorData> {
+        if !runtime_tools_enabled() {
+            return Err(runtime_gate_error());
         }
         Ok(())
     }
@@ -5085,6 +5328,228 @@ impl VpxServer {
             .await
             .map(Json)
             .map_err(internal)
+    }
+
+    #[tool(
+        description = "Gated runtime: run a bounded headless simulation on a disposable table copy and return the report, validated simulation receipt and raw sim.jsonl path. Requires both VPX_ENABLE_RUNTIME_MCP=1 and VPX_ENABLE_HEADLESS_SIM=1 plus VPX_TABLES_ROOT, VPX_OUTPUT_ROOT and an engine only from VPX_PLAYER_EXE. Outputs are written under VPX_OUTPUT_ROOT; timeout_ms terminates the fingerprinted process tree. Engine/script/physics evidence only, never rendering, capture, controller/NVRAM or full player compatibility.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn vpx_headless_sim_run(
+        &self,
+        Parameters(req): Parameters<HeadlessSimRunRequest>,
+    ) -> Result<Json<HeadlessSimRunToolReport>, ErrorData> {
+        Self::require_runtime_tools()?;
+        let output_root = runtime_output_root()?;
+        let resolved_table = self.workspace()?.resolve(&req.path).map_err(invalid)?;
+        let request = crate::headless_sim::Request {
+            schema_version: 1,
+            id: req.id,
+            table: resolved_table.display().to_string(),
+            keys: req.keys,
+            self_driver: req.self_driver,
+            self_driver_file: req.self_driver_file,
+            simulation: req.simulation,
+            timeout_ms: req.timeout_ms,
+            steps: req.steps,
+        };
+        let task_request = request.clone();
+        let task_output = output_root.clone();
+        let report = tokio::task::spawn_blocking(move || {
+            crate::headless_sim::run(&task_request, &task_output)
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map_err(|error| {
+            let message = format!("{error:#}");
+            if crate::runtime_common::is_invalid_input(&error) {
+                invalid(anyhow::anyhow!(message))
+            } else {
+                internal(anyhow::anyhow!(message))
+            }
+        })?;
+        let validation_request =
+            crate::headless_sim::runtime_receipt_request(&request, &report).map_err(internal)?;
+        let validation = crate::runtime_receipt::evaluate(&validation_request)
+            .map_err(|error| internal(anyhow::anyhow!(error.to_string())))?;
+        let runtime_document =
+            crate::headless_sim::runtime_request_document(&request, &report).map_err(internal)?;
+        let report_value = serde_json::to_value(&report).map_err(|error| internal(error.into()))?;
+        let receipt_value =
+            serde_json::to_value(&report.receipt).map_err(|error| internal(error.into()))?;
+        let validation_value =
+            serde_json::to_value(&validation).map_err(|error| internal(error.into()))?;
+        let work_dir_text = report
+            .work_dir
+            .as_deref()
+            .ok_or_else(|| internal(anyhow::anyhow!("Headless report has no work_dir")))?;
+        let work_dir = dunce::canonicalize(work_dir_text).map_err(|error| {
+            internal(anyhow::anyhow!(
+                "Cannot resolve headless working directory {work_dir_text}: {error}"
+            ))
+        })?;
+        if !work_dir.starts_with(&output_root) {
+            return Err(internal(anyhow::anyhow!(
+                "Headless working directory {} escaped VPX_OUTPUT_ROOT",
+                work_dir.display()
+            )));
+        }
+        let raw_jsonl = report
+            .sim_jsonl
+            .as_deref()
+            .and_then(|path| dunce::canonicalize(path).ok())
+            .ok_or_else(|| internal(anyhow::anyhow!("Headless report has no sim_jsonl file")))?;
+        if !raw_jsonl.starts_with(&output_root) {
+            return Err(internal(anyhow::anyhow!(
+                "Headless raw sim.jsonl {} escaped VPX_OUTPUT_ROOT",
+                raw_jsonl.display()
+            )));
+        }
+        let report_path = work_dir.join("report.json");
+        let receipt_path = work_dir.join("runtime.json");
+        let report_text = serde_json::to_string_pretty(&report_value)
+            .map_err(|error| internal(error.into()))?
+            + "\n";
+        crate::runtime_common::write_fresh_bytes(&report_path, report_text.as_bytes()).map_err(
+            |error| {
+                internal(anyhow::anyhow!(
+                    "Cannot write runtime report {}: {error}",
+                    report_path.display()
+                ))
+            },
+        )?;
+        let receipt_text = serde_json::to_string_pretty(&runtime_document)
+            .map_err(|error| internal(error.into()))?
+            + "\n";
+        crate::runtime_common::write_fresh_bytes(&receipt_path, receipt_text.as_bytes()).map_err(
+            |error| {
+                internal(anyhow::anyhow!(
+                    "Cannot write runtime receipt {}: {error}",
+                    receipt_path.display()
+                ))
+            },
+        )?;
+        Ok(Json(HeadlessSimRunToolReport {
+            schema_version: 1,
+            work_dir: relative_runtime_path(&output_root, &work_dir)?,
+            report_path: relative_runtime_path(&output_root, &report_path)?,
+            receipt_path: relative_runtime_path(&output_root, &receipt_path)?,
+            sim_jsonl: relative_runtime_path(&output_root, &raw_jsonl)?,
+            report: report_value,
+            receipt: receipt_value,
+            validation: validation_value,
+            runtime_tested: false,
+            note: RUNTIME_NOTE.to_string(),
+        }))
+    }
+
+    #[tool(
+        description = "Gated runtime: read one headless_sim report, runtime receipt document or receipt JSON under VPX_OUTPUT_ROOT (relative path; traversal, symlink/reparse paths, non-regular files and >8 MiB files are refused). Read-only; never launches the engine.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn vpx_headless_sim_read(
+        &self,
+        Parameters(req): Parameters<HeadlessSimArtifactRequest>,
+    ) -> Result<Json<HeadlessSimReadToolReport>, ErrorData> {
+        Self::require_runtime_tools()?;
+        let output_root = runtime_output_root()?;
+        let path = runtime_artifact_file(&output_root, &req.path)?;
+        let relative = relative_runtime_path(&output_root, &path)?;
+        let value = read_runtime_json(&path)?;
+        let object = value
+            .as_object()
+            .ok_or_else(|| invalid(anyhow::anyhow!("Runtime artifact must be a JSON object")))?;
+        let (kind, receipt) = if object.contains_key("scenario") && object.contains_key("receipt") {
+            let receipt = object["receipt"].clone();
+            if receipt.get("source").and_then(serde_json::Value::as_str)
+                != Some(crate::runtime_receipt::HEADLESS_SIM_SOURCE)
+            {
+                return Err(invalid(anyhow::anyhow!(
+                    "Runtime request artifact does not carry a source 'headless_sim' receipt"
+                )));
+            }
+            ("runtime_request", receipt)
+        } else if object.contains_key("table")
+            && object.contains_key("result")
+            && object.contains_key("receipt")
+        {
+            let receipt = object["receipt"].clone();
+            if receipt.get("source").and_then(serde_json::Value::as_str)
+                != Some(crate::runtime_receipt::HEADLESS_SIM_SOURCE)
+            {
+                return Err(invalid(anyhow::anyhow!(
+                    "Report artifact does not carry a source 'headless_sim' receipt"
+                )));
+            }
+            ("report", receipt)
+        } else if object.get("source").and_then(serde_json::Value::as_str)
+            == Some(crate::runtime_receipt::HEADLESS_SIM_SOURCE)
+        {
+            ("receipt", value.clone())
+        } else {
+            return Err(invalid(anyhow::anyhow!(
+                "File is not a headless_sim report, runtime receipt document or receipt"
+            )));
+        };
+        Ok(Json(HeadlessSimReadToolReport {
+            schema_version: 1,
+            path: relative,
+            kind: kind.to_string(),
+            document: value,
+            receipt,
+            runtime_tested: false,
+            note: RUNTIME_NOTE.to_string(),
+        }))
+    }
+
+    #[tool(
+        description = "Gated runtime: validate one source 'headless_sim' runtime receipt document `{schema_version, scenario, receipt}` under VPX_OUTPUT_ROOT through the separate headless receipt validator. Returns the validation verdict (`simulation_verified`/`simulation_diagnostic`/`rejected`), issues and full validation report; read-only, never launches the engine and never accepts a player receipt.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn vpx_headless_sim_validate(
+        &self,
+        Parameters(req): Parameters<HeadlessSimArtifactRequest>,
+    ) -> Result<Json<HeadlessSimValidateToolReport>, ErrorData> {
+        Self::require_runtime_tools()?;
+        let output_root = runtime_output_root()?;
+        let path = runtime_artifact_file(&output_root, &req.path)?;
+        let relative = relative_runtime_path(&output_root, &path)?;
+        let value = read_runtime_json(&path)?;
+        let request: crate::runtime_receipt::Request =
+            serde_json::from_value(value).map_err(|error| {
+                invalid(anyhow::anyhow!(
+                    "Invalid runtime receipt request document {}: {error}",
+                    path.display()
+                ))
+            })?;
+        if request.receipt.source != crate::runtime_receipt::HEADLESS_SIM_SOURCE {
+            return Err(invalid(anyhow::anyhow!(
+                "vpx_headless_sim_validate requires a source 'headless_sim' runtime receipt document; player receipts are validated with --runtime-receipt"
+            )));
+        }
+        let report = crate::runtime_receipt::evaluate(&request)
+            .map_err(|error| invalid(anyhow::anyhow!(error.to_string())))?;
+        let verdict = report.verdict.to_string();
+        let issues = report
+            .issues
+            .iter()
+            .map(|issue| (*issue).to_string())
+            .collect();
+        let runtime_tested = report.runtime_tested;
+        let validation = serde_json::to_value(&report).map_err(|error| internal(error.into()))?;
+        Ok(Json(HeadlessSimValidateToolReport {
+            schema_version: 1,
+            path: relative,
+            verdict,
+            issues,
+            runtime_tested,
+            validation,
+            note: RUNTIME_NOTE.to_string(),
+        }))
     }
 }
 

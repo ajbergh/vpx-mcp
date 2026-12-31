@@ -19,6 +19,8 @@ use crate::runtime_receipt::{
     SimulationEvidence, TraceEvent, VPXSIM_PROTOCOL,
 };
 use anyhow::{Context, Result, bail};
+
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -93,7 +95,7 @@ const VPX_ACTIONS: &[&str] = &[
 
 const SAMPLING_CATEGORIES: &[&str] = &["balls", "flippers", "lights", "script"];
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub schema_version: u32,
@@ -116,7 +118,7 @@ pub struct Request {
     pub steps: Vec<Step>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct SimulationRequest {
     pub duration_ms: Option<u64>,
@@ -131,7 +133,7 @@ pub struct SimulationRequest {
 }
 
 #[allow(dead_code)] // player-session-compatible fields are parsed for clear rejection/validation
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
     pub id: String,
@@ -195,7 +197,7 @@ pub struct Step {
     pub at_ms: Option<u64>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BallRegion {
     #[serde(alias = "x_min")]
@@ -1358,7 +1360,7 @@ fn build_plan(
     })
 }
 
-fn run(request: &Request, out_root: &Path) -> Result<HeadlessSimReport> {
+pub fn run(request: &Request, out_root: &Path) -> Result<HeadlessSimReport> {
     invalid_input(validate(request))?;
     let table = invalid_input(
         crate::cli_path::resolve_table_file(Path::new(&request.table))
@@ -3190,19 +3192,29 @@ fn runtime_scenario(request: &Request, report: &HeadlessSimReport) -> Result<Val
         "id": report.id,
         "candidate_sha256": candidate,
         "effective_script_sha256": effective,
-        "player_build": report.engine.build.unwrap_or(0),
+        "player_build": report.engine.build.and_then(|build| u32::try_from(build).ok()).unwrap_or(0),
         "platform": report.platform,
         "steps": steps,
     }))
 }
 
-fn runtime_request_document(request: &Request, report: &HeadlessSimReport) -> Result<Value> {
+pub fn runtime_request_document(request: &Request, report: &HeadlessSimReport) -> Result<Value> {
     let scenario = runtime_scenario(request, report)?;
     Ok(json!({
         "schema_version": 1,
         "scenario": scenario,
         "receipt": report.receipt,
     }))
+}
+
+/// Builds the `--runtime-receipt` request document for one headless report.
+pub fn runtime_receipt_request(
+    request: &Request,
+    report: &HeadlessSimReport,
+) -> Result<crate::runtime_receipt::Request> {
+    let document = runtime_request_document(request, report)?;
+    serde_json::from_value(document)
+        .context("Cannot build runtime receipt validation request from headless report")
 }
 
 #[cfg(test)]

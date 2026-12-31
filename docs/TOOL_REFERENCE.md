@@ -1,8 +1,8 @@
 # MCP tool reference
 
-The current working tree registers **164 tools**. The live MCP `tools/list` input schemas define exact nested fields and enum values. See [How-to](HOW_TO.md) for requests, [Capabilities](CAPABILITIES.md) for limits, the [tutorial](TUTORIAL.md) for a worked example and [What can I do?](WHAT_CAN_I_DO.md) for tasks. Command-line equivalents and environment variables are in the [CLI and environment reference](CLI_REFERENCE.md).
+The current working tree registers **164 tools** in the default registry. When both `VPX_ENABLE_RUNTIME_MCP=1` and `VPX_ENABLE_HEADLESS_SIM=1` are set, the server additionally registers three gated runtime tools (see [Runtime tools](#runtime-tools-gated-and-absent-by-default)); they are absent by default. The live MCP `tools/list` input schemas define exact nested fields and enum values. See [How-to](HOW_TO.md) for requests, [Capabilities](CAPABILITIES.md) for limits, the [tutorial](TUTORIAL.md) for a worked example and [What can I do?](WHAT_CAN_I_DO.md) for tasks. Command-line equivalents and environment variables are in the [CLI and environment reference](CLI_REFERENCE.md).
 
-Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, `author`, `optimize`, `project` and `cabinet` to filter tool discovery and reject calls to hidden tools. Unset or `full` keeps the complete inventory. The `cabinet` profile exposes static dependency evidence only; `runtime` is not currently supported.
+Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, `author`, `optimize`, `project`, `cabinet` and `runtime` to filter tool discovery and reject calls to hidden tools. Unset or `full` keeps the complete available inventory. The `cabinet` profile exposes static dependency evidence only. The `runtime` profile selects only the three gated headless-simulation tools and is empty unless both `VPX_ENABLE_RUNTIME_MCP=1` and `VPX_ENABLE_HEADLESS_SIM=1` are set; no other profile includes runtime tools.
 
 ## Request conventions
 
@@ -230,6 +230,17 @@ A player `profile` contains `id`, `player_build`, `platform` (`windows`, `linux`
 | `vpx_list_backups` | `path, query?` | List source-write backup records for an exact relative VPX path in the configured backup root. Paginated metadata only; does not verify bytes or infer publication history. Read-only, available with writes disabled. |
 | `vpx_inspect_backup` | `path, backup_directory` | Inspect one source-write backup: verify original and candidate hashes/MAC, compare current source fingerprint and report restore eligibility. Read-only; not authenticated provenance. |
 | `vpx_restore_backup` | `path, request` | DESTRUCTIVE: restore verified original bytes from a root-bound backup only if the current source still matches that backup's candidate. Both write flags, expected current and backup SHA-256, confirm_restore=true, and mandatory new recovery backup required. Close external editors; inspect before retrying interrupted calls. |
+
+
+## Runtime tools (gated and absent by default)
+
+These three tools are registered only when **both** `VPX_ENABLE_RUNTIME_MCP=1` and `VPX_ENABLE_HEADLESS_SIM=1` are set. They are absent from the default MCP server and tool registry, selected by `VPX_TOOL_PROFILES=runtime` (or `full`/unset when enabled), and never provide source-write authorization. Runs require `VPX_TABLES_ROOT`, an existing `VPX_OUTPUT_ROOT` disjoint from it, and an engine executable resolved only from `VPX_PLAYER_EXE`. All outputs are engine/script/physics evidence only (`runtime_tested: false`), never rendering, capture, controller/NVRAM or full player compatibility certification.
+
+| Tool | Arguments | Purpose |
+| --- | --- | --- |
+| `vpx_headless_sim_run` | `path, id?, keys?, self_driver?, self_driver_file?, simulation?, timeout_ms?, steps?` | Run a bounded headless simulation on a disposable table copy under `VPX_OUTPUT_ROOT`; the same request schema and step/validation rules as CLI `--headless-sim` apply. Writes `report.json` and `runtime.json` in a fresh working directory, returns relative `work_dir`, `report_path`, `receipt_path` and `sim_jsonl` paths plus `report`, `receipt` (`source: "headless_sim"`), `validation` (`simulation_verified`/`simulation_diagnostic`/`rejected`), `runtime_tested: false` and an evidence-scope note. `timeout_ms` terminates the process tree. Non-read-only: writes only under the output root and never edits the source table. |
+| `vpx_headless_sim_read` | `path` | Read-only access to a headless report, runtime receipt document or headless receipt JSON under `VPX_OUTPUT_ROOT`; returns `kind` (`report`/`runtime_request`/`receipt`), `document`, extracted `receipt`, `runtime_tested: false` and a note. Refuses absolute paths, traversal, symlink/reparse components, non-regular files and files over 8 MiB. Never launches the engine. |
+| `vpx_headless_sim_validate` | `path` | Read-only validation of a `{schema_version, scenario, receipt}` runtime receipt document with `source: "headless_sim"` under `VPX_OUTPUT_ROOT` through the separate headless receipt validator. Returns `verdict`, `issues`, `runtime_tested` and the full validation report (`simulation_verified`/`simulation_diagnostic`/`rejected`, explicit `not_applicable` capabilities). Refuses player receipts and report-only files; never launches the engine. |
 
 ## Planner / validator pairing
 

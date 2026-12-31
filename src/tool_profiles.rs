@@ -9,6 +9,7 @@ enum Profile {
     Optimize,
     Project,
     Cabinet,
+    Runtime,
 }
 
 impl Profile {
@@ -20,6 +21,7 @@ impl Profile {
             "optimize" => Some(Self::Optimize),
             "project" => Some(Self::Project),
             "cabinet" => Some(Self::Cabinet),
+            "runtime" => Some(Self::Runtime),
             _ => None,
         }
     }
@@ -67,7 +69,7 @@ impl ToolProfiles {
         for name in names {
             let Some(profile) = Profile::parse(name) else {
                 bail!(
-                    "Unsupported VPX_TOOL_PROFILES entry '{name}'; available profiles are inspect, audit, author, optimize, project, cabinet and full"
+                    "Unsupported VPX_TOOL_PROFILES entry '{name}'; available profiles are inspect, audit, author, optimize, project, cabinet, runtime and full"
                 );
             };
             if !selected.insert(profile) {
@@ -88,6 +90,7 @@ impl ToolProfiles {
             || (self.selected.contains(&Profile::Optimize) && is_optimization_tool(tool_name))
             || (self.selected.contains(&Profile::Project) && is_project_tool(tool_name))
             || (self.selected.contains(&Profile::Cabinet) && is_cabinet_tool(tool_name))
+            || (self.selected.contains(&Profile::Runtime) && is_runtime_tool(tool_name))
     }
 }
 
@@ -142,6 +145,12 @@ fn is_project_tool(name: &str) -> bool {
     name.starts_with("vpx_project_")
 }
 
+fn is_runtime_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "vpx_headless_sim_run" | "vpx_headless_sim_read" | "vpx_headless_sim_validate"
+    )
+}
 fn is_cabinet_tool(name: &str) -> bool {
     matches!(
         name,
@@ -164,6 +173,7 @@ fn is_inspection_tool(name: &str) -> bool {
         || is_audit_tool(name)
         || is_optimization_tool(name)
         || is_project_tool(name)
+        || is_runtime_tool(name)
     {
         return false;
     }
@@ -231,13 +241,23 @@ mod tests {
         assert!(cabinet.allows("vpx_get_unified_dependency_graph"));
         assert!(cabinet.allows("vpx_analyze_script_dependencies"));
         assert!(!cabinet.allows("vpx_plan_script_edit"));
+        assert!(!cabinet.allows("vpx_headless_sim_run"));
+        let runtime = ToolProfiles::parse("runtime")?;
+        assert!(runtime.allows("vpx_headless_sim_run"));
+        assert!(runtime.allows("vpx_headless_sim_read"));
+        assert!(runtime.allows("vpx_headless_sim_validate"));
+        assert!(!runtime.allows("vpx_get_script"));
+        let combined_runtime = ToolProfiles::parse("inspect, runtime")?;
+        assert!(combined_runtime.allows("vpx_headless_sim_run"));
+        assert!(combined_runtime.allows("vpx_get_script"));
+        assert!(!inspect.allows("vpx_headless_sim_run"));
         assert!(!inspect.allows("vpx_future_tool"));
         Ok(())
     }
 
     #[test]
     fn invalid_profile_configuration_is_rejected() {
-        for value in ["", "inspect,", "inspect,inspect", "full,audit", "runtime"] {
+        for value in ["", "inspect,", "inspect,inspect", "full,audit", "bogus"] {
             assert!(ToolProfiles::parse(value).is_err(), "{value}");
         }
     }

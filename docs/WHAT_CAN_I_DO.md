@@ -1,13 +1,17 @@
 # What can I do with VPX MCP?
 
 VPX MCP gives your AI assistant a structured, read-only-by-default toolkit for
-Visual Pinball X tables, plus optional reviewed editing and a set of
-command-line builders. This page maps **what you want to do** to the prompt you
-can give, the tools or commands behind it, and what the result does and does
-not prove.
+Visual Pinball X tables, plus optional reviewed editing, a set of command-line
+builders and three opt-in gated headless-simulation MCP runtime tools. This page
+maps **what you want to do** to the prompt you can give, the tools or commands
+behind it, and what the result does and does not prove.
 
-The server never launches Visual Pinball, never executes VBScript and never
-touches the network. All table paths are relative to `VPX_TABLES_ROOT`.
+By default the server never launches Visual Pinball, never executes VBScript and
+never touches the network. The gated runtime tools (`vpx_headless_sim_run`,
+`vpx_headless_sim_read`, `vpx_headless_sim_validate`) are absent unless both
+`VPX_ENABLE_RUNTIME_MCP=1` and `VPX_ENABLE_HEADLESS_SIM=1` are set; their runs
+launch only `VPX_PLAYER_EXE` on a disposable copy under `VPX_OUTPUT_ROOT`. All
+table paths are relative to `VPX_TABLES_ROOT`.
 
 ## Understanding and diagnosing a table
 
@@ -21,6 +25,8 @@ touches the network. All table paths are relative to `VPX_TABLES_ROOT`.
 | Review lighting, physics, timers, meshes and media | "Which lights exist, what does the physics configuration look like, which timers are declared?" | `vpx_analyze_lighting`, `vpx_analyze_physics`, `vpx_audit_timers`, `vpx_audit_meshes`, `vpx_audit_performance`, `vpx_audit_assets` | Metadata inventories with explicit caveats; no renderer results or runtime measures. |
 | Compare screenshots | "Compare these two screenshots taken with the same camera and settings." | `vpx_compare_screenshots` | Only with matching caller-supplied camera/render/lighting metadata; pixel metrics, not perception. |
 | Check compatibility with a player build | "Run the compatibility scan and tell me what is affected and what is unknown." | `vpx_analyze_compatibility` (41 static checks), `vpx_compare_table_compatibility`, `vpx_compare_player_versions`, `vpx_compare_compatibility_findings`, `vpx_list_compatibility_rules`, `vpx_resolve_active_script` | Static checks and explicit profiles (desktop 7328, Windows 2051); incomplete coverage is not a pass. |
+
+| Run a headless simulation from MCP (gated runtime profile) | "Run a bounded headless simulation of Stub.vpx and validate its receipt." | `vpx_headless_sim_run`, `vpx_headless_sim_read`, `vpx_headless_sim_validate` | Off by default: needs both `VPX_ENABLE_RUNTIME_MCP=1` and `VPX_ENABLE_HEADLESS_SIM=1`, `VPX_PLAYER_EXE`, and `VPX_OUTPUT_ROOT`. Engine/script/physics evidence only; no renderer, screenshots, controller/NVRAM emulation or full player compatibility; source table is never modified. |
 
 ## Changing a table (reviewed, opt-in)
 
@@ -91,12 +97,14 @@ For a baked-light lighting method built on the same documentation, see
 
 ## What VPX MCP will not do
 
-- The MCP server never launches Visual Pinball, PinMAME or a table script, and it does
-  not certify gameplay, physics or compatibility with a real machine. Only the
-  CLI-only opt-in runtime commands (`--player-session` with
+- The default MCP server never launches Visual Pinball, PinMAME or a table script,
+  and it does not certify gameplay, physics or compatibility with a real machine.
+  Only the opt-in CLI runtime commands (`--player-session` with
   `VPX_ENABLE_PLAYER_SESSION=1`, and `--headless-sim` with
-  `VPX_ENABLE_HEADLESS_SIM=1`) may launch a configured runtime, on trusted copies;
-  their reports are data, not certification.
+  `VPX_ENABLE_HEADLESS_SIM=1`) and the gated MCP runtime tools (registered only
+  when both `VPX_ENABLE_RUNTIME_MCP=1` and `VPX_ENABLE_HEADLESS_SIM=1` are set,
+  engine only from `VPX_PLAYER_EXE`) may launch a configured runtime on trusted
+  copies; their reports are data, not certification.
 - It does not edit arbitrary records: unsupported, ambiguous or non-canonical
   data is refused rather than guessed.
 - It does not cascade renames, delete non-tail objects or rewrite script

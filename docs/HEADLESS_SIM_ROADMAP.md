@@ -1,6 +1,6 @@
 # Headless Simulation Roadmap and Plan (vpx-mcp coordination)
 
-Status: roadmap and integration plan for consuming the new `vpinball -HeadlessSim` engine runner. Phase 1 CLI runner (`--headless-sim`) and Phase 2 receipt validation/reporting are implemented; the manual real-engine integration test and Phase 3 opt-in MCP tools remain open.
+Status: roadmap and integration plan for consuming the new `vpinball -HeadlessSim` engine runner. Phase 1 CLI runner (`--headless-sim`), Phase 2 receipt validation/reporting and Phase 3 gated MCP runtime tools are implemented; the manual real-engine integration test remains open.
 
 Companion engine roadmap: `ajbergh/vpinball` `docs/HeadlessSim.md`.
 
@@ -57,7 +57,7 @@ Extend `src/runtime_receipt.rs` (implemented):
 - Do not accept a headless-sim receipt as a `player` receipt: capture/rendering/controller/NVRAM claims remain rejected or `not_applicable`.
 - Mark reports clearly: engine/simulation evidence only, not full player/rendering compatibility.
 - Add `tests/headless_sim.rs` with a stub engine emitting synthetic `VPXSIM` streams so CI never launches real VPX.
-### Phase 3 — Opt-in MCP runtime tools
+### Phase 3 — Opt-in MCP runtime tools (implemented)
 
 Default MCP server remains no-execution. Add gated runtime tools only when both `VPX_ENABLE_RUNTIME_MCP=1` and `VPX_ENABLE_HEADLESS_SIM=1` are set:
 
@@ -71,10 +71,10 @@ Default MCP server remains no-execution. Add gated runtime tools only when both 
 1. Engine M1 (`-HeadlessSim` loads and steps without display) lands in vpinball.
 2. vpx-mcp Phase 1 CLI runner + stub-engine tests. (implemented)
 3. vpx-mcp Phase 2 receipts/reporting, then manual real-engine integration test on a test table. (receipt validation/reporting implemented; manual real-engine test open)
-4. vpx-mcp Phase 3 opt-in MCP tools and policy docs.
+4. vpx-mcp Phase 3 opt-in MCP tools and policy docs. (implemented)
 
 ## Settled decisions
 
 - Headless launch uses a dedicated `VPX_ENABLE_HEADLESS_SIM=1` opt-in; `--player-session` keeps `VPX_ENABLE_PLAYER_SESSION=1`.
 - `capture` steps are not supported by headless sim v1; use existing capture/player-session paths.
-- MCP runtime tools are deferred and strictly opt-in; default server stays static/read/plan/apply-only.
+- MCP runtime tools are gated behind both `VPX_ENABLE_RUNTIME_MCP=1` and `VPX_ENABLE_HEADLESS_SIM=1`, absent from the default registry, and strictly opt-in; the default server stays static/read/plan/apply-only.

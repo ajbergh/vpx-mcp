@@ -23,16 +23,20 @@ Conventions shared by every command:
   relative to `VPX_TABLES_ROOT`.
 - Optional output paths must not exist yet (no-clobber); run/output folders are
   created where a command documents a "fresh" directory.
-- The MCP server never launches Visual Pinball, PinMAME or a table script, and
-- The MCP server never launches Visual Pinball, PinMAME or a table script, and
-  nothing uses the network. The `vpx-mcp` commands listed below do not launch
-  the player either, except for two **opt-in, CLI-only** runtime surfaces that
-  are never MCP tools: the player commands (`--player-session`, `--player-log`,
+- The default MCP server never launches Visual Pinball, PinMAME or a table script,
+  and nothing uses the network. The `vpx-mcp` commands listed below do not launch
+  the player either, except for two **opt-in, CLI-only** runtime surfaces (never
+  MCP tools): the player commands (`--player-session`, `--player-log`,
   `--window-capture`), where `--player-session` launches the player only when
   `VPX_ENABLE_PLAYER_SESSION=1` is set, and `--headless-sim`, which launches
   `VPX_PLAYER_EXE -HeadlessSim <spec.json>` only when
-  `VPX_ENABLE_HEADLESS_SIM=1` is set. Their output is a report/receipt (data),
-  not a certification. (The embedded upstream VPXTool CLI also offers utility
+  `VPX_ENABLE_HEADLESS_SIM=1` is set. The MCP server also exposes three **gated
+  runtime tools** (`vpx_headless_sim_run`, `vpx_headless_sim_read`,
+  `vpx_headless_sim_validate`) only when both `VPX_ENABLE_RUNTIME_MCP=1` and
+  `VPX_ENABLE_HEADLESS_SIM=1` are set; they are absent from `tools/list` by
+  default, and `vpx_headless_sim_run` launches `VPX_PLAYER_EXE` on a disposable
+  copy under `VPX_OUTPUT_ROOT`. Their output is a report/receipt (data), not a
+  certification. (The embedded upstream VPXTool CLI also offers utility
   commands such as `capture` and `frontend` that involve a player; those are
   upstream behaviour, outside the MCP server's guarantee.)
 
@@ -45,8 +49,8 @@ Conventions shared by every command:
 | `VPX_ASSETS_ROOT` | server, CLI | Existing directory for external media, OBJ/glTF/GLB inputs, device inventories/maps, profiles, baseline reports and large-script replacement inputs. Must be disjoint from `VPX_OUTPUT_ROOT`; `--doctor` and `vpx_get_write_capabilities` report `large_script_replacement.ready` and a remedy when missing. |
 | `VPX_CONTROLLER_PROFILE` | server, `--conversion-audit`, `--device-map`, `--list-controller-profiles` | Optional local controller-profile JSON file (not bundled, no ROM contents) used in addition to the bundled profiles. |
 | `VPX_CONTROLLER_PROFILES` | server, `--conversion-audit`, `--device-map`, `--list-controller-profiles` | Optional platform path list of controller-profile JSON files or directories of `*.json` profiles (up to 64 files); duplicate profile ids are refused. External profiles use the same cited-source contract as bundled profiles. |
-| `VPX_OUTPUT_ROOT` | server, CLI | Directory for copy outputs, backups and transaction records. Must exist and be disjoint from the tables root. |
-| `VPX_TOOL_PROFILES` | server | Comma-separated subset of `inspect`, `audit`, `author`, `optimize`, `project`, `cabinet`, or `full`; unset lists every tool. |
+| `VPX_OUTPUT_ROOT` | server, CLI | Directory for copy outputs, backups, transaction records and headless-simulation runtime artifacts. Must exist and be disjoint from the tables root. |
+| `VPX_TOOL_PROFILES` | server | Comma-separated subset of `inspect`, `audit`, `author`, `optimize`, `project`, `cabinet`, `runtime`, or `full`; unset lists every available tool. The `runtime` profile selects only the gated headless-simulation tools and is empty unless both runtime gates are set. |
 | `VPX_SCRIPT_ROOTS` | server, `--table-review`, `--script-lint` | JSON object mapping up to 16 aliases to absolute directories for effective-script resolution and configured-script linting (`globalplugin.vbs`, `core.vbs`, `spike2.vbs`, `VPMKeys.vbs`), e.g. `{"app":"C:/VPX-Development/Player","prefs":"C:/VPX-Development/Prefs/10.9"}`. |
 | `VPX_CABINET_INSTALL_A_ROOT`, `VPX_CABINET_INSTALL_B_ROOT` | server | Up to two optional component installation roots compared by `vpx_audit_cabinet_dependencies`. |
 | `VPX_COMMUNITY_INDEX`, `VPX_COMMUNITY_SHA256` | server | Optional local compatibility replacement index (path) and its pinned SHA-256 digest. |
@@ -54,10 +58,11 @@ Conventions shared by every command:
 | `VPX_ENABLE_PROJECT_WRITES` | MCP server | Exactly `1` to allow project initialization, extraction, assembly and working-copy creation. Never enables source-table replacement. |
 | `VPX_ENABLE_WRITES` | vpx-mcp CLI, MCP copy-apply tools | Exactly `1` for `--approve-reviewed-plan`, `--apply-transaction`, `--discard-transaction`, `--editor-import apply\|discard` and the copy-apply MCP tools (`vpx_changeset_apply`, `vpx_merge_apply`, `vpx_project_apply_import`). Not a substitute for the paired MCP source-write flags. |
 | `VPX_ENABLE_PLAYER_SESSION` | `--player-session` | Exactly `1` to let a session launch the player. CLI only; never read by the MCP server. |
-| `VPX_ENABLE_HEADLESS_SIM` | `--headless-sim` | Exactly `1` to let the headless simulation runner launch `<VPX_PLAYER_EXE> -HeadlessSim <spec.json>`. Separate from `VPX_ENABLE_PLAYER_SESSION`; CLI only; never read by the MCP server. A headless run is engine/script/physics evidence only, never render/capture/controller or full player compatibility certification. |
+| `VPX_ENABLE_HEADLESS_SIM` | `--headless-sim`, MCP server runtime tools | Exactly `1` to let the headless simulation runner launch `<VPX_PLAYER_EXE> -HeadlessSim <spec.json>`. Separate from `VPX_ENABLE_PLAYER_SESSION`; also required together with `VPX_ENABLE_RUNTIME_MCP=1` before the MCP runtime tools are registered. A headless run is engine/script/physics evidence only, never render/capture/controller or full player compatibility certification. |
+| `VPX_ENABLE_RUNTIME_MCP` | MCP server runtime tools | Exactly `1` together with `VPX_ENABLE_HEADLESS_SIM=1` to register `vpx_headless_sim_run`, `vpx_headless_sim_read` and `vpx_headless_sim_validate` (the `runtime` profile). Off by default; absent from the default tool registry; additionally requires `VPX_TABLES_ROOT`, `VPX_OUTPUT_ROOT` and `VPX_PLAYER_EXE` for runs. Never enables source writes. |
 | `VPX_NVRAM_DIR` | `--doctor`, `--player-session` | Optional NVRAM folder override for the read-only before/after NVRAM digest. When unset, the player's PinMAME `nvram` folder, `PinMAMEPath` in `VPinballX.ini` and `%APPDATA%\VPinballX` candidates are tried. |
 | `VPX_VPW_RESOURCES_ROOT` | `--vpw-resources-doctor`, `--design-compile` | Unpacked VPW Example & Resource Table package used by `vpw-basic` and `vpw-modules` designs. |
-| `VPX_VPW_TABLES_ROOT`, `VPX_PLAYER_EXE` | `--vpw-resources-doctor`, embedded `capture`, `--headless-sim` | Optional tables folder and player executable reported by the resource doctor; embedded `capture` also uses `VPX_PLAYER_EXE` as its non-interactive player override after `--vpinball`. `--headless-sim` resolves its engine executable only from `VPX_PLAYER_EXE` (missing/non-file refused before launch; request JSON cannot supply an executable path). |
+| `VPX_VPW_TABLES_ROOT`, `VPX_PLAYER_EXE` | `--vpw-resources-doctor`, embedded `capture`, `--headless-sim`, MCP runtime tools | Optional tables folder and player executable reported by the resource doctor; embedded `capture` also uses `VPX_PLAYER_EXE` as its non-interactive player override after `--vpinball`. `--headless-sim` and `vpx_headless_sim_run` resolve their engine executable only from `VPX_PLAYER_EXE` (missing/non-file refused before launch; request JSON cannot supply an executable path). |
 | `VPX_BLENDER_EXE`, `BLENDER_EXECUTABLE` | `--blender-jobs` | Blender executable when `--blender` is not passed. |
 | `VPX_PHOTOCRAFT_EXE`, `PHOTOCRAFT_CLI` | `--photocraft-recipe` | PhotoCraft CLI executable when `--photocraft` is not passed. |
 | `VPX_TABLE_RELEASE_POLICY`, `VPX_TABLE_RELEASE_APPROVAL` | table-release workflow | External release gate for separate table repositories, not this server. |
@@ -256,6 +261,14 @@ Protocol: parses only `VPXSIM {json}` stdout lines and requires `protocol: "vpxs
 Report JSON (`--json`, also printed to stdout): `schema_version`, `platform`, `id`, `table`, `resolved_table`, `hashes` (`source_table_sha256`, `working_copy_sha256`, `effective_script_sha256`, `script_source`, `self_driver_sha256`/`self_driver_bytes`), `engine` (`exe`, optional `version`/`build` from start/ready events, `source`), `command_line`, `working_directory`, `work_dir`, `spec_path`, `sim_jsonl`, `result` (`completed`/`timeout`/`failed`/`crash`/`protocol_error`), `exit_code`, `duration_ms`, `protocol`, optional `done`/`protocol_error`, per-step `steps` (with `action`, `state`, `action_index`, `executed`, `wait_ms`), `script_errors`, `engine_errors`, `action_events`, `observations`, `final_state`, bounded `timeline` (`timeline_truncated`), `findings`, `receipt`, `notes`, `events_seen`, `unknown_event_types`, and `runtime_tested: false`. Exit codes: `0` completed with all steps/findings passing, `3` timeout/failed/crash/protocol error or failed step/assertion/script error, `2` invalid input/validation (including missing opt-in/engine/table, capture/controller/plugin refusals), `4` execution or output error (including existing `--json`/`--runtime-request`).
 
 `--runtime-request` writes a `{ "schema_version": 1, "scenario": ..., "receipt": ... }` runtime-receipt document whose receipt has `source: "headless_sim"` plus bounded `simulation` evidence (protocol, duration/frame/physics-step/seed/sampling, actions generated, state/marker/action/script-error/unknown event counts, optional frames/physics steps and engine build/version), `timeline`, `findings` and `includes` (`sim.jsonl`). `--runtime-receipt` validates it separately as engine/simulation evidence: clean receipts return verdict `simulation_verified`, injected diagnostics return `simulation_diagnostic`, failed/crash/timeout/protocol findings return `rejected`, and every headless report keeps `runtime_tested: false` and lists not-applicable capabilities (`rendering`, `captures`, `controller_emulation`, `nvram`, `full_player_compatibility`). A headless report/receipt proves engine/script/physics/light-state execution only, not rendering, captures, controller emulation or full player compatibility, and is never accepted as a player receipt.
+
+### Gated MCP runtime tools (opt-in, absent by default)
+
+`vpx_headless_sim_run`, `vpx_headless_sim_read` and `vpx_headless_sim_validate` are registered in the MCP server only when **both** `VPX_ENABLE_RUNTIME_MCP=1` and `VPX_ENABLE_HEADLESS_SIM=1` are set; they are never registered by the default server. `VPX_TOOL_PROFILES=runtime` selects only these tools, `full`/unset includes them when the gates are set, and other profiles exclude them; calls fail closed if the gates are absent at call time.
+
+- `vpx_headless_sim_run` (non-read-only): arguments `path` (relative `.vpx` under `VPX_TABLES_ROOT`), optional `id`, `keys`, `self_driver`, `self_driver_file`, `simulation`, `timeout_ms`, `steps` with the same headless request schema as `--headless-sim`. Runs on a disposable table copy under `VPX_OUTPUT_ROOT` (must exist and be disjoint from `VPX_TABLES_ROOT`), engine only from `VPX_PLAYER_EXE`, bounded timeout and process-tree cleanup. Writes `report.json` and `runtime.json` under the fresh working directory, returns relative `work_dir`/`report_path`/`receipt_path`/`sim_jsonl` paths plus `report`, `receipt`, `validation` (`runtime_receipt::Report` for the generated `source: "headless_sim"` document), `runtime_tested: false` and an evidence-scope note. Invalid input or missing gates/engine/output root are tool errors; completed/failed/timeout simulation results return a structured report and validation verdict.
+- `vpx_headless_sim_read` (read-only): argument `path` relative to `VPX_OUTPUT_ROOT`. Refuses traversal, absolute paths, symlink/reparse components, non-regular files and files over 8 MiB. Recognizes `kind` `report`, `runtime_request` or `receipt` (headless source only) and returns `document`, extracted `receipt`, `runtime_tested: false` and a note.
+- `vpx_headless_sim_validate` (read-only): argument `path` relative to `VPX_OUTPUT_ROOT` naming a `source: "headless_sim"` runtime receipt document (`{schema_version, scenario, receipt}`). Runs the same separate headless receipt validator as `--runtime-receipt` and returns `verdict`, `issues`, `runtime_tested` and the full validation report; player receipts and report-only files are refused. Never launches the engine.
 
 
 ## Internal and compatibility adapters
