@@ -110,6 +110,7 @@ mod streams;
 mod strip;
 mod structured_audit;
 mod structured_table;
+mod studio;
 mod table_conventions;
 mod table_create;
 mod table_plan;
@@ -813,6 +814,13 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--design-compile" {
             let exit_code = design::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--studio" {
+            let exit_code = studio::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }

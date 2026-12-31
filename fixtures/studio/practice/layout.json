@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "profile": "blank",
+  "format_version": 1080,
+  "table": {
+    "name": "Studio Practice",
+    "author": "VPX MCP",
+    "version": "0.1"
+  },
+  "bounds": {
+    "left": 0.0,
+    "top": 0.0,
+    "right": 953.0,
+    "bottom": 1976.0
+  },
+  "balls": 3,
+  "slope_degrees": 6.5,
+  "glass_top_height": 260.0,
+  "glass_bottom_height": 240.0,
+  "assumptions": [
+    "All geometry is an original generated practice fixture, not a measured table.",
+    "The ramp and enclosed return lane are static device recipes; no ball-path simulation is claimed.",
+    "playfield-texture.svg is an original texture source; current design compilation does not embed it in the VPX candidate."
+  ],
+  "devices": [
+    {
+      "kind": "plunger",
+      "id": "PlungerMain",
+      "x": 890.0,
+      "y": 1780.0,
+      "stroke": 80.0
+    },
+    {
+      "kind": "gate",
+      "id": "ShooterExit",
+      "x": 860.0,
+      "y": 470.0,
+      "length": 45.0,
+      "height": 40.0,
+      "rotation": -90.0
+    },
+    {
+      "kind": "kicker",
+      "id": "BallRelease",
+      "role": "release",
+      "x": 890.0,
+      "y": 1690.0,
+      "radius": 20.0
+    },
+    {
+      "kind": "kicker",
+      "id": "BallDrain",
+      "role": "drain",
+      "x": 476.5,
+      "y": 1930.0,
+      "radius": 25.0
+    },
+    {
+      "kind": "trigger",
+      "id": "LaneTrigger",
+      "x": 890.0,
+      "y": 1510.0,
+      "radius": 24.0
+    },
+    {
+      "kind": "target",
+      "id": "PracticeTarget",
+      "x": 150.0,
+      "y": 680.0,
+      "width": 32.0,
+      "height": 72.0,
+      "points": 100
+    },
+    {
+      "kind": "rubber",
+      "id": "LowerRubber",
+      "points": [
+        [
+          545.0,
+          1390.0
+        ],
+        [
+          600.0,
+          1355.0
+        ],
+        [
+          655.0,
+          1390.0
+        ]
+      ],
+      "height": 22.0
+    },
+    {
+      "kind": "wall",
+      "id": "LeftPlayfieldEdge",
+      "points": [
+        [
+          25.0,
+          350.0
+        ],
+        [
+          25.0,
+          1200.0
+        ],
+        [
+          25.0,
+          1900.0
+        ]
+      ],
+      "height": 50.0
+    }
+  ]
+}
