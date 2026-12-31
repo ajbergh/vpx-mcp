@@ -265,7 +265,12 @@ fn next_offset(offset: usize, shown: usize, total: usize) -> Option<usize> {
 fn optional_journal(root: &Path, snapshot: &Snapshot) -> Result<Option<JournalState>> {
     let run_root = root.join(&snapshot.manifest.run_root);
     if exists(&run_root.join(JOURNAL))? {
-        return Ok(Some(Journal::inspect(&run_root)?));
+        let state = Journal::inspect(&run_root)?;
+        ensure!(
+            state.revision != snapshot.revision || state.input_digests == snapshot.input_digests,
+            "Studio task journal revision digests do not match the current snapshot"
+        );
+        return Ok(Some(state));
     }
     Ok(None)
 }

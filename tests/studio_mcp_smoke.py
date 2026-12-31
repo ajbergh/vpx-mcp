@@ -59,6 +59,8 @@ def check_studio_mcp(client, projects_root, fixture_root):
     }
     proposal_path = project / "proposal-smoke.json"
     proposal_path.write_text(json.dumps(proposal), encoding="utf-8")
+    oversized_path = project / "proposal-oversized.json"
+    oversized_path.write_text("{" + " " * 70000 + "}", encoding="utf-8")
     before = sorted(str(path.relative_to(project)) for path in project.rglob("*"))
     validated = client.call("vpx_project_studio", {
         "path": "StudioPractice", "view": "validate_proposal", "proposal_file": proposal_path.name,
@@ -84,6 +86,10 @@ def check_studio_mcp(client, projects_root, fixture_root):
     assert too_large is None
     client.call("vpx_project_studio", {
         "path": "StudioPractice", "view": "validate_proposal", "proposal_file": "../outside.json",
+    }, expect_error=True)
+    client.call("vpx_project_studio", {
+        "path": "StudioPractice", "view": "validate_proposal",
+        "proposal_file": oversized_path.name,
     }, expect_error=True)
 
     after = sorted(str(path.relative_to(project)) for path in project.rglob("*"))
