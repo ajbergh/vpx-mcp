@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "scenario": {
+    "id": "studio.practice.ma07.flippers_ramp_return",
+    "candidate_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "effective_script_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "player_build": 7328,
+    "platform": "windows",
+    "steps": [
+      {
+        "id": "left_down",
+        "kind": "input",
+        "name": "flipper_left_down",
+        "deadline_ms": 5000
+      },
+      {
+        "id": "left_up",
+        "kind": "input",
+        "name": "flipper_left_up",
+        "deadline_ms": 6000
+      },
+      {
+        "id": "left_motion",
+        "kind": "observation",
+        "name": "left_flipper_motion",
+        "value": 1,
+        "deadline_ms": 7000
+      },
+      {
+        "id": "right_down",
+        "kind": "input",
+        "name": "flipper_right_down",
+        "deadline_ms": 8000
+      },
+      {
+        "id": "right_up",
+        "kind": "input",
+        "name": "flipper_right_up",
+        "deadline_ms": 9000
+      },
+      {
+        "id": "right_motion",
+        "kind": "observation",
+        "name": "right_flipper_motion",
+        "value": 1,
+        "deadline_ms": 10000
+      },
+      {
+        "id": "ramp",
+        "kind": "observation",
+        "name": "ramp_traversal",
+        "value": 1,
+        "deadline_ms": 20000
+      },
+      {
+        "id": "return",
+        "kind": "observation",
+        "name": "return_arrival",
+        "value": 1,
+        "deadline_ms": 30000
+      }
+    ]
+  },
+  "receipt": {
+    "source": "mock",
+    "candidate_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "effective_script_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "player_build": 7328,
+    "platform": "windows",
+    "result": "completed",
+    "injected_diagnostics": false,
+    "includes": [],
+    "events": []
+  }
+}

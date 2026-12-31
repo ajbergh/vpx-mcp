@@ -4,6 +4,7 @@ mod graph;
 mod journal;
 mod model;
 mod reduce;
+mod runtime;
 mod snapshot;
 mod visual;
 
@@ -27,20 +28,21 @@ pub fn cli(args: Vec<OsString>) -> u8 {
 fn run(args: Vec<OsString>) -> Result<(String, u8)> {
     let mut args = args.into_iter();
     let Some(command) = args.next() else {
-        bail!("usage: --studio <snapshot|assemble|tasks|visual-check> ...");
+        bail!("usage: --studio <snapshot|assemble|tasks|visual-check|runtime-check> ...");
     };
     if command == "tasks" {
         return coordination::run(args.collect()).map(|report| (report, 0));
     }
     if !matches!(
         command.to_str(),
-        Some("snapshot" | "assemble" | "visual-check")
+        Some("snapshot" | "assemble" | "visual-check" | "runtime-check")
     ) {
         bail!("unknown Studio command {:?}", command);
     }
     let mut root = None;
     let mut manifest = None;
     let mut proposals = None;
+    let mut request = None;
     while let Some(option) = args.next() {
         match option.to_str() {
             Some("--root") if root.is_none() => {
@@ -62,11 +64,28 @@ fn run(args: Vec<OsString>) -> Result<(String, u8)> {
                         .map_err(|_| anyhow::anyhow!("proposal file is not Unicode"))?,
                 );
             }
+            Some("--request")
+                if matches!(command.to_str(), Some("runtime-check")) && request.is_none() =>
+            {
+                request = Some(
+                    args.next()
+                        .context("--request needs a relative JSON file")?
+                        .into_string()
+                        .map_err(|_| anyhow::anyhow!("request file is not Unicode"))?,
+                );
+            }
             _ => bail!("unknown or repeated Studio option {:?}", option),
         }
     }
     let root = root.context("--root is required")?;
     let manifest = manifest.as_deref().unwrap_or("studio.json");
+    if command == "runtime-check" {
+        let request = request.context("--request is required")?;
+        return Ok((
+            serde_json::to_string_pretty(&runtime::check(&root, manifest, &request)?)?,
+            0,
+        ));
+    }
     if command == "snapshot" {
         return Ok((
             serde_json::to_string_pretty(&snapshot::load(&root, manifest)?)?,
