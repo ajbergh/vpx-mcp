@@ -272,6 +272,8 @@ fn journal_submissions_publish_and_gate_integration_on_the_active_candidate() {
     assert!(!root.join("runs").exists());
     success(task(root, "init", &[]));
     let lease = success(task(root, "claim", &["ramp", "specialist", "120"]));
+    assert_eq!(lease["owner"], "ramp");
+    assert_eq!(lease["worker"], "specialist");
     let token = lease["token"].as_u64().unwrap().to_string();
     let snap = snapshot(root);
     let mut devices = snap["components"]["ramp"]["devices"]
