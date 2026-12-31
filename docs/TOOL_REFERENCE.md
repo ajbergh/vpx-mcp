@@ -234,7 +234,7 @@ A player `profile` contains `id`, `player_build`, `platform` (`windows`, `linux`
 
 ## Runtime tools (gated and absent by default)
 
-These three tools are registered only when **both** `VPX_ENABLE_RUNTIME_MCP=1` and `VPX_ENABLE_HEADLESS_SIM=1` are set. They are absent from the default MCP server and tool registry, selected by `VPX_TOOL_PROFILES=runtime` (or `full`/unset when enabled), and never provide source-write authorization. Runs require `VPX_TABLES_ROOT`, an existing `VPX_OUTPUT_ROOT` disjoint from it, and an engine executable resolved only from `VPX_PLAYER_EXE`. All outputs are engine/script/physics evidence only (`runtime_tested: false`), never rendering, capture, controller/NVRAM or full player compatibility certification.
+These three tools are registered only when **both** `VPX_ENABLE_RUNTIME_MCP=1` and `VPX_ENABLE_HEADLESS_SIM=1` are set. They are absent from the default MCP server and tool registry, selected by `VPX_TOOL_PROFILES=runtime` (or `full`/unset when enabled), and never provide source-write authorization. Runs require `VPX_TABLES_ROOT`, an existing `VPX_OUTPUT_ROOT` disjoint from it, and an engine executable resolved only from `VPX_PLAYER_EXE`. All outputs are engine/script/physics evidence only (`runtime_tested: false`), never rendering, capture, controller/NVRAM or full player compatibility certification. See the [Headless simulation MCP runbook](HEADLESS_SIM_RUNBOOK.md) for enabling both gates, running a real table and validating the receipt.
 
 | Tool | Arguments | Purpose |
 | --- | --- | --- |

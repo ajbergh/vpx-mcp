@@ -65,6 +65,7 @@ Default MCP server remains no-execution. Add gated runtime tools only when both 
 - `vpx_headless_sim_read` / `vpx_headless_sim_validate` — read-only report/receipt access under `VPX_OUTPUT_ROOT`.
 - Add the gated `runtime` tool profile in `src/tool_profiles.rs` and update `src/server.rs`, `src/capabilities.rs`, `SECURITY.md`, `README.md`, `docs/CLI_REFERENCE.md`, `docs/TOOL_REFERENCE.md`, `docs/WHAT_CAN_I_DO.md`, and env tables.
 - Keep all runtime tools absent from the default tool registry and test that behavior.
+- MCP runbook for enabling both gates, running a real table with `vpx_headless_sim_run` and validating the receipt with `vpx_headless_sim_validate`: [Headless simulation MCP runbook](HEADLESS_SIM_RUNBOOK.md).
 
 ## Milestones
 

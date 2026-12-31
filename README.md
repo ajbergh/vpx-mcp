@@ -84,7 +84,7 @@ All user documentation, limits, schemas, CLI flags, and compatibility details li
 | [Tool reference](docs/TOOL_REFERENCE.md) | All 164 tools and input conventions |
 | [Reviewed writes & recovery](docs/WRITES_AND_RECOVERY.md) | Copy-only approvals, opt-in source writes, backups, and restore flows |
 | [CLI & environment reference](docs/CLI_REFERENCE.md) | Command-line tools, headless modes, exit codes, and environment variables |
-| [Headless simulation roadmap](docs/HEADLESS_SIM_ROADMAP.md) | Phase 1 `--headless-sim` CLI runner, Phase 2 `source: "headless_sim"` receipt validation and Phase 3 gated MCP runtime tools (`VPX_ENABLE_RUNTIME_MCP=1` + `VPX_ENABLE_HEADLESS_SIM=1`, absent by default; opt-in `vpxsim/1` parser and stub-engine tests); manual real-engine integration test remains open |
+| [Headless simulation roadmap](docs/HEADLESS_SIM_ROADMAP.md) · [MCP runbook](docs/HEADLESS_SIM_RUNBOOK.md) | Phase 1 `--headless-sim` CLI runner, Phase 2 `source: "headless_sim"` receipt validation and Phase 3 gated MCP runtime tools (`VPX_ENABLE_RUNTIME_MCP=1` + `VPX_ENABLE_HEADLESS_SIM=1`, absent by default; opt-in `vpxsim/1` parser and stub-engine tests); real-table runbook covers enabling the gates, `vpx_headless_sim_run` and `vpx_headless_sim_validate`; manual real-engine integration test remains open |
 | [Compatibility](docs/COMPATIBILITY.md) & [Matrix](docs/COMPATIBILITY_MATRIX.md) | Rule catalog, player profiles, tested coverage, and evidence |
 | [Visual Pinball 10.9 reference](docs/vpinball/README.md) | Built-in engine, physics, rendering, and script API documentation |
 | [CinemaGI](docs/CINEMAGI.md) | Baked-light bind generation for supported tables |
