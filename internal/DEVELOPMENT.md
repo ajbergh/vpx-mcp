@@ -222,7 +222,7 @@ VPW acceptance stays pending until a licensed local package is available.
 live `tools/list` inventory, checks that every registered tool belongs to a
 discovery profile and reconciles the published counts in README, CAPABILITIES and
 TOOL_REFERENCE. CI runs it against the release binary and uploads the inventory.
-The current inventory is 163 tools: 152 read-only and eleven write-capable.
+The current inventory is 164 tools: 153 read-only and eleven write-capable.
 `vpx_table_summary` additionally reports `format_version_number` and
 `format_version_supported` so an unsupported format is visible instead of being
 claimed as supported.

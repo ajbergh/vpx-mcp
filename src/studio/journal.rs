@@ -8,6 +8,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::project::is_reparse;
@@ -24,7 +25,7 @@ const MAX_JOURNAL_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_PROPOSAL_BYTES: usize = 1024 * 1024;
 const MAX_LABEL_BYTES: usize = 128;
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskStatus {
     Blocked,

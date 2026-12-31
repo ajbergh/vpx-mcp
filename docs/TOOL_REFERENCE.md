@@ -1,6 +1,6 @@
 # MCP tool reference
 
-The current working tree registers **163 tools**. The live MCP `tools/list` input schemas define exact nested fields and enum values. See [How-to](HOW_TO.md) for requests, [Capabilities](CAPABILITIES.md) for limits, the [tutorial](TUTORIAL.md) for a worked example and [What can I do?](WHAT_CAN_I_DO.md) for tasks. Command-line equivalents and environment variables are in the [CLI and environment reference](CLI_REFERENCE.md).
+The current working tree registers **164 tools**. The live MCP `tools/list` input schemas define exact nested fields and enum values. See [How-to](HOW_TO.md) for requests, [Capabilities](CAPABILITIES.md) for limits, the [tutorial](TUTORIAL.md) for a worked example and [What can I do?](WHAT_CAN_I_DO.md) for tasks. Command-line equivalents and environment variables are in the [CLI and environment reference](CLI_REFERENCE.md).
 
 Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, `author`, `optimize`, `project` and `cabinet` to filter tool discovery and reject calls to hidden tools. Unset or `full` keeps the complete inventory. The `cabinet` profile exposes static dependency evidence only; `runtime` is not currently supported.
 
@@ -44,6 +44,7 @@ Set `VPX_TOOL_PROFILES` to a comma-separated combination of `inspect`, `audit`, 
 | `vpx_optimize_preview` | `path` | Preview optimization via forced dry-run; does not rewrite the table. |
 | `vpx_project_discover` | `max_depth?, limit?` | Discover valid versioned project manifests under `VPX_PROJECTS_ROOT` (`max_depth` 1–8, default 4; `limit` 1–1000, default 100); report invalid manifests separately. |
 | `vpx_project_open` | `path` | Validate and read a `vpx-project.toml` using a root-relative project path. Does not execute manifest values. |
+| `vpx_project_studio` | `path, view?, proposal_file?, offset?, limit?` | Read bounded VPX Studio workspace status, paged snapshot inputs, task listing or proposal validation from a root-relative Studio project directory. Read-only; never claims, submits, integrates or launches a player. |
 | `vpx_project_init` | `path, name, version, confirm, build_filename?` | Create a schema-v1 manifest in a new or existing project directory. The extraction destination stays absent. Requires `VPX_ENABLE_PROJECT_WRITES=1` and `confirm=true`. The default build filename is the project name followed by `.vpx`. |
 | `vpx_project_check` | `path` | Return schema-v2 JSON and Markdown with `status`, `lifecycle`, `build_state`, receipt, drift codes, source preflight, VPX parse/MAC and aggregate static diagnostics. Require `status=passed` for the static build gate. |
 | `vpx_project_extract` | `project, table` | Extract a table-root-relative VPX using VPXTool 0.40.6 and private staging. Validate the source tree and publish an extraction receipt. Requires project write opt-in and an absent extraction destination and receipt. |

@@ -1,6 +1,7 @@
 mod build;
 mod coordination;
 mod graph;
+pub(crate) mod inspect;
 mod journal;
 mod model;
 mod reduce;
