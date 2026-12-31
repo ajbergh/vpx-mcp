@@ -223,3 +223,58 @@ fn impossible_finding_rolls_back_and_resumes_with_bounded_termination() -> Resul
     );
     Ok(())
 }
+
+#[test]
+fn restart_rejects_zero_limit_and_tampered_best_design() -> Result<()> {
+    let root = fixture()?;
+    design_mutate(root.path(), reversed_gate)?;
+    let zero = request(
+        json!([{
+            "id": "reversed_gate",
+            "task_id": "layout",
+            "changed_inputs": ["component:layout"]
+        }]),
+        3,
+        Some(0),
+    );
+    write_json(&root.path().join("repair-zero.json"), &zero)?;
+    let failed = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
+        .args(["--studio", "repair", "--root"])
+        .arg(root.path())
+        .args(["--request", "repair-zero.json"])
+        .output()?;
+    assert!(!failed.status.success());
+    assert!(
+        String::from_utf8_lossy(&failed.stderr).contains("max_attempts_per_call must be positive")
+    );
+
+    let valid = request(
+        json!([{
+            "id": "reversed_gate",
+            "task_id": "layout",
+            "changed_inputs": ["component:layout"]
+        }]),
+        3,
+        Some(1),
+    );
+    write_json(&root.path().join("repair-valid.json"), &valid)?;
+    let settled = run(root.path(), "repair-valid.json")?;
+    assert_eq!(settled["repaired"], true);
+
+    let best_path = root.path().join("runs/repair/best-design.json");
+    let mut best: Value = serde_json::from_slice(&fs::read(&best_path)?)?;
+    for device in best["devices"].as_array_mut().unwrap() {
+        if device["id"] == "ShooterExit" {
+            device["rotation"] = json!(45.0);
+        }
+    }
+    write_json(&best_path, &best)?;
+    let tampered = Command::new(env!("CARGO_BIN_EXE_vpx-mcp"))
+        .args(["--studio", "repair", "--root"])
+        .arg(root.path())
+        .args(["--request", "repair-valid.json"])
+        .output()?;
+    assert!(!tampered.status.success());
+    assert!(String::from_utf8_lossy(&tampered.stderr).contains("does not match"));
+    Ok(())
+}

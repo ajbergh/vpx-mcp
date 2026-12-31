@@ -736,6 +736,10 @@ pub(crate) fn run_driver(root: &Path, manifest: &str, request_file: &str) -> Res
         request.schema_version == 1,
         "unsupported Studio repair request schema"
     );
+    ensure!(
+        request.max_attempts_per_call != Some(0),
+        "max_attempts_per_call must be positive"
+    );
     let base_design = snapshot::resolve_file(&root, &request.design)?;
     let base_bytes = crate::project::read_regular(&base_design, 1024 * 1024)?;
     let run_root = root.join(&inputs.manifest.run_root);
@@ -749,16 +753,34 @@ pub(crate) fn run_driver(root: &Path, manifest: &str, request_file: &str) -> Res
     let base_seconds = unix_seconds()?;
     let best_design_path = repair_root.join("best-design.json");
 
+    let mut clock = base_seconds;
     let mut state;
     if regular_file_exists(&repair_root.join(LEDGER_NAME))? {
         state = ledger.read()?;
+        clock = clock.max(state.updated_at);
+        validate_restart(&request, &state, &suite_sha256)?;
         if let Some(pending) = state.pending.clone() {
-            ledger.abandon(pending.token, base_seconds)?;
+            let now = next_time(&mut clock)?;
+            ledger.abandon(pending.token, now)?;
             state = ledger.read()?;
+            clock = clock.max(state.updated_at);
         }
         ensure!(
             best_design_path.is_file(),
             "repair restart is missing its best design snapshot"
+        );
+        let best_bytes = fs::read(&best_design_path).context("read best repair design")?;
+        let meta: BestDesignMeta = serde_json::from_slice(
+            &fs::read(repair_root.join(BEST_META_NAME)).context("read best design metadata")?,
+        )
+        .context("parse best design metadata")?;
+        ensure!(
+            meta.candidate_sha256 == state.best.candidate_sha256,
+            "repair restart best design does not match the durable best candidate"
+        );
+        ensure!(
+            meta.design_sha256 == change_plan::sha(&best_bytes),
+            "repair restart best design snapshot does not match its durable digest"
         );
     } else {
         let (assessment, candidate) =
@@ -767,6 +789,11 @@ pub(crate) fn run_driver(root: &Path, manifest: &str, request_file: &str) -> Res
             assessment.regression.passed,
             "Studio repair baseline failed the full staging regression suite"
         );
+        let baseline_sha = assessment.candidate_sha256.clone();
+        if let Some(bytes) = &candidate {
+            persist_candidate(&candidates_dir, &baseline_sha, bytes)?;
+        }
+        write_best_design(&repair_root, &base_bytes, &baseline_sha)?;
         state = ledger.initialize(
             &request.tasks,
             request.findings.clone(),
@@ -774,20 +801,15 @@ pub(crate) fn run_driver(root: &Path, manifest: &str, request_file: &str) -> Res
             request.budget,
             base_seconds,
         )?;
-        if let Some(bytes) = &candidate {
-            persist_candidate(&candidates_dir, &state.baseline.candidate_sha256, bytes)?;
-        }
-        write_best_design(&repair_root, &base_bytes)?;
     }
     drop(state);
 
-    let limit = request.max_attempts_per_call.unwrap_or(64).max(1);
+    let limit = request.max_attempts_per_call.unwrap_or(64);
     let mut performed = 0usize;
-    let mut tick = base_seconds;
     loop {
-        tick = tick.checked_add(1).context("repair clock overflow")?;
+        let now = next_time(&mut clock)?;
         state = ledger.read()?;
-        if state.stop_reason(tick).is_some() {
+        if state.stop_reason(now).is_some() {
             break;
         }
         let Some(next_id) = request
@@ -801,7 +823,7 @@ pub(crate) fn run_driver(root: &Path, manifest: &str, request_file: &str) -> Res
         if performed >= limit {
             break;
         }
-        let attempt = ledger.begin(&next_id, 1, tick)?;
+        let attempt = ledger.begin(&next_id, 1, now)?;
         let best_bytes = fs::read(&best_design_path).context("read best repair design")?;
         let original: Value =
             serde_json::from_slice(&best_bytes).context("parse best repair design")?;
@@ -814,18 +836,20 @@ pub(crate) fn run_driver(root: &Path, manifest: &str, request_file: &str) -> Res
             &request.findings,
             &suite_sha256,
         )?;
+        let candidate_sha = assessment.candidate_sha256.clone();
         if let Some(bytes) = &candidate {
-            persist_candidate(&candidates_dir, &assessment.candidate_sha256, bytes)?;
+            persist_candidate(&candidates_dir, &candidate_sha, bytes)?;
         }
-        let outcome = ledger.finish(attempt.token, assessment, 1, tick)?;
+        let finished = next_time(&mut clock)?;
+        let outcome = ledger.finish(attempt.token, assessment, 1, finished)?;
         if outcome == AttemptOutcome::Improved {
-            write_best_design(&repair_root, &candidate_bytes)?;
+            write_best_design(&repair_root, &candidate_bytes, &candidate_sha)?;
         }
         performed += 1;
     }
-    tick = tick.checked_add(1).context("repair clock overflow")?;
+    let stop_now = next_time(&mut clock)?;
     state = ledger.read()?;
-    let stop_reason = state.stop_reason(tick);
+    let stop_reason = state.stop_reason(stop_now);
     let baseline_sha = state.baseline.candidate_sha256.clone();
     let best_sha = state.best.candidate_sha256.clone();
     let best_path = candidates_dir.join(format!("{best_sha}.vpx"));
@@ -847,6 +871,47 @@ pub(crate) fn run_driver(root: &Path, manifest: &str, request_file: &str) -> Res
         attempts: state.attempts.len(),
         outcomes: state.attempts.iter().map(|entry| entry.outcome).collect(),
     })
+}
+
+/// Rejects a restart request that no longer matches the durable ledger.
+fn validate_restart(
+    request: &DriverRequest,
+    state: &RepairState,
+    suite_sha256: &str,
+) -> Result<()> {
+    ensure!(
+        request.budget == state.budget,
+        "repair request budget does not match the durable ledger"
+    );
+    ensure!(
+        state.baseline.regression.suite_sha256 == suite_sha256,
+        "repair request findings do not match the durable regression suite"
+    );
+    ensure!(
+        request.findings.len() == state.findings.len(),
+        "repair request findings do not match the durable ledger"
+    );
+    for spec in &request.findings {
+        let record = state.findings.get(&spec.id).with_context(|| {
+            format!("repair request finding {:?} is not in the ledger", spec.id)
+        })?;
+        ensure!(
+            record.spec == *spec,
+            "repair request finding {:?} does not match the durable spec",
+            spec.id
+        );
+        ensure!(
+            record.route == route(&request.tasks, spec)?,
+            "repair request tasks do not match the durable route for {:?}",
+            spec.id
+        );
+    }
+    Ok(())
+}
+
+fn next_time(clock: &mut u64) -> Result<u64> {
+    *clock = (*clock).max(unix_seconds()?);
+    Ok(*clock)
 }
 
 fn suite_digest(findings: &[FindingSpec]) -> Result<String> {
@@ -973,7 +1038,16 @@ fn persist_candidate(directory: &Path, sha256: &str, bytes: &[u8]) -> Result<()>
     Ok(())
 }
 
-fn write_best_design(repair_root: &Path, bytes: &[u8]) -> Result<()> {
+const BEST_META_NAME: &str = "best-design.meta.json";
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BestDesignMeta {
+    candidate_sha256: String,
+    design_sha256: String,
+}
+
+fn write_best_design(repair_root: &Path, bytes: &[u8], candidate_sha256: &str) -> Result<()> {
     let mut staging = tempfile::NamedTempFile::new_in(repair_root)?;
     staging.write_all(bytes)?;
     staging.as_file().sync_all()?;
@@ -981,6 +1055,17 @@ fn write_best_design(repair_root: &Path, bytes: &[u8]) -> Result<()> {
         .persist(repair_root.join("best-design.json"))
         .map_err(|error| error.error)
         .context("persist best repair design")?;
+    let meta = BestDesignMeta {
+        candidate_sha256: candidate_sha256.to_owned(),
+        design_sha256: change_plan::sha(bytes),
+    };
+    let mut staging = tempfile::NamedTempFile::new_in(repair_root)?;
+    staging.write_all(&serde_json::to_vec(&meta)?)?;
+    staging.as_file().sync_all()?;
+    staging
+        .persist(repair_root.join(BEST_META_NAME))
+        .map_err(|error| error.error)
+        .context("persist best repair design metadata")?;
     Ok(())
 }
 
