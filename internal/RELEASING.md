@@ -1,4 +1,4 @@
-# Release checklist — v0.3.0-beta.1
+# Release checklist — v0.3.0-beta.2
 
 This is a public developer prerelease, not a stable release. Do not publish solely because ordinary CI is green.
 
