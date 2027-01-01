@@ -1715,13 +1715,22 @@ pub fn run(request: &Request, out_root: &Path) -> Result<HeadlessSimReport> {
     }
     collector.finish_notes(&mut notes);
 
+    let observed_script_errors = collector.script_errors.len() as u64;
+    let done_script_errors = collector
+        .done
+        .as_ref()
+        .and_then(|done| done.script_errors)
+        .unwrap_or(0);
+    let has_script_errors = observed_script_errors > 0 || done_script_errors > 0;
+    let script_error_count = observed_script_errors.max(done_script_errors.min(MAX_EVENTS as u64));
+
     let mut result = classify_result(
         timed_out,
         protocol_error.as_deref(),
         exit_code,
         collector.saw_done,
         collector.saw_error,
-        !collector.script_errors.is_empty(),
+        has_script_errors,
     );
     let mut steps_results = Vec::new();
     let mut findings = Vec::new();
@@ -1781,7 +1790,16 @@ pub fn run(request: &Request, out_root: &Path) -> Result<HeadlessSimReport> {
             ),
         );
     }
-    if result == "completed" && (!collector.script_errors.is_empty() || collector.saw_error) {
+    if done_script_errors > observed_script_errors {
+        push_note(
+            &mut notes,
+            format!(
+                "engine done event reported {done_script_errors} script error(s); {observed_script_errors} script_error event(s) were received"
+            ),
+        );
+    }
+
+    if result == "completed" && (has_script_errors || collector.saw_error) {
         result = "failed".to_string();
     }
     let id = request
@@ -1820,7 +1838,8 @@ pub fn run(request: &Request, out_root: &Path) -> Result<HeadlessSimReport> {
         state_events: collector.state_events,
         marker_events: collector.marker_events,
         action_events: collector.action_event_count,
-        script_error_count: collector.script_errors.len() as u64,
+        script_error_count,
+
         unknown_event_count: collector.unknown_event_count,
         frames,
         physics_steps,

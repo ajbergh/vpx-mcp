@@ -841,6 +841,65 @@ fn stream_parsing_supports_markers_actions_unknown_events_and_engine_metadata() 
 }
 
 #[test]
+fn done_event_script_errors_mark_completed_run_failed_and_reject_receipt() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    make_table(dir.path())?;
+    let stub = stub_engine(dir.path())?;
+    let stream = write_stream(
+        dir.path(),
+        "done-script-errors.jsonl",
+        &[
+            sim_line(0, 0, "start", json!({})),
+            sim_line(1, 0, "ready", json!({})),
+            sim_line(
+                2,
+                30,
+                "done",
+                json!({"reason": "duration", "exitCode": 0, "scriptErrors": 2}),
+            ),
+        ],
+    )?;
+    let request_path = write_request(dir.path(), &base_request(json!([])))?;
+    let runtime_path = dir.path().join("done-script-errors.runtime.json");
+    let runtime_text = runtime_path.display().to_string();
+    let stream_text = stream.display().to_string();
+    let output = run_headless(
+        dir.path(),
+        &request_path,
+        Some(&stub),
+        &["--runtime-request", &runtime_text],
+        &[("STUB_STREAM_FILE", &stream_text), ("STUB_EXIT_CODE", "0")],
+        true,
+    )?;
+    let report = parse_report(&output);
+    assert_eq!(output.status.code(), Some(3), "{report}");
+    assert_eq!(report["result"], "failed", "{report}");
+    assert_eq!(report["done"]["script_errors"], 2, "{report}");
+    assert_eq!(
+        report["receipt"]["simulation"]["script_error_count"], 2,
+        "{report}"
+    );
+    assert!(
+        report["notes"].as_array().unwrap().iter().any(|note| note
+            .as_str()
+            .unwrap_or_default()
+            .contains("done event reported 2 script error")),
+        "{report}"
+    );
+    let (code, validated, stderr) = validate_runtime_request_file(&runtime_path)?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(validated["verdict"], "rejected", "{validated}");
+    assert!(
+        validated["issues"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("script_errors_observed")),
+        "{validated}"
+    );
+    Ok(())
+}
+
+#[test]
 fn script_and_engine_error_events_are_bounded_and_fail_the_run() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     make_table(dir.path())?;
