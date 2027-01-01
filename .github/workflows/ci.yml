@@ -92,10 +92,6 @@ jobs:
     env:
       SCCACHE_GHA_ENABLED: 'true'
       RUSTC_WRAPPER: sccache
-      # Slightly reduced release optimization keeps CI compile time down while
-      # still exercising a release-like binary for smoke tests and rehearsals.
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
-      CARGO_PROFILE_RELEASE_OPT_LEVEL: '2'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -143,8 +139,7 @@ jobs:
           path: target/release/vpx-mcp.exe
           if-no-files-found: error
   companion-engine:
-    needs: gate
-    if: needs.gate.outputs.run == 'true'
+    # Runs on all events so main pushes seed the shared companion cache.
     runs-on: windows-latest
     env:
       SCCACHE_GHA_ENABLED: 'true'
