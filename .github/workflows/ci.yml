@@ -99,13 +99,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Cache Rust compiler output
         uses: mozilla-actions/sccache-action@v0.0.11
-      # Match the `test` job's rust-cache key (prefix + no job-id key) so the
-      # unit-only job restores the same dependency cache; it does not save.
+      # Share the `test` job's rust-cache key so this job restores the same
+      # dependency cache; it does not save.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: .
-          prefix-key: v0-rust-test
-          add-job-id-key: false
+          shared-key: test
           save-if: false
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
@@ -136,6 +135,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: .
+          shared-key: test
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
         with:
