@@ -109,6 +109,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: .
+      - name: Use CI-only fast profile for the workspace crate
+        shell: pwsh
+        run: |
+          Add-Content -Path Cargo.toml -Value @"
+
+          [profile.release.package.vpx-mcp]
+          opt-level = 0
+          codegen-units = 64
+          "@
+
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
         with:
