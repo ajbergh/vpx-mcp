@@ -44,6 +44,7 @@ if not defined SPEC exit /b 2\r\n\
 if defined STUB_MARKER echo launched>\"%STUB_MARKER%\"\r\n\
 if defined STUB_SPEC_COPY copy /Y \"%SPEC%\" \"%STUB_SPEC_COPY%\" >nul\r\n\
 if defined STUB_STREAM_FILE type \"%STUB_STREAM_FILE%\"\r\n\
+if defined STUB_HOLD_PIPE start \"\" /b ping -n 6 127.0.0.1 >nul\r\n\
 if defined STUB_SLEEP_SECONDS ping -n %STUB_SLEEP_SECONDS% 127.0.0.1 >nul\r\n\
 if defined STUB_EXIT_CODE exit /b %STUB_EXIT_CODE%\r\n\
 exit /b 0\r\n";
@@ -67,6 +68,7 @@ done\n\
 [ -z \"$STUB_MARKER\" ] || printf launched > \"$STUB_MARKER\"\n\
 [ -z \"$STUB_SPEC_COPY\" ] || cp \"$spec\" \"$STUB_SPEC_COPY\"\n\
 [ -z \"$STUB_STREAM_FILE\" ] || cat \"$STUB_STREAM_FILE\"\n\
+if [ -n \"$STUB_HOLD_PIPE\" ]; then sleep 5 & fi\n\
 [ -z \"$STUB_SLEEP_SECONDS\" ] || sleep \"$STUB_SLEEP_SECONDS\"\n\
 [ -z \"$STUB_EXIT_CODE\" ] || exit \"$STUB_EXIT_CODE\"\n\
 exit 0\n";
@@ -157,6 +159,7 @@ fn run_headless(
         "STUB_SPEC_COPY",
         "STUB_STREAM_FILE",
         "STUB_SLEEP_SECONDS",
+        "STUB_HOLD_PIPE",
         "STUB_EXIT_CODE",
     ] {
         if !envs.iter().any(|(name, _)| *name == key) {
@@ -1097,6 +1100,44 @@ fn assertions_evaluate_regions_and_stuck_ball_from_synthetic_state() -> anyhow::
     );
     assert_eq!(report["findings"][0]["passed"], true, "{report}");
     assert_eq!(report["findings"][1]["passed"], false, "{report}");
+    Ok(())
+}
+
+#[test]
+fn inherited_pipe_cannot_extend_engine_deadline() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    make_table(dir.path())?;
+    let stub = stub_engine(dir.path())?;
+    let path = write_request(
+        dir.path(),
+        &json!({
+            "schema_version": 1, "table": "tables/Stub.vpx",
+            "simulation": {"duration_ms": 1000}, "timeout_ms": 500, "steps": []
+        }),
+    )?;
+    // Wait for CLI exit directly. On Windows the helper can inherit the
+    // test harness's capture pipes in addition to the engine's stderr.
+    let report_path = dir.path().join("report.json");
+    let start = std::time::Instant::now();
+    let status = Command::new(binary())
+        .args(["--headless-sim", "--request"])
+        .arg(path)
+        .arg("--json")
+        .arg(&report_path)
+        .current_dir(dir.path())
+        .env("VPX_TABLES_ROOT", dir.path())
+        .env("VPX_PLAYER_EXE", stub)
+        .env("VPX_ENABLE_HEADLESS_SIM", "1")
+        .env("STUB_HOLD_PIPE", "1")
+        .env_remove("STUB_SLEEP_SECONDS")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    assert!(start.elapsed().as_secs() < 4);
+    assert_eq!(status.code(), Some(3));
+    let report: serde_json::Value = serde_json::from_slice(&std::fs::read(report_path)?)?;
+    assert_eq!(report["result"], "timeout", "{report}");
+    assert_eq!(report["exit_code"], 0);
     Ok(())
 }
 

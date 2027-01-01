@@ -1316,6 +1316,14 @@ pub fn evaluate(request: &Request) -> Result<Report> {
         "protocol_error" => issues.push("protocol_error"),
         _ => {}
     }
+    if is_headless
+        && receipt
+            .simulation
+            .as_ref()
+            .is_some_and(|sim| sim.script_error_count > 0)
+    {
+        issues.push("script_errors_observed");
+    }
     if receipt.findings.iter().any(|finding| !finding.passed) {
         issues.push("assertion_failed");
     }

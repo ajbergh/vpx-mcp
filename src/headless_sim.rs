@@ -1574,21 +1574,13 @@ pub fn run(request: &Request, out_root: &Path) -> Result<HeadlessSimReport> {
             break;
         }
         let now = Instant::now();
-        if !child_done && now >= deadline {
-            let outcome = terminate_child(&mut child, pid);
-            if exit_code.is_none() {
-                exit_code = outcome.exit_code;
-            }
+        if now >= deadline {
             timed_out = true;
             break;
         }
-        let wait = if child_done {
-            Duration::from_millis(10)
-        } else {
-            deadline
-                .saturating_duration_since(now)
-                .min(Duration::from_millis(POLL_MS))
-        };
+        let wait = deadline
+            .saturating_duration_since(now)
+            .min(Duration::from_millis(POLL_MS));
         match rx.recv_timeout(wait) {
             Ok(StreamMsg::Line {
                 is_stderr,
@@ -1684,25 +1676,22 @@ pub fn run(request: &Request, out_root: &Path) -> Result<HeadlessSimReport> {
             }
         }
     }
-    if protocol_error.is_some() && !child_done {
-        let outcome = terminate_child(&mut child, pid);
-        if exit_code.is_none() {
-            exit_code = outcome.exit_code;
-        }
-        child_done = true;
-    }
-    if timed_out {
-        child_done = true;
-    }
     let _ = raw_writer.flush();
     drop(raw_writer);
-    let _ = stdout_handle.join();
-    let _ = stderr_handle.join();
+    drop(rx);
     if !child_done {
         let outcome = terminate_child(&mut child, pid);
         if exit_code.is_none() {
             exit_code = outcome.exit_code;
         }
+    }
+    // A descendant can retain a pipe after the engine exits. Only join
+    // readers that have finished reading, even on protocol errors.
+    if stdout_eof {
+        let _ = stdout_handle.join();
+    }
+    if stderr_eof {
+        let _ = stderr_handle.join();
     }
     if collector.raw_truncated {
         push_note(
@@ -1716,7 +1705,7 @@ pub fn run(request: &Request, out_root: &Path) -> Result<HeadlessSimReport> {
         push_note(
             &mut notes,
             format!(
-                "engine exceeded the {} ms timeout; process tree was terminated",
+                "engine execution or output collection exceeded the {} ms timeout",
                 plan.timeout_ms
             ),
         );

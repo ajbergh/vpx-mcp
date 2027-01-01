@@ -409,6 +409,12 @@ fn headless_sim_receipts_are_validated_as_simulation_evidence_only() -> Result<(
     assert_eq!(report["issues"], json!([]));
     assert_eq!(report["runtime_tested"], false);
     assert_eq!(report["injected_diagnostics"], false);
+
+    clean["receipt"]["simulation"]["script_error_count"] = json!(1);
+    let (code, report, stderr) = run(&clean)?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(report["verdict"], "rejected", "{report}");
+    assert_eq!(report["issues"], json!(["script_errors_observed"]));
     Ok(())
 }
 
