@@ -85,6 +85,35 @@ jobs:
       - name: Python unit tests
         run: python -m unittest discover -s tests -p 'test_*.py'
 
+  unit-tests:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: windows-latest
+    env:
+      SCCACHE_GHA_ENABLED: 'true'
+      RUSTC_WRAPPER: sccache
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust compiler output
+        uses: mozilla-actions/sccache-action@v0.0.11
+      # Match the `test` job's rust-cache key (prefix + no job-id key) so the
+      # unit-only job restores the same dependency cache; it does not save.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+          prefix-key: v0-rust-test
+          add-job-id-key: false
+          save-if: false
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.155
+      - name: Rust unit tests (release profile)
+        run: cargo nextest run --release --locked --bins
+
   test:
     needs: gate
     if: needs.gate.outputs.run == 'true'
@@ -112,12 +141,17 @@ jobs:
         with:
           tool: nextest@0.9.155
       - run: cargo fmt --all -- --check
-      # Release-profile tests share the compiled dependency graph with the
-      # smoke/rehearsal binary, so dependencies build once instead of once per
-      # profile. cargo-nextest runs integration test binaries concurrently to cut
-      # test wall time; `cargo build` reuses the same profile and artifacts.
+      # Integration test binaries run concurrently with cargo-nextest. The unit
+      # test harness builds and runs in the parallel `unit-tests` job so the two
+      # large release compilations do not contend on one runner. The normal
+      # release binary is shared with smoke tests and rehearsals.
       - name: Rust tests (release profile)
-        run: cargo nextest run --release --locked
+        shell: pwsh
+        run: |
+          $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.rs' | Sort-Object Name | ForEach-Object { $_.BaseName })
+          $nextestArgs = @('nextest', 'run', '--release', '--locked')
+          foreach ($test in $tests) { $nextestArgs += @('--test', $test) }
+          & cargo @nextestArgs
       - run: cargo build --release --locked
       - name: Reconcile the published tool count with the live inventory
         run: >-
@@ -236,7 +270,7 @@ jobs:
           path: target/companion-tools.tar
           if-no-files-found: error
   rehearsals:
-    needs: [gate, test, companion-engine]
+    needs: [gate, test, unit-tests, companion-engine]
     if: needs.gate.outputs.run == 'true'
     runs-on: windows-latest
     steps:
