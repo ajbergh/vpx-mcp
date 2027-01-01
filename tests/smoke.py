@@ -368,7 +368,7 @@ def check_tool_profiles(server, vpxtool):
         assert categorized == EXPECTED, (sorted(EXPECTED - categorized),
                                          sorted(categorized - EXPECTED))
 
-        invalid_env = {**base_env, 'VPX_TOOL_PROFILES': 'runtime'}
+        invalid_env = {**base_env, 'VPX_TOOL_PROFILES': 'bogus'}
         invalid = subprocess.run([server], env=invalid_env, capture_output=True,
                                  text=True, encoding='utf-8', timeout=10)
         assert invalid.returncode != 0 and 'Unsupported VPX_TOOL_PROFILES' in invalid.stderr, invalid
@@ -760,7 +760,7 @@ def check_environment_diagnostics(server):
 
         invalid_env = dict(env)
         invalid_env.pop('VPX_TABLES_ROOT')
-        invalid_env['VPX_TOOL_PROFILES'] = 'runtime'
+        invalid_env['VPX_TOOL_PROFILES'] = 'bogus'
         invalid = subprocess.run([server, '--doctor'], env=invalid_env, capture_output=True,
                                  text=True, encoding='utf-8', timeout=20)
         assert invalid.returncode == 0, invalid.stderr

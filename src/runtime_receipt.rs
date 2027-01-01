@@ -24,6 +24,11 @@ pub const MAX_FINDINGS: usize = 256;
 /// Window regions a capture may name; the same names `--window-capture` takes.
 pub const CAPTURE_WINDOWS: [&str; 5] = ["playfield", "scoreview", "lcd", "dmd", "desktop"];
 
+/// Receipt source for display-less headless simulation evidence.
+pub const HEADLESS_SIM_SOURCE: &str = "headless_sim";
+/// Protocol version carried by headless simulation evidence.
+pub const VPXSIM_PROTOCOL: &str = "vpxsim/1";
+
 /// One bounded timeline/trace event derived from explicit `VPX_MCP_STATE`
 /// markers, declarative steps or assertions. Data only.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -75,6 +80,7 @@ pub struct Scenario {
     pub id: String,
     pub candidate_sha256: String,
     pub effective_script_sha256: String,
+    #[serde(default)]
     pub player_build: u32,
     pub platform: String,
     pub steps: Vec<Step>,
@@ -231,18 +237,57 @@ pub struct SelfDriverEvidence {
     pub retained: bool,
 }
 
+/// Headless simulation evidence validated separately from player receipts.
+///
+/// The `protocol` is `vpxsim/1`; a headless receipt is engine/script/physics
+/// evidence only and never a player/render/controller compatibility result.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SimulationEvidence {
+    #[serde(alias = "protocol_version")]
+    pub protocol: String,
+    pub duration_ms: u64,
+    pub frame_ms: f64,
+    pub physics_step_ms: f64,
+    pub seed: u64,
+    pub script_timeout_ms: u64,
+    pub stop_on_script_error: bool,
+    pub sampling_every_ms: u64,
+    pub sampling_include: Vec<String>,
+    pub actions_generated: u64,
+    #[serde(alias = "snapshots", alias = "snapshot_count")]
+    pub state_events: u64,
+    pub marker_events: u64,
+    pub action_events: u64,
+    #[serde(alias = "script_errors")]
+    pub script_error_count: u64,
+    pub unknown_event_count: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub physics_steps: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_build: Option<u64>,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Receipt {
-    /// Origin of the receipt. Only `player` is a real session; a `mock` receipt
-    /// from the controller adapter is rejected as evidence.
+    /// Origin of the receipt: `player` for a player session,
+    /// `headless_sim` for a validated engine simulation, or another source
+    /// (for example `mock`) which stays rejected as evidence.
     #[serde(default = "default_source")]
     pub source: String,
     pub candidate_sha256: String,
     pub effective_script_sha256: String,
+    /// Player build for a player receipt; absent/0 for `headless_sim`.
+    #[serde(default)]
     pub player_build: u32,
     pub platform: String,
-    /// `completed`, `timeout` or `crash`.
+    /// `completed`, `timeout`, `crash` for player receipts; `headless_sim`
+    /// receipts also accept `failed` and `protocol_error`.
     pub result: String,
     /// True when the worker injected scripted balls or diagnostics.
     #[serde(default)]
@@ -294,6 +339,19 @@ pub struct Receipt {
     /// True when the timeline was capped at `MAX_TIMELINE_EVENTS`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub timeline_truncated: bool,
+    /// Engine build/version and protocol fields for `source: "headless_sim"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_build: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<String>,
+    /// Bounded simulation evidence, required for `source: "headless_sim"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub simulation: Option<SimulationEvidence>,
+    /// Human-readable evidence-scope note (headless receipts only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -355,8 +413,11 @@ pub const MINIMUM_PLAYER_BUILD: u32 = 7328;
 #[derive(Debug, Serialize)]
 pub struct Report {
     pub schema_version: u32,
-    /// `replay_verified`, `diagnostic_replay` or `rejected`.
+    /// `replay_verified`, `diagnostic_replay`, `simulation_verified`,
+    /// `simulation_diagnostic` or `rejected`.
     pub verdict: &'static str,
+    /// Receipt source (`player`, `headless_sim` or an unknown source).
+    pub source: String,
     pub scenario_id: String,
     pub issues: Vec<&'static str>,
     pub steps: Vec<StepResult>,
@@ -406,6 +467,12 @@ pub struct Report {
     pub scenario_player_build: u32,
     pub receipt_player_build: u32,
     pub note: &'static str,
+    /// Validated simulation evidence carried from a `headless_sim` receipt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub simulation: Option<SimulationEvidence>,
+    /// Capabilities a headless simulation receipt does not claim.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_applicable: Vec<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -482,22 +549,43 @@ fn validate(request: &Request) -> Result<()> {
     if request.scenario.steps.len() > MAX_STEPS {
         bail!("scenario exceeds the {MAX_STEPS}-step limit");
     }
-    if request.scenario.player_build < MINIMUM_PLAYER_BUILD {
-        bail!(
-            "scenario player_build {} is below the minimum supported 10.9 build {MINIMUM_PLAYER_BUILD}",
-            request.scenario.player_build
-        );
-    }
-    if request.receipt.player_build == 0 {
-        bail!("receipt player_build is required");
+    let is_headless = request.receipt.source == HEADLESS_SIM_SOURCE;
+    if is_headless {
+        validate_headless_receipt(request)?;
+    } else {
+        if request.receipt.simulation.is_some()
+            || request.receipt.protocol.is_some()
+            || request.receipt.engine_build.is_some()
+            || request.receipt.engine_version.is_some()
+            || request.receipt.note.is_some()
+        {
+            bail!("headless_sim simulation evidence requires source '{HEADLESS_SIM_SOURCE}'");
+        }
+        if request.scenario.player_build < MINIMUM_PLAYER_BUILD {
+            bail!(
+                "scenario player_build {} is below the minimum supported 10.9 build {MINIMUM_PLAYER_BUILD}",
+                request.scenario.player_build
+            );
+        }
+        if request.receipt.player_build == 0 {
+            bail!("receipt player_build is required");
+        }
     }
     if request.receipt.events.len() > MAX_EVENTS {
         bail!("receipt exceeds the {MAX_EVENTS}-event limit");
     }
-    if !matches!(
-        request.receipt.result.as_str(),
-        "completed" | "timeout" | "crash"
-    ) {
+    let allowed_result = if is_headless {
+        matches!(
+            request.receipt.result.as_str(),
+            "completed" | "timeout" | "crash" | "failed" | "protocol_error"
+        )
+    } else {
+        matches!(
+            request.receipt.result.as_str(),
+            "completed" | "timeout" | "crash"
+        )
+    };
+    if !allowed_result {
         bail!("unsupported receipt result '{}'", request.receipt.result);
     }
     let mut seen = std::collections::BTreeSet::new();
@@ -1004,6 +1092,136 @@ fn validate(request: &Request) -> Result<()> {
     Ok(())
 }
 
+const SIMULATION_SAMPLING_CATEGORIES: [&str; 4] = ["balls", "flippers", "lights", "script"];
+
+fn validate_headless_text(label: &str, value: &str, max_chars: usize) -> Result<()> {
+    if value.trim().is_empty()
+        || value.chars().count() > max_chars
+        || value.contains('\0')
+        || value.chars().any(char::is_control)
+    {
+        bail!("{label} must be 1-{max_chars} printable characters");
+    }
+    Ok(())
+}
+
+fn validate_headless_receipt(request: &Request) -> Result<()> {
+    let receipt = &request.receipt;
+    if receipt.player_build != 0 {
+        bail!(
+            "headless_sim receipt must not set player_build; it is engine/simulation evidence, not a player receipt"
+        );
+    }
+    let protocol = match receipt.protocol.as_deref() {
+        Some(protocol) => protocol,
+        None => bail!("headless_sim receipt needs protocol '{VPXSIM_PROTOCOL}'"),
+    };
+    if protocol != VPXSIM_PROTOCOL {
+        bail!("unsupported headless_sim receipt protocol '{protocol}'; expected {VPXSIM_PROTOCOL}");
+    }
+    let simulation = match &receipt.simulation {
+        Some(simulation) => simulation,
+        None => bail!("headless_sim receipt needs simulation evidence"),
+    };
+    if simulation.protocol != VPXSIM_PROTOCOL {
+        bail!(
+            "headless_sim simulation evidence protocol '{}' must be {VPXSIM_PROTOCOL}",
+            simulation.protocol
+        );
+    }
+    if simulation.duration_ms == 0 || simulation.duration_ms > 3_600_000 {
+        bail!("simulation.duration_ms must be between 1 and 3600000");
+    }
+    if !simulation.frame_ms.is_finite()
+        || simulation.frame_ms <= 0.0
+        || simulation.frame_ms > 1000.0
+    {
+        bail!("simulation.frame_ms must be greater than 0 and at most 1000");
+    }
+    if !simulation.physics_step_ms.is_finite() || (simulation.physics_step_ms - 1.0).abs() > 1e-9 {
+        bail!("simulation.physics_step_ms must be 1");
+    }
+    if simulation.seed > u64::from(u32::MAX) {
+        bail!("simulation.seed must be between 0 and 4294967295");
+    }
+    if simulation.script_timeout_ms == 0 || simulation.script_timeout_ms > 3_600_000 {
+        bail!("simulation.script_timeout_ms must be between 1 and 3600000");
+    }
+    if simulation.sampling_every_ms == 0 || simulation.sampling_every_ms > 3_600_000 {
+        bail!("simulation.sampling_every_ms must be between 1 and 3600000");
+    }
+    let mut seen_categories = std::collections::BTreeSet::new();
+    for category in &simulation.sampling_include {
+        if !SIMULATION_SAMPLING_CATEGORIES.contains(&category.as_str()) {
+            bail!(
+                "simulation.sampling_include category '{category}' must be one of {}",
+                SIMULATION_SAMPLING_CATEGORIES.join(", ")
+            );
+        }
+        if !seen_categories.insert(category.as_str()) {
+            bail!("simulation.sampling_include has duplicate category '{category}'");
+        }
+    }
+    for (label, value) in [
+        ("actions_generated", simulation.actions_generated),
+        ("state_events", simulation.state_events),
+        ("marker_events", simulation.marker_events),
+        ("action_events", simulation.action_events),
+        ("script_error_count", simulation.script_error_count),
+        ("unknown_event_count", simulation.unknown_event_count),
+    ] {
+        if value > MAX_EVENTS as u64 {
+            bail!("simulation.{label} exceeds the {MAX_EVENTS} event limit");
+        }
+    }
+    for (label, value) in [
+        ("simulation.frames", simulation.frames),
+        ("simulation.physics_steps", simulation.physics_steps),
+    ] {
+        if value == Some(0) {
+            bail!("{label} must be greater than 0 when present");
+        }
+    }
+    if let Some(build) = simulation.engine_build
+        && build == 0
+    {
+        bail!("simulation.engine_build must be greater than 0 when present");
+    }
+    if let Some(version) = &simulation.engine_version {
+        validate_headless_text("simulation.engine_version", version, 128)?;
+    }
+    if let Some(build) = receipt.engine_build {
+        if build == 0 {
+            bail!("headless_sim receipt engine_build must be greater than 0 when present");
+        }
+        if let Some(simulation_build) = simulation.engine_build
+            && simulation_build != build
+        {
+            bail!(
+                "headless_sim receipt engine_build {build} contradicts simulation.engine_build {simulation_build}"
+            );
+        }
+    }
+    if let Some(version) = &receipt.engine_version {
+        validate_headless_text("headless_sim receipt engine_version", version, 128)?;
+        if let Some(simulation_version) = &simulation.engine_version
+            && simulation_version != version
+        {
+            bail!("headless_sim receipt engine_version contradicts simulation.engine_version");
+        }
+    }
+    if let Some(note) = &receipt.note {
+        if note.trim().is_empty()
+            || note.chars().count() > 512
+            || note.contains('\0')
+            || note.chars().any(char::is_control)
+        {
+            bail!("headless_sim receipt note must be 1-512 printable characters");
+        }
+    }
+    Ok(())
+}
+
 fn default_source() -> String {
     "player".to_owned()
 }
@@ -1039,13 +1257,32 @@ pub fn evaluate(request: &Request) -> Result<Report> {
     let mut issues: Vec<&'static str> = Vec::new();
     let scenario = &request.scenario;
     let receipt = &request.receipt;
-    if receipt.source != "player" {
+    let is_headless = receipt.source == HEADLESS_SIM_SOURCE;
+    let is_player = receipt.source == "player";
+    if !is_player && !is_headless {
         issues.push("synthetic_source");
     }
-    // A receipt from a source other than `player` is never evidence, whatever
-    // captures it names; a capture list cannot make a mock receipt real.
-    if receipt.source != "player" && !receipt.captures.is_empty() {
+    // A receipt from a source other than `player`/`headless_sim` is never
+    // evidence, whatever captures it names.
+    if !is_player && !is_headless && !receipt.captures.is_empty() {
         issues.push("synthetic_captures");
+    }
+    if is_headless {
+        if !receipt.captures.is_empty() {
+            issues.push("captures_not_applicable");
+        }
+        if receipt.nvram.is_some() || receipt.nvram_fixture.is_some() {
+            issues.push("nvram_not_applicable");
+        }
+        if receipt.stop.is_some()
+            || receipt.background.is_some()
+            || receipt.self_driver.is_some()
+            || receipt.observation_summary.is_some()
+            || !receipt.runtime_errors.is_empty()
+            || !receipt.state_observations.is_empty()
+        {
+            issues.push("player_evidence_not_applicable");
+        }
     }
     if scenario.candidate_sha256 != receipt.candidate_sha256 {
         issues.push("stale_candidate");
@@ -1053,7 +1290,20 @@ pub fn evaluate(request: &Request) -> Result<Report> {
     if scenario.effective_script_sha256 != receipt.effective_script_sha256 {
         issues.push("stale_script");
     }
-    if scenario.platform != receipt.platform
+    if is_headless {
+        if scenario.platform != receipt.platform {
+            issues.push("platform_mismatch");
+        }
+        let engine_build = receipt
+            .simulation
+            .as_ref()
+            .and_then(|simulation| simulation.engine_build)
+            .or(receipt.engine_build)
+            .unwrap_or(0);
+        if scenario.player_build != 0 && u64::from(scenario.player_build) > engine_build {
+            issues.push("engine_profile_mismatch");
+        }
+    } else if scenario.platform != receipt.platform
         || receipt.player_build < scenario.player_build
         || receipt.player_build < MINIMUM_PLAYER_BUILD
     {
@@ -1062,7 +1312,17 @@ pub fn evaluate(request: &Request) -> Result<Report> {
     match receipt.result.as_str() {
         "crash" => issues.push("crash_observed"),
         "timeout" => issues.push("timeout"),
+        "failed" => issues.push("simulation_failed"),
+        "protocol_error" => issues.push("protocol_error"),
         _ => {}
+    }
+    if is_headless
+        && receipt
+            .simulation
+            .as_ref()
+            .is_some_and(|sim| sim.script_error_count > 0)
+    {
+        issues.push("script_errors_observed");
     }
     if receipt.findings.iter().any(|finding| !finding.passed) {
         issues.push("assertion_failed");
@@ -1149,22 +1409,32 @@ pub fn evaluate(request: &Request) -> Result<Report> {
     let verified = issues.is_empty();
     let verdict = if !verified {
         "rejected"
+    } else if is_headless {
+        if receipt.injected_diagnostics {
+            "simulation_diagnostic"
+        } else {
+            "simulation_verified"
+        }
     } else if receipt.injected_diagnostics {
         "diagnostic_replay"
     } else {
         "replay_verified"
     };
-    Ok(Report {
-        schema_version: 1,
-        verdict,
-        scenario_id: scenario.id.clone(),
-        issues,
-        steps,
-        missing_inputs,
-        missing_observations,
-        runtime_tested: verdict == "replay_verified",
-        injected_diagnostics: receipt.injected_diagnostics,
-        captures: receipt
+    let note = if is_headless {
+        if !verified {
+            "Headless simulation receipt rejected. A headless receipt is engine/script/physics evidence only: captures, rendering, controller/NVRAM emulation and full player compatibility are not applicable and are never claimed."
+        } else if receipt.injected_diagnostics {
+            "Headless simulation diagnostic replay verified as engine/script/physics evidence only. Injected actions, drivers or observations mean this is diagnostic evidence, not an unmodified replay; captures, rendering, controller/NVRAM emulation and full player compatibility are not applicable."
+        } else {
+            "Headless simulation replay verified as engine/script/physics evidence only. Captures, rendering, controller/NVRAM emulation and full player compatibility are not applicable and are not certified."
+        }
+    } else {
+        "A replay is verified only from an unmodified session. A diagnostic replay with injected balls or scripted probes is recorded separately and does not certify the candidate. Visual Pinball 10.9 build 7328 is the minimum supported build; a receipt from a newer 10.9 build is accepted and its build is reported verbatim."
+    };
+    let captures: Vec<CaptureSummary> = if is_headless {
+        Vec::new()
+    } else {
+        receipt
             .captures
             .iter()
             .map(|capture| CaptureSummary {
@@ -1180,22 +1450,84 @@ pub fn evaluate(request: &Request) -> Result<Report> {
                 format: capture.format.clone(),
                 metadata: capture.metadata.clone(),
             })
-            .collect(),
-        stop: receipt.stop.clone(),
-        nvram: receipt.nvram.clone(),
-        runtime_errors: receipt.runtime_errors.clone(),
-        state_observations: receipt.state_observations.clone(),
-        self_driver: receipt.self_driver.clone(),
-        nvram_fixture: receipt.nvram_fixture.clone(),
-        observation_summary: receipt.observation_summary.clone(),
-        background: receipt.background.clone(),
+            .collect()
+    };
+    let not_applicable = if is_headless {
+        vec![
+            "rendering",
+            "captures",
+            "controller_emulation",
+            "nvram",
+            "full_player_compatibility",
+        ]
+    } else {
+        Vec::new()
+    };
+    Ok(Report {
+        schema_version: 1,
+        verdict,
+        source: receipt.source.clone(),
+        scenario_id: scenario.id.clone(),
+        issues,
+        steps,
+        missing_inputs,
+        missing_observations,
+        runtime_tested: is_player && verdict == "replay_verified",
+        injected_diagnostics: receipt.injected_diagnostics,
+        captures,
+        stop: if is_headless {
+            None
+        } else {
+            receipt.stop.clone()
+        },
+        nvram: if is_headless {
+            None
+        } else {
+            receipt.nvram.clone()
+        },
+        runtime_errors: if is_headless {
+            Vec::new()
+        } else {
+            receipt.runtime_errors.clone()
+        },
+        state_observations: if is_headless {
+            Vec::new()
+        } else {
+            receipt.state_observations.clone()
+        },
+        self_driver: if is_headless {
+            None
+        } else {
+            receipt.self_driver.clone()
+        },
+        nvram_fixture: if is_headless {
+            None
+        } else {
+            receipt.nvram_fixture.clone()
+        },
+        observation_summary: if is_headless {
+            None
+        } else {
+            receipt.observation_summary.clone()
+        },
+        background: if is_headless {
+            None
+        } else {
+            receipt.background.clone()
+        },
         timeline: receipt.timeline.clone(),
         findings: receipt.findings.clone(),
         timeline_truncated: receipt.timeline_truncated,
-        minimum_player_build: MINIMUM_PLAYER_BUILD,
+        minimum_player_build: if is_headless { 0 } else { MINIMUM_PLAYER_BUILD },
         scenario_player_build: scenario.player_build,
         receipt_player_build: receipt.player_build,
-        note: "A replay is verified only from an unmodified session. A diagnostic replay with injected balls or scripted probes is recorded separately and does not certify the candidate. Visual Pinball 10.9 build 7328 is the minimum supported build; a receipt from a newer 10.9 build is accepted and its build is reported verbatim.",
+        note,
+        simulation: if is_headless {
+            receipt.simulation.clone()
+        } else {
+            None
+        },
+        not_applicable,
     })
 }
 

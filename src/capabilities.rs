@@ -143,6 +143,22 @@ const TASKS: &[Task] = &[
         embedded: "capture",
     },
     Task {
+        task: "run a display-less headless simulation (CLI only, opt-in)",
+        mcp: &[],
+        cli: "--headless-sim (needs VPX_ENABLE_HEADLESS_SIM=1; engine from VPX_PLAYER_EXE)",
+        embedded: "—",
+    },
+    Task {
+        task: "run headless simulation from MCP (gated runtime profile, off by default)",
+        mcp: &[
+            "vpx_headless_sim_run",
+            "vpx_headless_sim_read",
+            "vpx_headless_sim_validate",
+        ],
+        cli: "--headless-sim (CLI); MCP runtime tools need VPX_ENABLE_RUNTIME_MCP=1 and VPX_ENABLE_HEADLESS_SIM=1",
+        embedded: "—",
+    },
+    Task {
         task: "audit and compatibility",
         mcp: &[
             "vpx_audit_table",
@@ -375,6 +391,10 @@ pub fn print_help_header() {
     println!("local approval/copy commands need VPX_ENABLE_WRITES=1; project artifacts need");
     println!("VPX_ENABLE_PROJECT_WRITES=1. The embedded VPXTool commands below are ungated:");
     println!("importvbs writes a table with none of these variables set.");
+
+    println!(
+        "MCP runtime tools (runtime profile) are off by default and require both VPX_ENABLE_RUNTIME_MCP=1 and VPX_ENABLE_HEADLESS_SIM=1."
+    );
     println!();
     println!("Embedded VPXTool commands:");
 }

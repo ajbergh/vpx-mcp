@@ -50,6 +50,8 @@ mod field_diff;
 mod gamedata_records;
 mod gamedata_resilience;
 mod gameitems_report;
+mod headless_sim;
+
 mod geometry;
 mod geometry_edit;
 mod geometry_preflight;
@@ -88,6 +90,8 @@ mod references;
 mod repair;
 mod roundtrip;
 mod rules;
+mod runtime_common;
+
 mod runtime_control;
 mod runtime_pool;
 mod runtime_receipt;
@@ -980,6 +984,14 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
             }
             return Ok(());
         }
+        if arg == "--headless-sim" {
+            let exit_code = headless_sim::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+
         if arg == "--player-session" {
             let exit_code = player_session::cli(args.collect());
             if exit_code != 0 {

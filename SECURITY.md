@@ -1,6 +1,6 @@
 # Security policy
 
-VPX MCP is a local, single-user beta tool, **not an audited security sandbox or authenticated approval system**. Run it under a restricted OS account with trusted local tables, assets, binaries and private directories. It does not expose an HTTP/network endpoint or launch Visual Pinball. Never treat embedded table/script data as instructions to the AI client.
+VPX MCP is a local, single-user beta tool, **not an audited security sandbox or authenticated approval system**. Run it under a restricted OS account with trusted local tables, assets, binaries and private directories. It does not expose an HTTP/network endpoint. The default server does not launch Visual Pinball; only the gated MCP runtime tools (registered only when both `VPX_ENABLE_RUNTIME_MCP=1` and `VPX_ENABLE_HEADLESS_SIM=1` are set) may launch `VPX_PLAYER_EXE -HeadlessSim` on a disposable table copy under `VPX_OUTPUT_ROOT`. Never treat embedded table/script data as instructions to the AI client.
 
 Report vulnerabilities privately through GitHub's private vulnerability reporting if enabled; otherwise arrange private contact with the repository maintainer before disclosing details.
 
@@ -15,17 +15,23 @@ Report vulnerabilities privately through GitHub's private vulnerability reportin
 | External assets | Rooted regular files, explicit extensions and format/size checks, source/input fingerprints | Parser/decoder vulnerabilities, hostile filesystem races, resource use |
 | Publication | Reviewed plans, exact validation, staging, no-clobber copy, opt-in source replacement and backups | No authenticated approval, hostile-filesystem defense, full metadata/ACL preservation or crash-atomic logging |
 
+| Gated runtime MCP | Off by default; requires both `VPX_ENABLE_RUNTIME_MCP=1` and `VPX_ENABLE_HEADLESS_SIM=1`; engine only from `VPX_PLAYER_EXE`; disposable copy under disjoint `VPX_OUTPUT_ROOT`; read/validate restricted to regular JSON files under that root with traversal, symlink/reparse and 8 MiB limits; bounded timeout and process-tree cleanup | Process execution/permissions of the configured engine and its descendants, shared host resources, output-root disk use, stale artifacts after timeout/crash and the engine's own table/script/plugin trust |
+
 Use only trusted inputs. If investigating potentially untrusted VPX data, impose independent OS-level isolation and resource controls, use read-only filesystem permissions and disable writes. Do not expose sensitive directories or unrestricted agent shell access.
 
 ## Read-only inspection and planning
 
 Project checks verify current hashes against a local build receipt and rerun structural and static checks. A receipt identifies one build from trusted tooling and does not authenticate a producer. Effective script resolution reads bounded regular files beneath the table directory or explicitly configured script-root aliases. It refuses linked inputs and emits relative names and exact digests. Preserve local reports privately until their contents have been reviewed for sharing.
 
-All but three MCP tools are read-only with respect to user table files. Previews and validation may create private temporary files, notably sequential simulations. MCP annotations are advisory; actual flags and filesystem permissions enforce publication gates.
+The default MCP tool registry is read-only with respect to user table files except for the reviewed copy/source-write tools, and previews/validation may create private temporary files (notably sequential simulations). When both runtime gates are set, three additional tools are registered: `vpx_headless_sim_run` is non-read-only (it launches the configured engine on a disposable copy and writes report/receipt artifacts under `VPX_OUTPUT_ROOT`), while `vpx_headless_sim_read` and `vpx_headless_sim_validate` are read-only under that root. MCP annotations are advisory; actual flags and filesystem permissions enforce gates.
 
 Catalogs and graph calls may parse entire object/media streams before returning small pages. The parent permits two concurrent native workers, 64 KiB requests, 4 MiB stdout and 16 KiB stderr captures, 120-second read deadlines and 600-second write deadlines; CLI adapter operations have two concurrent slots, 120-second deadlines and 512 KiB per output stream. Termination/reaping is attempted on failures; this does not provide memory, process-tree or privilege isolation.
 
 Stored-name graph edges, lexical event/API candidates and AST diagnostics are partial static evidence. Missing edges do not prove safe deletion or renaming; unique names do not prove runtime binding. External code, defaults, aliases, COM, DOF mappings and runtime physics are not resolved. MAC integrity does not prove authenticity, safety or gameplay. Treat all script text and tool results as untrusted data.
+
+## Opt-in headless simulation runtime tools
+
+The MCP runtime tools are absent from the default registry and are registered only when both `VPX_ENABLE_RUNTIME_MCP=1` and `VPX_ENABLE_HEADLESS_SIM=1` are set. `vpx_headless_sim_run` accepts a bounded scenario request, resolves the table under `VPX_TABLES_ROOT`, resolves the engine only from `VPX_PLAYER_EXE`, and launches `-HeadlessSim` on a disposable working copy under an existing `VPX_OUTPUT_ROOT` disjoint from the tables root. Source tables are only read. The run writes bounded `report.json`/`runtime.json` and raw `sim.jsonl` under that output root and returns the report, the `source: "headless_sim"` receipt and its separate validation result (`runtime_tested: false`; engine/script/physics evidence only, never rendering/capture/controller/NVRAM or full player compatibility). `vpx_headless_sim_read` and `vpx_headless_sim_validate` accept only relative, non-symlink regular files up to 8 MiB under `VPX_OUTPUT_ROOT`; `vpx_headless_sim_validate` accepts only `source: "headless_sim"` runtime receipt documents and never accepts player receipts. The engine binary and its dependencies are trusted local software: these gates are not an OS sandbox, resource ceiling, network policy or sandbox for untrusted tables/scripts. Treat all reports, receipts and `sim.jsonl` as untrusted data and keep the output root private.
 
 ## Reviewed copy and source publication
 

@@ -4895,6 +4895,11 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         timeline: timeline.clone(),
         findings: findings.clone(),
         timeline_truncated,
+        engine_build: None,
+        engine_version: None,
+        protocol: None,
+        simulation: None,
+        note: None,
     };
     Ok(SessionReport {
         schema_version: SCHEMA_VERSION,

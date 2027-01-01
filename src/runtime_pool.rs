@@ -26,12 +26,17 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use crate::runtime_common::{
+    allocate_work_dir, copy_table_with_sidecars, quote_arg, sha256_file, terminate_child,
+    write_private_ini,
+};
 
 pub const SCHEMA_VERSION: u32 = 1;
 pub const DEFAULT_JOBS: usize = 1;
@@ -603,79 +608,11 @@ pub fn parse(args: Vec<OsString>) -> Result<PoolOptions> {
     })
 }
 
-fn sha256_file(path: &Path) -> Result<String> {
-    let mut file = std::fs::File::open(path)
-        .with_context(|| format!("Cannot open {} for hashing", path.display()))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0u8; 64 * 1024];
-    loop {
-        let read = file
-            .read(&mut buffer)
-            .with_context(|| format!("Cannot read {}", path.display()))?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(format!("{:x}", hasher.finalize()))
-}
-
-fn allocate_work_dir(out_root: &Path, id: &str) -> Result<PathBuf> {
-    std::fs::create_dir_all(out_root)
-        .with_context(|| format!("Cannot create pool output root {}", out_root.display()))?;
-    let base = out_root.join(id);
-    std::fs::create_dir(&base)
-        .with_context(|| format!("Cannot create fresh job work directory {}", base.display()))?;
-    Ok(base)
-}
-
 fn copy_table_into(work_dir: &Path, table: &Path, notes: &mut Vec<String>) -> Result<PathBuf> {
-    let metadata = std::fs::metadata(table)
-        .with_context(|| format!("table {} does not exist", table.display()))?;
-    if !metadata.is_file() {
-        bail!("table {} is not a regular file", table.display());
-    }
     let table_dir = work_dir.join("table");
     std::fs::create_dir_all(&table_dir)?;
-    let name = table
-        .file_name()
-        .ok_or_else(|| anyhow::anyhow!("table path has no file name"))?;
-    let destination = table_dir.join(name);
-    std::fs::copy(table, &destination)
-        .with_context(|| format!("Cannot copy table to {}", destination.display()))?;
-    for extension in ["vbs", "ini", "nix", "directb2s"] {
-        let source = table.with_extension(extension);
-        if !source.is_file() {
-            continue;
-        }
-        let metadata = match std::fs::symlink_metadata(&source) {
-            Ok(metadata) => metadata,
-            Err(_) => continue,
-        };
-        if metadata.file_type().is_symlink() || !metadata.file_type().is_file() {
-            notes.push(format!(
-                "table sidecar {} is not a regular file and was not copied",
-                source.display()
-            ));
-            continue;
-        }
-        if metadata.len() > 64 * 1024 * 1024 {
-            notes.push(format!(
-                "table sidecar {} exceeds 64 MiB and was not copied",
-                source.display()
-            ));
-            continue;
-        }
-        let sidecar_destination = destination.with_extension(extension);
-        std::fs::copy(&source, &sidecar_destination).with_context(|| {
-            format!(
-                "Cannot copy table sidecar {} to {}",
-                source.display(),
-                sidecar_destination.display()
-            )
-        })?;
-    }
-    Ok(destination)
+    let copied = copy_table_with_sidecars(table, &table_dir, notes)?;
+    Ok(copied.table)
 }
 
 fn copy_pinmame_dir(source: &Path, destination: &Path) -> Result<usize> {
@@ -831,24 +768,6 @@ fn prepare_nvram(
     }
 }
 
-fn write_private_ini(path: &Path, pinmame: &Path) -> Result<()> {
-    let pinmame_text = pinmame.display().to_string();
-    if pinmame_text.contains(['\r', '\n']) {
-        bail!("private PinMAME path contains a line break and cannot be written to VPinballX.ini");
-    }
-    let content = format!("[Player]\r\n[Standalone]\r\nPinMAMEPath = {pinmame_text}\r\n");
-    std::fs::write(path, content)
-        .with_context(|| format!("Cannot create private ini {}", path.display()))
-}
-
-fn quote_arg(value: &str) -> String {
-    if value.is_empty() || value.chars().any(char::is_whitespace) || value.contains('"') {
-        format!("\"{}\"", value.replace('"', "\\\""))
-    } else {
-        value.to_string()
-    }
-}
-
 fn expand_placeholders(
     args: &[String],
     job_id: &str,
@@ -974,23 +893,6 @@ fn collect_artifacts(work_dir: &Path, stdout_path: &Path) -> (Vec<Value>, Vec<Va
         }
     }
     (findings, traces, captures)
-}
-
-fn terminate_child(child: &mut Child, pid: u32) -> (bool, bool) {
-    #[cfg(windows)]
-    let force_killed = Command::new("taskkill")
-        .args(["/PID", &pid.to_string(), "/T", "/F"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false);
-    #[cfg(not(windows))]
-    let force_killed = false;
-    let killed = child.kill().is_ok() || force_killed;
-    let _ = child.wait();
-    (killed, force_killed)
 }
 
 fn run_job(
@@ -1206,6 +1108,11 @@ fn run_job(
         .env("VPX_NVRAM_DIR", &nvram)
         .env("VPX_PINMAME_DIR", &pinmame)
         .env("APPDATA", &appdata);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -1241,19 +1148,19 @@ fn run_job(
             }
         }
         if cancel.is_cancelled() {
-            let (killed, force_killed) = terminate_child(&mut child, pid);
+            let terminated = terminate_child(&mut child, pid);
             report.cleanup.process_exited = true;
-            report.cleanup.killed = killed;
-            report.cleanup.force_killed = force_killed;
+            report.cleanup.killed = terminated.killed;
+            report.cleanup.force_killed = terminated.force_killed;
             report.status = "cancelled".into();
             notes.push("worker cancelled; process terminated".into());
             break;
         }
         if Instant::now() >= deadline {
-            let (killed, force_killed) = terminate_child(&mut child, pid);
+            let terminated = terminate_child(&mut child, pid);
             report.cleanup.process_exited = true;
-            report.cleanup.killed = killed;
-            report.cleanup.force_killed = force_killed;
+            report.cleanup.killed = terminated.killed;
+            report.cleanup.force_killed = terminated.force_killed;
             report.status = "timeout".into();
             notes.push(format!(
                 "worker exceeded the {timeout_ms} ms timeout; process terminated"
