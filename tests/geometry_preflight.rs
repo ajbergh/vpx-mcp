@@ -5,7 +5,10 @@
 #[path = "../src/geometry_preflight.rs"]
 mod geometry_preflight;
 
-use geometry_preflight::{DEFAULT_BALL_SIZE, MAX_FINDINGS, Report, codes, validate_directory};
+use geometry_preflight::{
+    DEFAULT_BALL_SIZE, MAX_FINDINGS, Options, Report, codes, validate_directory,
+    validate_directory_with_options,
+};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
@@ -422,6 +425,14 @@ fn ramp_interference_is_reported_for_each_collider_kind() -> anyhow::Result<()> 
         .filter(|finding| finding.code == code)
         .collect();
     assert_eq!(interference.len(), 5, "{report:#?}");
+
+    for finding in &interference {
+        assert!(
+            finding.message.contains("Z ramp") && finding.message.contains("VPU vs"),
+            "interference messages must include the compared Z ranges: {}",
+            finding.message
+        );
+    }
     Ok(())
 }
 
@@ -742,6 +753,18 @@ fn narrow_gaps_below_ball_size_are_reported_without_flagging_passable_lanes() ->
             .any(|finding| finding.code == codes::RAMP_COLLIDER_INTERFERENCE),
         "30 VPU ramp side clearance is a narrow gap, not ball-radius interference: {report:#?}"
     );
+
+    let gap_findings: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.code == code)
+        .collect();
+    assert!(
+        gap_findings
+            .iter()
+            .any(|finding| finding.message.contains("Z wall")),
+        "narrow-gap messages must include the compared Z ranges: {report:#?}"
+    );
     Ok(())
 }
 
@@ -832,12 +855,19 @@ fn degenerate_collinear_and_duplicate_walls_are_reported() -> anyhow::Result<()>
 
     let report = validate_directory(dir)?;
     let found = codes_of(&report);
-    assert!(
-        report.findings.iter().any(|finding| {
+    let two_point = report
+        .findings
+        .iter()
+        .find(|finding| {
             finding.code == codes::WALL_DEGENERATE_TWO_POINT
                 && finding.object.as_deref() == Some("TwoPoint")
-        }),
-        "{report:#?}"
+        })
+        .unwrap_or_else(|| panic!("two-point wall finding missing: {report:#?}"));
+    assert_eq!(two_point.severity, "warning", "{two_point:#?}");
+    assert!(
+        two_point.fix.contains("to enclose a polygon add points"),
+        "two-point wall fix must include a concrete example: {}",
+        two_point.fix
     );
     assert!(
         report.findings.iter().any(|finding| {
@@ -2050,6 +2080,150 @@ fn parallel_wall_touching_ramp_volume_top_at_one_endpoint_is_not_overlap() -> an
             "TouchWall"
         ),
         "touching Z boundary at one endpoint must not count as overlap: {report:#?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn two_point_wall_severity_tracks_legal_semantics_and_illegal_cases_get_examples()
+-> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, Some("Const BallSize = 50\r\n"))?;
+    write_item(
+        dir,
+        "wall.InfoTwoPoint.json",
+        "Wall",
+        json!({
+            "name": "InfoTwoPoint",
+            "is_collidable": false,
+            "height_bottom": 0.0,
+            "height_top": 50.0,
+            "drag_points": points(&[(100.0, 1000.0), (300.0, 1000.0)]),
+        }),
+    )?;
+    write_item(
+        dir,
+        "wall.SlingTwoPoint.json",
+        "Wall",
+        json!({
+            "name": "SlingTwoPoint",
+            "is_collidable": true,
+            "height_bottom": 0.0,
+            "height_top": 50.0,
+            "drag_points": [
+                {"x": 600.0, "y": 1000.0, "z": 0.0, "is_slingshot": true},
+                {"x": 700.0, "y": 1000.0, "z": 0.0, "is_slingshot": true}
+            ],
+        }),
+    )?;
+    write_index(dir, &["wall.InfoTwoPoint.json", "wall.SlingTwoPoint.json"])?;
+
+    let report = validate_directory(dir)?;
+    let info = report
+        .findings
+        .iter()
+        .find(|finding| finding.object.as_deref() == Some("InfoTwoPoint"))
+        .expect("non-collidable two-point wall finding");
+    assert_eq!(info.code, codes::WALL_DEGENERATE_TWO_POINT);
+    assert_eq!(info.severity, "info", "{info:#?}");
+    let sling = report
+        .findings
+        .iter()
+        .find(|finding| finding.object.as_deref() == Some("SlingTwoPoint"))
+        .expect("slingshot two-point wall finding");
+    assert_eq!(sling.severity, "error", "{sling:#?}");
+    assert!(
+        sling.fix.contains("enclose a polygon") && sling.fix.contains("("),
+        "illegal two-point slingshot must include a concrete fix example: {}",
+        sling.fix
+    );
+    Ok(())
+}
+
+#[test]
+fn kicker_aim_check_is_opt_in_info_and_respects_elevation() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    init_tree(dir, Some("Const BallSize = 50\r\n"))?;
+    write_item(
+        dir,
+        "wall.AimWall.json",
+        "Wall",
+        rectangular_wall("AimWall", 220.0, 240.0, 180.0, 120.0),
+    )?;
+    write_item(
+        dir,
+        "kicker.BlockedKicker.json",
+        "Kicker",
+        json!({
+            "name": "BlockedKicker",
+            "center": {"x": 150.0, "y": 150.0},
+            "radius": 20.0,
+            "orientation": 0.0,
+            "hit_height": 35.0,
+            "is_enabled": true,
+        }),
+    )?;
+    write_item(
+        dir,
+        "wall.HighAimWall.json",
+        "Wall",
+        rectangular_wall("HighAimWall", 220.0, 240.0, 700.0, 620.0),
+    )?;
+    write_item(
+        dir,
+        "kicker.ElevatedKicker.json",
+        "Kicker",
+        json!({
+            "name": "ElevatedKicker",
+            "center": {"x": 150.0, "y": 650.0},
+            "radius": 20.0,
+            "orientation": 0.0,
+            "hit_height": 35.0,
+            "surface": "HighAimWall",
+            "is_enabled": true,
+        }),
+    )?;
+    write_index(
+        dir,
+        &[
+            "wall.AimWall.json",
+            "kicker.BlockedKicker.json",
+            "wall.HighAimWall.json",
+            "kicker.ElevatedKicker.json",
+        ],
+    )?;
+
+    let default_report = validate_directory(dir)?;
+    assert!(
+        !default_report
+            .findings
+            .iter()
+            .any(|finding| finding.code == codes::KICKER_AIM_BLOCKED),
+        "kicker aim check must be opt-in: {default_report:#?}"
+    );
+    let report = validate_directory_with_options(dir, Options { kicker_aim: true })?;
+    let blocked: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.code == codes::KICKER_AIM_BLOCKED)
+        .collect();
+    assert_eq!(blocked.len(), 1, "{report:#?}");
+    assert_eq!(blocked[0].severity, "info");
+    assert_eq!(blocked[0].object.as_deref(), Some("BlockedKicker"));
+    assert!(
+        blocked[0]
+            .related_objects
+            .iter()
+            .any(|name| name == "AimWall")
+    );
+    assert!(blocked[0].message.contains("Z kicker"), "{blocked:?}");
+    assert!(
+        report
+            .rules_run
+            .iter()
+            .any(|rule| rule == "geometry.kicker-aim")
     );
     Ok(())
 }
