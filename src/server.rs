@@ -57,15 +57,24 @@ struct TableRequest {
     path: String,
 }
 
-const RUNTIME_TOOL_NAMES: [&str; 3] = [
+const HEADLESS_RUNTIME_TOOL_NAMES: [&str; 3] = [
     "vpx_headless_sim_run",
     "vpx_headless_sim_read",
     "vpx_headless_sim_validate",
 ];
 
-fn runtime_tools_enabled() -> bool {
+const PLAYER_SESSION_RUNTIME_TOOL_NAMES: [&str; 1] = ["vpx_player_session_run"];
+
+fn runtime_mcp_enabled() -> bool {
     env::var("VPX_ENABLE_RUNTIME_MCP").ok().as_deref() == Some("1")
-        && env::var("VPX_ENABLE_HEADLESS_SIM").ok().as_deref() == Some("1")
+}
+
+fn headless_runtime_tools_enabled() -> bool {
+    runtime_mcp_enabled() && env::var("VPX_ENABLE_HEADLESS_SIM").ok().as_deref() == Some("1")
+}
+
+fn player_session_runtime_tools_enabled() -> bool {
+    runtime_mcp_enabled() && env::var("VPX_ENABLE_PLAYER_SESSION").ok().as_deref() == Some("1")
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -129,6 +138,30 @@ struct HeadlessSimValidateToolReport {
     issues: Vec<String>,
     runtime_tested: bool,
     validation: serde_json::Value,
+    note: String,
+}
+
+const MAX_PLAYER_SESSION_REQUEST_BYTES: usize = 1024 * 1024;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PlayerSessionRunToolRequest {
+    /// Relative path under VPX_OUTPUT_ROOT to a bounded player-session request JSON (max 1 MiB).
+    #[serde(default)]
+    path: Option<String>,
+    /// Inline player-session request object (same strict schema as `--player-session --request`).
+    #[serde(default)]
+    request: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+struct PlayerSessionRunToolReport {
+    schema_version: u32,
+    work_dir: String,
+    report_path: String,
+    runtime_request_path: String,
+    report: serde_json::Value,
+    runtime_tested: bool,
     note: String,
 }
 
@@ -1314,13 +1347,21 @@ fn runtime_gate_error() -> ErrorData {
     ))
 }
 
+fn player_session_gate_error() -> ErrorData {
+    invalid(anyhow::anyhow!(
+        "vpx_player_session_run requires both VPX_ENABLE_RUNTIME_MCP=1 and VPX_ENABLE_PLAYER_SESSION=1"
+    ))
+}
+
+const PLAYER_SESSION_NOTE: &str = "Opt-in player-session evidence only (data, not certification): the session report and runtime receipt request have the same schema as CLI --player-session; a session receipt is data, not a compatibility certification, and the source table is never modified.";
+
 fn runtime_output_root() -> Result<PathBuf, ErrorData> {
     let configured = env::var_os("VPX_OUTPUT_ROOT")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .ok_or_else(|| {
             invalid(anyhow::anyhow!(
-                "MCP headless simulation tools require VPX_OUTPUT_ROOT set to an existing directory disjoint from VPX_TABLES_ROOT"
+                "MCP runtime tools require VPX_OUTPUT_ROOT set to an existing directory disjoint from VPX_TABLES_ROOT"
             ))
         })?;
     let output = dunce::canonicalize(&configured).map_err(|error| {
@@ -1482,14 +1523,13 @@ impl VpxServer {
         for name in hidden {
             tool_router.disable_route(name);
         }
-        if !runtime_tools_enabled() {
-            let runtime_hidden: Vec<_> = tool_router
-                .map
-                .keys()
-                .filter(|name| RUNTIME_TOOL_NAMES.contains(&name.as_ref()))
-                .cloned()
-                .collect();
-            for name in runtime_hidden {
+        if !headless_runtime_tools_enabled() {
+            for name in HEADLESS_RUNTIME_TOOL_NAMES {
+                tool_router.disable_route(name);
+            }
+        }
+        if !player_session_runtime_tools_enabled() {
+            for name in PLAYER_SESSION_RUNTIME_TOOL_NAMES {
                 tool_router.disable_route(name);
             }
         }
@@ -1618,8 +1658,15 @@ impl VpxServer {
     }
 
     fn require_runtime_tools() -> Result<(), ErrorData> {
-        if !runtime_tools_enabled() {
+        if !headless_runtime_tools_enabled() {
             return Err(runtime_gate_error());
+        }
+        Ok(())
+    }
+
+    fn require_player_session_runtime_tools() -> Result<(), ErrorData> {
+        if !player_session_runtime_tools_enabled() {
+            return Err(player_session_gate_error());
         }
         Ok(())
     }
@@ -5549,6 +5596,131 @@ impl VpxServer {
             runtime_tested,
             validation,
             note: RUNTIME_NOTE.to_string(),
+        }))
+    }
+
+    #[tool(
+        description = "Gated runtime: run one bounded opt-in player session on a validated table under VPX_TABLES_ROOT and return the same structured report and runtime receipt request as CLI --player-session. Requires both VPX_ENABLE_RUNTIME_MCP=1 and VPX_ENABLE_PLAYER_SESSION=1 plus VPX_TABLES_ROOT, an existing VPX_OUTPUT_ROOT disjoint from it and the player executable named in the request. Accepts exactly one of an inline request object or a relative path under VPX_OUTPUT_ROOT to a JSON request (max 1 MiB; request output is allocated in a fresh folder under VPX_OUTPUT_ROOT). Supports the same strict request schema, scenario/macro sugar and stop/launch validation as the CLI; outputs and sidecar copies stay under VPX_OUTPUT_ROOT and the source table is never modified.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn vpx_player_session_run(
+        &self,
+        Parameters(req): Parameters<PlayerSessionRunToolRequest>,
+    ) -> Result<Json<PlayerSessionRunToolReport>, ErrorData> {
+        Self::require_player_session_runtime_tools()?;
+        let output_root = runtime_output_root()?;
+        let raw_request = match (req.path, req.request) {
+            (Some(path), None) => {
+                let file = runtime_artifact_file(&output_root, &path)?;
+                let bytes = std::fs::read(&file).map_err(|error| {
+                    invalid(anyhow::anyhow!(
+                        "Cannot read player-session request {}: {error}",
+                        file.display()
+                    ))
+                })?;
+                if bytes.len() > MAX_PLAYER_SESSION_REQUEST_BYTES {
+                    return Err(invalid(anyhow::anyhow!(
+                        "Player-session request exceeds the 1 MiB limit"
+                    )));
+                }
+                serde_json::from_slice::<serde_json::Value>(&bytes).map_err(|error| {
+                    invalid(anyhow::anyhow!(
+                        "Invalid player-session request JSON {}: {error}",
+                        file.display()
+                    ))
+                })?
+            }
+            (None, Some(value)) => {
+                let bytes = serde_json::to_vec(&value)
+                    .map_err(|error| invalid(anyhow::anyhow!("Invalid request: {error}")))?;
+                if bytes.len() > MAX_PLAYER_SESSION_REQUEST_BYTES {
+                    return Err(invalid(anyhow::anyhow!(
+                        "Player-session request exceeds the 1 MiB limit"
+                    )));
+                }
+                value
+            }
+            (Some(_), Some(_)) => {
+                return Err(invalid(anyhow::anyhow!(
+                    "Provide exactly one of `path` or `request`"
+                )));
+            }
+            (None, None) => {
+                return Err(invalid(anyhow::anyhow!(
+                    "Provide one of `path` or `request`"
+                )));
+            }
+        };
+        let mut request: crate::player_session::Request = serde_json::from_value(raw_request)
+            .map_err(|error| invalid(anyhow::anyhow!("Invalid player-session request: {error}")))?;
+        crate::player_session::expand_macros(&mut request).map_err(invalid)?;
+        crate::player_session::validate_request(&request).map_err(invalid)?;
+        let table = self.workspace()?.resolve(&request.table).map_err(invalid)?;
+        request.table = table.display().to_string();
+        let work_dir = crate::runtime_common::allocate_fresh_dir(&output_root, "player-session")
+            .map_err(|error| {
+                internal(anyhow::anyhow!(
+                    "Cannot allocate player-session output directory: {error:#}"
+                ))
+            })?;
+        let task_request = request.clone();
+        let task_output = work_dir.clone();
+        let report = tokio::task::spawn_blocking(move || {
+            crate::player_session::run(&task_request, &task_output)
+        })
+        .await
+        .map_err(|error| internal(error.into()))?
+        .map_err(|error| {
+            let message = format!("{error:#}");
+            if crate::runtime_common::is_invalid_input(&error) {
+                invalid(anyhow::anyhow!(message))
+            } else {
+                internal(anyhow::anyhow!(message))
+            }
+        })?;
+        let scenario = crate::player_session::scenario(&request).map_err(invalid)?;
+        let runtime_document = serde_json::json!({
+            "schema_version": 1,
+            "scenario": scenario,
+            "receipt": &report.receipt,
+        });
+        let report_value = serde_json::to_value(&report).map_err(|error| internal(error.into()))?;
+        let report_path = work_dir.join("report.json");
+        let runtime_request_path = work_dir.join("runtime.json");
+        let report_text = serde_json::to_string_pretty(&report_value)
+            .map_err(|error| internal(error.into()))?
+            + "\n";
+        crate::runtime_common::write_fresh_bytes(&report_path, report_text.as_bytes()).map_err(
+            |error| {
+                internal(anyhow::anyhow!(
+                    "Cannot write player-session report {}: {error}",
+                    report_path.display()
+                ))
+            },
+        )?;
+        let runtime_text = serde_json::to_string_pretty(&runtime_document)
+            .map_err(|error| internal(error.into()))?
+            + "\n";
+        crate::runtime_common::write_fresh_bytes(&runtime_request_path, runtime_text.as_bytes())
+            .map_err(|error| {
+                internal(anyhow::anyhow!(
+                    "Cannot write player-session runtime request {}: {error}",
+                    runtime_request_path.display()
+                ))
+            })?;
+        Ok(Json(PlayerSessionRunToolReport {
+            schema_version: 1,
+            work_dir: relative_runtime_path(&output_root, &work_dir)?,
+            report_path: relative_runtime_path(&output_root, &report_path)?,
+            runtime_request_path: relative_runtime_path(&output_root, &runtime_request_path)?,
+            report: report_value,
+            runtime_tested: false,
+            note: PLAYER_SESSION_NOTE.to_string(),
         }))
     }
 }
