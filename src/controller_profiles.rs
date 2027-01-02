@@ -118,6 +118,10 @@ pub struct RestSwitch {
     pub number: u32,
     /// Role at rest, for example `trough` or `eos`.
     pub role: String,
+    /// Optional documented expected state, for example `true`, `false`,
+    /// `active-high` or `active-low`. Empty when no source states it.
+    #[serde(default)]
+    pub polarity: String,
     /// Optional cited detail.
     #[serde(default)]
     pub note: String,
@@ -209,10 +213,15 @@ impl ControllerProfile {
             } else {
                 matrix.map(|entry| entry.note.as_str()).unwrap_or("")
             };
+            let polarity = if !entry.polarity.trim().is_empty() {
+                entry.polarity.as_str()
+            } else {
+                matrix.map(|entry| entry.polarity.as_str()).unwrap_or("")
+            };
             return Some(RestState {
                 role: entry.role.as_str(),
                 note,
-                polarity: matrix.map(|entry| entry.polarity.as_str()).unwrap_or(""),
+                polarity,
             });
         }
         let entry = matrix?;
@@ -366,8 +375,9 @@ fn validate(profile: &ControllerProfile) -> Result<()> {
                 entry.number
             );
         }
-        if !entry.note.is_empty() && entry.note.trim().is_empty()
-            || !entry.source.is_empty() && entry.source.trim().is_empty()
+        if (!entry.polarity.is_empty() && entry.polarity.trim().is_empty())
+            || (!entry.note.is_empty() && entry.note.trim().is_empty())
+            || (!entry.source.is_empty() && entry.source.trim().is_empty())
         {
             bail!(
                 "Profile {} rest switch {} has a whitespace-only field",
@@ -679,7 +689,7 @@ mod tests {
                 ]
             },
             "rest_switches": [
-                { "number": 11, "role": "eos", "source": "report" }
+                { "number": 11, "role": "eos", "polarity": "false", "source": "report" }
             ],
             "signature_notes": [
                 { "name": "SolAutoPlunger", "signature": "(p, e)", "kind": "callback", "source": "report" }
@@ -693,6 +703,10 @@ mod tests {
         assert_eq!(
             parsed.rest_switch(11).map(|entry| entry.role.as_str()),
             Some("eos")
+        );
+        assert_eq!(
+            parsed.rest_state(11).map(|state| state.polarity),
+            Some("false")
         );
         assert_eq!(parsed.signature_notes.len(), 1);
         assert_eq!(parsed.signature_notes[0].signature, "(p, e)");
@@ -824,7 +838,10 @@ mod tests {
                 "switch_matrix_entry",
                 vec!["number", "role", "polarity", "note", "source"],
             ),
-            ("rest_switch", vec!["number", "role", "note", "source"]),
+            (
+                "rest_switch",
+                vec!["number", "role", "polarity", "note", "source"],
+            ),
             (
                 "signature_note",
                 vec!["name", "signature", "kind", "note", "source"],

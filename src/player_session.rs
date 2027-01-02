@@ -131,7 +131,7 @@ pub struct CaptureStateControlReport {
     pub marker: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub schema_version: u32,
@@ -194,12 +194,18 @@ pub struct Request {
     /// the player launches.
     #[serde(default)]
     pub handler_probes: Vec<HandlerProbe>,
+    /// Optional packaged scenario macro name (for example `boot_smoke`).
+    #[serde(default)]
+    pub scenario: Option<String>,
+    /// Optional packaged scenario macro names expanded in order.
+    #[serde(default)]
+    pub macros: Vec<String>,
     pub steps: Vec<Step>,
     #[serde(default)]
     pub stop: Stop,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Player {
     pub exe: String,
@@ -302,7 +308,7 @@ enum KeyDelivery {
     PostMessage,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Stop {
     /// Hard cap on the whole session.
@@ -371,7 +377,7 @@ fn parse_key_delivery(text: &str) -> Option<KeyDelivery> {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
     pub id: String,
@@ -1073,7 +1079,142 @@ fn validate_capture_state_controls(step: &Step) -> Result<()> {
     Ok(())
 }
 
+const SCENARIO_MACROS: [&str; 5] = [
+    "boot_smoke",
+    "press_start",
+    "plunge",
+    "flipper_test",
+    "drain_check",
+];
+
+fn macro_step(id: String, kind: &str) -> Step {
+    Step {
+        id,
+        kind: kind.to_string(),
+        pattern: None,
+        name: None,
+        window: None,
+        hold_ms: None,
+        delivery: None,
+        frames: None,
+        every_ms: None,
+        out: None,
+        format: None,
+        max_width: None,
+        ms: None,
+        timeout_ms: None,
+        metadata: None,
+        number: None,
+        state: None,
+        x: None,
+        y: None,
+        vx: None,
+        vy: None,
+        vz: None,
+        min_hits: None,
+        region: None,
+        drained: None,
+        not_stuck: None,
+        capture: None,
+        forced_lamps: None,
+        forced_gi: None,
+        forced_solenoids: None,
+        pov: None,
+    }
+}
+
+fn macro_name_supported(name: &str) -> bool {
+    SCENARIO_MACROS.contains(&name)
+}
+
+fn macro_recipe(name: &str, start_index: usize) -> Result<Vec<Step>> {
+    if !macro_name_supported(name) {
+        bail!(
+            "unknown scenario macro '{name}'; supported macros are {}",
+            SCENARIO_MACROS.join(", ")
+        );
+    }
+    let prefix = format!("macro_{name}_{start_index}");
+    let key = |suffix: &str, action: &str| {
+        let mut step = macro_step(format!("{prefix}_{suffix}"), "key");
+        step.name = Some(action.to_string());
+        step.hold_ms = Some(DEFAULT_HOLD_MS);
+        step
+    };
+    let wait = |suffix: &str, ms: u64| {
+        let mut step = macro_step(format!("{prefix}_{suffix}"), "wait");
+        step.ms = Some(ms);
+        step
+    };
+    let expect_ball_not_stuck = |suffix: &str| {
+        let mut step = macro_step(format!("{prefix}_{suffix}"), "expect_ball");
+        step.not_stuck = Some(true);
+        step.timeout_ms = Some(DEFAULT_TIMEOUT_MS);
+        step
+    };
+    let steps = match name {
+        "boot_smoke" => vec![wait("wait", 1_000), expect_ball_not_stuck("ball")],
+        "press_start" => vec![
+            key("key", "start"),
+            wait("wait", 250),
+            expect_ball_not_stuck("ball"),
+        ],
+        "plunge" => vec![
+            key("key", "plunger"),
+            wait("wait", 500),
+            expect_ball_not_stuck("ball"),
+        ],
+        "flipper_test" => vec![
+            key("left", "flipper_left"),
+            wait("left_wait", 100),
+            key("right", "flipper_right"),
+            wait("right_wait", 100),
+            expect_ball_not_stuck("ball"),
+        ],
+        "drain_check" => {
+            let mut ball = macro_step(format!("{prefix}_ball"), "expect_ball");
+            ball.drained = Some(true);
+            ball.timeout_ms = Some(DEFAULT_TIMEOUT_MS);
+            vec![wait("wait", 500), ball]
+        }
+        _ => unreachable!(),
+    };
+    Ok(steps)
+}
+
+/// Expands optional packaged `scenario`/`macros` names into ordinary steps.
+///
+/// Macros are sugar over existing declarative steps and assertions; they do not
+/// add any launch path or permission beyond the request's normal validation.
+pub fn expand_macros(request: &mut Request) -> Result<()> {
+    let mut requested = Vec::new();
+    if let Some(name) = &request.scenario {
+        requested.push(name.clone());
+    }
+    requested.extend(request.macros.iter().cloned());
+    if requested.is_empty() {
+        return Ok(());
+    }
+    let mut generated = Vec::new();
+    for name in &requested {
+        let mut steps = macro_recipe(name, request.steps.len() + generated.len())?;
+        generated.append(&mut steps);
+    }
+    request.steps.extend(generated);
+    request.scenario = None;
+    request.macros.clear();
+    Ok(())
+}
+
 fn validate(request: &Request) -> Result<()> {
+    for name in request.scenario.iter().chain(request.macros.iter()) {
+        if !macro_name_supported(name) {
+            bail!(
+                "unknown scenario macro '{name}'; supported macros are {}",
+                SCENARIO_MACROS.join(", ")
+            );
+        }
+    }
     if request.schema_version != SCHEMA_VERSION {
         bail!("schema_version must be {SCHEMA_VERSION}");
     }
@@ -1528,7 +1669,9 @@ fn validate_step_capture(step: &Step) -> Result<()> {
 /// Public request-validation entry point for other workers (WF-09/WF-10) that
 /// need to validate a session request before launching a player.
 pub fn validate_request(request: &Request) -> Result<()> {
-    validate(request)
+    let mut expanded = request.clone();
+    expand_macros(&mut expanded)?;
+    validate(&expanded)
 }
 
 /// Builds bounded `-Play` launch arguments, adding isolated background
@@ -3711,6 +3854,9 @@ fn step_budget(step: &Step) -> u64 {
 /// `--runtime-receipt` still compares a plan with a run instead of confirming
 /// the run against itself.
 pub fn scenario(request: &Request) -> Result<crate::runtime_receipt::Scenario> {
+    let mut expanded = request.clone();
+    expand_macros(&mut expanded)?;
+    let request = &expanded;
     let id = match &request.id {
         Some(id) if !id.trim().is_empty() => id.clone(),
         _ => {
@@ -4386,6 +4532,9 @@ fn hide_background_startup(
 
 /// Runs one session. `out_root` receives the capture folders.
 pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
+    let mut expanded = request.clone();
+    invalid_input(expand_macros(&mut expanded))?;
+    let request = &expanded;
     invalid_input(validate_request(request))?;
     let table = invalid_input(
         crate::cli_path::resolve_table_file(Path::new(&request.table))
@@ -5436,7 +5585,7 @@ pub const OPT_IN_ENV: &str = "VPX_ENABLE_PLAYER_SESSION";
 /// offscreen, run the player on a separate desktop/session instead.
 pub fn help_text() -> &'static str {
     "--player-session options:\n  --request <session.json>       session request (schema_version 1)\n  --json <fresh report.json>     write the session report\n  --runtime-request <fresh.json> write the runtime receipt document\n  --out-root <folder>            output root for captures and drivers\n  --help                         show this help\n\nBackground gameplay is enabled with the request field `background` (true or an object with `mode`: `hidden` or `offscreen`). It launches `-Play` with isolated `-PrefPath`/`-Ini`, optional SDL offscreen environment variables, and a generated or attached self-driver instead of foreground key injection. Hidden/offscreen physics and rendering are host-dependent (compatibility is reported as unverified); if unsupported, fail closed and run on a separate desktop/session with the player window not stealing the interactive desktop.\nDeclarative bounded steps and assertions (WF-10): `ball_inject` {x,y,vx,vy,vz}, `switch_pulse` {n,ms}, `key_down`/`key_up`, `wait` {ms}, optional per-step `capture` object, and assertions `expect_switch` {n,min_hits}, `expect_coil` {n}, `expect_ball` (region/drained/not_stuck) and `stuck_ball` {ms}. Assertions return bounded timeline/findings without editing the source table; `expect_ball.region` uses inclusive `min_x`/`max_x`/`min_y`/`max_y` and optional `min_z`/`max_z`, `stuck_ball` fails when a ball is stationary for `ms`.
-Handler probes: optional `handler_probes` [{sub,marker}] inject `LogMsg \"<marker>\"` into matching existing Sub handlers in the disposable working-copy effective script (max 50; missing Subs fail validation with exit 2 before launch). Capture steps accept injected-diagnostic state controls `forced_lamps`/`forced_gi` (map or [{index,value}]), `forced_solenoids` (numbers) and `pov` (object); the generated sidecar driver logs planned `VPX_MCP_FORCED_STATE` markers.\nLegal values: request `background` boolean or object; `nvram_fixture` path or object with snapshot/root/mode (`restore` or `seed`)."
+Handler probes: optional `handler_probes` [{sub,marker}] inject `LogMsg \"<marker>\"` into matching existing Sub handlers in the disposable working-copy effective script (max 50; missing Subs fail validation with exit 2 before launch). Capture steps accept injected-diagnostic state controls `forced_lamps`/`forced_gi` (map or [{index,value}]), `forced_solenoids` (numbers) and `pov` (object); the generated sidecar driver logs planned `VPX_MCP_FORCED_STATE` markers.\nLegal values: request `background` boolean or object; `nvram_fixture` path or object with snapshot/root/mode (`restore` or `seed`). Optional scenario sugar: `scenario` (one name) or `macros` (array) expands packaged recipes `boot_smoke`, `press_start`, `plunge`, `flipper_test` and `drain_check` into ordinary declarative wait/key/expect_ball steps before validation; unknown names are invalid input."
 }
 
 /// Entry point for `--player-session --request <session.json> [--json <fresh>]`.
@@ -5484,13 +5633,17 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
             return 2;
         }
     };
-    let request: Request = match serde_json::from_slice(&bytes) {
+    let mut request: Request = match serde_json::from_slice(&bytes) {
         Ok(request) => request,
         Err(error) => {
             eprintln!("VPX_PLAYER_SESSION_INVALID_INPUT: invalid request JSON: {error}");
             return 2;
         }
     };
+    if let Err(error) = expand_macros(&mut request) {
+        eprintln!("VPX_PLAYER_SESSION_INVALID_INPUT: {error:#}");
+        return 2;
+    }
     if let Err(error) = validate(&request) {
         eprintln!("VPX_PLAYER_SESSION_INVALID_INPUT: {error:#}");
         return 2;
@@ -5679,6 +5832,58 @@ mod tests {
 
     fn parsed(value: serde_json::Value) -> Result<Request> {
         Ok(serde_json::from_value(value)?)
+    }
+
+    #[test]
+    fn scenario_macros_expand_to_existing_steps_and_reject_unknown_names() {
+        let mut expanded = parsed(request(
+            json!({}),
+            json!({ "scenario": "boot_smoke", "macros": ["drain_check"] }),
+        ))
+        .unwrap();
+        expand_macros(&mut expanded).unwrap();
+        let kinds: Vec<&str> = expanded
+            .steps
+            .iter()
+            .map(|step| step.kind.as_str())
+            .collect();
+        assert_eq!(
+            kinds,
+            vec!["wait_window", "wait", "expect_ball", "wait", "expect_ball"]
+        );
+        assert!(expanded.steps[1].id.starts_with("macro_boot_smoke_"));
+        assert!(expanded.steps[3].id.starts_with("macro_drain_check_"));
+        assert_eq!(expanded.steps[4].drained, Some(true));
+        assert!(expanded.scenario.is_none());
+        assert!(expanded.macros.is_empty());
+        validate(&expanded).unwrap();
+
+        let mut start = parsed(request(
+            json!({}),
+            json!({ "macros": ["press_start"], "keys": { "start": 1 } }),
+        ))
+        .unwrap();
+        expand_macros(&mut start).unwrap();
+        validate(&start).unwrap();
+        assert!(start.steps.iter().any(|step| step.kind == "key"));
+
+        let mut flippers = parsed(request(
+            json!({}),
+            json!({
+                "scenario": "flipper_test",
+                "keys": { "flipper_left": 42, "flipper_right": 54 }
+            }),
+        ))
+        .unwrap();
+        expand_macros(&mut flippers).unwrap();
+        validate(&flippers).unwrap();
+
+        let mut unknown = parsed(request(json!({}), json!({ "scenario": "not_a_macro" }))).unwrap();
+        let error = expand_macros(&mut unknown).unwrap_err().to_string();
+        assert!(error.contains("unknown scenario macro"), "{error}");
+        let raw_unknown =
+            parsed(request(json!({}), json!({ "macros": ["also_unknown"] }))).unwrap();
+        assert!(validate(&raw_unknown).is_err());
     }
 
     #[test]
