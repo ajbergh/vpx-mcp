@@ -753,8 +753,9 @@ mod tests {
             .find(|root| root.key == "projects_root")
             .unwrap();
         assert_eq!(projects.source, "config");
-        let expected_projects = std::fs::canonicalize(root.path().join("projects"))
-            .unwrap()
+        let expected_projects = root
+            .path()
+            .join("projects")
             .to_string_lossy()
             .replace('\\', "/");
         assert_eq!(
