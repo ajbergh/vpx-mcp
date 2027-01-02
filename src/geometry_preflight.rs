@@ -42,6 +42,8 @@ const SPLINE_MIN_DEVIATION: f64 = 12.0;
 const SPLINE_DEVIATION_RATIO: f64 = 0.35;
 const HEIGHT_EPSILON: f64 = 0.5;
 
+const MAX_KICKER_AIM_SEGMENT_CHECKS: usize = 100_000;
+const KICKER_AIM_MAX_PROBE: f64 = 2_000.0;
 /// Stable finding codes emitted by this preflight.
 pub mod codes {
     pub const RAMP_COLLIDER_INTERFERENCE: &str = "ramp.collider-interference";
@@ -58,6 +60,8 @@ pub mod codes {
     pub const WALL_COLLINEAR_ZERO_THICKNESS: &str = "wall.collinear-zero-thickness";
     pub const WALL_DUPLICATE_GEOMETRY: &str = "wall.duplicate-geometry";
     pub const TRIGGER_HIT_HEIGHT_BELOW_RAMP: &str = "trigger.hit-height-below-ramp";
+
+    pub const KICKER_AIM_BLOCKED: &str = "kicker.aim-blocked";
 }
 
 const RULES_RUN: &[&str] = &[
@@ -67,6 +71,7 @@ const RULES_RUN: &[&str] = &[
     "geometry.wall-degenerate",
     "geometry.trigger-height",
 ];
+const KICKER_RULE_RUN: &str = "geometry.kicker-aim";
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct Finding {
@@ -120,6 +125,14 @@ pub struct Report {
     pub notes: Vec<String>,
     /// Always false: this is static geometry analysis, not a physics run.
     pub runtime_tested: bool,
+}
+
+/// Opt-in geometry preflight checks.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Options {
+    /// Report `kicker.aim-blocked` when a kicker's orientation-derived aim ray
+    /// immediately enters a collidable wall at an overlapping Z range.
+    pub kicker_aim: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -295,6 +308,17 @@ struct Collider {
     ramp: Option<RampInfo>,
 }
 
+#[derive(Debug, Clone)]
+struct KickerInfo {
+    name: String,
+    file: String,
+    center: Point,
+    radius: f64,
+    orientation: f64,
+    hit_height: f64,
+    surface: String,
+    enabled: bool,
+}
 #[derive(Debug, Clone)]
 enum TriggerFootprint {
     Circle { center: Point, radius: f64 },
@@ -1005,17 +1029,36 @@ fn segment_candidate_z_overlaps(
     hi > lo + 1e-12
 }
 
+#[derive(Debug, Clone, Copy)]
+struct GapContact {
+    gap: f64,
+    first_z: (f64, f64),
+    second_z: (f64, f64),
+}
+
+fn segment_z_span(segment: &Segment, t_lo: f64, t_hi: f64) -> (f64, f64) {
+    let first = segment.local_z_range(t_lo);
+    let second = segment.local_z_range(t_hi);
+    (first.0.min(second.0), first.1.max(second.1))
+}
+
 fn closest_candidates_z_overlap(
     first: &Segment,
     second: &Segment,
     candidates: &[SegmentCandidate],
-) -> Option<f64> {
-    let mut best: Option<f64> = None;
+) -> Option<GapContact> {
+    let mut best: Option<GapContact> = None;
     for candidate in candidates {
-        if segment_candidate_z_overlaps(first, second, candidate) {
-            best = Some(best.map_or(candidate.distance, |current| {
-                current.min(candidate.distance)
-            }));
+        if !segment_candidate_z_overlaps(first, second, candidate) {
+            continue;
+        }
+        let gap = candidate.distance - first.radius - second.radius;
+        if best.as_ref().is_none_or(|current| gap < current.gap) {
+            best = Some(GapContact {
+                gap,
+                first_z: segment_z_span(first, candidate.ta_lo, candidate.ta_hi),
+                second_z: segment_z_span(second, candidate.tb_lo, candidate.tb_hi),
+            });
         }
     }
     best
@@ -1423,6 +1466,48 @@ fn wall_height_range(payload: &serde_json::Value) -> (f64, f64) {
     }
 }
 
+fn wall_is_slingshot(payload: &serde_json::Value) -> bool {
+    if payload
+        .get("slingshot_material")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|material| !material.is_empty())
+    {
+        return true;
+    }
+    payload
+        .get("drag_points")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|points| {
+            points.iter().any(|point| {
+                point
+                    .get("is_slingshot")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false)
+            })
+        })
+}
+
+fn two_point_wall_fix(a: Point, b: Point) -> String {
+    let length = a.distance(b);
+    if length <= POINT_EPSILON {
+        return "Move the two drag points apart or remove the wall; for a straight wall use distinct points such as [{x: 0.0, y: 0.0}, {x: 100.0, y: 0.0}].".to_string();
+    }
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let offset = 50.0 / length;
+    let third = Point::new(
+        (a.x + b.x) * 0.5 - dy * offset,
+        (a.y + b.y) * 0.5 + dx * offset,
+    );
+    let fourth = Point::new(
+        (a.x + b.x) * 0.5 + dy * offset,
+        (a.y + b.y) * 0.5 - dx * offset,
+    );
+    format!(
+        "Keep it if a straight line barrier is intended; to enclose a polygon add points such as ({:.1}, {:.1}) and ({:.1}, {:.1}).",
+        third.x, third.y, fourth.x, fourth.y
+    )
+}
 fn ramp_widths(payload: &serde_json::Value) -> (f64, f64) {
     let ramp_type = match payload.get("ramp_type") {
         Some(serde_json::Value::String(value)) => value.to_ascii_lowercase(),
@@ -1746,7 +1831,12 @@ fn z_overlap(a_bottom: f64, a_top: f64, b_bottom: f64, b_top: f64) -> bool {
     a_bottom < b_top && b_bottom < a_top
 }
 
-fn pair_surface_gap(a: &Collider, b: &Collider, max_gap: f64, budget: &mut usize) -> Option<f64> {
+fn pair_surface_gap(
+    a: &Collider,
+    b: &Collider,
+    max_gap: f64,
+    budget: &mut usize,
+) -> Option<GapContact> {
     let bbox_gap_x = (a.shape.x_min - b.shape.x_max)
         .max(b.shape.x_min - a.shape.x_max)
         .max(0.0);
@@ -1756,22 +1846,22 @@ fn pair_surface_gap(a: &Collider, b: &Collider, max_gap: f64, budget: &mut usize
     if bbox_gap_x * bbox_gap_x + bbox_gap_y * bbox_gap_y > (max_gap + TOUCH_EPSILON).powi(2) {
         return None;
     }
-    let mut best = f64::INFINITY;
-    let mut found = false;
+    let mut best: Option<GapContact> = None;
     for first in &a.shape.segments {
         for second in &b.shape.segments {
             if *budget == 0 {
-                return found.then_some(best);
+                return best;
             }
             *budget -= 1;
             let candidates = segment_closest_candidates(first.a, first.b, second.a, second.b);
-            let Some(distance) = closest_candidates_z_overlap(first, second, &candidates) else {
+            let Some(contact) = closest_candidates_z_overlap(first, second, &candidates) else {
                 continue;
             };
-            let distance = distance - first.radius - second.radius;
-            if distance < best {
-                best = distance;
-                found = true;
+            if best
+                .as_ref()
+                .is_none_or(|current| contact.gap < current.gap)
+            {
+                best = Some(contact);
             }
         }
     }
@@ -1782,10 +1872,19 @@ fn pair_surface_gap(a: &Collider, b: &Collider, max_gap: f64, budget: &mut usize
                 if !point_in_polygon(point, polygon) {
                     continue;
                 }
-                let (segment_bottom, segment_top) = segment.local_z_range(fraction);
-                if z_overlap(a.shape.z_bottom, a.shape.z_top, segment_bottom, segment_top) {
-                    best = best.min(-segment.radius);
-                    found = true;
+                let segment_z = segment.local_z_range(fraction);
+                if z_overlap(a.shape.z_bottom, a.shape.z_top, segment_z.0, segment_z.1) {
+                    let contact = GapContact {
+                        gap: -segment.radius,
+                        first_z: (a.shape.z_bottom, a.shape.z_top),
+                        second_z: segment_z,
+                    };
+                    if best
+                        .as_ref()
+                        .is_none_or(|current| contact.gap < current.gap)
+                    {
+                        best = Some(contact);
+                    }
                     break;
                 }
             }
@@ -1798,16 +1897,25 @@ fn pair_surface_gap(a: &Collider, b: &Collider, max_gap: f64, budget: &mut usize
                 if !point_in_polygon(point, polygon) {
                     continue;
                 }
-                let (segment_bottom, segment_top) = segment.local_z_range(fraction);
-                if z_overlap(segment_bottom, segment_top, b.shape.z_bottom, b.shape.z_top) {
-                    best = best.min(-segment.radius);
-                    found = true;
+                let segment_z = segment.local_z_range(fraction);
+                if z_overlap(segment_z.0, segment_z.1, b.shape.z_bottom, b.shape.z_top) {
+                    let contact = GapContact {
+                        gap: -segment.radius,
+                        first_z: segment_z,
+                        second_z: (b.shape.z_bottom, b.shape.z_top),
+                    };
+                    if best
+                        .as_ref()
+                        .is_none_or(|current| contact.gap < current.gap)
+                    {
+                        best = Some(contact);
+                    }
                     break;
                 }
             }
         }
     }
-    found.then_some(best)
+    best
 }
 
 fn ramp_interference_gap(
@@ -1815,7 +1923,7 @@ fn ramp_interference_gap(
     other: &Collider,
     ball_radius: f64,
     budget: &mut usize,
-) -> Option<f64> {
+) -> Option<GapContact> {
     let bbox_gap_x = (ramp.shape.x_min - other.shape.x_max)
         .max(other.shape.x_min - ramp.shape.x_max)
         .max(0.0);
@@ -1825,12 +1933,11 @@ fn ramp_interference_gap(
     if bbox_gap_x * bbox_gap_x + bbox_gap_y * bbox_gap_y > (ball_radius + TOUCH_EPSILON).powi(2) {
         return None;
     }
-    let mut best = f64::INFINITY;
-    let mut found = false;
+    let mut best: Option<GapContact> = None;
     for ramp_segment in &ramp.shape.segments {
         for other_segment in &other.shape.segments {
             if *budget == 0 {
-                return found.then_some(best);
+                return best;
             }
             *budget -= 1;
             let candidates = segment_closest_candidates(
@@ -1839,15 +1946,16 @@ fn ramp_interference_gap(
                 other_segment.a,
                 other_segment.b,
             );
-            let Some(distance) =
+            let Some(contact) =
                 closest_candidates_z_overlap(ramp_segment, other_segment, &candidates)
             else {
                 continue;
             };
-            let distance = distance - ramp_segment.radius - other_segment.radius;
-            if distance < best {
-                best = distance;
-                found = true;
+            if best
+                .as_ref()
+                .is_none_or(|current| contact.gap < current.gap)
+            {
+                best = Some(contact);
             }
         }
         if let Some(polygon) = &other.shape.polygon {
@@ -1856,21 +1964,25 @@ fn ramp_interference_gap(
                 if !point_in_polygon(point, polygon) {
                     continue;
                 }
-                let (ramp_bottom, ramp_top) = ramp_segment.local_z_range(fraction);
-                if z_overlap(
-                    ramp_bottom,
-                    ramp_top,
-                    other.shape.z_bottom,
-                    other.shape.z_top,
-                ) {
-                    best = best.min(-ramp_segment.radius);
-                    found = true;
+                let ramp_z = ramp_segment.local_z_range(fraction);
+                if z_overlap(ramp_z.0, ramp_z.1, other.shape.z_bottom, other.shape.z_top) {
+                    let contact = GapContact {
+                        gap: -ramp_segment.radius,
+                        first_z: ramp_z,
+                        second_z: (other.shape.z_bottom, other.shape.z_top),
+                    };
+                    if best
+                        .as_ref()
+                        .is_none_or(|current| contact.gap < current.gap)
+                    {
+                        best = Some(contact);
+                    }
                     break;
                 }
             }
         }
     }
-    found.then_some(best)
+    best
 }
 
 fn wall_points_match(first: &[Point], second: &[Point], epsilon: f64) -> bool {
@@ -2033,6 +2145,54 @@ fn trigger_ramp_proximity(
     best
 }
 
+fn kicker_aim_wall_hit(
+    kicker: &KickerInfo,
+    kicker_z: (f64, f64),
+    colliders: &[Collider],
+    ball_size: f64,
+    budget: &mut usize,
+) -> Option<(String, f64, (f64, f64), (f64, f64))> {
+    let radians = kicker.orientation.to_radians();
+    let direction = Point::new(radians.cos(), radians.sin());
+    if !direction.x.is_finite() || !direction.y.is_finite() {
+        return None;
+    }
+    let probe = (kicker.radius.max(1.0) + ball_size).min(KICKER_AIM_MAX_PROBE);
+    let start = kicker.center;
+    let end = Point::new(start.x + direction.x * probe, start.y + direction.y * probe);
+    let mut best: Option<(String, f64, (f64, f64), (f64, f64))> = None;
+    for collider in colliders {
+        if collider.kind != ColliderKind::Wall {
+            continue;
+        }
+        for segment in &collider.shape.segments {
+            if *budget == 0 {
+                return best;
+            }
+            *budget -= 1;
+            for fraction in segment_intersection_fractions(start, end, segment.a, segment.b) {
+                if fraction <= 0.0 {
+                    continue;
+                }
+                let aim_point = Point::new(
+                    start.x + (end.x - start.x) * fraction,
+                    start.y + (end.y - start.y) * fraction,
+                );
+                let (_, wall_t) = point_segment_projection(aim_point, segment.a, segment.b);
+                let wall_z = segment.local_z_range(wall_t);
+                if !z_overlap(kicker_z.0, kicker_z.1, wall_z.0, wall_z.1) {
+                    continue;
+                }
+                let distance = aim_point.distance(kicker.center);
+                if best.as_ref().is_none_or(|current| distance < current.1) {
+                    best = Some((collider.name.clone(), distance, wall_z, kicker_z));
+                }
+            }
+        }
+    }
+    best
+}
+
 /// Validates a `.vpx` table by expanding only its game items and script into
 /// a private temporary directory, then running [`validate_directory`].
 pub fn validate_vpx(table_path: &Path) -> Result<Report> {
@@ -2086,13 +2246,20 @@ fn collect_surfaces(items: &[LoadedItem]) -> Vec<SurfaceInfo> {
 /// Validates an extracted table directory and returns a bounded static
 /// geometry preflight report.
 pub fn validate_directory(directory: &Path) -> Result<Report> {
+    validate_directory_with_options(directory, Options::default())
+}
+
+/// Validates an extracted table directory with optional opt-in checks.
+///
+/// The default [`Options::default`] preserves the bounded static preflight
+/// report; `kicker_aim` adds the advisory `kicker.aim-blocked` check.
+pub fn validate_directory_with_options(directory: &Path, options: Options) -> Result<Report> {
     let root = dunce::canonicalize(directory)
         .with_context(|| format!("Cannot resolve {}", directory.display()))?;
     let metadata = fs::metadata(&root).context("Cannot inspect extracted directory")?;
     if !metadata.is_dir() {
         bail!("{} is not a directory", directory.display());
     }
-
     let mut notes = Vec::new();
     let script = load_script(&root, &mut notes);
     let script_present = script.is_some();
@@ -2129,6 +2296,8 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
     let mut colliders: Vec<Collider> = Vec::new();
     let mut triggers: Vec<TriggerInfo> = Vec::new();
     let mut walls_for_duplicates: Vec<WallRecord> = Vec::new();
+
+    let mut kickers: Vec<KickerInfo> = Vec::new();
     let surfaces = collect_surfaces(&items);
 
     for item in &items {
@@ -2158,18 +2327,50 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
                     });
                 }
                 if control_points.len() == 2 {
-                    collector.push(
-                        "error",
-                        codes::WALL_DEGENERATE_TWO_POINT,
-                        Some(&item.file),
-                        Some(&item.name),
-                        Vec::new(),
-                        format!(
-                            "wall '{}' has only two drag points; it cannot enclose a surface and behaves as a zero-thickness line",
-                            item.name
-                        ),
-                        "Replace the two-point wall with a closed polygon wall or remove it.",
-                    );
+                    let slingshot = wall_is_slingshot(payload);
+                    let distinct = control_points[0].distance(control_points[1]) > POINT_EPSILON;
+                    if slingshot {
+                        collector.push(
+                            "error",
+                            codes::WALL_DEGENERATE_TWO_POINT,
+                            Some(&item.file),
+                            Some(&item.name),
+                            Vec::new(),
+                            format!(
+                                "slingshot wall '{}' has only two drag points; a slingshot needs at least three non-collinear points",
+                                item.name
+                            ),
+                            &two_point_wall_fix(control_points[0], control_points[1]),
+                        );
+                    } else if !distinct {
+                        collector.push(
+                            "error",
+                            codes::WALL_DEGENERATE_TWO_POINT,
+                            Some(&item.file),
+                            Some(&item.name),
+                            Vec::new(),
+                            format!(
+                                "wall '{}' has two coincident drag points and no linear extent",
+                                item.name
+                            ),
+                            &two_point_wall_fix(control_points[0], control_points[1]),
+                        );
+                    } else {
+                        let collidable = read_bool(payload, "is_collidable", true);
+                        let severity = if collidable { "warning" } else { "info" };
+                        collector.push(
+                            severity,
+                            codes::WALL_DEGENERATE_TWO_POINT,
+                            Some(&item.file),
+                            Some(&item.name),
+                            Vec::new(),
+                            format!(
+                                "wall '{}' has two drag points; VPX accepts it as a straight zero-thickness wall segment rather than an enclosing polygon",
+                                item.name
+                            ),
+                            &two_point_wall_fix(control_points[0], control_points[1]),
+                        );
+                    }
                 } else if control_points.len() < 2 {
                     collector.push(
                         "error",
@@ -2182,7 +2383,7 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
                             item.name,
                             control_points.len()
                         ),
-                        "Add drag points so the wall forms a closed polygon.",
+                        "Add drag points so the wall forms a closed polygon, for example [{x: 0.0, y: 0.0}, {x: 100.0, y: 0.0}, {x: 50.0, y: 60.0}].",
                     );
                 } else {
                     if has_consecutive_duplicate(&points, true) {
@@ -2426,6 +2627,25 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
                     colliders.push(collider);
                 }
             }
+
+            "Kicker" => {
+                if let Some(center) = parse_xy(payload.get("center")) {
+                    kickers.push(KickerInfo {
+                        name: item.name.clone(),
+                        file: item.file.clone(),
+                        center,
+                        radius: read_f64(payload, "radius", 25.0).max(0.0),
+                        orientation: read_f64(payload, "orientation", 0.0),
+                        hit_height: read_f64(payload, "hit_height", 35.0).max(1.0),
+                        surface: payload
+                            .get("surface")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        enabled: read_bool(payload, "is_enabled", true),
+                    });
+                }
+            }
             _ => {}
         }
     }
@@ -2496,17 +2716,17 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
                 } else {
                     (second, first)
                 };
-                if let Some(gap) =
+                if let Some(contact) =
                     ramp_interference_gap(ramp, other, ball_radius, &mut segment_budget)
-                    && gap <= ball_radius + 1e-6
+                    && contact.gap <= ball_radius + 1e-6
                 {
                     interfered = true;
-                    let detail = if gap <= 0.0 {
-                        format!("overlaps by {:.1} VPU", (-gap).max(0.0))
+                    let detail = if contact.gap <= 0.0 {
+                        format!("overlaps by {:.1} VPU", (-contact.gap).max(0.0))
                     } else {
                         format!(
                             "has only {:.1} VPU surface clearance (ball radius {:.1})",
-                            gap, ball_radius
+                            contact.gap, ball_radius
                         )
                     };
                     collector.push(
@@ -2516,11 +2736,16 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
                         Some(&ramp.name),
                         vec![other.name.clone()],
                         format!(
-                            "ramp '{}' collider interferes with {} '{}' ({}): inflated centerline (half-width plus ball radius) meets the other collider",
+                            "ramp '{}' collider interferes with {} '{}' ({}): Z ramp {:.1}..{:.1} VPU vs {} {:.1}..{:.1} VPU; inflated centerline (half-width plus ball radius) meets the other collider",
                             ramp.name,
                             other.kind.label(),
                             other.name,
-                            detail
+                            detail,
+                            contact.first_z.0,
+                            contact.first_z.1,
+                            other.kind.label(),
+                            contact.second_z.0,
+                            contact.second_z.1
                         ),
                         "Move or reshape the ramp or the other collider so the ball path has clear separation.",
                     );
@@ -2532,9 +2757,9 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
             if !(first.gap_check && second.gap_check) {
                 continue;
             }
-            if let Some(gap) = pair_surface_gap(first, second, ball_size, &mut segment_budget)
-                && gap > TOUCH_EPSILON
-                && gap < ball_size - 1e-6
+            if let Some(contact) = pair_surface_gap(first, second, ball_size, &mut segment_budget)
+                && contact.gap > TOUCH_EPSILON
+                && contact.gap < ball_size - 1e-6
             {
                 collector.push(
                     "warning",
@@ -2543,12 +2768,18 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
                     Some(&first.name),
                     vec![second.name.clone()],
                     format!(
-                        "free gap between {} '{}' and {} '{}' is {:.1} VPU; BallSize is {:.1} VPU",
+                        "free gap between {} '{}' and {} '{}' is {:.1} VPU (Z {} {:.1}..{:.1} VPU vs {} {:.1}..{:.1} VPU); BallSize is {:.1} VPU",
                         first.kind.label(),
                         first.name,
                         second.kind.label(),
                         second.name,
-                        gap,
+                        contact.gap,
+                        first.kind.label(),
+                        contact.first_z.0,
+                        contact.first_z.1,
+                        second.kind.label(),
+                        contact.second_z.0,
+                        contact.second_z.1,
                         ball_size
                     ),
                     "Widen the gap to at least BallSize or remove/reshape one of the colliders.",
@@ -2612,6 +2843,39 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
         }
     }
 
+    if options.kicker_aim && !kickers.is_empty() {
+        let mut aim_budget = MAX_KICKER_AIM_SEGMENT_CHECKS;
+        for kicker in &kickers {
+            if !kicker.enabled {
+                continue;
+            }
+            let base_height = surface_height_at(&kicker.surface, kicker.center, &surfaces);
+            let kicker_z = (base_height, base_height + kicker.hit_height);
+            if let Some((wall_name, distance, wall_z, kicker_z)) =
+                kicker_aim_wall_hit(kicker, kicker_z, &colliders, ball_size, &mut aim_budget)
+            {
+                collector.push(
+                    "info",
+                    codes::KICKER_AIM_BLOCKED,
+                    Some(&kicker.file),
+                    Some(&kicker.name),
+                    vec![wall_name.clone()],
+                    format!(
+                        "kicker '{}' aim at {:.1} degrees meets wall '{}' after {:.1} VPU; Z kicker {:.1}..{:.1} VPU vs wall {:.1}..{:.1} VPU",
+                        kicker.name,
+                        kicker.orientation,
+                        wall_name,
+                        distance,
+                        kicker_z.0,
+                        kicker_z.1,
+                        wall_z.0,
+                        wall_z.1
+                    ),
+                    "Rotate the kicker orientation/aim away from the wall or move the kicker; orientation is a static heuristic because script Kick/KickXYZ supplies the actual ejection vector.",
+                );
+            }
+        }
+    }
     counts.findings = collector.findings.len() + collector.truncated;
     counts.findings_truncated = collector.truncated;
     if collector.truncated > 0 {
@@ -2634,11 +2898,14 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
     } else {
         Vec::new()
     };
-    let rules_run = if items.is_empty() {
+    let mut rules_run = if items.is_empty() {
         Vec::new()
     } else {
         RULES_RUN.iter().map(|rule| (*rule).to_string()).collect()
     };
+    if options.kicker_aim && !items.is_empty() {
+        rules_run.push(KICKER_RULE_RUN.to_string());
+    }
     let status = if counts.findings == 0 {
         "clean"
     } else {

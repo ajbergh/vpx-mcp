@@ -389,8 +389,22 @@ fn malformed_shapes_and_geometry_are_detected() -> anyhow::Result<()> {
         .filter(|finding| finding["code"] == "geometry.points-too-few")
         .collect();
     // TooFew, Sling (slingshot needs 3), Malformed (1 valid point), BadRamp,
-    // BadRubber, BadFlash and BadTrig all report too few points.
+    // BadRubber (legal two-point rubber, downgraded to info), BadFlash and
+    // BadTrig all report too few points.
     assert!(too_few.len() >= 5, "{report}");
+
+    let bad_rubber = too_few
+        .iter()
+        .find(|finding| finding["object"] == "BadRubber")
+        .unwrap_or_else(|| panic!("BadRubber finding missing: {report}"));
+    assert_eq!(bad_rubber["severity"], "info", "{bad_rubber}");
+    assert!(
+        bad_rubber["fix"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("{x: 50.0, y: 60.0}"),
+        "two-point rubber info must suggest a concrete loop point: {bad_rubber}"
+    );
     Ok(())
 }
 
@@ -1123,6 +1137,102 @@ fn dialect_rules_not_run_and_token_limit_compile_are_reported() -> anyhow::Resul
             .iter()
             .any(|rule| rule == "script.compile"),
         "script.compile must not remain in rules_run: {report}"
+    );
+    Ok(())
+}
+
+#[test]
+fn two_point_rubber_is_info_and_kicker_aim_check_is_opt_in_via_cli() -> anyhow::Result<()> {
+    let rubber_dir = tempfile::tempdir()?;
+    let rubber_root = rubber_dir.path();
+    init_tree(rubber_root, "Sub Noop()\r\nEnd Sub\r\n")?;
+    write_item(
+        rubber_root,
+        "rubber.Straight.json",
+        "Rubber",
+        json!({
+            "name": "StraightRubber",
+            "drag_points": points(&[(0.0, 0.0), (100.0, 0.0)]),
+        }),
+    )?;
+    write_index(rubber_root, &["rubber.Straight.json"])?;
+    let out = run(&["--assemble-validate", rubber_root.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let report = parse_report(&out);
+    let finding = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|finding| finding["code"] == "geometry.points-too-few")
+        .unwrap_or_else(|| panic!("rubber finding missing: {report}"));
+    assert_eq!(finding["severity"], "info", "{finding}");
+    assert!(
+        finding["fix"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("straight rubber band"),
+        "{finding}"
+    );
+
+    let aim_dir = tempfile::tempdir()?;
+    let aim_root = aim_dir.path();
+    init_tree(aim_root, "Sub Noop()\r\nEnd Sub\r\n")?;
+    write_item(
+        aim_root,
+        "wall.AimWall.json",
+        "Wall",
+        json!({
+            "name": "AimWall",
+            "height_bottom": 0.0,
+            "height_top": 50.0,
+            "drag_points": points(&[
+                (220.0, 120.0),
+                (240.0, 120.0),
+                (240.0, 180.0),
+                (220.0, 180.0),
+            ]),
+        }),
+    )?;
+    write_item(
+        aim_root,
+        "kicker.Aimer.json",
+        "Kicker",
+        json!({
+            "name": "Aimer",
+            "center": {"x": 150.0, "y": 150.0},
+            "radius": 20.0,
+            "orientation": 0.0,
+            "hit_height": 35.0,
+            "is_enabled": true,
+        }),
+    )?;
+    write_index(aim_root, &["wall.AimWall.json", "kicker.Aimer.json"])?;
+
+    let default = run(&["--assemble-validate", aim_root.to_str().unwrap()]);
+    assert_eq!(default.status.code(), Some(0), "{}", text(&default.stderr));
+    let report = parse_report(&default);
+    assert!(
+        !codes(&report)
+            .iter()
+            .any(|code| code == "kicker.aim-blocked"),
+        "{report}"
+    );
+    let opt_in = run(&[
+        "--assemble-validate",
+        "--geometry-kicker-aim",
+        aim_root.to_str().unwrap(),
+    ]);
+    assert_eq!(opt_in.status.code(), Some(3), "{}", text(&opt_in.stderr));
+    let report = parse_report(&opt_in);
+    assert!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| {
+                finding["code"] == "kicker.aim-blocked" && finding["severity"] == "info"
+            }),
+        "{report}"
     );
     Ok(())
 }

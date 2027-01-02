@@ -157,6 +157,13 @@ pub struct FilterOptions {
     pub severity: Vec<(String, String)>,
     pub limit: Option<usize>,
 }
+
+/// Opt-in validation checks beyond the default bounded report.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ValidateOptions {
+    /// Enable the advisory `kicker.aim-blocked` geometry heuristic.
+    pub kicker_aim: bool,
+}
 fn finding_key(code: &str, file: Option<&str>, object: Option<&str>, message: &str) -> String {
     format!(
         "{code}|{}|{}|{message}",
@@ -1283,13 +1290,18 @@ impl Validator {
                 let required = if slingshot { 3 } else { 2 };
                 if count < required {
                     let label = if slingshot { "slingshot wall" } else { "wall" };
+                    let fix = if slingshot {
+                        "Add at least one more point so the slingshot encloses a triangle, for example [{x: 0.0, y: 0.0}, {x: 50.0, y: 0.0}, {x: 25.0, y: 60.0}], or clear the slingshot flag for a straight two-point wall."
+                    } else {
+                        "Add drag points so the wall has at least two distinct points, for example [{x: 0.0, y: 0.0}, {x: 100.0, y: 0.0}]."
+                    };
                     self.finding(
                         "error",
                         "geometry.points-too-few",
                         Some(&item.file),
                         object,
                         format!("{label} has {count} point(s); at least {required} are required"),
-                        "Add the missing drag points or fix the slingshot flag.",
+                        fix,
                     );
                 }
                 required
@@ -1302,7 +1314,8 @@ impl Validator {
                         Some(&item.file),
                         object,
                         format!("light has {count} point(s); at least 3 are required"),
-                        "Add drag points so the light forms a polygon.",
+                        "Add drag points so the light forms a polygon, for example [{x: 0.0, y: 0.0}, {x: 100.0, y: 0.0}, {x: 100.0, y: 80.0}].",
+
                     );
                 }
                 3
@@ -1325,7 +1338,8 @@ impl Validator {
                             format!(
                                 "{shape} trigger has {count} point(s); a polygon needs at least 3 or none for the radius shape"
                             ),
-                            "Leave drag_points empty or provide at least 3 points.",
+                            "Leave drag_points empty or provide at least 3 points, for example [{x: 0.0, y: 0.0}, {x: 50.0, y: 0.0}, {x: 25.0, y: 50.0}].",
+
                         );
                     }
                 } else if count < 3 {
@@ -1335,7 +1349,8 @@ impl Validator {
                         Some(&item.file),
                         object,
                         format!("trigger has {count} point(s); at least 3 are required"),
-                        "Add drag points for the trigger polygon.",
+                        "Add drag points for the trigger polygon, for example [{x: 0.0, y: 0.0}, {x: 50.0, y: 0.0}, {x: 25.0, y: 50.0}].",
+
                     );
                 }
                 match read_number(item.payload.get("radius")) {
@@ -1375,23 +1390,38 @@ impl Validator {
                         Some(&item.file),
                         object,
                         format!("ramp has {count} point(s); at least 2 are required"),
-                        "Add drag points for the ramp path.",
+                        "Add drag points for the ramp path, for example [{x: 0.0, y: 0.0}, {x: 100.0, y: 0.0}].",
+
                     );
                 }
                 2
             }
             "Rubber" => {
-                if count < 3 {
+                if count < 2 {
                     self.finding(
                         "error",
                         "geometry.points-too-few",
                         Some(&item.file),
                         object,
-                        format!("rubber has {count} point(s); at least 3 are required"),
-                        "Add drag points so the rubber forms a loop.",
+                        format!("rubber has {count} point(s); at least 2 distinct points are required"),
+                        "Add drag points so the rubber has at least two distinct points, for example [{x: 0.0, y: 0.0}, {x: 100.0, y: 0.0}] (add a third point such as {x: 50.0, y: 60.0} for a loop).",
                     );
+                } else if count == 2 {
+                    let distinct = points.iter().any(|point| {
+                        (point.x - points[0].x).abs() > 1e-6 || (point.y - points[0].y).abs() > 1e-6
+                    });
+                    if distinct {
+                        self.finding(
+                            "info",
+                            "geometry.points-too-few",
+                            Some(&item.file),
+                            object,
+                            "rubber has 2 point(s); VPX accepts a two-point rubber as a straight rubber band".to_string(),
+                            "Keep it if a straight rubber band is intended; add a third point (for example {x: 50.0, y: 60.0}) if a closed loop is intended.",
+                        );
+                    }
                 }
-                3
+                2
             }
             "Flasher" => {
                 if count < 3 {
@@ -1401,7 +1431,8 @@ impl Validator {
                         Some(&item.file),
                         object,
                         format!("flasher has {count} point(s); at least 3 are required"),
-                        "Add drag points so the flasher forms a polygon.",
+                        "Add drag points so the flasher forms a polygon, for example [{x: 0.0, y: 0.0}, {x: 100.0, y: 0.0}, {x: 100.0, y: 80.0}].",
+
                     );
                 }
                 3
@@ -1432,7 +1463,7 @@ impl Validator {
                     Some(&item.file),
                     object,
                     format!("{} polygon has zero width and height", item.kind),
-                    "Move the drag points apart so the object has a real extent.",
+                    "Move the drag points apart so the object has a real extent, for example [{x: 0.0, y: 0.0}, {x: 100.0, y: 0.0}].",
                 );
             }
         }
@@ -1956,6 +1987,14 @@ fn entries_missing_after_shape_error(
 /// error. Malformed or semantically dubious contents are reported as findings
 /// instead of failing the call.
 pub fn validate_directory(directory: &Path) -> Result<Report> {
+    validate_directory_with_options(directory, ValidateOptions::default())
+}
+
+/// Validates an extracted table directory with optional opt-in checks.
+pub fn validate_directory_with_options(
+    directory: &Path,
+    options: ValidateOptions,
+) -> Result<Report> {
     let root = dunce::canonicalize(directory)
         .with_context(|| format!("Cannot resolve {}", directory.display()))?;
     let metadata = fs::metadata(&root).context("Cannot inspect extracted directory")?;
@@ -2083,7 +2122,10 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
 
     // WF-02: bounded static geometry/spatial preflight.
     validator.run_rule("geometry.preflight");
-    match crate::geometry_preflight::validate_directory(&root) {
+    let geometry_options = crate::geometry_preflight::Options {
+        kicker_aim: options.kicker_aim,
+    };
+    match crate::geometry_preflight::validate_directory_with_options(&root, geometry_options) {
         Ok(geometry) => {
             for rule in &geometry.rules_run {
                 validator.run_rule(rule);
@@ -2153,6 +2195,7 @@ struct Cli {
     directory: PathBuf,
     json: Option<PathBuf>,
     filters: FilterOptions,
+    validate: ValidateOptions,
 }
 
 fn parse_filters(
@@ -2219,6 +2262,7 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Cli> {
     let mut directory = None;
     let mut json = None;
     let mut filters = FilterOptions::default();
+    let mut validate = ValidateOptions::default();
     while let Some(value) = args.next() {
         let text = value
             .into_string()
@@ -2236,6 +2280,9 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Cli> {
                     bail!("--json may be supplied once");
                 }
             }
+            "--geometry-kicker-aim" => {
+                validate.kicker_aim = true;
+            }
             other if other.starts_with("--") => bail!("unknown option {other}"),
             other => {
                 if directory.replace(PathBuf::from(other)).is_some() {
@@ -2252,6 +2299,7 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Cli> {
             .ok_or_else(|| anyhow::anyhow!("an extracted directory path is required"))?,
         json: json.filter(|path| path != Path::new("-")),
         filters,
+        validate,
     })
 }
 
@@ -2282,7 +2330,7 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
         );
         return 2;
     }
-    let mut report = match validate_directory(&directory) {
+    let mut report = match validate_directory_with_options(&directory, options.validate) {
         Ok(report) => report,
         Err(error) => {
             eprintln!("VPX_ASSEMBLE_VALIDATION_EXECUTION_ERROR: {error:#}");
@@ -2378,7 +2426,17 @@ fn absolute_planned_output(path: &Path) -> Result<PathBuf> {
 
 /// Validates an extracted tree and describes the planned output without
 /// creating or modifying any file.
+#[allow(dead_code)]
 pub fn dry_run_report(directory: &Path, output: Option<&Path>) -> Result<DryRunReport> {
+    dry_run_report_with_options(directory, output, ValidateOptions::default())
+}
+
+/// Validates an extracted tree with optional checks and describes the planned output.
+pub fn dry_run_report_with_options(
+    directory: &Path,
+    output: Option<&Path>,
+    options: ValidateOptions,
+) -> Result<DryRunReport> {
     let tree = dunce::canonicalize(directory)
         .with_context(|| format!("Cannot resolve {}", directory.display()))?;
     let metadata = fs::metadata(&tree).context("Cannot inspect extracted directory")?;
@@ -2404,7 +2462,7 @@ pub fn dry_run_report(directory: &Path, output: Option<&Path>) -> Result<DryRunR
             });
         }
     };
-    let validation = validate_directory(&tree)?;
+    let validation = validate_directory_with_options(&tree, options)?;
     let counts = validation.counts.clone();
     let findings = validation.findings.clone();
     let planned_output = PlannedOutput {
@@ -2433,6 +2491,7 @@ struct DryRunCli {
     output: Option<PathBuf>,
     json: bool,
     filters: FilterOptions,
+    validate: ValidateOptions,
 }
 
 fn parse_dry_run_cli(args: Vec<std::ffi::OsString>) -> Result<DryRunCli> {
@@ -2442,6 +2501,7 @@ fn parse_dry_run_cli(args: Vec<std::ffi::OsString>) -> Result<DryRunCli> {
     let mut json = false;
     let mut dry_run = false;
     let mut filters = FilterOptions::default();
+    let mut validate = ValidateOptions::default();
     while let Some(value) = args.next() {
         let text = value
             .into_string()
@@ -2461,6 +2521,9 @@ fn parse_dry_run_cli(args: Vec<std::ffi::OsString>) -> Result<DryRunCli> {
                     bail!("--json may be supplied once");
                 }
                 json = true;
+            }
+            "--geometry-kicker-aim" => {
+                validate.kicker_aim = true;
             }
             other if other.starts_with('-') => bail!("unknown option {other}"),
             other => {
@@ -2486,6 +2549,7 @@ fn parse_dry_run_cli(args: Vec<std::ffi::OsString>) -> Result<DryRunCli> {
         output,
         json,
         filters,
+        validate,
     })
 }
 
@@ -2597,7 +2661,11 @@ pub fn assemble_dry_run_cli(args: Vec<std::ffi::OsString>) -> u8 {
         );
         return 2;
     }
-    let mut report = match dry_run_report(&directory, options.output.as_deref()) {
+    let mut report = match dry_run_report_with_options(
+        &directory,
+        options.output.as_deref(),
+        options.validate,
+    ) {
         Ok(report) => report,
         Err(error) => {
             eprintln!("VPX_ASSEMBLE_DRY_RUN_EXECUTION_ERROR: {error:#}");

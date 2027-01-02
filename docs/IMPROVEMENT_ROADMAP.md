@@ -26,14 +26,15 @@ and tracks which improvements are implemented, partially addressed, or deferred.
 | Discoverability and diagnostics | D4, D6, D16 (partial) | `--tasks [--json]` task quickstart, root help mention, `--doctor --show-paths`, and `--doctor-table <table>` with controller/ROM binding, `.ini`/`.nix`/`.directb2s`/`.vbs` sidecar checks, NVRAM location, ROM presence and display-hint warnings. |
 | Tree diff and capture QA | D5 (metrics), D11 (tree diff) | `--tree-diff <treeA> <treeB>` semantic extracted-tree diff and `--image-metrics <image> [--reference <image>]` bounded capture QA metrics. |
 | Project config and safe assembly | D16 (config) | `--init-project [--root <dir>]` creates a no-clobber `.vpx-mcp.toml`; bounded upward discovery reports effective roots/profiles/write-gate booleans in `--doctor`/`--capabilities` with environment override precedence; `--assemble-tree <tree> <out.vpx> [--force] [--backup] [--verify-roundtrip] [--json]` validates, stages, verifies MAC/structure, optionally backs up/checks round-trip and publishes atomically (see [Project configuration and safe tree assembly](PROJECT_CONFIG.md)). |
+| Geometry height awareness and primitive tuning | Roadmap deferred geometry item | `ramp.collider-interference` and `collider.narrow-gap` compare contact-point Z ranges (including ramp ball-radius/diameter clearance) and include both Z ranges in finding messages; elevated ramps clearing playfield geometry in Z are not flagged. Known-valid two-point straight walls are warning (collidable) or info (non-collidable) with concrete polygon examples, slingshot/coincident two-point walls remain errors with concrete examples, and two-point Rubber bands are info in `geometry.points-too-few`. `--assemble-validate`/`assemble --dry-run --geometry-kicker-aim` opt into the bounded advisory `kicker.aim-blocked` info aid. |
 
 ## Deferred / next steps
 
 - Runtime scenario runner parity between CLI and MCP, forced GI/lamp/solenoid
   capture states and packaged scenario macros beyond the existing self-driver
   and headless-simulation surfaces.
-- Geometry height-aware collider refinement for elevated ramps and primitive
-  bore clearance validation.
+- Primitive bore clearance validation (height-aware ramp collision refinement and
+  static kicker aim/elevation advice are now in place).
 - Structural test-driver injection API by Sub name (not exact text anchors).
 - Primitive authoring pipeline (OBJ import with axis/pivot conventions and
   texture/atlas validation) and object-overlay QA rendering.

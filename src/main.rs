@@ -76,12 +76,17 @@ mod modern_material;
 mod named_diff;
 mod native;
 mod object_index;
+mod overlay;
+
 mod object_properties;
 mod performance;
 mod photocraft;
 mod physics_analysis;
 mod player_log;
+mod primitive_validate;
+
 mod player_session;
+mod playfield_audit;
 mod project;
 mod project_config;
 mod project_deployment;
@@ -130,6 +135,7 @@ mod tree_diff;
 mod typed_property;
 mod visual_compare;
 mod vpinball_docs;
+mod vpmu_audit;
 mod vpw_parts;
 mod vpw_resources;
 mod win32;
@@ -971,6 +977,20 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
             }
             return Ok(());
         }
+        if arg == "--overlay-objects" {
+            let exit_code = overlay::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--primitive-validate" {
+            let exit_code = primitive_validate::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
         if arg == "--query-nearby-objects" {
             let exit_code = spatial_query::cli_query(args.collect());
             if exit_code != 0 {
@@ -1015,6 +1035,20 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--backup-create" {
             let exit_code = labelled_backup::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--validate-playfield-image" {
+            let exit_code = playfield_audit::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--vpmu-audit" {
+            let exit_code = vpmu_audit::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }

@@ -362,9 +362,33 @@ fn selected_properties(item: &GameItemEnum) -> BTreeMap<String, serde_json::Valu
     }
     map
 }
+/// Stored playfield coordinate bounds from GameData.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlayfieldBounds {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+impl PlayfieldBounds {
+    pub fn width(self) -> f32 {
+        self.right - self.left
+    }
+
+    pub fn height(self) -> f32 {
+        self.bottom - self.top
+    }
+}
 
 /// Indexes the game items of a table with their coordinates.
 pub fn index(path: &Path, query: &Query) -> Result<ObjectIndex> {
+    Ok(index_and_bounds(path, query)?.0)
+}
+
+/// Indexes the game items and returns the GameData playfield bounds from the
+/// same read.
+pub fn index_and_bounds(path: &Path, query: &Query) -> Result<(ObjectIndex, PlayfieldBounds)> {
     if query.offset > MAX_LIMIT {
         bail!("offset exceeds {MAX_LIMIT}");
     }
@@ -443,26 +467,35 @@ pub fn index(path: &Path, query: &Query) -> Result<ObjectIndex> {
         .collect();
     let returned = page.len();
     let next_offset = (query.offset + returned < total).then_some(query.offset + returned);
-    Ok(ObjectIndex {
-        schema_version: 1,
-        table: TableIdentity {
-            path: path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            sha256: sha256(path)?,
-            width: finite(gamedata.right - gamedata.left),
-            height: finite(gamedata.bottom - gamedata.top),
+    let bounds = PlayfieldBounds {
+        left: gamedata.left,
+        top: gamedata.top,
+        right: gamedata.right,
+        bottom: gamedata.bottom,
+    };
+    Ok((
+        ObjectIndex {
+            schema_version: 1,
+            table: TableIdentity {
+                path: path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                sha256: sha256(path)?,
+                width: finite(gamedata.right - gamedata.left),
+                height: finite(gamedata.bottom - gamedata.top),
+            },
+            counts: Counts {
+                total: items.len(),
+                returned,
+                by_type,
+            },
+            items: page,
+            next_offset,
+            points_omitted,
         },
-        counts: Counts {
-            total: items.len(),
-            returned,
-            by_type,
-        },
-        items: page,
-        next_offset,
-        points_omitted,
-    })
+        bounds,
+    ))
 }
 
 /// Entry point for `--object-index <table> [--types a,b] [--include-points]
