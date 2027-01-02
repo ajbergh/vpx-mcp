@@ -70,6 +70,12 @@ const MAX_PULSE_MS: u64 = 10_000;
 const DEFAULT_PULSE_MS: u64 = 100;
 const MAX_MIN_HITS: u32 = 10_000;
 const MAX_STEP_CAPTURE_FRAMES: u32 = 120;
+/// Bounds on structural handler probes and capture state controls.
+const MAX_HANDLER_PROBES: usize = 50;
+const MAX_HANDLER_NAME_CHARS: usize = 128;
+const MAX_PROBE_MARKER_CHARS: usize = 256;
+const MAX_CAPTURE_STATE_ENTRIES: usize = 64;
+
 /// Largest tail of a session log window parsed for summaries and markers.
 const MAX_LOG_WINDOW_BYTES: u64 = 8 * 1024 * 1024;
 /// Largest absolute wait/delay step in milliseconds.
@@ -82,6 +88,48 @@ const MAX_NVRAM_BYTES: u64 = 64 * 1024 * 1024;
 const LOG_TAIL_LINES: usize = 40;
 /// Poll interval of the wait loops.
 const POLL_MS: u64 = 200;
+
+/// Structural probe injected into an existing `Sub` handler in the disposable
+/// working-copy effective script. Injected diagnostics only.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct HandlerProbe {
+    pub sub: String,
+    pub marker: String,
+}
+
+/// Evidence of requested handler probes recorded in the session report.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct HandlerProbeReport {
+    pub requested: Vec<String>,
+    pub injected: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
+}
+
+/// Forced lamp/GI state for a capture step: either a map of index -> value or
+/// a list of `{index, value}` entries.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum ForcedStateSetting {
+    Map(BTreeMap<String, serde_json::Value>),
+    List(Vec<ForcedStateEntry>),
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ForcedStateEntry {
+    pub index: i64,
+    pub value: serde_json::Value,
+}
+
+/// Report entry for planned capture-step state controls (injected diagnostics).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct CaptureStateControlReport {
+    pub step_id: String,
+    pub planned: bool,
+    pub marker: String,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -140,6 +188,12 @@ pub struct Request {
     /// `self_driver`.
     #[serde(default)]
     pub self_driver_file: Option<String>,
+    /// Optional structural probes injected into the disposable working-copy
+    /// effective script (`LogMsg "<marker>"` as the first statement of an
+    /// existing `Sub <sub>`). Missing handlers fail validation (exit 2) before
+    /// the player launches.
+    #[serde(default)]
+    pub handler_probes: Vec<HandlerProbe>,
     pub steps: Vec<Step>,
     #[serde(default)]
     pub stop: Stop,
@@ -397,6 +451,19 @@ pub struct Step {
     /// Optional capture taken after this step succeeds.
     #[serde(default)]
     pub capture: Option<StepCapture>,
+    /// Capture-step forced lamp state (map of index -> value or list of
+    /// `{index, value}`). Planned injected diagnostic, not an observation.
+    #[serde(default)]
+    pub forced_lamps: Option<ForcedStateSetting>,
+    /// Capture-step forced GI state (same shape as `forced_lamps`).
+    #[serde(default)]
+    pub forced_gi: Option<ForcedStateSetting>,
+    /// Capture-step solenoid numbers to force as a planned diagnostic.
+    #[serde(default)]
+    pub forced_solenoids: Option<Vec<i64>>,
+    /// Capture-step POV override object (planned injected diagnostic).
+    #[serde(default)]
+    pub pov: Option<BTreeMap<String, serde_json::Value>>,
 }
 
 /// Inclusive rectangular ball-position region for `expect_ball`.
@@ -486,6 +553,9 @@ pub struct StepResult {
     /// Switch number/state/planned flags for a `switch` step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switch: Option<SwitchStepInfo>,
+    /// Planned capture-state control marker for a `capture` step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture_state: Option<CaptureStateControlReport>,
 }
 
 /// Who the session launched.
@@ -539,6 +609,13 @@ pub struct SessionReport {
     /// Working copy, sidecar script and digests when a self-driver was attached.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub self_driver: Option<SelfDriverEvidence>,
+
+    /// Structural handler probe evidence, when `handler_probes` were requested.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handler_probes: Option<HandlerProbeReport>,
+    /// Planned capture-step state controls (injected diagnostics).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub state_controls: Vec<CaptureStateControlReport>,
     /// Background gameplay launch evidence, when the request ran in background.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<BackgroundEvidence>,
@@ -838,6 +915,164 @@ fn resolve_background(request: &Request) -> Result<Option<ResolvedBackground>> {
 }
 
 /// Validates a request before anything is launched.
+fn valid_handler_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_HANDLER_NAME_CHARS
+        && name
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+fn valid_probe_marker(marker: &str) -> bool {
+    !marker.is_empty()
+        && marker.chars().count() <= MAX_PROBE_MARKER_CHARS
+        && marker.chars().all(|ch| ch.is_ascii_graphic() || ch == ' ')
+        && !marker.contains('"')
+}
+
+fn validate_handler_probes_request(probes: &[HandlerProbe]) -> Result<()> {
+    if probes.len() > MAX_HANDLER_PROBES {
+        bail!("handler_probes exceeds the {MAX_HANDLER_PROBES}-entry limit");
+    }
+    for (index, probe) in probes.iter().enumerate() {
+        if !valid_handler_name(&probe.sub) {
+            bail!(
+                "handler_probes[{index}].sub must be a safe ASCII Sub name (1-{MAX_HANDLER_NAME_CHARS} letters, digits or underscore)"
+            );
+        }
+        if !valid_probe_marker(&probe.marker) {
+            bail!(
+                "handler_probes[{index}].marker must be 1-{MAX_PROBE_MARKER_CHARS} printable ASCII characters without double quotes"
+            );
+        }
+    }
+    Ok(())
+}
+
+fn valid_control_scalar(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Bool(_) => true,
+        serde_json::Value::Number(number) => number.as_f64().is_some_and(f64::is_finite),
+        serde_json::Value::String(text) => {
+            !text.is_empty()
+                && text.len() <= 64
+                && text.chars().all(|ch| ch.is_ascii_graphic() || ch == ' ')
+        }
+        _ => false,
+    }
+}
+
+fn validate_forced_state_setting(label: &str, setting: &ForcedStateSetting) -> Result<()> {
+    match setting {
+        ForcedStateSetting::Map(map) => {
+            if map.len() > MAX_CAPTURE_STATE_ENTRIES {
+                bail!("{label} exceeds the {MAX_CAPTURE_STATE_ENTRIES}-entry limit");
+            }
+            for (key, value) in map {
+                let Ok(index) = key.parse::<i64>() else {
+                    bail!("{label} map keys must be integer indices, got '{key}'");
+                };
+                if !(0..=MAX_SWITCH_NUMBER).contains(&index) {
+                    bail!("{label} index {index} must be between 0 and {MAX_SWITCH_NUMBER}");
+                }
+                if !valid_control_scalar(value) {
+                    bail!("{label}[{key}] must be a boolean, finite number or short ASCII string");
+                }
+            }
+        }
+        ForcedStateSetting::List(entries) => {
+            if entries.len() > MAX_CAPTURE_STATE_ENTRIES {
+                bail!("{label} exceeds the {MAX_CAPTURE_STATE_ENTRIES}-entry limit");
+            }
+            for entry in entries {
+                if !(0..=MAX_SWITCH_NUMBER).contains(&entry.index) {
+                    bail!(
+                        "{label} index {} must be between 0 and {MAX_SWITCH_NUMBER}",
+                        entry.index
+                    );
+                }
+                if !valid_control_scalar(&entry.value) {
+                    bail!(
+                        "{label}[{}] must be a boolean, finite number or short ASCII string",
+                        entry.index
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_capture_state_controls(step: &Step) -> Result<()> {
+    let has_any = step.forced_lamps.is_some()
+        || step.forced_gi.is_some()
+        || step.forced_solenoids.is_some()
+        || step.pov.is_some();
+    if !has_any {
+        return Ok(());
+    }
+    if step.kind != "capture" {
+        bail!(
+            "step '{}' forced_lamps/forced_gi/forced_solenoids/pov are only valid on capture steps",
+            step.id
+        );
+    }
+    if let Some(lamps) = &step.forced_lamps {
+        validate_forced_state_setting(&format!("capture step '{}' forced_lamps", step.id), lamps)?;
+    }
+    if let Some(gi) = &step.forced_gi {
+        validate_forced_state_setting(&format!("capture step '{}' forced_gi", step.id), gi)?;
+    }
+    if let Some(solenoids) = &step.forced_solenoids {
+        if solenoids.len() > MAX_CAPTURE_STATE_ENTRIES {
+            bail!(
+                "capture step '{}' forced_solenoids exceeds the {MAX_CAPTURE_STATE_ENTRIES}-entry limit",
+                step.id
+            );
+        }
+        for number in solenoids {
+            if !(0..=MAX_SWITCH_NUMBER).contains(number) {
+                bail!(
+                    "capture step '{}' forced_solenoids value {number} must be between 0 and {MAX_SWITCH_NUMBER}",
+                    step.id
+                );
+            }
+        }
+    }
+    if let Some(pov) = &step.pov {
+        if pov.len() > MAX_CAPTURE_STATE_ENTRIES {
+            bail!(
+                "capture step '{}' pov exceeds the {MAX_CAPTURE_STATE_ENTRIES}-entry limit",
+                step.id
+            );
+        }
+        for (key, value) in pov {
+            let valid_key = !key.is_empty()
+                && key.len() <= 64
+                && key
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-'));
+            if !valid_key {
+                bail!(
+                    "capture step '{}' pov key '{key}' must be a safe ASCII name",
+                    step.id
+                );
+            }
+            if !valid_control_scalar(value) {
+                bail!(
+                    "capture step '{}' pov[{key}] must be a boolean, finite number or short ASCII string",
+                    step.id
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 fn validate(request: &Request) -> Result<()> {
     if request.schema_version != SCHEMA_VERSION {
         bail!("schema_version must be {SCHEMA_VERSION}");
@@ -924,6 +1159,7 @@ fn validate(request: &Request) -> Result<()> {
             "self_driver_file must be a relative path under the session output root (for example assets/driver.vbs), 1-{MAX_SELF_DRIVER_PATH_CHARS} characters with no parent traversal"
         );
     }
+    validate_handler_probes_request(&request.handler_probes)?;
     for (name, scancode) in &request.keys {
         if *scancode == 0 || *scancode > 0xFF {
             bail!("key '{name}' scancode must be between 1 and 255 (a set-1 scancode)");
@@ -1199,6 +1435,7 @@ fn validate(request: &Request) -> Result<()> {
             other => bail!("unsupported step kind '{other}'"),
         }
         validate_step_capture(step)?;
+        validate_capture_state_controls(step)?;
     }
     if let Some(background) = &background {
         if request.key_delivery.is_some() {
@@ -2399,6 +2636,166 @@ fn run_assertion_step(
     }
 }
 
+fn has_capture_state_controls(request: &Request) -> bool {
+    request.steps.iter().any(|step| {
+        step.kind == "capture"
+            && (step.forced_lamps.is_some()
+                || step.forced_gi.is_some()
+                || step.forced_solenoids.is_some()
+                || step.pov.is_some())
+    })
+}
+
+fn control_value_text(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Bool(flag) => flag.to_string(),
+        serde_json::Value::Number(number) => number.to_string(),
+        serde_json::Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+fn forced_state_text(setting: &ForcedStateSetting) -> String {
+    let mut values = BTreeMap::new();
+    match setting {
+        ForcedStateSetting::Map(map) => {
+            for (key, value) in map {
+                if let Ok(index) = key.parse::<i64>() {
+                    values.insert(index, control_value_text(value));
+                }
+            }
+        }
+        ForcedStateSetting::List(entries) => {
+            for entry in entries {
+                values.insert(entry.index, control_value_text(&entry.value));
+            }
+        }
+    }
+    values
+        .into_iter()
+        .map(|(index, value)| format!("{index}:{value}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn capture_state_marker(step: &Step) -> Option<String> {
+    let mut marker = format!("VPX_MCP_FORCED_STATE step={} planned=true", step.id);
+    let mut any = false;
+    if let Some(lamps) = &step.forced_lamps {
+        marker.push_str(&format!(" forced_lamps={}", forced_state_text(lamps)));
+        any = true;
+    }
+    if let Some(gi) = &step.forced_gi {
+        marker.push_str(&format!(" forced_gi={}", forced_state_text(gi)));
+        any = true;
+    }
+    if let Some(solenoids) = &step.forced_solenoids {
+        let list = solenoids
+            .iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        marker.push_str(&format!(" forced_solenoids={list}"));
+        any = true;
+    }
+    if let Some(pov) = &step.pov {
+        let values = pov
+            .iter()
+            .map(|(key, value)| format!("{key}={}", control_value_text(value)))
+            .collect::<Vec<_>>()
+            .join(",");
+        marker.push_str(&format!(" pov={values}"));
+        any = true;
+    }
+    any.then_some(marker)
+}
+
+fn capture_state_control_markers(request: &Request) -> Vec<(String, String)> {
+    request
+        .steps
+        .iter()
+        .filter(|step| step.kind == "capture")
+        .filter_map(|step| capture_state_marker(step).map(|marker| (step.id.clone(), marker)))
+        .collect()
+}
+
+fn state_control_driver_snippet(markers: &[(String, String)]) -> String {
+    let mut snippet = String::from(
+        "' vpx-mcp generated capture state-control diagnostics (injected_diagnostics)\r\n' These markers record PLANNED forced lamp/GI/solenoid/POV state for capture diagnostics.\r\n' They are not observations of player state; this generated driver only logs the planned markers.\r\nSub VpxMcpCaptureStateDiagnostics()\r\n  On Error Resume Next\r\n",
+    );
+    for (_, marker) in markers {
+        let escaped = marker.replace('"', "\"\"");
+        snippet.push_str(&format!("  LogMsg \"{escaped}\"\r\n"));
+    }
+    snippet.push_str("End Sub\r\nVpxMcpCaptureStateDiagnostics\r\n");
+    snippet
+}
+
+/// Injects `LogMsg "<marker>"` as the first statement inside matching existing
+/// `Sub <name>`/`Sub <name>(...)` definitions, case-insensitively. Returns the
+/// rewritten script, injected sub names and missing sub names.
+fn inject_handler_probes(
+    script: &str,
+    probes: &[HandlerProbe],
+) -> (String, Vec<String>, Vec<String>) {
+    if probes.is_empty() {
+        return (script.to_string(), Vec::new(), Vec::new());
+    }
+    let newline = if script.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut insertions: BTreeMap<usize, Vec<(usize, String)>> = BTreeMap::new();
+    let mut injected = Vec::new();
+    let mut missing = Vec::new();
+    for (order, probe) in probes.iter().enumerate() {
+        let pattern = format!(
+            r"(?im)^[ \t]*Sub[ \t]+{}(?:[ \t]*\([^)\r\n]*\))?[ \t]*(?:'[^\r\n]*)?(?:\r?\n|$)",
+            regex::escape(&probe.sub)
+        );
+        let regex = regex::Regex::new(&pattern).expect("valid handler probe regex");
+        if let Some(found) = regex.find(script) {
+            let matched = found.as_str();
+            let line = if matched.ends_with('\n') {
+                format!("  LogMsg \"{}\"{newline}", probe.marker)
+            } else {
+                format!("{newline}  LogMsg \"{}\"{newline}", probe.marker)
+            };
+            insertions
+                .entry(found.end())
+                .or_default()
+                .push((order, line));
+            if !injected
+                .iter()
+                .any(|name: &String| name.eq_ignore_ascii_case(&probe.sub))
+            {
+                injected.push(probe.sub.clone());
+            }
+        } else if !missing
+            .iter()
+            .any(|name: &String| name.eq_ignore_ascii_case(&probe.sub))
+        {
+            missing.push(probe.sub.clone());
+        }
+    }
+    if insertions.is_empty() {
+        return (script.to_string(), injected, missing);
+    }
+    let mut result = String::with_capacity(script.len() + insertions.len() * 32);
+    let mut cursor = 0usize;
+    for (offset, mut lines) in insertions {
+        result.push_str(&script[cursor..offset]);
+        lines.sort_by_key(|(order, _)| *order);
+        for (_, line) in lines {
+            result.push_str(&line);
+        }
+        cursor = offset;
+    }
+    result.push_str(&script[cursor..]);
+    (result, injected, missing)
+}
+
 fn has_declarative_driver_steps(request: &Request) -> bool {
     request
         .steps
@@ -3503,6 +3900,7 @@ struct PreparedSelfDriver {
     evidence: SelfDriverEvidence,
     notes: Vec<String>,
     control_file: Option<PathBuf>,
+    handler_probes: Option<HandlerProbeReport>,
 }
 
 /// Prepares a fresh working copy of `table` under `out_root/self-driver/`
@@ -3516,6 +3914,9 @@ fn prepare_self_driver(
 ) -> Result<Option<PreparedSelfDriver>> {
     let background = resolve_background(request)?;
     let declarative_steps = has_declarative_driver_steps(request);
+    let state_control_markers = capture_state_control_markers(request);
+    let has_state_controls = !state_control_markers.is_empty();
+    let has_probes = !request.handler_probes.is_empty();
     let (mode, mut snippet) = match (&request.self_driver, &request.self_driver_file) {
         (None, None) => {
             if let Some(config) = background.as_ref() {
@@ -3525,7 +3926,7 @@ fn prepare_self_driver(
                     );
                 }
                 ("generated", generated_background_driver())
-            } else if declarative_steps {
+            } else if declarative_steps || has_state_controls || has_probes {
                 ("generated", String::new())
             } else {
                 return Ok(None);
@@ -3588,6 +3989,17 @@ fn prepare_self_driver(
         }
         (Some(_), Some(_)) => bail!("self_driver and self_driver_file cannot be combined"),
     };
+    if has_state_controls {
+        if !snippet.is_empty() && !snippet.ends_with('\n') {
+            snippet.push_str("\r\n");
+        }
+        snippet.push_str(&state_control_driver_snippet(&state_control_markers));
+    }
+    if has_probes && snippet.trim().is_empty() {
+        snippet =
+            "' vpx-mcp structural handler probes injected into the disposable sidecar script\r\n"
+                .to_string();
+    }
     if !declarative_steps && snippet.trim().is_empty() {
         bail!("self_driver must contain a VBScript snippet");
     }
@@ -3640,6 +4052,29 @@ fn prepare_self_driver(
             "effective script from {} exceeds the {MAX_EMBEDDED_SCRIPT_BYTES}-byte self-driver sidecar limit",
             table.display()
         );
+    }
+    let (injected_script, injected_names, missing_names) =
+        inject_handler_probes(&original, &request.handler_probes);
+    if !missing_names.is_empty() {
+        return Err(invalid_error(format!(
+            "handler_probes requested Sub handler(s) missing from the effective script: {}",
+            missing_names.join(", ")
+        )));
+    }
+    let handler_probe_report = has_probes.then(|| HandlerProbeReport {
+        requested: request
+            .handler_probes
+            .iter()
+            .map(|probe| probe.sub.clone())
+            .collect(),
+        injected: injected_names.clone(),
+        missing: missing_names,
+    });
+    if has_probes {
+        notes.push(format!(
+            "injected handler_probes into the disposable sidecar script: {}",
+            injected_names.join(", ")
+        ));
     }
     if !out_root.exists() {
         std::fs::create_dir_all(out_root)
@@ -3810,7 +4245,7 @@ fn prepare_self_driver(
         bail!("self_driver exceeds the {MAX_DRIVER_BYTES}-byte limit");
     }
     let sidecar_path = working_copy.with_extension("vbs");
-    let mut sidecar = original;
+    let mut sidecar = injected_script;
     if !sidecar.ends_with('\n') {
         sidecar.push_str("\r\n");
     }
@@ -3841,6 +4276,7 @@ fn prepare_self_driver(
         evidence,
         notes,
         control_file,
+        handler_probes: handler_probe_report,
     }))
 }
 
@@ -3985,6 +4421,9 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     let self_driver_evidence = prepared_driver
         .as_ref()
         .map(|driver| driver.evidence.clone());
+    let handler_probe_report = prepared_driver
+        .as_ref()
+        .and_then(|driver| driver.handler_probes.clone());
     let launch_table = prepared_driver
         .as_ref()
         .map(|driver| driver.launch_table.clone())
@@ -4143,6 +4582,7 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
     let step_deadline = step_start + Duration::from_secs(request.stop.max_seconds);
     let mut step_results: Vec<StepResult> = Vec::new();
     let mut events: Vec<Event> = Vec::new();
+    let mut state_controls: Vec<CaptureStateControlReport> = Vec::new();
     let mut captures: Vec<Capture> = Vec::new();
     let mut includes: Vec<String> = vec![log_path.display().to_string()];
     let mut timed_out = startup_timed_out;
@@ -4183,12 +4623,14 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                 key: None,
                 wait_ms: None,
                 switch: None,
+                capture_state: None,
             });
             break;
         }
         let timeout =
             Duration::from_millis(step.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS)).min(remaining);
         let mut recorded: Vec<Capture> = Vec::new();
+        let mut capture_state: Option<CaptureStateControlReport> = None;
         let mut key_info: Option<KeyStepInfo> = None;
         let mut switch_info: Option<SwitchStepInfo> = None;
         let mut new_finding: Option<AssertionFinding> = None;
@@ -4384,12 +4826,36 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                 outcome
             }
             "capture" => {
-                let (outcome, found, capture_notes) = capture_step(step, &table, pid, out_root);
+                let (mut outcome, found, capture_notes) = capture_step(step, &table, pid, out_root);
                 recorded = found;
                 for note in capture_notes {
                     if !notes.contains(&note) {
                         notes.push(note);
                     }
+                }
+                if let Some(marker) = capture_state_marker(step) {
+                    let report = CaptureStateControlReport {
+                        step_id: step.id.clone(),
+                        planned: true,
+                        marker,
+                    };
+                    if !notes.iter().any(|note| {
+                        note.contains("planned capture state controls (injected diagnostics)")
+                            && note.contains(&step.id)
+                    }) {
+                        notes.push(format!(
+                            "planned capture state controls (injected diagnostics, not observed player state) for step '{}': {}",
+                            step.id, report.marker
+                        ));
+                    }
+                    if outcome.ok {
+                        outcome.detail = format!(
+                            "{}; logged planned forced-state marker for injected diagnostics only",
+                            outcome.detail
+                        );
+                    }
+                    capture_state = Some(report.clone());
+                    state_controls.push(report);
                 }
                 outcome
             }
@@ -4436,6 +4902,10 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
                 drained: None,
                 not_stuck: None,
                 capture: None,
+                forced_lamps: None,
+                forced_gi: None,
+                forced_solenoids: None,
+                pov: None,
             };
             let (capture_outcome, found, capture_notes) =
                 capture_step(&capture_step_def, &table, pid, out_root);
@@ -4522,6 +4992,16 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
             key: key_info,
             wait_ms: (step.kind == "wait").then_some(step.ms.unwrap_or(0)),
             switch: switch_info,
+            capture_state: capture_state.or_else(|| {
+                (step.kind == "capture")
+                    .then(|| capture_state_marker(step))
+                    .flatten()
+                    .map(|marker| CaptureStateControlReport {
+                        step_id: step.id.clone(),
+                        planned: true,
+                        marker,
+                    })
+            }),
         });
         if !outcome.ok && !is_assertion {
             timed_out |= outcome.timed_out;
@@ -4578,6 +5058,10 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
             drained: None,
             not_stuck: None,
             capture: None,
+            forced_lamps: None,
+            forced_gi: None,
+            forced_solenoids: None,
+            pov: None,
         };
         let (outcome, found, capture_notes) = capture_step(&step, &table, pid, out_root);
         for note in capture_notes {
@@ -4880,7 +5364,9 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         // scripted diagnostic input; both are recorded as a diagnostic replay.
         injected_diagnostics: self_driver_evidence.is_some()
             || has_switch_steps
-            || has_declarative_steps,
+            || has_declarative_steps
+            || !request.handler_probes.is_empty()
+            || has_capture_state_controls(request),
         includes,
         events,
         captures,
@@ -4934,6 +5420,8 @@ pub fn run(request: &Request, out_root: &Path) -> Result<SessionReport> {
         nvram,
         nvram_fixture,
         receipt,
+        handler_probes: handler_probe_report,
+        state_controls,
         notes,
         runtime_tested: false,
     })
@@ -4948,7 +5436,7 @@ pub const OPT_IN_ENV: &str = "VPX_ENABLE_PLAYER_SESSION";
 /// offscreen, run the player on a separate desktop/session instead.
 pub fn help_text() -> &'static str {
     "--player-session options:\n  --request <session.json>       session request (schema_version 1)\n  --json <fresh report.json>     write the session report\n  --runtime-request <fresh.json> write the runtime receipt document\n  --out-root <folder>            output root for captures and drivers\n  --help                         show this help\n\nBackground gameplay is enabled with the request field `background` (true or an object with `mode`: `hidden` or `offscreen`). It launches `-Play` with isolated `-PrefPath`/`-Ini`, optional SDL offscreen environment variables, and a generated or attached self-driver instead of foreground key injection. Hidden/offscreen physics and rendering are host-dependent (compatibility is reported as unverified); if unsupported, fail closed and run on a separate desktop/session with the player window not stealing the interactive desktop.\nDeclarative bounded steps and assertions (WF-10): `ball_inject` {x,y,vx,vy,vz}, `switch_pulse` {n,ms}, `key_down`/`key_up`, `wait` {ms}, optional per-step `capture` object, and assertions `expect_switch` {n,min_hits}, `expect_coil` {n}, `expect_ball` (region/drained/not_stuck) and `stuck_ball` {ms}. Assertions return bounded timeline/findings without editing the source table; `expect_ball.region` uses inclusive `min_x`/`max_x`/`min_y`/`max_y` and optional `min_z`/`max_z`, `stuck_ball` fails when a ball is stationary for `ms`.
-Legal values: request `background` boolean or object; `nvram_fixture` path or object with snapshot/root/mode (`restore` or `seed`)."
+Handler probes: optional `handler_probes` [{sub,marker}] inject `LogMsg \"<marker>\"` into matching existing Sub handlers in the disposable working-copy effective script (max 50; missing Subs fail validation with exit 2 before launch). Capture steps accept injected-diagnostic state controls `forced_lamps`/`forced_gi` (map or [{index,value}]), `forced_solenoids` (numbers) and `pov` (object); the generated sidecar driver logs planned `VPX_MCP_FORCED_STATE` markers.\nLegal values: request `background` boolean or object; `nvram_fixture` path or object with snapshot/root/mode (`restore` or `seed`)."
 }
 
 /// Entry point for `--player-session --request <session.json> [--json <fresh>]`.
@@ -5526,6 +6014,121 @@ mod tests {
         assert!(
             crate::player_log::state_observation("VPX_MCP_STATE switch.9=true switch.9=false", 0)
                 .is_none()
+        );
+    }
+    #[test]
+    fn handler_probe_injection_matches_case_and_parameters_and_reports_missing() {
+        let script = "Option Explicit\r\n  sub Init()\r\n    x = 1\r\n  End Sub\r\nSub Launch(ball)\r\nEnd Sub\r\n";
+        let probes = vec![
+            HandlerProbe {
+                sub: "init".into(),
+                marker: "PROBE_INIT".into(),
+            },
+            HandlerProbe {
+                sub: "LAUNCH".into(),
+                marker: "PROBE_LAUNCH".into(),
+            },
+        ];
+        let (injected, names, missing) = inject_handler_probes(script, &probes);
+        assert!(missing.is_empty(), "{missing:?}");
+        assert_eq!(names, vec!["init", "LAUNCH"]);
+        assert!(
+            injected.contains("  sub Init()\r\n  LogMsg \"PROBE_INIT\"\r\n"),
+            "{injected}"
+        );
+        assert!(
+            injected.contains("Sub Launch(ball)\r\n  LogMsg \"PROBE_LAUNCH\"\r\n"),
+            "{injected}"
+        );
+
+        let missing_probes = vec![HandlerProbe {
+            sub: "DoesNotExist".into(),
+            marker: "MISSING".into(),
+        }];
+        let (_, _, missing) = inject_handler_probes(script, &missing_probes);
+        assert_eq!(missing, vec!["DoesNotExist"]);
+    }
+
+    #[test]
+    fn handler_probe_and_capture_state_fields_are_bounded_and_validated() {
+        let too_many: Vec<HandlerProbe> = (0..=MAX_HANDLER_PROBES)
+            .map(|index| HandlerProbe {
+                sub: format!("Sub{index}"),
+                marker: "M".into(),
+            })
+            .collect();
+        let too_many_request =
+            parsed(request(json!({}), json!({ "handler_probes": too_many }))).unwrap();
+        assert!(
+            validate(&too_many_request)
+                .unwrap_err()
+                .to_string()
+                .contains("handler_probes exceeds")
+        );
+
+        let bad_sub = parsed(request(
+            json!({}),
+            json!({ "handler_probes": [{ "sub": "bad-name", "marker": "M" }] }),
+        ))
+        .unwrap();
+        assert!(
+            validate(&bad_sub)
+                .unwrap_err()
+                .to_string()
+                .contains("safe ASCII Sub name")
+        );
+
+        let capture_request = parsed(request(
+            json!({}),
+            json!({
+                "steps": [{
+                    "id": "shot",
+                    "kind": "capture",
+                    "window": "playfield",
+                    "out": "shots",
+                    "forced_lamps": { "1": true, "2": 0.5 },
+                    "forced_gi": [{ "index": 3, "value": "on" }],
+                    "forced_solenoids": [4, 5],
+                    "pov": { "x": 1.5, "lock": true }
+                }]
+            }),
+        ))
+        .unwrap();
+        validate(&capture_request).unwrap();
+        let markers = capture_state_control_markers(&capture_request);
+        assert_eq!(markers.len(), 1, "{markers:?}");
+        assert!(markers[0].1.contains("planned=true"), "{markers:?}");
+        assert!(
+            markers[0].1.contains("forced_lamps=1:true,2:0.5"),
+            "{markers:?}"
+        );
+        assert!(markers[0].1.contains("forced_gi=3:on"), "{markers:?}");
+        assert!(markers[0].1.contains("forced_solenoids=4,5"), "{markers:?}");
+        assert!(markers[0].1.contains("pov=lock=true,x=1.5"), "{markers:?}");
+        let snippet = state_control_driver_snippet(&markers);
+        assert!(
+            snippet.contains("LogMsg \"VPX_MCP_FORCED_STATE step=shot planned=true"),
+            "{snippet}"
+        );
+        assert!(snippet.contains("injected_diagnostics"), "{snippet}");
+
+        let wrong_kind = parsed(request(
+            json!({}),
+            json!({
+                "steps": [{
+                    "id": "wait",
+                    "kind": "wait",
+                    "ms": 10,
+                    "forced_lamps": { "1": true }
+                }]
+            }),
+        ))
+        .unwrap();
+        assert!(
+            validate(&wrong_kind)
+                .unwrap_err()
+                .to_string()
+                .contains("only valid on capture steps")
         );
     }
 }
