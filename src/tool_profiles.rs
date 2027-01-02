@@ -148,7 +148,10 @@ fn is_project_tool(name: &str) -> bool {
 fn is_runtime_tool(name: &str) -> bool {
     matches!(
         name,
-        "vpx_headless_sim_run" | "vpx_headless_sim_read" | "vpx_headless_sim_validate"
+        "vpx_headless_sim_run"
+            | "vpx_headless_sim_read"
+            | "vpx_headless_sim_validate"
+            | "vpx_player_session_run"
     )
 }
 fn is_cabinet_tool(name: &str) -> bool {
@@ -242,10 +245,12 @@ mod tests {
         assert!(cabinet.allows("vpx_analyze_script_dependencies"));
         assert!(!cabinet.allows("vpx_plan_script_edit"));
         assert!(!cabinet.allows("vpx_headless_sim_run"));
+        assert!(!cabinet.allows("vpx_player_session_run"));
         let runtime = ToolProfiles::parse("runtime")?;
         assert!(runtime.allows("vpx_headless_sim_run"));
         assert!(runtime.allows("vpx_headless_sim_read"));
         assert!(runtime.allows("vpx_headless_sim_validate"));
+        assert!(runtime.allows("vpx_player_session_run"));
         assert!(!runtime.allows("vpx_get_script"));
         let combined_runtime = ToolProfiles::parse("inspect, runtime")?;
         assert!(combined_runtime.allows("vpx_headless_sim_run"));
