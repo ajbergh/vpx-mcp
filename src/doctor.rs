@@ -29,6 +29,8 @@ struct Diagnostic {
     conversion_environment: ConversionEnvironment,
     /// Configured/unset VPX_* roots with absolute paths redacted.
     environment: source_write::EnvironmentReport,
+    /// Discovered project config and effective roots (paths redacted by default).
+    project_config: crate::project_config::ProjectConfigReport,
 }
 
 #[derive(Serialize)]
@@ -235,6 +237,11 @@ pub async fn cli_options(deep: bool, show_paths: bool) -> Result<()> {
                 source_write::environment_report()
             } else {
                 source_write::environment_report().redacted()
+            },
+            project_config: if show_paths {
+                crate::project_config::report_current_dir()
+            } else {
+                crate::project_config::report_current_dir().redacted()
             },
         })?
     );
