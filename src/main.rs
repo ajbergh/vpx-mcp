@@ -85,6 +85,7 @@ mod player_log;
 mod primitive_validate;
 
 mod player_session;
+mod playfield_audit;
 mod project;
 mod project_deployment;
 mod project_preservation;
@@ -132,6 +133,7 @@ mod tree_diff;
 mod typed_property;
 mod visual_compare;
 mod vpinball_docs;
+mod vpmu_audit;
 mod vpw_parts;
 mod vpw_resources;
 mod win32;
@@ -1017,6 +1019,20 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--backup-create" {
             let exit_code = labelled_backup::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--validate-playfield-image" {
+            let exit_code = playfield_audit::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--vpmu-audit" {
+            let exit_code = vpmu_audit::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }
