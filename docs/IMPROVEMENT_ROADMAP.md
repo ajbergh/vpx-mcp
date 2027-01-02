@@ -30,6 +30,7 @@ and tracks which improvements are implemented, partially addressed, or deferred.
 | Primitive and overlay QA | D8, D9 | `--primitive-validate <obj>` reports OBJ counts/bounds/pivot/degenerate faces/open edges and sibling JSON/texture references; `--overlay-objects <table.vpx> --image <playfield.png> --out <png>` renders labeled object markers over playfield art. |
 | Playfield and VPMU audit | D10, D16, D18 | `--validate-playfield-image` audits image dimensions/2x scale/memory/duplicates/orphans/registration; `--vpmu-audit` runs conservative static tilt/slam, trough recovery, FrameTimer, display sidecar and rest-switch polarity checks. |
 | Geometry height awareness and primitive tuning | Roadmap deferred geometry item | `ramp.collider-interference` and `collider.narrow-gap` compare contact-point Z ranges (including ramp ball-radius/diameter clearance) and include both Z ranges in finding messages; elevated ramps clearing playfield geometry in Z are not flagged. Known-valid two-point straight walls are warning (collidable) or info (non-collidable) with concrete polygon examples, slingshot/coincident two-point walls remain errors with concrete examples, and two-point Rubber bands are info in `geometry.points-too-few`. `--assemble-validate`/`assemble --dry-run --geometry-kicker-aim` opt into the bounded advisory `kicker.aim-blocked` info aid. |
+| Playfield replacement preview | Roadmap deferred playfield preview item | `--playfield-preview <table.vpx> --image <proposed.png\|jpg> --out <fresh.png> [--image-name <stored image>] [--diff-out <fresh.png>] [--plan-out <fresh.json>] [--json]` decodes the stored playfield texture (GameData name, explicit name or stable dimensions heuristic), reuses the playfield audit and image-metrics comparison against current pixels, writes bounded side-by-side composite and absolute-difference PNGs without clobbering, emits preview-only plan metadata (`apply_enabled: false`) and exits `0` clean / `3` warnings/mismatch / `2` invalid input / `4` execution or output error. The table is never modified. |
 
 ## Deferred / next steps
 
@@ -38,5 +39,4 @@ and tracks which improvements are implemented, partially addressed, or deferred.
   packaged scenario macros beyond self-driver/declarative steps.
 - Primitive authoring import pipeline (OBJ axis/pivot conversion into VPX
   primitive JSON and bore/clearance validation beyond static OBJ validation).
-- Reviewed playfield replacement preview capture workflow beyond image audit.
 - Deeper VPMU/Spike gameplay rules where profiles supply more device semantics.
