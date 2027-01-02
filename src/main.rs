@@ -734,16 +734,30 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         if arg == "--doctor" {
             let rest: Vec<OsString> = args.collect();
             let mut deep = false;
+            let mut show_paths = false;
             for flag in &rest {
                 match flag.to_str() {
                     Some("--deep") => deep = true,
+                    Some("--show-paths") => show_paths = true,
                     // `--doctor` always prints JSON; `--json` is accepted for
                     // symmetry with the other commands.
                     Some("--json") => {}
-                    _ => anyhow::bail!("--doctor takes no arguments other than --deep and --json"),
+                    _ => anyhow::bail!(
+                        "--doctor takes no arguments other than --deep, --json and --show-paths"
+                    ),
                 }
             }
-            return doctor::cli(deep).await;
+            return doctor::cli_options(deep, show_paths).await;
+        }
+        if arg == "--doctor-table" {
+            let exit_code = doctor::table_cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--tasks" {
+            return capabilities::tasks_cli(&args.collect::<Vec<_>>());
         }
         if arg == "--capabilities" {
             return capabilities::cli(&args.collect::<Vec<_>>());
