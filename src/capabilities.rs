@@ -380,6 +380,7 @@ pub fn print_help_header() {
     println!(
         "Task table and write gates: vpx-mcp --capabilities (machine-readable: vpx-mcp --capabilities --json)"
     );
+    println!("Task quickstart: vpx-mcp --tasks (one-line recipes for common jobs)");
     println!("Full CLI reference: docs/CLI_REFERENCE.md (in the packaged docs/ folder)");
     println!("Project and issues: https://github.com/ajbergh/vpx-mcp");
     println!(
@@ -397,6 +398,50 @@ pub fn print_help_header() {
     );
     println!();
     println!("Embedded VPXTool commands:");
+}
+
+/// `vpx-mcp --tasks [--json]`: short task-oriented recipes from the same
+/// table `--capabilities` uses, so the MCP column cannot drift from the live
+/// registry.
+pub fn tasks_cli(args: &[OsString]) -> Result<()> {
+    let json = match args {
+        [] => false,
+        [flag] if flag == "--json" => true,
+        _ => bail!("--tasks accepts only --json"),
+    };
+    let data = capabilities();
+    if json {
+        let value = serde_json::json!({
+            "schema_version": 1,
+            "tasks": data.tasks.iter().map(|task| serde_json::json!({
+                "task": task.task,
+                "mcp_tools": task.mcp_tools,
+                "missing_mcp_tools": task.missing_mcp_tools,
+                "cli": task.cli,
+                "embedded_vpxtool": task.embedded_vpxtool,
+            })).collect::<Vec<_>>(),
+        });
+        println!("{}", serde_json::to_string_pretty(&value)?);
+        return Ok(());
+    }
+    println!("vpx-mcp task quickstart (use --tasks --json for the same table as JSON)");
+    println!();
+    for task in &data.tasks {
+        println!("{}", task.task);
+        if !task.cli.is_empty() && task.cli != "—" {
+            println!("  CLI:      {}", task.cli);
+        }
+        if !task.mcp_tools.is_empty() {
+            println!("  MCP:      {}", task.mcp_tools.join(", "));
+        }
+        if !task.embedded_vpxtool.is_empty() && task.embedded_vpxtool != "—" {
+            println!("  embedded: {}", task.embedded_vpxtool);
+        }
+    }
+    println!();
+    println!("Task table with write gates: vpx-mcp --capabilities");
+    println!("Full CLI reference: docs/CLI_REFERENCE.md");
+    Ok(())
 }
 
 /// `vpx-mcp --capabilities [--json]`.

@@ -82,7 +82,7 @@ impl Check {
     }
 }
 
-pub async fn cli(deep: bool) -> Result<()> {
+pub async fn cli_options(deep: bool, show_paths: bool) -> Result<()> {
     let mut checks = Vec::new();
 
     let root = match env::var_os("VPX_TABLES_ROOT") {
@@ -231,10 +231,241 @@ pub async fn cli(deep: bool) -> Result<()> {
             plain_shell_hint: (!ready_for_server).then_some(PLAIN_SHELL_HINT),
             large_script_replacement,
             conversion_environment: probe(root.as_deref(), deep),
-            environment: source_write::environment_report().redacted(),
+            environment: if show_paths {
+                source_write::environment_report()
+            } else {
+                source_write::environment_report().redacted()
+            },
         })?
     );
     Ok(())
+}
+
+/// One finding from `--doctor-table`.
+#[derive(Serialize)]
+struct TableFinding {
+    severity: &'static str,
+    code: &'static str,
+    message: String,
+    remedy: String,
+}
+
+#[derive(Serialize)]
+struct Sidecars {
+    ini: Option<String>,
+    nix: Option<String>,
+    directb2s: Option<String>,
+    sidecar_script: Option<String>,
+}
+
+#[derive(Serialize)]
+struct TableDoctorReport {
+    schema_version: u32,
+    table: String,
+    readable: bool,
+    fingerprint: Option<crate::change_plan::Fingerprint>,
+    controller: Option<crate::controller_description::ControllerDescription>,
+    sidecars: Sidecars,
+    nvram: Option<serde_json::Value>,
+    findings: Vec<TableFinding>,
+    conversion_environment: ConversionEnvironment,
+    runtime_tested: bool,
+}
+
+fn display_sidecar(path: &std::path::Path, show_paths: bool) -> String {
+    if show_paths {
+        path.display().to_string()
+    } else {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+}
+
+fn sidecar_finding(
+    severity: &'static str,
+    code: &'static str,
+    message: impl Into<String>,
+    remedy: impl Into<String>,
+) -> TableFinding {
+    TableFinding {
+        severity,
+        code,
+        message: message.into(),
+        remedy: remedy.into(),
+    }
+}
+
+/// Entry point for `--doctor-table <table.vpx> [--show-paths] [--json]`.
+///
+/// Read-only table-specific readiness: controller/ROM binding, sidecar
+/// companions (`.ini`, `.nix`, `.directb2s`, `.vbs`), NVRAM presence, display
+/// hints that can suppress a VPMU/Spike LCD, plus the shared conversion
+/// environment. Returns 0 when readable (findings are reported), 2 invalid
+/// input, 4 execution or output error.
+pub fn table_cli(args: Vec<std::ffi::OsString>) -> u8 {
+    let mut table = None;
+    let mut show_paths = false;
+    for value in args {
+        let text = match value.into_string() {
+            Ok(text) => text,
+            Err(_) => {
+                eprintln!("VPX_DOCTOR_TABLE_INVALID_INPUT: arguments must be Unicode");
+                return 2;
+            }
+        };
+        match text.as_str() {
+            "--show-paths" => show_paths = true,
+            "--json" => {}
+            other if other.starts_with('-') => {
+                eprintln!("VPX_DOCTOR_TABLE_INVALID_INPUT: unknown option {other}");
+                return 2;
+            }
+            other => {
+                if table.replace(PathBuf::from(other)).is_some() {
+                    eprintln!("VPX_DOCTOR_TABLE_INVALID_INPUT: exactly one table path is accepted");
+                    return 2;
+                }
+            }
+        }
+    }
+    let Some(table_input) = table else {
+        eprintln!("VPX_DOCTOR_TABLE_INVALID_INPUT: a table path is required");
+        return 2;
+    };
+    let resolved = match crate::cli_path::resolve_table_file(&table_input) {
+        Ok(path) => path,
+        Err(error) => {
+            eprintln!("VPX_DOCTOR_TABLE_INVALID_INPUT: {error:#}");
+            return 2;
+        }
+    };
+    let fingerprint = crate::change_plan::fingerprint(&resolved).ok();
+    let controller = crate::controller_description::describe_table(&resolved).ok();
+    let script = crate::gamedata_resilience::read_script(&resolved)
+        .map(|(script, _)| script)
+        .unwrap_or_default();
+    let mut findings = Vec::new();
+    let ini = resolved.with_extension("ini");
+    let nix = resolved.with_extension("nix");
+    let directb2s = resolved.with_extension("directb2s");
+    let sidecar_script = crate::sidecar_script::find(&resolved);
+    let sidecars = Sidecars {
+        ini: ini.is_file().then(|| display_sidecar(&ini, show_paths)),
+        nix: nix.is_file().then(|| display_sidecar(&nix, show_paths)),
+        directb2s: directb2s
+            .is_file()
+            .then(|| display_sidecar(&directb2s, show_paths)),
+        sidecar_script: sidecar_script
+            .as_ref()
+            .map(|sidecar| display_sidecar(std::path::Path::new(&sidecar.file), show_paths)),
+    };
+    if nix.is_file() == false {
+        findings.push(sidecar_finding(
+            "warning",
+            "nix-sidecar-missing",
+            format!(
+                "no matching {}.nix display sidecar beside the table",
+                resolved
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            ),
+            "Copy or create the matching .nix sidecar next to this table basename when its controller/display needs one.",
+        ));
+    }
+    if sidecar_script.is_some() {
+        findings.push(sidecar_finding(
+            "warning",
+            "sidecar-script-present",
+            "a <table>.vbs sidecar overrides the embedded table script in Visual Pinball",
+            "Remove or import the sidecar before testing the embedded script.",
+        ));
+    }
+    let lowered: String = script.to_ascii_lowercase();
+    let hidden = lowered.contains("showdmdonly") && lowered.contains("hidden");
+    let spike_system = controller.as_ref().is_some_and(|description| {
+        matches!(
+            description.system_hint.as_str(),
+            "spike2" | "spike3" | "sam"
+        )
+    });
+    if spike_system && hidden {
+        findings.push(sidecar_finding(
+            "warning",
+            "display-mode-legacy-hidden",
+            "the script contains ShowDMDOnly/Hidden settings that may suppress a Spike/VPMU LCD display",
+            "When the controller/ROM drives an LCD/video display, set the display mode accordingly instead of hiding it.",
+        ));
+    }
+    let player = std::env::var_os("VPX_PLAYER_EXE")
+        .map(PathBuf::from)
+        .filter(|path| path.is_file());
+    let rom = controller
+        .as_ref()
+        .and_then(|description| description.rom.as_ref())
+        .map(|rom| rom.name.clone());
+    let nvram = match &rom {
+        Some(rom) => crate::conversion_environment::resolve_nvram_file(rom, player.as_deref())
+            .map(|(path, source)| {
+                serde_json::json!({
+                    "present": path.is_file(),
+                    "file": display_sidecar(&path, show_paths),
+                    "source": source,
+                    "restore_hint": "Keep or restore the matching <rom>.nv NVRAM file under the player's PinMAME/VPMU nvram folder."
+                })
+            }),
+        None => None,
+    };
+    if let Some(description) = &controller
+        && let Some(rom) = &description.rom
+        && description.controller != "none"
+    {
+        let players_root = player.as_ref().and_then(|path| path.parent());
+        let mut found = false;
+        if let Some(root) = players_root {
+            for candidate in [
+                root.join("roms").join("vpmu").join(&rom.name),
+                root.join("roms").join(&rom.name),
+                root.join("roms").join(format!("{}.zip", rom.name)),
+            ] {
+                if candidate.exists() {
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if !found {
+            findings.push(sidecar_finding(
+                "info",
+                "rom-not-verified",
+                format!("ROM '{}' could not be located under the player's roms folder", rom.name),
+                "Ensure the matching VPinMAME/VPMU ROM is installed (or set VPX_PLAYER_EXE so the roms folder can be checked).",
+            ));
+        }
+    }
+    let report = TableDoctorReport {
+        schema_version: 1,
+        table: table_input.to_string_lossy().into_owned(),
+        readable: true,
+        fingerprint,
+        controller,
+        sidecars,
+        nvram,
+        findings,
+        conversion_environment: probe(None, false),
+        runtime_tested: false,
+    };
+    match serde_json::to_string_pretty(&report) {
+        Ok(text) => {
+            println!("{text}");
+            0
+        }
+        Err(error) => {
+            eprintln!("VPX_DOCTOR_TABLE_OUTPUT_ERROR: {error}");
+            4
+        }
+    }
 }
 
 fn server_blocking(check: &Check) -> bool {
