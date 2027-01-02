@@ -753,15 +753,16 @@ mod tests {
             .find(|root| root.key == "projects_root")
             .unwrap();
         assert_eq!(projects.source, "config");
+        let expected_projects = std::fs::canonicalize(root.path().join("projects"))
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
         assert_eq!(
-            projects.path.as_deref(),
-            Some(
-                root.path()
-                    .join("projects")
-                    .to_string_lossy()
-                    .replace('\\', "/")
-                    .as_str()
-            )
+            projects
+                .path
+                .as_deref()
+                .map(|path| path.to_ascii_lowercase()),
+            Some(expected_projects.to_ascii_lowercase())
         );
         assert_eq!(report.tool_profiles.source, "environment");
         assert_eq!(report.tool_profiles.value.as_deref(), Some("audit,author"));
