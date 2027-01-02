@@ -585,6 +585,50 @@ absent, `handler-target-missing` absent, `device-range` findings equal to the
 numbers the profile does not define (none for a valid conversion). On
 generated fixtures each rule fires exactly once with the expected line.
 
+### Static VPMU/Spike convention audit rules (`--vpmu-audit`)
+
+`vpx-mcp --vpmu-audit <table.vpx>` is a read-only, static lexical/profile
+audit of the embedded script (never executed) with optional
+`--profile <id|profile.json>`, `--exclude <rule>` (repeatable or
+comma-separated), `--severity <rule>=warning|info|off`, `--json`, and
+`--vpmu-audit --rules` (JSON rule table: id, default severity, title, why, fix
+and cited source). A supplied profile overrides ROM matching; otherwise a
+bundled/configured profile matching the script ROM is used. Every finding
+carries a structured `rule`, `severity`, optional `line`, `message`, `title`,
+`fix` and `source`; the additive report `summary` counts
+`warning`/`info`/`other`/`total`/`excluded` while existing report fields stay
+compatible. Rules that cannot run are listed in `rules_not_run` with a concrete
+reason. Only warnings fail the command (exit `3`); clean or info-only is `0`,
+invalid input `2`, execution/output error `4`.
+
+| Rule id | Severity | Conservative evidence and behavior |
+| --- | --- | --- |
+| `missing-tilt-handler`, `missing-slam-handler` | warning | VPMU/Spike context only; lexical tilt/slam word check |
+| `trough-recovery-absent` | warning | profile documents trough `rest_switches`/`switch_matrix` roles and the script references none and shows no lexical trough/ball-search recovery |
+| `frametimer-per-frame` | info | existing `FrameTimer.Interval = -1` per-frame polling hint (kept) |
+| `frametimer-polling-convention` | warning | `FrameTimer.Interval = -1` in a VPMU/Spike context when a matched profile or other script timer evidence (`PinAMETimer`, `vpmTimer`, `*_Timer`) establishes the timer convention; suggests PinAMETimer/event-driven timing |
+| `display-mode-legacy-hidden`, `display-sidecar-missing`, `sidecar-script-present` | warning | existing display sidecar/hidden hints and `<table>.vbs` sidecar override warning |
+| `rest-switch-polarity-hint` | info | existing literal assignment hint for profile rest-state switches |
+| `rest-switch-polarity-inconsistent` | warning | existing both-True-and-False literal assignment check |
+| `rest-switch-polarity-contradiction` | warning | when a profile `rest_switches`/`switch_matrix` entry documents an unambiguous expected state (`true`/`false`, `1`/`0`, `active-high`/`active-low`, `high`/`low`), literal assignments that all contradict it; electrical open/closed words are not guessed |
+| `device-range` | warning | literal switch/pulse/coil/lamp number outside the matched profile's `ranges` (`switch`/`driver`/`lamp`); documented rest-state switches exempt |
+| `profile-device-unused` | warning | profile-mapped switch number (`switch_matrix`/`rest_switches`) never referenced by the script; suppressed when the script has unresolved switch expressions |
+| `switch-matrix-role-conflict` | warning | profile `switch_matrix` and `rest_switches` give different non-empty roles for one switch |
+| `switch-matrix-alias-conflict` | warning | literal numeric `Const` switch aliases map one alias to multiple numbers or give one documented switch several aliases (switch-like alias names only) |
+| `switch-matrix-handler-conflict` | warning | two distinct procedure blocks assign literal True/False to one profile-mapped switch |
+| `shooter-lane-switch-range` | warning | shooter/plunger/lane table Trigger or `*_Hit`/`*_UnHit` handler references a literal switch outside the profile switch range (rest-state exempt) |
+| `shooter-lane-switch-coil-lamp` | info | shooter-lane handler switch number also appears as a coil/driver or lamp and nowhere else as a switch; message cites the coil/lamp line |
+| `missing-handler` | warning | literal `SolCallback`/`SolMask`, `Lampz.OnLamp` or event registration names a procedure not declared in the script |
+| `missing-switch-assignment` | info | literal switch in the profile switch range referenced without any literal `Controller.Switch(n) = True/False` assignment |
+| `missing-coil-handler` | info | coil in the profile driver range registered with only empty literal `SolCallback` handlers |
+| `signature-note` | info | profile `signature_notes` name matches a declared procedure or registered callback |
+
+Profile `rest_switches` also accept an optional cited `polarity` string
+(backward compatible; empty means unknown), consumed by
+`rest-switch-polarity-contradiction` and the hint messages. Alias, polarity
+and matrix checks use only literal profile data and literal VBScript
+declarations; unresolved expressions are never evaluated.
+
 ### C8. `--capabilities`: a task → surface map for agents
 
 **Why.** An agent that cannot list MCP tools sees `extractvbs`, `ls`,
@@ -1419,6 +1463,7 @@ Every item below is squash-merged to `main`; each row names the files, tools and
 | C5 image export | **implemented** | `src/image_export.rs`, `vpx_export_image`, `--export-image` (stored bytes, no re-encode, ambiguous and linked images refused). |
 | C6 whole-script replace + structure diff | **implemented** | `change_plan::plan_script_replace` (operation `exact_full_script_replace_file`, script bound by file below `VPX_ASSETS_ROOT`, applied through `apply_stage`), `src/script_replace.rs` (`--script-replace plan\|apply`, apply behind `VPX_ENABLE_MCP_WRITES=1` + `VPX_ENABLE_SOURCE_WRITES=1` and `--approve`, with backup and re-verified digests), `src/script_structure_diff.rs` (`vpx_diff_script_structure`, `--script-structure-diff`), `importvbs --dry-run`. The embedded `importvbs` keeps working and prints `VPX_IMPORTVBS_WARNING` naming the missing backup and plan. |
 | C7 conversion audit rules | **implemented, as a conversion audit** | `src/conversion_audit.rs` (`vpx_audit_conversion`, `--conversion-audit`) reports `conversion-controller-mix`, `handler-target-missing`, `lamp-target-missing`, `rom-constant-unresolved` and says why `device-range`/`device-unmapped` did not run. **Deviation:** the rules are not in the compatibility catalog — that catalog is a pinned, digested data bundle of player-version detectors (`data/compatibility-rules-v2.json`, `compatibility-detectors-v1.json`) and carries neither table objects nor the symbol table; adding rules there would need new detectors in the bundled data. |
+| Deeper VPMU/Spike gameplay audit rules | **implemented** | `src/vpmu_audit.rs` (`--vpmu-audit`) adds profile-driven `device-range`, `profile-device-unused`, `switch-matrix-role-conflict`, `switch-matrix-alias-conflict`, `switch-matrix-handler-conflict`, `rest-switch-polarity-contradiction`, `shooter-lane-switch-range`, `shooter-lane-switch-coil-lamp`, `missing-handler`, `missing-switch-assignment`, `missing-coil-handler`, `frametimer-polling-convention` and `signature-note` rules with structured finding metadata, `--rules`, `--exclude`/`--severity` filters and an additive `summary`; `RestSwitch.polarity` is optional in `src/controller_profiles.rs`/`schemas/controller-profile-v1.schema.json`. Tests: `src/vpmu_audit.rs`, `tests/playfield_vpmu_audit.rs`, `src/controller_profiles.rs`. |
 | C8 `--capabilities` | **implemented** | `src/capabilities.rs`, task table with the MCP column read from the live tool registry, `--capabilities [--json]`, header before the VPXTool help. |
 | C9 labelled backup | **implemented** | `src/labelled_backup.rs`, `vpx_create_backup`, `--backup-create`. Restoring a labelled backup is a verified copy back over the table (the record carries both digests). |
 | C10 doctor | **implemented** | `src/conversion_environment.rs` on `--doctor [--deep]`: player, log, script roots, ROM counts, plugins, table sidecars with the ScoreView rectangle and `sidecar_script` when a `<table>.vbs` overrides the embedded script, and notes for what is missing. |

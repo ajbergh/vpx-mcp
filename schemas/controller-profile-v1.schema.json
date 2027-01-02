@@ -114,6 +114,7 @@
       "properties": {
         "number": { "type": "integer", "minimum": 0 },
         "role": { "type": "string", "minLength": 1 },
+        "polarity": { "type": "string" },
         "note": { "type": "string" },
         "source": { "type": "string" }
       }
