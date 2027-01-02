@@ -153,15 +153,31 @@ fn sha256(bytes: &[u8]) -> String {
         .collect()
 }
 
-struct ParsedObj {
-    positions: Vec<[f32; 3]>,
-    uv_count: usize,
-    normal_count: usize,
-    faces: Vec<Vec<usize>>,
-    face_corners: usize,
-    degenerate_faces: usize,
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct GeometryCorner {
+    pub vertex: usize,
+    pub uv: Option<usize>,
+    pub normal: Option<usize>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ObjGeometry {
+    pub positions: Vec<[f32; 3]>,
+    pub uvs: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub faces: Vec<Vec<GeometryCorner>>,
+    pub face_corners: usize,
+    pub degenerate_faces: usize,
+}
+
+impl ObjGeometry {
+    pub(crate) fn face_vertex_indices(&self) -> Vec<Vec<usize>> {
+        self.faces
+            .iter()
+            .map(|face| face.iter().map(|corner| corner.vertex).collect())
+            .collect()
+    }
+}
 fn values<const N: usize>(fields: &[&str], line_no: usize) -> Result<[f32; N], Issue> {
     if fields.len() != N {
         return Err(Issue::error(
@@ -227,7 +243,7 @@ fn parse_corner(
     uvs: usize,
     normals: usize,
     line_no: usize,
-) -> Result<usize, Issue> {
+) -> Result<GeometryCorner, Issue> {
     let fields: Vec<&str> = token.split('/').collect();
     if fields.is_empty() || fields.len() > 3 || fields[0].is_empty() {
         return Err(Issue::error(
@@ -237,13 +253,17 @@ fn parse_corner(
         ));
     }
     let vertex = resolve_index(fields[0], positions, line_no)?;
-    if fields.len() >= 2 && !fields[1].is_empty() {
-        resolve_index(fields[1], uvs, line_no)?;
-    }
-    if fields.len() == 3 && !fields[2].is_empty() {
-        resolve_index(fields[2], normals, line_no)?;
-    }
-    Ok(vertex)
+    let uv = if fields.len() >= 2 && !fields[1].is_empty() {
+        Some(resolve_index(fields[1], uvs, line_no)?)
+    } else {
+        None
+    };
+    let normal = if fields.len() == 3 && !fields[2].is_empty() {
+        Some(resolve_index(fields[2], normals, line_no)?)
+    } else {
+        None
+    };
+    Ok(GeometryCorner { vertex, uv, normal })
 }
 
 fn triangle_is_degenerate(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> bool {
@@ -265,13 +285,13 @@ fn triangle_is_degenerate(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> bool {
     cross.iter().map(|value| value * value).sum::<f64>() <= DEGENERATE_AREA_SQ
 }
 
-fn parse_obj(bytes: &[u8]) -> Result<ParsedObj, Issue> {
+pub(crate) fn parse_geometry(bytes: &[u8]) -> Result<ObjGeometry, Issue> {
     let text = std::str::from_utf8(bytes)
         .map_err(|_| Issue::error("obj-encoding", "OBJ must be UTF-8 text", None))?;
     let mut positions = Vec::<[f32; 3]>::new();
-    let mut uv_count = 0usize;
-    let mut normal_count = 0usize;
-    let mut faces = Vec::<Vec<usize>>::new();
+    let mut uvs = Vec::<[f32; 3]>::new();
+    let mut normals = Vec::<[f32; 3]>::new();
+    let mut faces = Vec::<Vec<GeometryCorner>>::new();
     let mut face_corners = 0usize;
     let mut degenerate_faces = 0usize;
     for (line_index, line) in text.lines().enumerate() {
@@ -309,7 +329,7 @@ fn parse_obj(bytes: &[u8]) -> Result<ParsedObj, Issue> {
                 }
             }
             "vt" => {
-                if uv_count >= MAX_UVS {
+                if uvs.len() >= MAX_UVS {
                     return Err(Issue::error(
                         "obj-too-many-uvs",
                         format!("more than {MAX_UVS} UV coordinates"),
@@ -343,18 +363,18 @@ fn parse_obj(bytes: &[u8]) -> Result<ParsedObj, Issue> {
                     }
                     parsed[index] = value;
                 }
-                uv_count += 1;
+                uvs.push(parsed);
             }
             "vn" => {
-                if normal_count >= MAX_NORMALS {
+                if normals.len() >= MAX_NORMALS {
                     return Err(Issue::error(
                         "obj-too-many-normals",
                         format!("more than {MAX_NORMALS} normals"),
                         Some(line_no),
                     ));
                 }
-                let _: [f32; 3] = values(&args, line_no)?;
-                normal_count += 1;
+                let normal: [f32; 3] = values(&args, line_no)?;
+                normals.push(normal);
             }
             "f" => {
                 if faces.len() >= MAX_FACES {
@@ -379,17 +399,17 @@ fn parse_obj(bytes: &[u8]) -> Result<ParsedObj, Issue> {
                     corners.push(parse_corner(
                         token,
                         positions.len(),
-                        uv_count,
-                        normal_count,
+                        uvs.len(),
+                        normals.len(),
                         line_no,
                     )?);
                 }
                 face_corners += corners.len();
                 for i in 1..corners.len() - 1 {
                     if triangle_is_degenerate(
-                        positions[corners[0]],
-                        positions[corners[i]],
-                        positions[corners[i + 1]],
+                        positions[corners[0].vertex],
+                        positions[corners[i].vertex],
+                        positions[corners[i + 1].vertex],
                     ) {
                         degenerate_faces += 1;
                     }
@@ -414,10 +434,10 @@ fn parse_obj(bytes: &[u8]) -> Result<ParsedObj, Issue> {
     if faces.is_empty() {
         return Err(Issue::error("obj-no-faces", "OBJ declares no faces", None));
     }
-    Ok(ParsedObj {
+    Ok(ObjGeometry {
         positions,
-        uv_count,
-        normal_count,
+        uvs,
+        normals,
         faces,
         face_corners,
         degenerate_faces,
@@ -523,7 +543,7 @@ fn collect_all_reference_strings(value: &serde_json::Value, out: &mut BTreeSet<S
     }
 }
 
-fn resolve_reference(
+pub(crate) fn resolve_reference(
     reference: &str,
     texture_dir: Option<&Path>,
     obj_dir: &Path,
@@ -604,7 +624,7 @@ pub fn validate(obj_path: &Path, texture_dir: Option<&Path>) -> Result<Report> {
         }
     }
 
-    let parsed = match parse_obj(&bytes) {
+    let parsed = match parse_geometry(&bytes) {
         Ok(parsed) => Some(parsed),
         Err(issue) => {
             issues.push(issue);
@@ -629,8 +649,8 @@ pub fn validate(obj_path: &Path, texture_dir: Option<&Path>) -> Result<Report> {
                 .map(|face| face.len().saturating_sub(2))
                 .sum(),
             face_corners: parsed.face_corners,
-            normals: parsed.normal_count,
-            uvs: parsed.uv_count,
+            normals: parsed.normals.len(),
+            uvs: parsed.uvs.len(),
         };
         let mut min = parsed.positions[0];
         let mut max = parsed.positions[0];
@@ -656,7 +676,7 @@ pub fn validate(obj_path: &Path, texture_dir: Option<&Path>) -> Result<Report> {
             policy: "bounding_box_center".to_string(),
         });
         topology_valid = true;
-        topology_summary = topology(&parsed.faces);
+        topology_summary = topology(&parsed.face_vertex_indices());
         topology_summary.degenerate_faces = parsed.degenerate_faces;
         topology_summary.valid_indices = topology_valid;
         if parsed.degenerate_faces > 0 {

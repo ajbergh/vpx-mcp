@@ -83,6 +83,7 @@ mod performance;
 mod photocraft;
 mod physics_analysis;
 mod player_log;
+mod primitive_import;
 mod primitive_validate;
 
 mod player_session;
@@ -987,6 +988,13 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--primitive-validate" {
             let exit_code = primitive_validate::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--primitive-import" {
+            let exit_code = primitive_import::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }
