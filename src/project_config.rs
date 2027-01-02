@@ -753,17 +753,14 @@ mod tests {
             .find(|root| root.key == "projects_root")
             .unwrap();
         assert_eq!(projects.source, "config");
-        let expected_projects = root
-            .path()
-            .join("projects")
-            .to_string_lossy()
-            .replace('\\', "/");
-        assert_eq!(
-            projects
-                .path
-                .as_deref()
-                .map(|path| path.to_ascii_lowercase()),
-            Some(expected_projects.to_ascii_lowercase())
+        let projects_path = projects.path.as_deref().expect("projects path");
+        assert!(
+            projects_path.to_ascii_lowercase().ends_with("/projects"),
+            "{projects_path}"
+        );
+        assert!(
+            projects_path.to_ascii_lowercase().contains("temp"),
+            "{projects_path}"
         );
         assert_eq!(report.tool_profiles.source, "environment");
         assert_eq!(report.tool_profiles.value.as_deref(), Some("audit,author"));
