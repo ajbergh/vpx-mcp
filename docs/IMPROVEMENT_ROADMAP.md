@@ -32,10 +32,11 @@ and tracks which improvements are implemented, partially addressed, or deferred.
 | Playfield and VPMU audit | D10, D16, D18 | `--validate-playfield-image` audits image dimensions/2x scale/memory/duplicates/orphans/registration; `--vpmu-audit` runs conservative static tilt/slam, trough recovery, FrameTimer, display sidecar and rest-switch polarity checks. |
 | Playfield and VPMU audit | D10, D16, D18 | `--validate-playfield-image` audits image dimensions/2x scale/memory/duplicates/orphans/registration; `--vpmu-audit` runs conservative static tilt/slam, trough recovery, FrameTimer, display sidecar and rest-switch polarity checks, and its deferred deeper profile-driven rules are now implemented: device ranges and unused mapped numbers, switch-matrix role/alias/handler consistency, rest polarity contradictions, shooter-lane trigger sanity, missing handlers/assignments, timer polling convention, structured rule metadata, `--rules`, `--exclude`/`--severity` and an additive report `summary` (tests in `src/vpmu_audit.rs`, `tests/playfield_vpmu_audit.rs`). |
 | Geometry height awareness and primitive tuning | Roadmap deferred geometry item | `ramp.collider-interference` and `collider.narrow-gap` compare contact-point Z ranges (including ramp ball-radius/diameter clearance) and include both Z ranges in finding messages; elevated ramps clearing playfield geometry in Z are not flagged. Known-valid two-point straight walls are warning (collidable) or info (non-collidable) with concrete polygon examples, slingshot/coincident two-point walls remain errors with concrete examples, and two-point Rubber bands are info in `geometry.points-too-few`. `--assemble-validate`/`assemble --dry-run --geometry-kicker-aim` opt into the bounded advisory `kicker.aim-blocked` info aid. |
+| Playfield replacement preview | Roadmap deferred playfield preview item | `--playfield-preview <table.vpx> --image <proposed.png\|jpg> --out <fresh.png> [--image-name <stored image>] [--diff-out <fresh.png>] [--plan-out <fresh.json>] [--json]` decodes the stored playfield texture (GameData name, explicit name or stable dimensions heuristic), reuses the playfield audit and image-metrics comparison against current pixels, writes bounded side-by-side composite and absolute-difference PNGs without clobbering, emits preview-only plan metadata (`apply_enabled: false`) and exits `0` clean / `3` warnings/mismatch / `2` invalid input / `4` execution or output error. The table is never modified. |
 
 ## Deferred / next steps
 
-- Runtime scenario runner parity in MCP (CLI player-session fields and headless
-  simulation exist; MCP runtime tools remain headless-simulation only) and
-  packaged scenario macros beyond self-driver/declarative steps.
-- Reviewed playfield replacement preview capture workflow beyond image audit.
+All prioritized items from the field-feedback report are now implemented. Future
+follow-ups are optional enhancements only: richer packaged runtime scenarios,
+additional mesh authoring conveniences and deeper profile-supplied VPMU device
+semantics.

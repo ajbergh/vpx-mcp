@@ -156,7 +156,7 @@ fn draw_rect(
 
 /// Compact 5x7 bitmap glyph rows (bit 4 is the leftmost column). Lowercase is
 /// rendered as uppercase; unsupported characters render as `?`.
-fn glyph(character: char) -> [u8; 7] {
+pub(crate) fn glyph(character: char) -> [u8; 7] {
     let upper = character.to_ascii_uppercase();
     match upper {
         ' ' => [0, 0, 0, 0, 0, 0, 0],
