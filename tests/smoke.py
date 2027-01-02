@@ -768,7 +768,7 @@ def check_environment_diagnostics(server):
         assert not report['ready_for_server'], report
         codes = {check['code'] for check in report['checks']}
         assert {'TABLE_ROOT_UNSET', 'TOOL_PROFILE_INVALID'} <= codes
-        assert 'project' not in invalid.stdout
+        assert str(root) not in invalid.stdout
 
         missing_root_write_env = {**invalid_env, 'VPX_ENABLE_MCP_WRITES': '1',
                                  'VPX_ENABLE_SOURCE_WRITES': '1'}

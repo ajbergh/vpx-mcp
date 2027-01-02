@@ -293,6 +293,8 @@ struct Capabilities {
     availability: source_write::AvailabilityReport,
     /// Large-script/asset root readiness.
     large_script_replacement: source_write::LargeScriptReplacement,
+    /// Discovered project config and effective roots/tool profiles/write gates.
+    project_config: crate::project_config::ProjectConfigReport,
 }
 
 fn registered_tool_names() -> Vec<String> {
@@ -360,6 +362,7 @@ fn capabilities() -> Capabilities {
         effective_write_gates: source_caps.write_gates,
         availability: source_caps.availability,
         large_script_replacement: source_caps.large_script_replacement,
+        project_config: crate::project_config::report_current_dir(),
     }
 }
 
@@ -490,6 +493,27 @@ pub fn cli(args: &[OsString]) -> Result<()> {
         {
             println!("    {remedy}");
         }
+    }
+    println!();
+    println!(
+        "Project config: {}",
+        data.project_config
+            .config_file
+            .as_deref()
+            .unwrap_or("none discovered")
+    );
+    for root in &data.project_config.effective_roots {
+        println!(
+            "  {:<20} {:<11} source={} path={}",
+            root.key,
+            if root.path.is_some() {
+                "configured"
+            } else {
+                "unset"
+            },
+            root.source,
+            root.path.as_deref().unwrap_or("-")
+        );
     }
     println!();
     println!("Task -> surface");

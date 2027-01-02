@@ -5,6 +5,7 @@ mod apply_item;
 mod apply_plan;
 mod apply_property;
 mod apply_table;
+mod assemble_tree;
 mod assemble_validation;
 mod asset_audit;
 mod asset_create;
@@ -87,6 +88,7 @@ mod primitive_validate;
 mod player_session;
 mod playfield_audit;
 mod project;
+mod project_config;
 mod project_deployment;
 mod project_preservation;
 mod project_provenance;
@@ -209,6 +211,20 @@ fn run() -> Result<std::process::ExitCode> {
         }
         if arg == "--assemble-validate" {
             let code = assemble_validation::cli(args.collect());
+            if code != 0 {
+                std::process::exit(i32::from(code));
+            }
+            return Ok(std::process::ExitCode::SUCCESS);
+        }
+        if arg == "--assemble-tree" {
+            let code = assemble_tree::cli(args.collect());
+            if code != 0 {
+                std::process::exit(i32::from(code));
+            }
+            return Ok(std::process::ExitCode::SUCCESS);
+        }
+        if arg == "--init-project" {
+            let code = project_config::init_cli(args.collect());
             if code != 0 {
                 std::process::exit(i32::from(code));
             }
