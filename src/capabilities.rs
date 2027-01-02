@@ -137,8 +137,8 @@ const TASKS: &[Task] = &[
         embedded: "—",
     },
     Task {
-        task: "observe a player run (CLI only, opt-in)",
-        mcp: &[],
+        task: "observe a player run (opt-in, gated MCP or CLI)",
+        mcp: &["vpx_player_session_run"],
         cli: "--player-session (needs VPX_ENABLE_PLAYER_SESSION=1), --player-log, --window-capture",
         embedded: "capture",
     },
@@ -397,7 +397,7 @@ pub fn print_help_header() {
     println!("importvbs writes a table with none of these variables set.");
 
     println!(
-        "MCP runtime tools (runtime profile) are off by default and require both VPX_ENABLE_RUNTIME_MCP=1 and VPX_ENABLE_HEADLESS_SIM=1."
+        "MCP runtime tools (runtime profile) are off by default and require VPX_ENABLE_RUNTIME_MCP=1 plus VPX_ENABLE_HEADLESS_SIM=1 for the three headless tools or VPX_ENABLE_PLAYER_SESSION=1 for vpx_player_session_run."
     );
     println!();
     println!("Embedded VPXTool commands:");
