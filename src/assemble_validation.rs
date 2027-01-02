@@ -134,6 +134,169 @@ pub struct Report {
     pub rules_not_run: Vec<NotRun>,
     pub notes: Vec<String>,
     pub runtime_tested: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<BaselineSummary>,
+}
+
+/// Baseline comparison summary for geometry/validation findings.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct BaselineSummary {
+    pub baseline_findings: usize,
+    pub new_findings: usize,
+    pub existing_findings: usize,
+    pub resolved_findings: usize,
+    pub new_only: bool,
+}
+
+/// Optional finding filters shared by `--assemble-validate` and
+/// `assemble --dry-run`.
+#[derive(Debug, Clone, Default)]
+pub struct FilterOptions {
+    pub baseline: Option<PathBuf>,
+    pub new_only: bool,
+    pub severity: Vec<(String, String)>,
+    pub limit: Option<usize>,
+}
+fn finding_key(code: &str, file: Option<&str>, object: Option<&str>, message: &str) -> String {
+    format!(
+        "{code}|{}|{}|{message}",
+        file.unwrap_or(""),
+        object.unwrap_or("")
+    )
+}
+
+fn baseline_keys(bytes: &[u8]) -> Result<BTreeSet<String>> {
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).context("baseline is not valid JSON")?;
+    let findings = value
+        .get("findings")
+        .and_then(serde_json::Value::as_array)
+        .or_else(|| {
+            value
+                .get("validation")
+                .and_then(|v| v.get("findings"))
+                .and_then(serde_json::Value::as_array)
+        })
+        .or_else(|| value.as_array())
+        .ok_or_else(|| {
+            anyhow::anyhow!("baseline must be a report with 'findings' or a findings array")
+        })?;
+    let mut keys = BTreeSet::new();
+    for finding in findings {
+        let code = finding.get("code").and_then(serde_json::Value::as_str);
+        let message = finding.get("message").and_then(serde_json::Value::as_str);
+        if let (Some(code), Some(message)) = (code, message) {
+            let file = finding.get("file").and_then(serde_json::Value::as_str);
+            let object = finding.get("object").and_then(serde_json::Value::as_str);
+            keys.insert(finding_key(code, file, object, message));
+        } else if let Some(rule) = finding.get("rule").and_then(serde_json::Value::as_str) {
+            let severity = finding
+                .get("severity")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            let line = finding
+                .get("line")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            let column = finding
+                .get("column")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            keys.insert(format!("{rule}|{severity}|{line}|{column}"));
+        }
+    }
+    Ok(keys)
+}
+
+fn severity_rank(severity: &str) -> Result<()> {
+    match severity {
+        "error" | "warning" | "info" | "off" => Ok(()),
+        other => bail!("severity override must be error, warning, info or off; not {other}"),
+    }
+}
+
+/// Applies baseline, severity overrides and `--new-only` to a validation report.
+pub fn apply_filters(report: &mut Report, options: &FilterOptions) -> Result<()> {
+    let baseline = match &options.baseline {
+        Some(path) => {
+            let bytes = fs::read(path)
+                .with_context(|| format!("Cannot read baseline {}", path.display()))?;
+            if bytes.len() > 8 * 1024 * 1024 {
+                bail!("baseline exceeds the 8 MiB limit");
+            }
+            Some(baseline_keys(&bytes)?)
+        }
+        None => None,
+    };
+    if options.new_only && baseline.is_none() {
+        bail!("--new-only requires --baseline <file>");
+    }
+    let mut overrides = BTreeMap::new();
+    for (code, severity) in &options.severity {
+        severity_rank(severity)?;
+        overrides.insert(code.as_str(), severity.as_str());
+    }
+    let mut kept = Vec::new();
+    let mut new_findings = 0usize;
+    let mut existing_findings = 0usize;
+    let mut present_keys = BTreeSet::new();
+    for mut finding in report.findings.drain(..) {
+        if let Some(severity) = overrides.get(finding.code.as_str()) {
+            if *severity == "off" {
+                continue;
+            }
+            finding.severity = (*severity).to_string();
+        }
+        let key = finding_key(
+            &finding.code,
+            finding.file.as_deref(),
+            finding.object.as_deref(),
+            &finding.message,
+        );
+        present_keys.insert(key.clone());
+        if let Some(keys) = &baseline {
+            if keys.contains(&key) {
+                existing_findings += 1;
+                if options.new_only {
+                    continue;
+                }
+            } else {
+                new_findings += 1;
+            }
+        }
+        kept.push(finding);
+    }
+    let resolved_findings = baseline
+        .as_ref()
+        .map(|keys| {
+            keys.iter()
+                .filter(|key| !present_keys.contains(*key))
+                .count()
+        })
+        .unwrap_or(0);
+    let baseline_total = baseline.as_ref().map(BTreeSet::len).unwrap_or(0);
+    report.counts.findings = kept.len() + report.counts.findings_truncated;
+    report.findings = kept;
+    report.status = if report.counts.findings == 0 {
+        "clean"
+    } else {
+        "findings"
+    };
+    report.baseline = baseline.map(|_| BaselineSummary {
+        baseline_findings: baseline_total,
+        new_findings,
+        existing_findings,
+        resolved_findings,
+        new_only: options.new_only,
+    });
+    Ok(())
+}
+
+fn report_has_new_finding(report: &Report) -> bool {
+    match &report.baseline {
+        Some(baseline) => baseline.new_findings > 0,
+        None => report.counts.findings > 0,
+    }
 }
 
 #[derive(Default)]
@@ -1982,22 +2145,87 @@ pub fn validate_directory(directory: &Path) -> Result<Report> {
             .collect(),
         notes: validator.notes,
         runtime_tested: false,
+        baseline: None,
     })
 }
 
 struct Cli {
     directory: PathBuf,
     json: Option<PathBuf>,
+    filters: FilterOptions,
+}
+
+fn parse_filters(
+    option: &str,
+    args: &mut std::iter::Peekable<std::vec::IntoIter<std::ffi::OsString>>,
+    filters: &mut FilterOptions,
+) -> Result<bool> {
+    match option {
+        "--baseline" => {
+            let path = args
+                .next()
+                .and_then(|value| value.into_string().ok())
+                .ok_or_else(|| anyhow::anyhow!("--baseline requires a path"))?;
+            if filters.baseline.replace(PathBuf::from(path)).is_some() {
+                bail!("--baseline may be supplied once");
+            }
+            Ok(true)
+        }
+        "--new-only" => {
+            if filters.new_only {
+                bail!("--new-only may be supplied once");
+            }
+            filters.new_only = true;
+            Ok(true)
+        }
+        "--severity" => {
+            let value = args
+                .next()
+                .and_then(|value| value.into_string().ok())
+                .ok_or_else(|| {
+                    anyhow::anyhow!("--severity requires <code>=<error|warning|info|off>")
+                })?;
+            let (code, severity) = value
+                .split_once('=')
+                .ok_or_else(|| anyhow::anyhow!("--severity expects <code>=<severity>"))?;
+            if code.trim().is_empty() {
+                bail!("--severity needs a finding code before '='");
+            }
+            filters
+                .severity
+                .push((code.to_string(), severity.to_string()));
+            Ok(true)
+        }
+        "--limit" => {
+            let value = args
+                .next()
+                .and_then(|value| value.into_string().ok())
+                .ok_or_else(|| anyhow::anyhow!("--limit requires a positive integer"))?;
+            let limit: usize = value
+                .parse()
+                .map_err(|_| anyhow::anyhow!("--limit requires a positive integer"))?;
+            if limit == 0 || limit > 1000 {
+                bail!("--limit must be between 1 and 1000");
+            }
+            filters.limit = Some(limit);
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
 }
 
 fn parse(args: Vec<std::ffi::OsString>) -> Result<Cli> {
-    let mut args = args.into_iter();
+    let mut args = args.into_iter().peekable();
     let mut directory = None;
     let mut json = None;
+    let mut filters = FilterOptions::default();
     while let Some(value) = args.next() {
         let text = value
             .into_string()
             .map_err(|_| anyhow::anyhow!("arguments must be Unicode"))?;
+        if parse_filters(&text, &mut args, &mut filters)? {
+            continue;
+        }
         match text.as_str() {
             "--json" => {
                 let path = args
@@ -2016,10 +2244,14 @@ fn parse(args: Vec<std::ffi::OsString>) -> Result<Cli> {
             }
         }
     }
+    if filters.new_only && filters.baseline.is_none() {
+        bail!("--new-only requires --baseline <file>");
+    }
     Ok(Cli {
         directory: directory
             .ok_or_else(|| anyhow::anyhow!("an extracted directory path is required"))?,
-        json,
+        json: json.filter(|path| path != Path::new("-")),
+        filters,
     })
 }
 
@@ -2050,13 +2282,17 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
         );
         return 2;
     }
-    let report = match validate_directory(&directory) {
+    let mut report = match validate_directory(&directory) {
         Ok(report) => report,
         Err(error) => {
             eprintln!("VPX_ASSEMBLE_VALIDATION_EXECUTION_ERROR: {error:#}");
             return 4;
         }
     };
+    if let Err(error) = apply_filters(&mut report, &options.filters) {
+        eprintln!("VPX_ASSEMBLE_VALIDATION_INVALID_INPUT: {error}");
+        return 2;
+    }
     let text = match serde_json::to_string_pretty(&report) {
         Ok(text) => text,
         Err(error) => {
@@ -2094,7 +2330,11 @@ pub fn cli(args: Vec<std::ffi::OsString>) -> u8 {
         }
     }
     println!("{text}");
-    if report.counts.findings == 0 { 0 } else { 3 }
+    if report_has_new_finding(&report) {
+        3
+    } else {
+        0
+    }
 }
 
 pub const DRY_RUN_SCHEMA_VERSION: u32 = 1;
@@ -2192,17 +2432,23 @@ struct DryRunCli {
     directory: PathBuf,
     output: Option<PathBuf>,
     json: bool,
+    filters: FilterOptions,
 }
 
 fn parse_dry_run_cli(args: Vec<std::ffi::OsString>) -> Result<DryRunCli> {
+    let mut args = args.into_iter().peekable();
     let mut directory = None;
     let mut output = None;
     let mut json = false;
     let mut dry_run = false;
-    for value in args {
+    let mut filters = FilterOptions::default();
+    while let Some(value) = args.next() {
         let text = value
             .into_string()
             .map_err(|_| anyhow::anyhow!("arguments must be Unicode"))?;
+        if parse_filters(&text, &mut args, &mut filters)? {
+            continue;
+        }
         match text.as_str() {
             "--dry-run" => {
                 if dry_run {
@@ -2231,15 +2477,19 @@ fn parse_dry_run_cli(args: Vec<std::ffi::OsString>) -> Result<DryRunCli> {
     if !dry_run {
         bail!("assemble dry-run requires --dry-run");
     }
+    if filters.new_only && filters.baseline.is_none() {
+        bail!("--new-only requires --baseline <file>");
+    }
     Ok(DryRunCli {
         directory: directory
             .ok_or_else(|| anyhow::anyhow!("an extracted directory path is required"))?,
         output,
         json,
+        filters,
     })
 }
 
-fn print_human_dry_run(report: &DryRunReport) {
+fn print_human_dry_run(report: &DryRunReport, limit: usize) {
     println!(
         "assemble dry-run: {} -> {} ({}; nothing written)",
         report.tree,
@@ -2266,7 +2516,40 @@ fn print_human_dry_run(report: &DryRunReport) {
             String::new()
         }
     );
-    for finding in report.findings.iter().take(20) {
+    let mut severity_counts = BTreeMap::new();
+    let mut code_counts = BTreeMap::new();
+    for finding in &report.findings {
+        *severity_counts
+            .entry(finding.severity.as_str())
+            .or_insert(0) += 1;
+        *code_counts.entry(finding.code.as_str()).or_insert(0) += 1;
+    }
+    if !severity_counts.is_empty() {
+        let summary = severity_counts
+            .iter()
+            .map(|(severity, count)| format!("{severity}={count}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        println!("severity summary: {summary}");
+    }
+    let top_codes = code_counts
+        .iter()
+        .take(8)
+        .map(|(code, count)| format!("{code}={count}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    println!("code summary: {top_codes}");
+    if let Some(baseline) = &report.validation.baseline {
+        println!(
+            "baseline: presented={} new={} existing={} resolved={}{}",
+            baseline.baseline_findings,
+            baseline.new_findings,
+            baseline.existing_findings,
+            baseline.resolved_findings,
+            if baseline.new_only { " (new-only)" } else { "" }
+        );
+    }
+    for finding in report.findings.iter().take(limit) {
         let location = match (&finding.file, &finding.object) {
             (Some(file), Some(object)) => format!("{file}; {object}"),
             (Some(file), None) => file.clone(),
@@ -2278,10 +2561,10 @@ fn print_human_dry_run(report: &DryRunReport) {
             finding.severity, finding.code, location, finding.message, finding.fix
         );
     }
-    if report.findings.len() > 20 {
+    if report.findings.len() > limit {
         println!(
-            "  ... {} more finding(s); use --json for the bounded report",
-            report.findings.len() - 20
+            "  ... {} more finding(s); use --limit N or --json for the bounded report",
+            report.findings.len() - limit
         );
     }
     println!("planned output: {}", report.planned_output.stream_summary);
@@ -2314,13 +2597,20 @@ pub fn assemble_dry_run_cli(args: Vec<std::ffi::OsString>) -> u8 {
         );
         return 2;
     }
-    let report = match dry_run_report(&directory, options.output.as_deref()) {
+    let mut report = match dry_run_report(&directory, options.output.as_deref()) {
         Ok(report) => report,
         Err(error) => {
             eprintln!("VPX_ASSEMBLE_DRY_RUN_EXECUTION_ERROR: {error:#}");
             return 4;
         }
     };
+    if let Err(error) = apply_filters(&mut report.validation, &options.filters) {
+        eprintln!("VPX_ASSEMBLE_DRY_RUN_INVALID_INPUT: {error}");
+        return 2;
+    }
+    report.counts = report.validation.counts.clone();
+    report.findings = report.validation.findings.clone();
+    let shown = options.filters.limit.unwrap_or(20);
     if options.json {
         match serde_json::to_string_pretty(&report) {
             Ok(text) => println!("{text}"),
@@ -2330,7 +2620,105 @@ pub fn assemble_dry_run_cli(args: Vec<std::ffi::OsString>) -> u8 {
             }
         }
     } else {
-        print_human_dry_run(&report);
+        print_human_dry_run(&report, shown);
     }
-    if report.counts.findings == 0 { 0 } else { 3 }
+    if report_has_new_finding(&report.validation) {
+        3
+    } else {
+        0
+    }
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::*;
+
+    fn report(findings: Vec<Finding>) -> Report {
+        Report {
+            schema_version: SCHEMA_VERSION,
+            status: "findings",
+            counts: Counts {
+                findings: findings.len(),
+                ..Default::default()
+            },
+            findings,
+            rules_run: Vec::new(),
+            rules_not_run: Vec::new(),
+            notes: Vec::new(),
+            runtime_tested: false,
+            baseline: None,
+        }
+    }
+
+    fn finding(code: &str, message: &str, severity: &str) -> Finding {
+        Finding {
+            severity: severity.to_string(),
+            code: code.to_string(),
+            file: Some("gameitems/Test.json".into()),
+            object: Some("Test".into()),
+            line: None,
+            column: None,
+            message: message.to_string(),
+            fix: "fix".into(),
+        }
+    }
+
+    #[test]
+    fn severity_override_can_downgrade_or_suppress_codes() {
+        let mut r = report(vec![
+            finding("wall.degenerate-two-point", "a", "error"),
+            finding("collider.narrow-gap", "b", "error"),
+        ]);
+        let options = FilterOptions {
+            severity: vec![
+                ("wall.degenerate-two-point".into(), "info".into()),
+                ("collider.narrow-gap".into(), "off".into()),
+            ],
+            ..Default::default()
+        };
+        apply_filters(&mut r, &options).unwrap();
+        assert_eq!(r.findings.len(), 1);
+        assert_eq!(r.findings[0].severity, "info");
+        assert_eq!(r.counts.findings, 1);
+    }
+
+    #[test]
+    fn baseline_marks_new_and_existing_findings() {
+        let dir = tempfile::tempdir().unwrap();
+        let baseline_path = dir.path().join("baseline.json");
+        let baseline = serde_json::json!({
+            "findings": [
+                { "code": "wall.degenerate-two-point", "file": "gameitems/Test.json", "object": "Test", "message": "a" }
+            ]
+        });
+        std::fs::write(&baseline_path, baseline.to_string()).unwrap();
+        let mut r = report(vec![
+            finding("wall.degenerate-two-point", "a", "warning"),
+            finding("collider.narrow-gap", "b", "warning"),
+        ]);
+        let options = FilterOptions {
+            baseline: Some(baseline_path),
+            ..Default::default()
+        };
+        apply_filters(&mut r, &options).unwrap();
+        let summary = r.baseline.as_ref().unwrap();
+        assert_eq!(summary.baseline_findings, 1);
+        assert_eq!(summary.existing_findings, 1);
+        assert_eq!(summary.new_findings, 1);
+        assert_eq!(r.findings.len(), 2);
+
+        let mut new_only = report(vec![
+            finding("wall.degenerate-two-point", "a", "warning"),
+            finding("collider.narrow-gap", "b", "warning"),
+        ]);
+        let options = FilterOptions {
+            baseline: Some(options.baseline.unwrap()),
+            new_only: true,
+            ..Default::default()
+        };
+        apply_filters(&mut new_only, &options).unwrap();
+        assert_eq!(new_only.findings.len(), 1);
+        assert_eq!(new_only.findings[0].code, "collider.narrow-gap");
+        assert!(report_has_new_finding(&new_only));
+    }
 }
