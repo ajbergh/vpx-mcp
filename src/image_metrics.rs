@@ -53,7 +53,7 @@ pub struct Report {
     pub reference: Option<ReferenceDiff>,
 }
 
-fn decode(path: &Path) -> Result<image::RgbaImage> {
+pub(crate) fn decode(path: &Path) -> Result<image::RgbaImage> {
     let metadata =
         std::fs::metadata(path).with_context(|| format!("Cannot read image {}", path.display()))?;
     if metadata.len() > MAX_BYTES {

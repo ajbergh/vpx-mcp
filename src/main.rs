@@ -75,11 +75,15 @@ mod modern_material;
 mod named_diff;
 mod native;
 mod object_index;
+mod overlay;
+
 mod object_properties;
 mod performance;
 mod photocraft;
 mod physics_analysis;
 mod player_log;
+mod primitive_validate;
+
 mod player_session;
 mod project;
 mod project_deployment;
@@ -950,6 +954,20 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--object-index" {
             let exit_code = object_index::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--overlay-objects" {
+            let exit_code = overlay::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--primitive-validate" {
+            let exit_code = primitive_validate::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }
