@@ -396,8 +396,10 @@ fn verify_help_to_vendor(
 fn verify_cli(args: Vec<OsString>, command: &str) -> Result<std::process::ExitCode> {
     let mut json = false;
     let mut options_ended = false;
+    let mut fail_on = "findings";
     let mut paths: Vec<OsString> = Vec::new();
-    for arg in args {
+    let mut iter = args.into_iter().peekable();
+    while let Some(arg) = iter.next() {
         if options_ended {
             paths.push(arg);
             continue;
@@ -405,9 +407,24 @@ fn verify_cli(args: Vec<OsString>, command: &str) -> Result<std::process::ExitCo
         match arg.to_str() {
             Some("--") => options_ended = true,
             Some("--json") => json = true,
+            Some("--structure-only") => fail_on = "structure",
+            Some("--fail-on") => {
+                let value = iter.next().and_then(|value| value.into_string().ok());
+                match value.as_deref() {
+                    Some("findings") => fail_on = "findings",
+                    Some("structure") => fail_on = "structure",
+                    Some("never") => fail_on = "never",
+                    _ => {
+                        eprintln!("{command} --fail-on expects findings, structure or never");
+                        return Ok(std::process::ExitCode::from(2));
+                    }
+                }
+            }
             Some("-v" | "--verbose") => {}
             Some(flag) if flag.starts_with('-') => {
-                eprintln!("{command} accepts table paths, --json and --verbose; not {flag}");
+                eprintln!(
+                    "{command} accepts table paths, --json, --verbose, --structure-only and --fail-on findings|structure|never; not {flag}"
+                );
                 return Ok(std::process::ExitCode::from(2));
             }
             _ => paths.push(arg),
@@ -449,6 +466,7 @@ fn verify_cli(args: Vec<OsString>, command: &str) -> Result<std::process::ExitCo
     let unreadable = reports
         .iter()
         .any(|(report, _)| report.error.is_some() || report.mac_state == "unreadable");
+    let structure_invalid = reports.iter().any(|(report, _)| !report.valid);
     let with_findings = reports.iter().any(|(report, _)| {
         !report.valid
             || (report.script_lint.available && report.script_lint.findings_count > 0)
@@ -456,11 +474,39 @@ fn verify_cli(args: Vec<OsString>, command: &str) -> Result<std::process::ExitCo
     });
     let code = if unreadable {
         4
+    } else if fail_on == "never" {
+        0
+    } else if fail_on == "structure" {
+        if structure_invalid { 3 } else { 0 }
     } else if with_findings {
         3
     } else {
         0
     };
+    let status = if unreadable {
+        "error"
+    } else if structure_invalid {
+        "invalid"
+    } else if with_findings {
+        "advisory"
+    } else {
+        "ok"
+    };
+    if !json {
+        for report in reports.iter().map(|(report, _)| report) {
+            if report.error.is_none() && report.mac_state != "unreadable" {
+                eprintln!(
+                    "STATUS {} mac={} lint={} geometry={} status={} exit={}",
+                    report.path,
+                    report.mac_state,
+                    report.script_lint.findings_count,
+                    report.geometry_preflight.findings_count,
+                    status,
+                    code
+                );
+            }
+        }
+    }
     Ok(std::process::ExitCode::from(code))
 }
 

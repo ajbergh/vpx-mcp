@@ -484,3 +484,36 @@ fn verify_expands_filename_wildcards() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn verify_structure_only_ignores_advisory_findings() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = table(dir.path(), "DuplicateDim.vpx", DUPLICATE_DIM_SCRIPT)?;
+
+    for command in ["verify", "--verify-table"] {
+        let normal = run(&[command, path.to_str().unwrap()]);
+        assert_eq!(normal.status.code(), Some(3));
+
+        let structure = run(&[command, "--structure-only", path.to_str().unwrap()]);
+        assert_eq!(
+            structure.status.code(),
+            Some(0),
+            "{command}: stderr={}",
+            text(&structure.stderr)
+        );
+        let stdout = text(&structure.stdout);
+        assert!(stdout.contains("ok mac=valid"), "{stdout}");
+        let stderr = text(&structure.stderr);
+        assert!(
+            stderr.contains("status=advisory") && stderr.contains("lint="),
+            "{stderr}"
+        );
+
+        let never = run(&[command, "--fail-on", "never", path.to_str().unwrap()]);
+        assert_eq!(never.status.code(), Some(0));
+
+        let invalid = run(&[command, "--fail-on", "nonsense", path.to_str().unwrap()]);
+        assert_eq!(invalid.status.code(), Some(2));
+    }
+    Ok(())
+}
