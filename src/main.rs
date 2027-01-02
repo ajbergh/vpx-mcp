@@ -57,6 +57,7 @@ mod geometry_edit;
 mod geometry_preflight;
 mod group_transform;
 mod image_export;
+mod image_metrics;
 mod item_create;
 mod item_patch;
 mod item_remove;
@@ -123,6 +124,7 @@ mod table_review;
 mod timer_audit;
 mod tool_profiles;
 mod transaction;
+mod tree_diff;
 mod typed_property;
 mod visual_compare;
 mod vpinball_docs;
@@ -909,6 +911,20 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--runtime-pool" {
             let exit_code = runtime_pool::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--image-metrics" {
+            let exit_code = image_metrics::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--tree-diff" {
+            let exit_code = tree_diff::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }

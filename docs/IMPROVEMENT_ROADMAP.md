@@ -1,0 +1,43 @@
+# Improvement roadmap (field-feedback report review)
+
+This page reviews `docs/vpx_mcp_improvement_report.md` against the current tree
+and tracks which improvements are implemented, partially addressed, or deferred.
+
+## Report accuracy notes
+
+- Several findings in the report describe the 0.3.0-beta.2 executable used in
+  the field session; parts of the current tree already address them:
+  `--player-session`/`--runtime-pool` isolated runtime orchestration, opt-in
+  headless simulation tools, script-lint baselines/severity overrides,
+  `--assemble-validate`, reviewed batch/changeset plans, asset audits, mesh
+  inspection/editing, spatial/collision queries and controller profiles already
+  exist.
+- Still accurate gaps after review: verify exit semantics mixed structure/MAC
+  with advisory findings; geometry validation had no baseline/suppression
+  controls; no table-specific doctor or `.nix`/display-hint audit; root `--help`
+  did not surface vpx-mcp CLI recipes; no capture image metrics or extracted-tree
+  semantic diff CLI.
+
+## Delivered in grouped PRs
+
+| Group | Report items | Change |
+| --- | --- | --- |
+| Validation signal quality | D1, D2, D14 (partial) | `verify`/`--verify-table` accept `--structure-only` and `--fail-on findings\|structure\|never`, plus a machine-greppable `STATUS` line. `--assemble-validate` and `assemble --dry-run` accept `--baseline`, `--new-only`, `--severity <code>=error\|warning\|info\|off>`, `--limit N`, print severity/code summaries and support `--json -`. |
+| Discoverability and diagnostics | D4, D6, D16 (partial) | `--tasks [--json]` task quickstart, root help mention, `--doctor --show-paths`, and `--doctor-table <table>` with controller/ROM binding, `.ini`/`.nix`/`.directb2s`/`.vbs` sidecar checks, NVRAM location, ROM presence and display-hint warnings. |
+| Tree diff and capture QA | D5 (metrics), D11 (tree diff) | `--tree-diff <treeA> <treeB>` semantic extracted-tree diff and `--image-metrics <image> [--reference <image>]` bounded capture QA metrics. |
+
+## Deferred / next steps
+
+- Runtime scenario runner parity between CLI and MCP, forced GI/lamp/solenoid
+  capture states and packaged scenario macros beyond the existing self-driver
+  and headless-simulation surfaces.
+- Geometry height-aware collider refinement for elevated ramps and primitive
+  bore clearance validation.
+- Structural test-driver injection API by Sub name (not exact text anchors).
+- Project-level config file discovery/initialisation and path-clobbering gates
+  for embedded VPXTool writes.
+- Primitive authoring pipeline (OBJ import with axis/pivot conventions and
+  texture/atlas validation) and object-overlay QA rendering.
+- Playfield art registration/dimension audit and reviewed playfield replacement
+  preview.
+- VPMU gameplay-convention profile rules beyond sidecar/display checks.
