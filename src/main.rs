@@ -87,6 +87,7 @@ mod primitive_validate;
 
 mod player_session;
 mod playfield_audit;
+mod playfield_preview;
 mod project;
 mod project_config;
 mod project_deployment;
@@ -1042,6 +1043,13 @@ async fn async_main(args: impl IntoIterator<Item = OsString>) -> Result<()> {
         }
         if arg == "--validate-playfield-image" {
             let exit_code = playfield_audit::cli(args.collect());
+            if exit_code != 0 {
+                std::process::exit(i32::from(exit_code));
+            }
+            return Ok(());
+        }
+        if arg == "--playfield-preview" {
+            let exit_code = playfield_preview::cli(args.collect());
             if exit_code != 0 {
                 std::process::exit(i32::from(exit_code));
             }

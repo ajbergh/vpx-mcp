@@ -12,9 +12,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use vpin::vpx;
 
-const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
-const MAX_DIMENSION: u32 = 8192;
-const MAX_RGBA_BYTES: u64 = 128 * 1024 * 1024;
+pub(crate) const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
+pub(crate) const MAX_DIMENSION: u32 = 8192;
+pub(crate) const MAX_RGBA_BYTES: u64 = 128 * 1024 * 1024;
 const ASPECT_TOLERANCE: f64 = 0.02;
 const REGISTRATION_TOLERANCE_VPU: f64 = 0.5;
 const PAGE_SIZE: usize = 100;
@@ -249,6 +249,18 @@ fn parse_registration(raw: &str) -> Result<[f64; 4]> {
 
 /// Audits one candidate playfield image against the table.
 pub fn audit(table: &Path, image: &Path, registration: Option<&str>) -> Result<Report> {
+    audit_with_playfield_name(table, image, registration, None)
+}
+
+/// Audits one candidate playfield image against a selected stored playfield
+/// image name. `audit` uses the stored GameData playfield image; previews can
+/// pass an explicitly selected stored image name instead.
+pub(crate) fn audit_with_playfield_name(
+    table: &Path,
+    image: &Path,
+    registration: Option<&str>,
+    playfield_name_override: Option<&str>,
+) -> Result<Report> {
     let registration = match registration {
         Some(raw) => Some(parse_registration(raw)?),
         None => None,
@@ -303,7 +315,13 @@ pub fn audit(table: &Path, image: &Path, registration: Option<&str>) -> Result<R
         aspect_ratio: bounds_aspect(width_vpu, height_vpu),
     };
 
-    let playfield_name = (!gamedata.image.trim().is_empty()).then(|| gamedata.image.clone());
+    let configured_playfield_name =
+        (!gamedata.image.trim().is_empty()).then(|| gamedata.image.clone());
+    let playfield_name = playfield_name_override
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .or(configured_playfield_name);
     let mut matching_playfield: Vec<(usize, &vpin::vpx::image::ImageData)> = Vec::new();
     let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
     for (index, image) in images.iter().enumerate() {
